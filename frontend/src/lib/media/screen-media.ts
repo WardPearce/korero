@@ -1,6 +1,7 @@
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
 import { call, desktopApp, type ScreenShare } from "../connection/client";
+import { supportsScreenSourceAudio } from "../connection/platform";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
 export type VideoSource = "screen" | "camera";
@@ -23,7 +24,8 @@ export interface ScreenSubscription {
 export async function chooseScreen(audio: boolean) {
   return navigator.mediaDevices.getDisplayMedia({
     video: true,
-    audio: audio ? { echoCancellation: false, autoGainControl: false, noiseSuppression: false } : false,
+    audio: audio && supportsScreenSourceAudio()
+      ? { echoCancellation: false, autoGainControl: false, noiseSuppression: false } : false,
   });
 }
 

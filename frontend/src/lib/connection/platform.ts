@@ -79,6 +79,10 @@ export function desktopPlatform() {
   return desktop()?.platform;
 }
 
+export function supportsScreenSourceAudio() {
+  return desktopPlatform() !== "linux";
+}
+
 /** Whether the desktop window uses a custom frameless title bar (Windows and Linux only). */
 export function framelessDesktopWindow() {
   const platform = desktopPlatform();

@@ -122,10 +122,8 @@ async function chooseCapture(request, callback) {
     const selected = !window || sources.length === 0 ? undefined
       : portal && sources.length === 1 ? sources[0]
       : await pickCapture(sources, !portal);
-    callback(selected ? {
-      video: selected,
-      audio: request.audioRequested && process.platform !== "linux" ? "loopback" : undefined,
-    } : {});
+    const shareAudio = request.audioRequested && process.platform !== "linux";
+    callback(selected ? (shareAudio ? { video: selected, audio: "loopback" } : { video: selected }) : {});
   } catch {
     callback({});
   }

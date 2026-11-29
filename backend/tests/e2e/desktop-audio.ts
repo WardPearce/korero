@@ -100,6 +100,7 @@ try {
             transaction.objectStore("identities").put({ id: "default", ...identity });
             const local = transaction.objectStore("local");
             local.put({ key: "username", value: "Electron voice peer" });
+            local.put({ key: "capture:screen", value: { audioMode: "source" } });
             local.put({ key: "audio", value: {
               transmitMode: "pushToTalk", talkShortcut: { code: "F8", alt: false, ctrl: false, shift: false, meta: false },
             } });
@@ -232,9 +233,12 @@ try {
       await stopWatching.waitFor();
       await page.waitForFunction(() => window.voiceConnections.some((connection) => connection.getReceivers()
         .some(({ track }) => track.kind === "video" && track.readyState === "live")));
-      await page.evaluate(() => {
+      const linux = process.platform === "linux";
+      await page.evaluate((linux) => {
         window.screenCaptures = [];
-        navigator.mediaDevices.getDisplayMedia = async () => {
+        navigator.mediaDevices.getDisplayMedia = async (options) => {
+          if (linux && options?.audio) throw new DOMException("Invalid capture constraints", "AbortError");
+          if (!linux && !options?.audio) throw new Error("Expected the saved screen source audio preference");
           const canvas = document.createElement("canvas");
           const context = canvas.getContext("2d")!;
           const stream = canvas.captureStream(10);
@@ -246,11 +250,27 @@ try {
           }, 100);
           return stream;
         };
-      });
+      }, linux);
       async function shareScreen(button: string) {
         await page.getByRole("button", { name: button, exact: true }).click();
         const setup = page.getByRole("dialog", { name: "Share screen" });
         await setup.getByRole("button", { name: "Choose source" }).click();
+        const preview = setup.getByLabel("Source preview");
+        const captureError = setup.getByRole("alert");
+        await preview.or(captureError).first().waitFor();
+        if (await captureError.isVisible()) throw new Error(await captureError.innerText());
+        if (linux && button === "Screenshare") {
+          const audioMode = setup.getByLabel("Screen share audio");
+          if ((await audioMode.innerText()).trim() !== "No audio") {
+            throw new Error("Expected the saved source audio preference to fall back to No audio on Linux");
+          }
+          await audioMode.click();
+          if (await setup.getByRole("option", { name: "Share source audio" }).getAttribute("data-disabled") === null ||
+              await setup.getByRole("option", { name: "Selected applications" }).getAttribute("data-disabled") !== null) {
+            throw new Error("Expected Linux screen sharing to offer application audio and disable source audio");
+          }
+          await setup.getByRole("option", { name: "No audio" }).click();
+        }
         await setup.getByRole("button", { name: "Go live" }).click();
         await setup.waitFor({ state: "hidden" });
       }

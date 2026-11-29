@@ -11,7 +11,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import ScreenShareViewer from "./ScreenShareViewer.svelte";
   import { messageFrom, type ScreenShare, type Snapshot } from "#lib/connection/client";
-  import { supportsApplicationAudio } from "#lib/connection/platform";
+  import { supportsApplicationAudio, supportsScreenSourceAudio } from "#lib/connection/platform";
   import { listApplicationAudio, mixApplicationAudio, type ApplicationAudioMix, type ApplicationAudioSetting, type ApplicationAudioSource } from "#lib/media/application-audio";
   import { chooseScreen, ScreenMedia, supportsWebRtc, type ScreenSettings, type ScreenSubscription, type VideoSource } from "#lib/media/screen-media";
   import {
@@ -61,7 +61,7 @@
   let resolution = $state(String(initialCapture.resolution ?? 0));
   let frameRate = $state(String(initialCapture.frameRate));
   let videoKbps = $state<number | undefined>(initialCapture.videoBitrate / 1000);
-  let audioMode = $state<AudioMode>(initialCapture.audioMode);
+  let audioMode = $state<AudioMode>("none");
   let canMixApplications = $state(false);
   let audioApplications = $state<ApplicationAudioSetting[]>([]);
   let availableApplications = $state.raw<ApplicationAudioSource[]>([]);
@@ -73,11 +73,12 @@
   let destroyed = false;
 
   const camera = $derived(source === "camera");
+  const canShareSourceAudio = supportsScreenSourceAudio();
   const sourceAudio = $derived(audioMode === "source");
   const applicationAudioEnded = "Application audio capture ended. Edit the share to reconnect it.";
-  const audioModes: { value: AudioMode; label: string }[] = [
+  const audioModes: { value: AudioMode; label: string; disabled?: boolean }[] = [
     { value: "none", label: "No audio" },
-    { value: "source", label: "Share source audio" },
+    { value: "source", label: "Share source audio", disabled: !canShareSourceAudio },
     { value: "applications", label: "Selected applications" },
   ];
   const CaptureIcon = $derived(camera ? Video : MonitorUp);
@@ -179,7 +180,7 @@
         resolution = String(saved.resolution ?? 0);
         frameRate = String(saved.frameRate);
         videoKbps = saved.videoBitrate / 1000;
-        audioMode = saved.audioMode === "applications" && !canMixApplications ? "source" : saved.audioMode;
+        audioMode = availableAudioMode(saved.audioMode);
       }
     }).catch(() => {});
   });
@@ -227,8 +228,8 @@
     resolution = entry ? String(entry.settings.resolution ?? 0) : String(captureDefaults.resolution ?? 0);
     frameRate = String(entry?.settings.frameRate ?? captureDefaults.frameRate);
     videoKbps = entry ? entry.settings.videoBitrate / 1000 : captureDefaults.videoBitrate / 1000;
-    audioMode = entry?.applicationAudio ? "applications" : entry?.settings.audio ? "source"
-      : captureDefaults.audioMode === "applications" && !canMixApplications ? "source" : captureDefaults.audioMode;
+    audioMode = availableAudioMode(entry?.applicationAudio ? "applications"
+      : entry?.settings.audio ? "source" : captureDefaults.audioMode);
     audioApplications = entry?.applicationAudio?.settings.map((application) => ({ ...application })) ?? [];
     availableApplications = audioApplications;
     audioKbps = String((entry?.settings.audioBitrate ?? 128000) / 1000);
@@ -254,10 +255,16 @@
     }
   }
 
+  function availableAudioMode(mode: AudioMode): AudioMode {
+    if (mode === "applications" && canMixApplications) return "applications";
+    if (mode !== "none" && canShareSourceAudio) return "source";
+    return "none";
+  }
+
   function changeAudioMode(mode: AudioMode | undefined) {
     if (!mode) return;
-    audioMode = mode;
-    if (mode === "applications" && !loadingApplications) void refreshApplications();
+    audioMode = availableAudioMode(mode);
+    if (audioMode === "applications" && !loadingApplications) void refreshApplications();
   }
 
   function selectApplication(application: ApplicationAudioSource, selected: boolean) {
@@ -601,7 +608,7 @@
           </div>
         </BitsConfig>
       {/if}
-      {#if !camera && !canMixApplications}
+      {#if !camera && !canMixApplications && canShareSourceAudio}
         <Checkbox label="Share source audio" bind:checked={() => sourceAudio, (checked) => changeAudioMode(checked ? "source" : "none")}
           disabled={choosing || publishing} />
       {/if}
@@ -634,6 +641,8 @@
             </ul>
           {/if}
         </fieldset>
+      {:else if !camera && !canShareSourceAudio}
+        <p class="field-hint">Source audio is unavailable in the Linux desktop app.{#if canMixApplications} Choose “Selected applications” to share audio.{/if}</p>
       {:else if sourceAudio && !draft}
         <p class="field-hint">Audio availability depends on the selected source and your browser or operating system.</p>
       {:else if sourceAudio && draft && !requestedAudio}
