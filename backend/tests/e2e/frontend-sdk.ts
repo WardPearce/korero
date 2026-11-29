@@ -311,7 +311,9 @@ try {
   await alice.getByText("Users online", { exact: true }).waitFor();
   await alice.getByRole("meter", { name: "Messages" }).waitFor();
   await exactButton(alice, "Users").click();
-  await exactButton(alice, "Ban Bobby Renamed").click();
+  const bobbyActions = exactButton(alice, "Actions for Bobby Renamed");
+  await bobbyActions.click();
+  await alice.getByRole("menuitem", { name: "Ban", exact: true }).click();
   await alice.getByRole("combobox", { name: "Ban Bobby Renamed for" }).click();
   await alice.getByRole("option", { name: "1 hour", exact: true }).click();
   await exactButton(alice, "Confirm ban").click();
@@ -323,7 +325,8 @@ try {
   const bannedUntil = accounts.find(({ displayName }) => displayName === "Bobby Renamed")?.bannedUntil;
   assert.ok(bannedUntil && bannedUntil > Date.now());
   await alice.getByText(/^Banned until /).waitFor();
-  await exactButton(alice, "Unban Bobby Renamed").click();
+  await bobbyActions.click();
+  await alice.getByRole("menuitem", { name: "Unban", exact: true }).click();
   await exactButton(alice, "Confirm unban").click();
   await alice.getByText("Unbanned Bobby Renamed.").waitFor();
   await exactButton(alice, "Invitations").click();
