@@ -4,6 +4,7 @@
   import ChatMessage from "./ChatMessage.svelte";
   import ChatComposer from "./ChatComposer.svelte";
   import RichMessage from "./RichMessage.svelte";
+  import OlderMessages from "./OlderMessages.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -46,14 +47,15 @@
   let error = $state("");
   /** The sent message loaded into the composer for editing. */
   let editing = $state.raw<{ message: DirectMessageReference; text: string; html?: string } | null>(null);
-  let historyError = $state("");
-  let loadingHistory = $state(false);
   let historyLoaded = $state(false);
+  let historyReady = $state(false);
   let changesDuringHistory: DirectMessageChange[] | undefined;
   let next = $state.raw<DirectCursor | null>(null);
   let list: HTMLDivElement | undefined;
   let lastMessageId: string | undefined;
-  let limit = $state(pageSize);
+  let limit = pageSize;
+  let stopArchive: (() => void) | undefined;
+  let active = true;
   let archived = $state.raw<{ messages: ArchivedDirectMessage[]; total: number }>({ messages: [], total: 0 });
   let archiveReady = $state(false);
   /** Packets that failed verification or decryption. They are shown but never archived. */
@@ -115,16 +117,24 @@
       if (change.type === "delete") failed = failed.filter((message) => !isSameDirectMessage(message, change.message));
     });
     void open();
-    return unwatch;
+    return () => {
+      active = false;
+      stopArchive?.();
+      unwatch();
+    };
   });
 
-  $effect(() => {
-    const subscription = watchConversation(scope.serverId, scope.ownerId, accountId, limit).subscribe({
-      next: (value) => { archived = value; archiveReady = true; },
-      error: (cause) => { historyError = messageFrom(cause); },
+  function readArchive() {
+    stopArchive?.();
+    if (!active) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const subscription = watchConversation(scope.serverId, scope.ownerId, accountId, limit).subscribe({
+        next: (value) => { archived = value; archiveReady = true; resolve(); },
+        error: (cause) => { archiveReady = false; reject(cause); },
+      });
+      stopArchive = () => { subscription.unsubscribe(); resolve(); };
     });
-    return () => subscription.unsubscribe();
-  });
+  }
 
   $effect(() => {
     // The workspace archives live packets too. This pass only finds the ones that fail to verify.
@@ -175,21 +185,30 @@
       conversation = opened.conversation;
       const pinned = await preferences.local.get(pinKey);
       mode = pinned ? "verified" : "unverified";
-      if (focus) await showFocus(focus);
-      await loadHistory();
     } catch (cause) {
       error = messageFrom(cause);
       mode = "error";
+      return;
+    }
+    try {
+      if (focus) await showFocus(focus);
+      else await readArchive();
+      if (active && policy.persistent) {
+        await loadHistory();
+        await readArchive();
+      }
+      if (!highlighted) await scrollToBottom();
+    } catch {
+      // The history loader can retry when the reader reaches the top.
+    } finally {
+      historyReady = true;
     }
   }
 
   async function showFocus(target: { id: string; createdAt: number }) {
     limit = Math.max(limit, await countSince(scope.serverId, scope.ownerId, accountId, target.createdAt) + 10);
     highlighted = target.id;
-    // Wait for the archive query to include the message before scrolling to it.
-    for (let attempt = 0; attempt < 20 && !archived.messages.some(({ id }) => id === target.id); attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await readArchive();
     await tick();
     const element = document.getElementById(`chat-message-${target.id}`);
     if (element && list?.contains(element)) {
@@ -233,37 +252,32 @@
 
   /** Fetches a server history page into the archive. Without `before` it fetches the newest page. */
   async function loadHistory(before?: DirectCursor) {
-    if (loadingHistory || !policy.persistent) return;
-    loadingHistory = true;
     changesDuringHistory = [];
-    historyError = "";
     try {
       const page = await directRequest<DirectPage>(scope.connectionId, "direct.history", { accountId, before });
       // A delete can arrive while the server's history response is in flight.
       addFailed(await archiveMessages(scope, withoutDeleted(page.messages, changesDuringHistory)));
       next = page.next;
       historyLoaded = true;
-      if (!before && !highlighted) await scrollToBottom();
-    } catch (cause) {
-      historyError = messageFrom(cause);
     } finally {
       changesDuringHistory = undefined;
-      loadingHistory = false;
     }
   }
 
   async function loadOlder() {
-    const oldHeight = list?.scrollHeight;
-    const oldTop = list?.scrollTop ?? 0;
+    if (!archiveReady) await readArchive();
+    if (policy.persistent && !historyLoaded) {
+      await loadHistory();
+      await readArchive();
+      return true;
+    }
+    if (!hasOlder) return false;
     const shown = archived.messages.length;
     // Fetch from the server only once the archive has nothing older to show.
     if (next && archived.total <= shown) await loadHistory(next);
-    limit = shown + pageSize;
-    for (let attempt = 0; attempt < 20 && archived.messages.length === shown && archived.total > shown; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    await tick();
-    if (list && oldHeight !== undefined) list.scrollTop = oldTop + list.scrollHeight - oldHeight;
+    limit = Math.max(limit, shown + pageSize);
+    await readArchive();
+    return true;
   }
 
   function confirmLink(url: string) {
@@ -356,14 +370,9 @@
 
 {#if (mode === "verified" || mode === "unverified") && conversation}
   <section class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}>
-    <div class="chat-log" {@attach attachLog} role="log" aria-label={$_("dm.conversation.log")}>
-      {#if hasOlder || historyError}
-        <div class="px-3 pt-3">
-          {#if historyError}<p class="form-error" role="alert">{historyError}</p>{/if}
-          <Button variant="outline" disabled={loadingHistory} onclick={() => historyError && !historyLoaded ? loadHistory() : loadOlder()}>
-            {loadingHistory ? $_("dm.conversation.loading") : historyError ? $_("dm.conversation.retryHistory") : $_("dm.conversation.loadOlder")}
-          </Button>
-        </div>
+    <div class="chat-log" data-infinite-wrapper {@attach attachLog} role="log" aria-label={$_("dm.conversation.log")}>
+      {#if historyReady}
+        <OlderMessages available={hasOlder || !archiveReady || (policy.persistent && !historyLoaded)} load={loadOlder} />
       {/if}
       {#each timeline as item (item.key)}
         {#if item.kind === "poke"}
@@ -397,7 +406,7 @@
       {:else}
         <div class="chat-empty">
           <LockKeyhole size={23} />
-          <p>{!archiveReady || (policy.persistent && !historyLoaded && !historyError) ? $_("dm.conversation.loadingMessages") : $_("dm.conversation.empty")}</p>
+          <p>{!historyReady ? $_("dm.conversation.loadingMessages") : $_("dm.conversation.empty")}</p>
         </div>
       {/each}
     </div>

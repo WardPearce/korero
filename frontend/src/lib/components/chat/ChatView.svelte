@@ -5,13 +5,14 @@
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
+  import OlderMessages from "./OlderMessages.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { downloadAttachment } from "#lib/chat/chat-attachments";
-  import { channelMessageContext, channelPins, channelSearch, messageFrom, messageTime, type Channel, type Message, type MessageSearchPage,
+  import { channelMessageContext, channelPins, channelSearch, loadOlderChannelMessages, messageFrom, messageTime, type Channel, type Message, type MessageSearchPage,
     type PinCursor, type PinnedMessagePage, type SearchCursor } from "#lib/connection/client";
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
@@ -34,7 +35,7 @@
   const actionError = $derived(workspace.actionError);
   let messageList: HTMLDivElement | undefined;
   let followingLatest = true;
-  let lastChatChannel: string | null | undefined;
+  let lastChatChannel: string | undefined;
   let lastLatestMessage: string | undefined;
   let knownMessageIds = new Set<string>();
   let initializedMessages = false;
@@ -97,7 +98,7 @@
 
   $effect.pre(() => {
     // Measure the old viewport before Svelte inserts messages.
-    const channel = currentChannel?.id;
+    const channel = channelId && `${origin}/${connectionId}/${channelId}`;
     const channelChanged = channel !== lastChatChannel;
     lastChatChannel = channel;
     const latestId = messages.at(-1)?.id;
@@ -414,7 +415,14 @@
         <Button variant="outline" size="sm" onclick={returnToLatest}>{$_("chat.view.latest")}</Button>
       </div>
     {/if}
-    <div class="chat-log" {@attach attachMessageList} role="log" aria-label={$_("chat.view.messages")}>
+    <div class="chat-log" data-infinite-wrapper {@attach attachMessageList} role="log" aria-label={$_("chat.view.messages")}>
+      {#if canRead && !showingHistory && connectionId && channelId}
+        {@const scope = { origin, connectionId, channelId }}
+        {#key `${scope.origin}/${scope.connectionId}/${scope.channelId}`}
+          <OlderMessages available={view.channelHistory?.[scope.channelId] === true}
+            load={() => loadOlderChannelMessages(scope.origin, scope.connectionId, scope.channelId)} />
+        {/key}
+      {/if}
       {#if canRead && displayedMessages.length}
         {#each displayedMessages as entry, index (entry.id)}
           {@const own = entry.senderId === me?.id}

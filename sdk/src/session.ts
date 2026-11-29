@@ -68,6 +68,14 @@ function applyReaction(reactions: MessageReaction[] = [], change: ReactionChange
 /** Direct messages kept in the view while connected. Older ones remain in server history. */
 const directMessageLimit = 200;
 const channelMessageLimit = 200;
+
+type ChannelHistory = {
+  next?: Pick<Message, "id" | "createdAt"> | null;
+  expanded: boolean;
+  request?: Promise<boolean>;
+  deleted: Set<string>;
+};
+
 /** A signed-in connection to one server. */
 export class KoreroClient {
   readonly origin: string;
@@ -96,8 +104,7 @@ export class KoreroClient {
   /** A channel whose chat is followed without joining it. */
   private viewedChannelId: string | null = null;
   private viewRequest?: { channelId: string | null };
-  /** Maps history requests to deletions received during the request, or null once settled. */
-  private loadedHistory = new Map<string, Set<string> | null>();
+  private loadedHistory = new Map<string, ChannelHistory>();
 
   private closed = false;
 
@@ -386,26 +393,49 @@ export class KoreroClient {
     const channels = this.chatChannels();
     this.messages = this.messages.filter(({ channelId }) => channelId && channels.has(channelId));
     for (const id of this.loadedHistory.keys()) if (!channels.has(id)) this.loadedHistory.delete(id);
-    for (const id of channels) if (!this.loadedHistory.has(id)) this.loadHistory(id);
+    for (const id of channels) {
+      if (this.loadedHistory.has(id)) continue;
+      const history: ChannelHistory = { expanded: false, deleted: new Set() };
+      this.loadedHistory.set(id, history);
+      void this.loadHistory(id, history).catch(() => {});
+    }
   }
 
-  private loadHistory(channelId: string) {
-    const deleted = new Set<string>();
-    this.loadedHistory.set(channelId, deleted);
-    void this.rpc<Message[]>("message.history", { channelId }).then((history) => {
-      if (this.loadedHistory.get(channelId) !== deleted) return;
-      const entries = new Map(history.reverse().map((message) => [message.id, message]));
+  /** Adds the next older page to the live channel view. */
+  loadOlderMessages(connectionId: string, channelId: string) {
+    const history = this.loadedHistory.get(channelId);
+    if (this.connectionId !== connectionId || !history) return Promise.reject(new Error("The active channel changed."));
+    if (history.next === null) return Promise.resolve(false);
+    return this.loadHistory(channelId, history);
+  }
+
+  private loadHistory(channelId: string, history: ChannelHistory) {
+    const before = history.next;
+    history.request ??= this.rpc<Message[]>("message.history", { channelId, before: before?.createdAt,
+      beforeId: this.snapshot?.messageHistoryCursor ? before?.id : undefined }).then((page) => {
+      if (this.loadedHistory.get(channelId) !== history) return false;
+      if (before && page.length) history.expanded = true;
+      history.next = page.at(-1) ?? null;
+      const entries = new Map(page.reverse().map((message) => [message.id, message]));
       const others: Message[] = [];
       for (const message of this.messages) {
         if (message.channelId === channelId) entries.set(message.id, message);
         else others.push(message);
       }
-      for (const id of deleted) entries.delete(id);
-      this.messages = [...others, ...[...entries.values()].slice(-channelMessageLimit)];
-      this.show();
-    }).catch(() => {}).finally(() => {
-      if (this.loadedHistory.get(channelId) === deleted) this.loadedHistory.set(channelId, null);
+      for (const id of history.deleted) entries.delete(id);
+      const inChannel = [...entries.values()];
+      if (!history.expanded && inChannel.length > channelMessageLimit) {
+        inChannel.splice(0, inChannel.length - channelMessageLimit);
+        history.next = inChannel[0];
+      }
+      this.messages = [...others, ...inChannel];
+      return page.length > 0;
+    }).finally(() => {
+      history.request = undefined;
+      history.deleted.clear();
+      if (this.loadedHistory.get(channelId) === history) this.show();
     });
+    return history.request;
   }
 
   async viewChannel(connectionId: string, channelId: string | null) {
@@ -445,7 +475,11 @@ export class KoreroClient {
   }
 
   private show(directChange?: DirectMessageChange) {
-    this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
+    const channelHistory: Record<string, boolean> = {};
+    for (const [id, history] of this.loadedHistory) {
+      if (!history.request || history.next !== undefined) channelHistory[id] = history.next !== null;
+    }
+    this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, channelHistory, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
       directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
   }
 
@@ -482,9 +516,12 @@ export class KoreroClient {
       this.messages = [...this.messages, message];
       this.clearTyping(message.channelId, message.senderId);
       const inChannel = this.messages.filter(({ channelId }) => channelId === message.channelId);
-      if (inChannel.length > channelMessageLimit) {
-        const oldest = new Set(inChannel.slice(0, inChannel.length - channelMessageLimit));
+      const history = this.loadedHistory.get(message.channelId);
+      const excess = inChannel.length - channelMessageLimit;
+      if (!history?.expanded && !history?.request && excess > 0) {
+        const oldest = new Set(inChannel.slice(0, excess));
         this.messages = this.messages.filter((entry) => !oldest.has(entry));
+        if (history) history.next = inChannel[excess];
       }
       this.show();
       this.emit("messageCreate", new ChannelMessage(message, this.channel(message.channelId), this));
@@ -558,7 +595,7 @@ export class KoreroClient {
       this.emit("poke", poke);
     } else if (type === "message.deleted") {
       const { channelId, messageId } = payload as { channelId?: string; messageId: string };
-      for (const deleted of this.loadedHistory.values()) deleted?.add(messageId);
+      for (const history of this.loadedHistory.values()) if (history.request) history.deleted.add(messageId);
       this.messages = this.messages.filter(({ id }) => id !== messageId);
       this.reviseMessages(channelId);
       this.show();

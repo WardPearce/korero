@@ -1,10 +1,31 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import { fixture, type Snapshot, until } from "../server";
 
 type Server = Awaited<ReturnType<typeof fixture>>;
 type Device = Awaited<ReturnType<Server["owner"]>>;
 type Payload = Record<string, unknown>;
 type StoredMessage = { id: string; replyTo?: Payload; mentions?: { accounts: string[]; roles: string[] }; reactions?: Payload[] };
+
+test("channel history can page across a shared timestamp after its cursor message is deleted", async () => {
+  const server = await fixture();
+  try {
+    const socket = await server.ws(await server.owner());
+    const { channelId } = await socket.rpc<{ channelId: string }>("channel.create", { name: "History" });
+    for (const text of ["First", "Second"]) await socket.rpc("message.send", { channelId, text });
+
+    const createdAt = Date.now();
+    using database = new Database(join(server.directory, "server.db"));
+    database.run("UPDATE messages SET created_at = ? WHERE channel_id = ?", [createdAt, channelId]);
+    const [newer, older] = await socket.rpc<StoredMessage[]>("message.history", { channelId });
+    expect(newer!.id > older!.id).toBe(true);
+    await socket.rpc("message.delete", { messageId: newer!.id });
+
+    expect(await socket.rpc<StoredMessage[]>("message.history", { channelId, before: createdAt })).toEqual([]);
+    expect(await socket.rpc<StoredMessage[]>("message.history", { channelId, before: createdAt, beforeId: newer!.id })).toEqual([older!]);
+  } finally { await server.cleanup(); }
+});
 
 async function setMentionable(server: Server, owner: Device, name: string, mentionable: boolean) {
   const { payload } = await server.call<{ builtInRoles: { name: string; permissions: string[] }[]; customRoles: { name: string; permissions: string[] }[] }>(

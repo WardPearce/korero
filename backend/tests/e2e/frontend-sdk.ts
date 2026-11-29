@@ -218,6 +218,16 @@ try {
   if (await latest.isVisible()) await latest.click();
   console.log("PASS case-insensitive channel search and jump to an old result");
 
+  await bob.reload();
+  const log = channelLog(bob);
+  await log.getByText("Second pinned message", { exact: true }).waitFor();
+  const oldestChannelMessage = log.getByText("History message 1", { exact: true });
+  assert.equal(await oldestChannelMessage.count(), 0);
+  await log.evaluate((element) => { element.scrollTop = 0; });
+  await oldestChannelMessage.waitFor();
+  assert.ok(await log.evaluate((element) => element.scrollTop > 0), "Prepending channel history should preserve the viewport");
+  console.log("PASS older channel messages load on scroll and preserve the viewport");
+
   await send(alice, "Reply target");
   // The reply quotes the original, so match the message body rather than any text.
   const original = (page: Page) => channelLog(page).getByRole("article").filter({ has: page.locator(".chat-body", { hasText: /^\s*Reply target\s*$/ }) });
@@ -270,6 +280,15 @@ try {
   await remove(alice, "SDK private edited", true);
   await directLog(bob).getByText("SDK private edited", { exact: true }).waitFor({ state: "hidden" });
   console.log("PASS direct-peer lookup, safety-code verification, encrypted send/edit/delete");
+
+  for (let index = 1; index <= 51; index++) await send(alice, `Direct history ${index}`, true);
+  await directLog(bob).getByText("Direct history 51", { exact: true }).waitFor();
+  const oldestDirectMessage = directLog(bob).getByText("Direct history 1", { exact: true });
+  await oldestDirectMessage.waitFor({ state: "hidden" });
+  await directLog(bob).evaluate((element) => { element.scrollTop = 0; });
+  await oldestDirectMessage.waitFor();
+  assert.ok(await directLog(bob).evaluate((element) => element.scrollTop > 0), "Prepending direct history should preserve the viewport");
+  console.log("PASS older direct messages load on scroll and preserve the viewport");
 
   await bob.close();
   await alice.getByText("This contact is offline. The server delivers your messages when they next connect.").waitFor();
@@ -376,7 +395,14 @@ try {
     const page = await desktop.firstWindow();
     await enroll(page, "Electron SDK", server.origin, undefined, true);
     await send(page, "SDK desktop mail");
-    await channelLog(page).getByText("SDK desktop mail", { exact: true }).waitFor();
+    const desktopLog = channelLog(page);
+    await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();
+    const oldestDesktopMessage = desktopLog.getByText("History message 1", { exact: true });
+    assert.equal(await oldestDesktopMessage.count(), 0);
+    await desktopLog.evaluate((element) => { element.scrollTop = 0; });
+    await oldestDesktopMessage.waitFor();
+    assert.ok(await desktopLog.evaluate((element) => element.scrollTop > 0), "Prepending desktop channel history should preserve the viewport");
+    console.log("PASS older channel messages load on scroll through Electron IPC");
     await exactButton(page, "Pinned messages").click();
     await page.getByRole("dialog", { name: "Pinned messages" }).getByText("This channel doesn't have any pinned messages… yet.").waitFor();
     await page.keyboard.press("Escape");

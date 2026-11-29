@@ -10,6 +10,8 @@
   import AudioLevel from "#lib/components/media/AudioLevel.svelte";
   import AudioMeter from "#lib/components/media/AudioMeter.svelte";
   import { getAudioSettings } from "#lib/media/audio.svelte";
+  import { microphoneProcessor } from "#lib/media/desktop-audio";
+  import type { AudioPreferences } from "#lib/preferences";
   import { getWorkspace } from "#lib/workspace";
 
   const audio = getAudioSettings();
@@ -17,6 +19,7 @@
   let inVoice = $derived(Boolean(workspace.view.snapshot?.channelId));
   let disabled = $derived(!audio.available || audio.applying);
   const inputModes = [
+    { mode: "automatic", value: "Automatic voice activation", label: "settings.audio.modes.automatic" },
     { mode: "open", value: "Open microphone", label: "settings.audio.modes.open" },
     { mode: "activity", value: "Voice activity", label: "settings.audio.modes.activity" },
     { mode: "pushToTalk", value: "Push-to-talk", label: "settings.audio.modes.pushToTalk" },
@@ -24,15 +27,33 @@
   ] as const;
   let inputMode = $derived(inputModes.find(({ mode }) => mode === audio.profile.transmitMode)?.value ?? inputModes[0].value);
   let monitorStream: MediaStream | undefined = $state();
-  let monitorContext: AudioContext | undefined = $state();
+  let monitorContext: AudioContext | undefined;
+  let monitorProcessor = $state.raw<AudioWorkletNode>();
+  let monitorStart = $state.raw<AbortController>();
   let liveLevel = $state(0);
   let liveTransmitting = $state(false);
+  let automaticTransmitting = $state(false);
   let thresholdPreview = $state<number>();
   let activityThreshold = $derived(thresholdPreview ?? audio.profile.activityThreshold);
   let monitorError = $state("");
   let monitorFrame = 0;
   let belowSince = 0;
   let mutedForPreview = false;
+
+  const monitorProfile = $derived.by((): AudioPreferences => {
+    const profile = audio.profile;
+    const automatic = profile.transmitMode === "automatic";
+    return {
+      ...profile,
+      transmitMode: automatic ? "automatic" : "open",
+      inputLevel: automatic ? profile.inputLevel : 100,
+      noiseGate: false,
+    };
+  });
+
+  $effect(() => {
+    monitorProcessor?.port.postMessage(monitorProfile);
+  });
 
   function selectInputMode(value: string) {
     const choice = inputModes.find((option) => option.value === value);
@@ -47,19 +68,30 @@
 
   async function toggleMonitor() {
     if (monitorStream) { stopMonitor(); return; }
+    if (monitorStart) return;
+    const start = new AbortController();
+    monitorStart = start;
     monitorError = "";
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    let processor: AudioWorkletNode | undefined;
     try {
       if (inVoice) {
         const ownMember = workspace.view.snapshot?.members.find((member) => member.connectionId === workspace.view.snapshot?.connectionId);
         if (!ownMember) throw new Error($_("settings.audio.muteStateError"));
-        mutedForPreview = !ownMember.muted && !ownMember.adminMuted;
-        if (mutedForPreview && !await workspace.run("mute", "set_presence", { muted: true, deafened: null })) {
-          mutedForPreview = false;
-          throw new Error(workspace.actionError || $_("settings.audio.muteError"));
+        if (!ownMember.muted && !ownMember.adminMuted) {
+          if (!await workspace.run("mute", "set_presence", { muted: true, deafened: null })) {
+            throw new Error(workspace.actionError || $_("settings.audio.muteError"));
+          }
+          if (start.signal.aborted) {
+            void workspace.run("mute", "set_presence", { muted: false, deafened: null });
+            return;
+          }
+          mutedForPreview = true;
         }
       }
       // The monitor plays its own input, which echo cancellation would suppress.
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: audio.profile.input ? { exact: audio.profile.input } : undefined,
           echoCancellation: false,
@@ -67,7 +99,8 @@
           autoGainControl: false,
         },
       });
-      const context = new AudioContext();
+      if (start.signal.aborted) return;
+      context = new AudioContext();
       if (audio.profile.output) {
         try {
           await (context as AudioContext & { setSinkId?: (sinkId: string) => Promise<void> })
@@ -75,13 +108,17 @@
         } catch { /* Fall back to the system output. */ }
       }
       await context.resume();
+      processor = await microphoneProcessor(context, monitorProfile, false, true);
+      if (start.signal.aborted) return;
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
       analyser.fftSize = 512;
       source.connect(analyser);
-      source.connect(context.destination);
+      processor.port.onmessage = ({ data }: MessageEvent<boolean>) => { automaticTransmitting = data; };
+      source.connect(processor).connect(context.destination);
       monitorStream = stream;
       monitorContext = context;
+      monitorProcessor = processor;
       const samples = new Uint8Array(analyser.fftSize);
       const updateMeter = () => {
         analyser.getByteTimeDomainData(samples);
@@ -100,19 +137,32 @@
       };
       updateMeter();
     } catch (error) {
-      monitorError = error instanceof Error ? error.message : $_("settings.audio.microphoneError");
-      if (mutedForPreview) { mutedForPreview = false; void workspace.run("mute", "set_presence", { muted: false, deafened: null }); }
+      if (!start.signal.aborted) {
+        if (mutedForPreview) { mutedForPreview = false; void workspace.run("mute", "set_presence", { muted: false, deafened: null }); }
+        monitorError = error instanceof Error ? error.message : $_("settings.audio.microphoneError");
+      }
+    } finally {
+      if (monitorStart === start) monitorStart = undefined;
+      if (stream !== monitorStream) stream?.getTracks().forEach((track) => track.stop());
+      if (context !== monitorContext) void context?.close();
+      if (processor !== monitorProcessor) processor?.port.close();
     }
   }
 
   function stopMonitor() {
+    monitorStart?.abort();
+    monitorStart = undefined;
     cancelAnimationFrame(monitorFrame);
     monitorStream?.getTracks().forEach((track) => track.stop());
+    monitorProcessor?.port.close();
     void monitorContext?.close();
     monitorStream = undefined;
+    monitorProcessor = undefined;
     monitorContext = undefined;
     liveLevel = 0;
     liveTransmitting = false;
+    automaticTransmitting = false;
+    belowSince = 0;
     if (mutedForPreview) {
       mutedForPreview = false;
       void workspace.run("mute", "set_presence", { muted: false, deafened: null });
@@ -150,7 +200,7 @@
           <h2 id="audio-transmission"><Radio size={16} aria-hidden="true" /> {$_("settings.audio.transmission")}</h2>
           {#if inVoice}<p class="field-hint">{$_("settings.audio.previewMuted")}</p>{/if}
         </div>
-        <Button variant="outline" disabled={disabled || typeof navigator === "undefined" || !navigator.mediaDevices} onclick={toggleMonitor}>
+        <Button variant="outline" disabled={disabled || Boolean(monitorStart) || typeof navigator === "undefined" || !navigator.mediaDevices} onclick={toggleMonitor}>
           <AudioLines size={15} aria-hidden="true" /> {monitorStream ? $_("settings.audio.stopListening") : $_("settings.audio.listen")}
         </Button>
       </div>
@@ -183,20 +233,27 @@
             <p class="field-hint">{$_("settings.audio.previewHint")}</p>
           {/if}
         </div>
+      {:else if audio.profile.transmitMode === "automatic"}
+        <p class="field-hint">{$_("settings.audio.automaticHint")}</p>
+      {/if}
+      {#if audio.profile.transmitMode === "activity" || audio.profile.transmitMode === "automatic"}
         <div class="audio-option">
           <AudioLevel setting="activityHoldMs" label={$_("settings.audio.activityHold")} max={1000} step={10} unit="ms" />
           <p class="field-hint">{$_("settings.audio.activityHoldHint")}</p>
         </div>
       {/if}
       {#if monitorStream && audio.profile.transmitMode !== "activity"}
+        {@const transmitting = audio.profile.transmitMode === "automatic" ? automaticTransmitting : liveTransmitting}
         <div class="activity-preview">
           <p class="peak-reading">
-            <span class="live-state"><i class={["live-dot", { open: liveTransmitting }]}></i>{$_("settings.audio.live", { value: liveLevel })}</span>
+            <span class="live-state"><i class={["live-dot", { open: transmitting }]}></i>{$_("settings.audio.live", { value: liveLevel })}</span>
             <span role="status" aria-live="polite">{audio.profile.transmitMode === "open"
               ? $_("settings.audio.openTransmitting")
-              : audio.talking ? $_("settings.audio.talkActive") : $_("settings.audio.talkInactive")}</span>
+              : audio.profile.transmitMode === "automatic"
+                ? transmitting ? $_("settings.audio.transmitting") : $_("settings.audio.automaticWaiting")
+                : audio.talking ? $_("settings.audio.talkActive") : $_("settings.audio.talkInactive")}</span>
           </p>
-          <AudioMeter level={liveLevel} active={liveTransmitting} label={$_("settings.audio.liveLevel")} />
+          <AudioMeter level={liveLevel} active={transmitting} label={$_("settings.audio.liveLevel")} />
         </div>
       {/if}
     </section>

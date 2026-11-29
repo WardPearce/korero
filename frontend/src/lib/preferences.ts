@@ -14,7 +14,7 @@ export interface AudioPreferences {
   output: string;
   inputLevel: number;
   outputLevel: number;
-  transmitMode: "open" | "activity" | "pushToTalk" | "toggleToTalk";
+  transmitMode: "automatic" | "open" | "activity" | "pushToTalk" | "toggleToTalk";
   talkShortcut: TalkShortcut;
   globalTalkShortcut: boolean;
   activityThreshold: number;
@@ -32,7 +32,7 @@ export interface AudioPreferences {
 
 export const defaultAudio: AudioPreferences = {
   input: "", output: "", inputLevel: 100, outputLevel: 100,
-  transmitMode: "open", activityThreshold: 8, activityHoldMs: 250,
+  transmitMode: "automatic", activityThreshold: 8, activityHoldMs: 250,
   talkShortcut: { code: "KeyV", alt: true, ctrl: false, shift: false, meta: false }, globalTalkShortcut: false,
   noiseGate: false, gateThresholdDb: -45, gateAttenuationDb: 30, gateHoldMs: 150,
   noiseSuppression: true, deepFilter: false, automaticGain: true, echoCancellation: true,

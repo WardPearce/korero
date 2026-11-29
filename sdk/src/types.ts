@@ -89,6 +89,8 @@ export interface Snapshot {
   canSendText?: boolean;
   canAttachFiles?: boolean;
   directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; canSend?: boolean };
+  /** The server accepts a message ID alongside a history timestamp. */
+  messageHistoryCursor?: boolean;
   pokeMaxLength?: number;
   canShareScreen?: boolean;
   canUseCamera?: boolean;
@@ -236,6 +238,8 @@ export interface VoiceState {
   phase: "offline" | "connecting" | "online" | "reconnecting" | "error";
   snapshot: Snapshot | null;
   messages: Message[];
+  /** Whether more channel history can be requested, once the initial request settles. */
+  channelHistory?: Record<string, boolean>;
   /** Changes when a channel's stored messages are edited, deleted, pinned or unpinned. */
   messageRevisions?: Record<string, number>;
   directMessages?: DirectMessage[];

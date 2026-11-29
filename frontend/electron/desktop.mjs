@@ -203,6 +203,7 @@ export class Desktop {
       case "react_message": return this.#session(origin).run((wire) => wire.rpc("message.react",
         { channelId, messageId, emoji: args.emoji, reacted: args.reacted === true }));
       case "pin_message": return this.#session(origin).run((wire) => wire.rpc("message.pin", { channelId, messageId, pinned: args.pinned }));
+      case "load_older_messages": return this.#session(origin).loadOlderMessages(connectionId, channelId);
       case "message_pins":
       case "message_search":
       case "message_context": {
