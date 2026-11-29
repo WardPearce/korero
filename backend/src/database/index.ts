@@ -31,7 +31,7 @@ export function sortRoles(rows: readonly { name: Role; rank: number }[]) {
 }
 export const permissions = ["join", "speak", "text", "createChannels", "editChannels", "deleteChannels", "move", "mute", "kick",
   "ban", "manageRoles", "manageInvitations", "manageSettings", "viewAdmin", "attachFiles", "sendDirectMessages",
-  "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages"] as const;
+  "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages", "manageEmojis"] as const;
 export type Permission = typeof permissions[number];
 export const channelPermissions = ["join", "speak", "text", "deleteChannels", "mute",
   "attachFiles", "shareScreen", "useCamera", "whisper", "pinMessages"] as const;

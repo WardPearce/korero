@@ -198,6 +198,19 @@ stored_attachment_bytes = 2147483648
 # Persistent attachment storage per sender. Valid: 33554432-1099511627776 bytes
 # (32 MiB-1 TiB), and no more than stored_attachment_bytes.
 stored_attachment_bytes_per_account = 268435456
+# Largest custom emoji upload. Valid: 16384-1048576 bytes (16 KiB-1 MiB). Emojis are
+# also limited to 128 pixels per side. PNG, GIF and WebP only.
+custom_emoji_bytes = 262144
+# Largest custom sticker upload. Valid: 16384-4194304 bytes (16 KiB-4 MiB). Stickers are
+# also limited to 320 pixels per side. PNG, GIF and WebP only.
+custom_sticker_bytes = 524288
+# Total storage for custom emojis and stickers across the server. Valid:
+# 1048576-1099511627776 bytes (1 MiB-1 TiB). Applies whether or not messaging.persistence is true.
+stored_custom_emoji_bytes = 67108864
+# Maximum custom emojis and stickers stored on the server. Valid: 1-10000.
+custom_emoji_count = 500
+# Custom emoji and sticker uploads per account per minute. Valid: 1-1000.
+custom_emoji_uploads_per_minute = 30
 # HTTP sign-in/authentication requests per client IP per minute. Valid: 1-1000.
 # Server-wide, these requests are also capped at the largest of 240,
 # auth_per_minute * 8 and server.max_users * 4 per minute.

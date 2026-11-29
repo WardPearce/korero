@@ -245,3 +245,15 @@ test("Drizzle migrations, server ID, account and channels survive restart and a 
     expect((await new Response(rotate.stdout).text()).trim()).not.toBe(fingerprint(original.ca));
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 12000);
+
+test("upgraded servers grant manageEmojis to Administrator and Owner", async () => {
+  const server = await fixture();
+  try {
+    const owner = await server.owner();
+    const member = await server.register("Member");
+    const permissionsOf = async (device: Device) =>
+      (await (await server.ws(device)).rpc<{ serverPermissions: string[] }>("state.get")).serverPermissions;
+    expect(await permissionsOf(owner)).toContain("manageEmojis");
+    expect(await permissionsOf(member)).not.toContain("manageEmojis");
+  } finally { await server.cleanup(); }
+});

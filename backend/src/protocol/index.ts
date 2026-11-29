@@ -23,6 +23,12 @@ export const bytesPerMiB = 1024 * 1024;
 export const defaultAttachmentMiB = 4;
 export const maxSupportedAttachmentMiB = 32;
 export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
+/** Longest side, in pixels, of an uploaded custom emoji and custom sticker. */
+export const customEmojiMaxSide = 128;
+export const customStickerMaxSide = 320;
+export const customEmojiName = /^[a-z0-9_]{2,32}$/;
+/** A reaction that names a custom emoji by its ID. */
+export const customReaction = /^custom:[0-9a-f-]{36}$/;
 export const maxProfilePictureBytes = 192 * 1024;
 export const maxScreenVideoBitrate = 12000000;
 const richMessageHtml = optional(text(32768));

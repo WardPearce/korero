@@ -1499,7 +1499,7 @@ export class Realtime {
     const replyTo = payload.replyTo ? this.replyTarget(channel, payload.replyTo) : undefined;
     const mentions = this.validMentions(payload.mentions);
     const message = { id: randomUUID(), channelId: channel.id, recipientId: null, senderId, createdAt: Date.now(), editedAt: null, text: payload.text,
-      html: payload.text.trim() && payload.html ? sanitizeChatHtml(payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null };
+      html: payload.text.trim() && payload.html ? sanitizeChatHtml(payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null, stickerId: null };
     const preview: ReplyPreview = { id: message.id, senderId, senderName, text: payload.text.slice(0, replyPreviewLength),
       ...(file ? { attachmentName: file.name } : {}) };
     if (this.config.messaging.persistence) {
