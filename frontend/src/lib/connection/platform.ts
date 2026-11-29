@@ -1,7 +1,7 @@
 import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
 
-type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state";
+type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:update-state";
 
 /** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
@@ -17,6 +17,16 @@ interface DesktopBridge {
   setNativeTitleBar(enabled: boolean): Promise<void>;
   getOpenAtLogin(): Promise<boolean>;
   setOpenAtLogin(enabled: boolean): Promise<void>;
+}
+
+export interface DesktopUpdateState {
+  supported: boolean;
+  version: string;
+  automatic: boolean;
+  status: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "installing"
+    | "checkFailed" | "downloadFailed" | "installFailed";
+  availableVersion: string | null;
+  prompt: boolean;
 }
 
 export interface CaptureSource {
@@ -70,6 +80,21 @@ export async function watchDesktop<T>(event: DesktopEvent, callback: (payload: T
   const bridge = desktop();
   if (!bridge) throw new Error(t("errors.desktopRequired"));
   return bridge.listen(event, callback);
+}
+
+export function watchDesktopUpdates(receive: (state: DesktopUpdateState) => void, onError?: () => void) {
+  const bridge = desktop();
+  if (!bridge) return;
+  let active = true;
+  let receivedEvent = false;
+  const stop = bridge.listen<DesktopUpdateState>("korero:update-state", (state) => {
+    receivedEvent = true;
+    receive(state);
+  });
+  void bridge.invoke<DesktopUpdateState>("update_state", {}).then((state) => {
+    if (active && !receivedEvent) receive(state);
+  }).catch(() => { if (active && !receivedEvent) onError?.(); });
+  return () => { active = false; stop(); };
 }
 
 export function chooseCapture(id: string, sourceId: string | null) {

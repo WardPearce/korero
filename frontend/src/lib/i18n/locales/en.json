@@ -10,6 +10,7 @@
       "shortcuts": "Shortcuts",
       "identity": "Identity",
       "general": "General",
+      "update": "Update",
       "notifications": "Notifications"
     },
     "general": {
@@ -28,6 +29,31 @@
       "startupReadError": "Could not read the start-on-boot setting.",
       "startupUpdateError": "Could not update the start-on-boot setting.",
       "startupDesktopOnly": "Start-on-boot is only available in the Korero.chat desktop app."
+    },
+    "update": {
+      "pageTitle": "Update · Korero.chat",
+      "title": "Update",
+      "version": "Installed version {{version}}",
+      "automatic": "Automatically install updates",
+      "automaticHint": "Download updates in the background and install them when you quit Korero.chat.",
+      "check": "Check for updates",
+      "install": "Install and restart",
+      "promptTitle": "Update available",
+      "promptDescription": "Korero.chat {{version}} is available. The app will restart after installation.",
+      "later": "Later",
+      "loading": "Loading update settings…",
+      "unavailable": "In-app updates are unavailable for this installation.",
+      "readError": "Could not load update settings.",
+      "saveError": "Could not save your automatic update preference.",
+      "checking": "Checking for updates…",
+      "current": "Korero.chat is up to date.",
+      "available": "Version {{version}} is available.",
+      "downloading": "Downloading version {{version}}…",
+      "ready": "Version {{version}} is ready to install.",
+      "installing": "Installing version {{version}}…",
+      "checkFailed": "Could not check for updates. Try again.",
+      "downloadFailed": "Could not download the update. Try again.",
+      "installFailed": "Could not install the update. Try again."
     },
     "account": {
       "displayNameUpdated": "Display name updated.",

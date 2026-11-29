@@ -20,6 +20,7 @@
   import { createHostedDeviceLink, createLocalDeviceLink } from "#lib/identity/device-link";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
+  import UpdatePrompt from "#lib/components/UpdatePrompt.svelte";
   import WindowTitleBar from "#lib/components/WindowTitleBar.svelte";
   import ConnectServerModal from "#lib/components/server/ConnectServerModal.svelte";
   import ConnectionInfo from "#lib/components/server/ConnectionInfo.svelte";
@@ -1464,6 +1465,10 @@
     <Button variant="default" onclick={removeServer} disabled={removing}>{removing ? $_("app.removing") : $_("app.removeServer")}</Button>
   </div>
 </Modal>
+
+{#if desktopApp()}
+  <UpdatePrompt deferred={!identityReady || setup !== null || connectOpen} />
+{/if}
 
 {#snippet serverSettings()}
   {#if serverInfo}

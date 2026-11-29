@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld("koreroDesktop", {
   getOpenAtLogin: () => ipcRenderer.invoke("korero:open-at-login"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("korero:set-open-at-login", enabled),
   listen: (event, callback) => {
-    if (!["korero:state", "korero:media", "korero:talk-shortcut", "korero:capture-sources", "korero:capture-previews", "korero:window-state"].includes(event)) {
+    if (!["korero:state", "korero:media", "korero:talk-shortcut", "korero:capture-sources", "korero:capture-previews", "korero:window-state", "korero:update-state"].includes(event)) {
       throw new Error("Unsupported desktop event.");
     }
     const listener = (_, payload) => callback(payload);

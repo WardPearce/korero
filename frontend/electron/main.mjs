@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ApplicationAudio } from "./application-audio.mjs";
 import { getOpenAtLogin, setOpenAtLogin } from "./autostart.mjs";
 import { Desktop } from "./desktop.mjs";
-import { startUpdater } from "./updater.mjs";
+import { createUpdater } from "./updater.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const dist = resolve(directory, "../dist");
@@ -233,6 +233,7 @@ else {
       contents === window?.webContents && details.isMainFrame && isAppPage(origin) && permissions.has(permission));
     appSession.setDisplayMediaRequestHandler(chooseCapture, { useSystemPicker: true });
     desktop = new Desktop(sendToWindow);
+    const updates = await createUpdater(sendToWindow);
     ipcMain.handle("korero:command", async (event, command, args) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||
           typeof command !== "string" || typeof args !== "object" || !args || Array.isArray(args)) {
@@ -247,6 +248,14 @@ else {
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
           case "deep_filter_model": return await readFile(deepFilterModel);
+          case "update_state": return updates.getState();
+          case "update_check": return await updates.check();
+          case "update_install": return await updates.install();
+          case "update_dismiss_prompt": return updates.dismissPrompt();
+          case "update_set_automatic": {
+            if (typeof args.enabled !== "boolean") throw new Error("Invalid update preference.");
+            return updates.setAutomatic(args.enabled);
+          }
           default: return await desktop.invoke(command, args);
         }
       }
@@ -305,7 +314,7 @@ else {
     });
     nativeTitleBar = await readNativeTitleBar();
     openWindow();
-    startUpdater();
+    void updates.start().catch((error) => console.error("Could not start updates:", error));
   }).catch((error) => { console.error(error); app.quit(); });
   app.on("window-all-closed", () => {
     if (!restore) app.quit();
