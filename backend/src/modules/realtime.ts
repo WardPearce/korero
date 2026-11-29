@@ -12,6 +12,7 @@ import { errorResponse, fail, ProtocolError, RateLimit } from "../security/error
 import { sanitizeChatHtml } from "../security/html";
 import { PasswordWork } from "../security/work";
 import { Auth, banExpiry, isBanned, type Account, type Session } from "./auth";
+import { CustomEmojis } from "./custom-emojis";
 import { DirectMessages } from "./direct-messages";
 import { LiveMessageIndex, liveMessageLifetime } from "./live-message-index";
 import { Media, type VideoSource, type WhisperRoute } from "./media";
@@ -101,6 +102,7 @@ export class Realtime {
   private readonly directMessages: DirectMessages;
   private readonly messageSearch: MessageSearch;
   private readonly messageStorage: MessageStorage;
+  private readonly customEmojis: CustomEmojis;
   private readonly mediaRate: RateLimit;
   private readonly iceRate: RateLimit;
   private readonly joinRate: RateLimit;
@@ -120,6 +122,7 @@ export class Realtime {
 
   constructor(private readonly db: Store, private readonly auth: Auth, private readonly media: Media, private readonly config: Config) {
     this.messageStorage = new MessageStorage(db, config.messaging);
+    this.customEmojis = new CustomEmojis(db, config.limits);
     this.messageSearch = new MessageSearch(config);
     this.directMessages = new DirectMessages(db, config, this.messageStorage);
     this.banner = db.select().from(settings).where(eq(settings.key, "bannerImageUrl")).get()?.value ?? null;
@@ -781,6 +784,8 @@ export class Realtime {
         attachments: { used: attachmentBytes, limit: limits.stored_attachment_bytes, enabled: messaging.persistence },
         hostedAccounts: { used: hostedBytes, limit: limits.hosted_account_bytes, accounts: hosted, accountLimit: limits.hosted_accounts,
           registration: this.config["remote-account-host"].registration },
+        customEmojis: { ...this.customEmojis.usage(), limit: limits.stored_custom_emoji_bytes,
+          countLimit: limits.custom_emoji_count },
         database: { bytes: bytes(databaseBytes) },
       },
     };
@@ -885,6 +890,7 @@ export class Realtime {
       maxAttachmentBytes: this.maxAttachmentBytes,
       canReorderChannels: visible.some((channel) => this.allowed(account, "editChannels", channel)),
       mentionableRoles: [...this.mentionableRoles],
+      customEmojis: this.customEmojis.list(),
     };
   }
   private leave(peer: Peer) {
@@ -1580,6 +1586,29 @@ export class Realtime {
     return { data: data.toString("base64") };
   }
 
+  uploadCustomEmoji(session: Session, body: typeof httpBodies.customEmojiUpload.static) {
+    const actor = this.authorize(session.accountId, "manageEmojis");
+    const emoji = this.db.transaction((tx) => {
+      const created = this.customEmojis.create(actor.id, body);
+      audit(tx, actor.id, "emoji.created", created.id, { kind: created.kind, name: created.name });
+      return created;
+    }, { behavior: "immediate" });
+    this.broadcastAll("emoji.updated", emoji);
+    return emoji;
+  }
+
+  customEmojiImage(id: string) {
+    return this.customEmojis.image(id);
+  }
+
+  private deleteCustomEmoji(actorId: string, id: string) {
+    this.db.transaction((tx) => {
+      const removed = this.customEmojis.remove(id);
+      audit(tx, actorId, "emoji.deleted", id, { kind: removed.kind, name: removed.name });
+    }, { behavior: "immediate" });
+    this.broadcastAll("emoji.deleted", { id });
+  }
+
   private removeLiveAttachment(id: string) {
     const entry = this.liveAttachments.get(id);
     if (!entry) return;
@@ -1841,6 +1870,24 @@ export class Realtime {
       case "message.history": return this.history(peer, request.payload);
       case "message.context": return this.messageContext(peer, request.payload);
       case "message.pins": return this.pinnedMessages(peer, request.payload);
+      case "emoji.list": return { customEmojis: this.customEmojis.list() };
+      case "emoji.rename": {
+        this.require(actor, "manageEmojis");
+        const { id, name } = request.payload;
+        const emoji = this.db.transaction((tx) => {
+          const previous = this.customEmojis.get(id) ?? fail("NOT_FOUND");
+          const renamed = this.customEmojis.rename(id, name);
+          audit(tx, actor.id, "emoji.renamed", id, { kind: renamed.kind, name: renamed.name, previousName: previous.name });
+          return renamed;
+        }, { behavior: "immediate" });
+        this.broadcastAll("emoji.updated", emoji);
+        return emoji;
+      }
+      case "emoji.delete": {
+        this.require(actor, "manageEmojis");
+        this.deleteCustomEmoji(actor.id, request.payload.id);
+        break;
+      }
       case "message.react": return this.reactToMessage(peer, request.payload);
       case "message.search": return this.searchMessages(peer, request.payload);
       case "message.pin": return this.setMessagePin(peer, request.payload);

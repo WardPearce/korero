@@ -65,6 +65,10 @@ export const httpBodies = {
   serverBanner: object({ bannerImageUrl: nullable(text(512)) }),
   channelPermissions: object({ changes: list(object({ role: roleName, permission: t.UnionEnum([...channelPermissions]),
     allow: nullable(t.Boolean()) }), 512, 1) }),
+  customEmojiUpload: object({
+    kind: t.UnionEnum(["emoji", "sticker"]), name: text(32),
+    data: t.String({ minLength: 4, maxLength: attachmentDataLength(4194304), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+  }),
   attachmentUpload: object({
     connectionId: id, channelId: id, text: text(8192, 0), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions,
     name: t.String({ minLength: 1, maxLength: 255, pattern: "^[^\\u0000-\\u001f\\u007f/:\\\\]+$" }),
@@ -172,6 +176,9 @@ export const payloads = {
   "message.context": object({ channelId: id, messageId: id }),
   "message.pins": object({ channelId: id, before: optional(object({ id, pinnedAt: int(1, Number.MAX_SAFE_INTEGER) })) }),
   "message.pin": object({ channelId: id, messageId: id, pinned: t.Boolean() }),
+  "emoji.list": empty,
+  "emoji.rename": object({ id, name: text(32) }),
+  "emoji.delete": object({ id }),
   "message.react": object({ channelId: id, messageId: id, emoji: text(32), reacted: t.Boolean() }),
   "message.search": object({ channelId: id, query: t.String({ minLength: 1, maxLength: 100, pattern: "\\S" }),
     before: optional(object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) })) }),
