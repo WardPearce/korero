@@ -12,7 +12,7 @@
 
   type MessageHeader = { senderId: string; createdAt: number; editedAt?: number | null };
 
-  let { message, messageId, highlighted = false, mentioned = false, pinned = false, previous, name, showProfilePicture = true, editText, editLimit = 2000,
+  let { message, messageId, highlighted = false, mentioned = false, pinned = false, previous, name, showProfilePicture = true, editing = false,
     replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, children }: {
     message: MessageHeader;
     messageId?: string;
@@ -31,29 +31,26 @@
     previous?: MessageHeader;
     name: string;
     showProfilePicture?: boolean;
-    /** Plain text to start from when editing. Editing is available when this and `onedit` are set. */
-    editText?: string;
-    editLimit?: number;
-    onedit?: (text: string) => Promise<void>;
+    /** The message is loaded into the composer for editing. */
+    editing?: boolean;
+    /** Opens the message for editing in the composer. */
+    onedit?: () => void;
     ondelete?: () => Promise<void>;
     onpin?: () => void;
     children: Snippet;
   } = $props();
 
-  let editing = $state(false);
-  let draft = $state("");
   let confirmingDelete = $state(false);
   let busy = $state(false);
   let error = $state("");
   let reactionPickerOpen = $state(false);
-  const canEdit = $derived(editText !== undefined && Boolean(onedit));
-  const hasActions = $derived(canEdit || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact));
+    const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact));
   const missingReply = $derived(replyTo !== undefined && "missing" in replyTo);
   const reply = $derived(replyTo && !("missing" in replyTo) ? replyTo : undefined);
 
   /** Swipe-to-reply is for touch screens; with a mouse, dragging a message selects its text. */
   const touchScreen = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-  const swipeReply = $derived(touchScreen && Boolean(onreply) && !editing);
+  const swipeReply = $derived(touchScreen && Boolean(onreply));
   /** How far left a message must travel to reply; the reply icon is fully revealed at this point. */
   const replySwipeDistance = 56;
   let settling = $state(false);
@@ -78,36 +75,6 @@
     onreact?.(emoji, !current?.me);
   }
 
-  function startEditing() {
-    draft = editText ?? "";
-    error = "";
-    editing = true;
-  }
-
-  async function saveEdit(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy || !onedit) return;
-    if (draft === editText) { editing = false; return; }
-    busy = true;
-    error = "";
-    try {
-      await onedit(draft);
-      editing = false;
-    } catch (cause) {
-      error = messageFrom(cause);
-    } finally {
-      busy = false;
-    }
-  }
-
-  function editKeys(event: KeyboardEvent) {
-    if (event.key === "Escape") { event.preventDefault(); editing = false; }
-    else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      (event.currentTarget as HTMLElement).closest("form")?.requestSubmit();
-    }
-  }
-
   async function confirmDelete() {
     if (busy || !ondelete) return;
     busy = true;
@@ -122,11 +89,6 @@
     }
   }
 
-  function focusField(field: HTMLTextAreaElement) {
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-  }
-
   const display = getChatDisplay();
   const compact = $derived(display.value.density === "compact");
   const elapsed = $derived(message.createdAt - (previous?.createdAt ?? message.createdAt));
@@ -136,7 +98,7 @@
 
 {#snippet article(props: Record<string, unknown> = {})}
   <article {...props} id={messageId && `chat-message-${messageId}`}
-    class={["chat-message", { compact, grouped, highlighted, mentioned, settling, "with-avatar": display.value.showAvatars, "swipe-reply": swipeReply }]}
+    class={["chat-message", { compact, grouped, highlighted, mentioned, editing, settling, "with-avatar": display.value.showAvatars, "swipe-reply": swipeReply }]}
     style:--reply-swipe-distance="{replySwipeDistance}px"
     use:swipeable={{ direction: "left", threshold: `${replySwipeDistance}px`, followThrough: false, disableTouchEvents: false, enabled: swipeReply }}
     onswipeend={swipeEnded} onpointercancel={(event) => { if (swipeReply) settleSwipe(event.currentTarget); }}>
@@ -178,23 +140,7 @@
         {/if}
       </div>
       <div class="chat-body">
-        {#if editing}
-          <form class="chat-edit" onsubmit={saveEdit}>
-            <textarea bind:value={draft} {@attach focusField} onkeydown={editKeys} rows="2" maxlength={editLimit}
-              aria-label="Edit message" disabled={busy}></textarea>
-            {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-            <div class="chat-edit-actions">
-              <span class="text-muted-foreground">Escape to cancel, Enter to save</span>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onclick={() => { editing = false; }}>Cancel</Button>
-              <Button type="submit" size="sm" disabled={busy || !draft.trim()}>{busy ? "Saving…" : "Save"}</Button>
-            </div>
-          </form>
-        {:else}
-          {@render children()}
-          {#if message.editedAt}
-            <span class="chat-edited text-muted-foreground" title={`Edited ${new Date(message.editedAt).toLocaleString()}`}>(edited)</span>
-          {/if}
-        {/if}
+        {@render children()}
       </div>
       {#if reactions.length || reactionPickerOpen}
         <div class="chat-reactions" role="group" aria-label="Reactions">
@@ -217,7 +163,7 @@
   </article>
 {/snippet}
 
-{#if hasActions && !editing}
+{#if hasActions}
   <ContextMenu.Root>
     <ContextMenu.Trigger class="select-text">
       {#snippet child({ props })}{@render article(props)}{/snippet}
@@ -225,7 +171,7 @@
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]">
       {#if onreply}<ContextMenu.Item onSelect={onreply}>Reply</ContextMenu.Item>{/if}
       {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>Add reaction</ContextMenu.Item>{/if}
-      {#if canEdit}<ContextMenu.Item onSelect={startEditing}>Edit message</ContextMenu.Item>{/if}
+      {#if onedit}<ContextMenu.Item onSelect={onedit}>Edit message</ContextMenu.Item>{/if}
       {#if onpin}
         <ContextMenu.Item disabled={busy} onSelect={onpin}>{pinned ? "Unpin message" : "Pin message"}</ContextMenu.Item>
       {/if}
@@ -257,6 +203,7 @@
     padding: calc(var(--ui-gap) * .55) var(--ui-gap);
   }
   .chat-message:hover { background: var(--control-hover); }
+  .chat-message.editing { background: color-mix(in srgb, var(--primary) 8%, transparent); box-shadow: inset 3px 0 var(--primary); }
   .chat-message.highlighted { background: var(--control-hover); box-shadow: inset 3px 0 var(--primary); }
   .chat-message.mentioned { background: color-mix(in srgb, var(--primary) 9%, transparent); box-shadow: inset 3px 0 color-mix(in srgb, var(--primary) 70%, transparent); }
   .chat-message.mentioned:hover { background: color-mix(in srgb, var(--primary) 14%, transparent); }
@@ -371,12 +318,6 @@
   .chat-meta strong, .chat-body :global(p) { overflow-wrap: anywhere; }
   .chat-meta time { color: var(--muted-foreground); font-size: var(--type-small); }
   .chat-body { min-width: 0; }
-  .chat-edited { font-size: var(--type-small); user-select: none; }
-  .chat-edit { display: grid; gap: 6px; }
-  .chat-edit textarea { width: 100%; resize: vertical; min-height: 2.5rem; padding: 6px 8px; border: 1px solid var(--border);
-    border-radius: 6px; background: var(--background); color: inherit; font: inherit; }
-  .chat-edit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: var(--type-small); }
-  .chat-edit-actions span { margin-right: auto; }
   .chat-body :global(p) { white-space: pre-wrap; }
   .chat-message.grouped { padding-block-start: 0; }
   .grouped .chat-content:has(time) {

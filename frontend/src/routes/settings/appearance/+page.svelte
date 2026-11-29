@@ -97,8 +97,7 @@
   }
 
   function toggleGlassmorphism(glassmorphism: boolean) {
-    void updateAppearance((current) => ({ ...current, glassmorphism }),
-      glassmorphism ? "Frosted glass enabled." : "Frosted glass disabled.");
+    void updateAppearance((current) => ({ ...current, glassmorphism }), "");
   }
 
   function toggleNativeTitleBar(nativeTitleBar: boolean) {

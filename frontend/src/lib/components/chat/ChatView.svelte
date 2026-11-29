@@ -10,12 +10,11 @@
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { downloadAttachment } from "#lib/chat/chat-attachments";
-  import { maxChatTextLength } from "#lib/chat/rich-chat";
   import { channelMessageContext, channelPins, channelSearch, messageFrom, messageTime, type Channel, type Message, type MessageSearchPage,
     type PinCursor, type PinnedMessagePage, type SearchCursor } from "#lib/connection/client";
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
-  import { mentionsMe, type MentionKind } from "#lib/chat/mentions";
+  import { mentionsMe, type MentionKind, type MessageMentions } from "#lib/chat/mentions";
   import { voiceApp } from "#lib/connection/platform";
   import { playUiSound } from "#lib/ui-sounds";
   import { getWorkspace } from "#lib/workspace";
@@ -80,7 +79,9 @@
   let highlight = $state.raw<{ scope: ChatScope; messageId: string } | null>(null);
   let replying = $state.raw<{ channelId: string; id: string; name: string; text: string } | null>(null);
   const replyDraft = $derived(replying && replying.channelId === currentChannel?.id ? replying : undefined);
-  const myRoles = $derived(me?.roles ?? (me ? [me.role] : []));
+  let editingMessage = $state.raw<{ channelId: string; id: string; text: string; html?: string; attachment: boolean } | null>(null);
+  const editDraft = $derived(editingMessage && editingMessage.channelId === currentChannel?.id ? editingMessage : undefined);
+  const myRoles = $derived(me?.roles ?? (me?.role ? [me.role] : []));
   const canReact = $derived(canChat && currentChannel?.messageReactions === true);
   let unavailableHint = $derived(!outsideChat ? "Join a channel to read and send messages."
     : currentChannel?.passwordRequired && !isInRoom ? "Join this password-protected channel to read and send messages."
@@ -292,11 +293,27 @@
     return { label, me: target === me?.id };
   }
 
+  function focusComposer() {
+    void tick().then(() => document.querySelector<HTMLElement>(".chat-pane .composer .tiptap, .chat-pane .composer input")?.focus());
+  }
+
+  function startEdit(entry: Message) {
+    if (!entry.channelId) return;
+    replying = null;
+    editingMessage = { channelId: entry.channelId, id: entry.id, text: entry.text, html: entry.html ?? undefined, attachment: Boolean(entry.attachment) };
+  }
+
+  async function saveEdit(messageId: string, text: string, html?: string, mentions?: MessageMentions) {
+    workspace.actionError = "";
+    return Boolean(await workspace.run("message-edit", "edit_message", { messageId, text, html, mentions }));
+  }
+
   function startReply(entry: Message) {
     if (!entry.channelId) return;
+    editingMessage = null;
     replying = { channelId: entry.channelId, id: entry.id, name: authorName(entry),
       text: entry.text.slice(0, 120) || entry.attachment?.name || "" };
-    void tick().then(() => document.querySelector<HTMLElement>(".chat-pane .composer .tiptap, .chat-pane .composer input")?.focus());
+    focusComposer();
   }
 
   function authorName({ senderId, senderName }: Pick<Message, "senderId" | "senderName">) {
@@ -388,14 +405,14 @@
             } : undefined}
             onreply={canChat ? () => startReply(entry) : undefined}
             previous={displayedMessages[index - 1]} name={authorName(entry)}
-            editText={own && canChat ? entry.text : undefined} editLimit={maxChatTextLength}
-            onedit={own && canChat ? (text) => changeMessage("message-edit", "edit_message", { messageId: entry.id, text }) : undefined}
+            editing={editDraft?.id === entry.id}
+            onedit={own && canChat ? () => startEdit(entry) : undefined}
             onpin={currentChannel?.canPinMessages && !pending ? () => {
               void run("message-pin", "pin_message", { channelId: entry.channelId, messageId: entry.id, pinned: !entry.pinnedAt });
             } : undefined}
             ondelete={own || currentChannel?.canDeleteMessages
               ? () => changeMessage("message-delete", "delete_message", { messageId: entry.id }) : undefined}>
-            <RichMessage text={entry.text} html={entry.html} mention={mentionLabel} />
+            <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
             {#if entry.attachment && snapshot}
               {@const connectionId = snapshot.connectionId}
               <Button type="button" variant="outline" class="chat-attachment" disabled={!canChat || Boolean(pending)}
@@ -420,7 +437,9 @@
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? "You can't send messages here" : undefined}
-        replyTo={replyDraft} oncancelreply={() => { replying = null; }} />
+        replyTo={replyDraft} oncancelreply={() => { replying = null; }}
+        editing={editDraft} oncanceledit={() => { editingMessage = null; }}
+        onsaveedit={(text, html, mentions) => editDraft ? saveEdit(editDraft.id, text, html, mentions) : Promise.resolve(false)} />
     {/key}
   </section>
 </div>

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { Button } from "#lib/components/ui/button/index.js";
+  import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import VoiceBitrateField from "#lib/components/fields/VoiceBitrateField.svelte";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
-  import { onMount, untrack } from "svelte";
-  import { Search, Settings2, X } from "@lucide/svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { Ellipsis, Search, Settings2, X } from "@lucide/svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ServerAuditLog from "./ServerAuditLog.svelte";
@@ -26,6 +27,7 @@
   } = $props();
 
   const workspace = getWorkspace();
+  const adminId = $props.id();
 
   const tabs = [
     { id: "overview", label: "Overview", permission: "manageSettings" },
@@ -87,6 +89,7 @@
   let badgeDraft = $state("");
   let banningAccount = $state("");
   let banDuration = $state<BanDuration>("never");
+  let userEditorToFocus = "";
   let deletingRole = $state("");
   let roleName = $state("");
   let selectedTemplate = $state("");
@@ -246,15 +249,12 @@
     if (next === "invitation") await loadInvitations();
   }
 
-  const baseRoles = ["Guest", "Member"];
   function heldRoles(account: Roles["accounts"][number]) {
-    return account.roles ?? [account.role];
+    return account.roles ?? (account.role ? [account.role] : []);
   }
-  /** Every account keeps Guest or Member, and only roles below the caller can be removed. */
+  /** Only roles below the caller can be removed; an account may be left with none. */
   function removable(account: Roles["accounts"][number], role: string) {
-    const held = heldRoles(account);
-    return account.editable && !!members?.roles.includes(role) &&
-      !(baseRoles.includes(role) && !held.some((other) => other !== role && baseRoles.includes(other)));
+    return account.editable && !!members?.roles.includes(role);
   }
 
   async function changeRole(account: Roles["accounts"][number], role: string | undefined, add: boolean) {
@@ -266,7 +266,7 @@
       if (response.error) throw requestError(response.error);
       const roles = response.data.roles;
       if (members) {
-        members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, roles, role: roles[0] ?? row.role } : row) };
+        members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, roles, role: roles[0] } : row) };
       }
       notice = add ? `${account.displayName} now has the ${role} role.` : `${account.displayName} no longer has the ${role} role.`;
     });
@@ -275,6 +275,15 @@
   function editBadge(account: Roles["accounts"][number]) {
     editingBadge = account.id;
     badgeDraft = account.badge ?? "";
+  }
+
+  async function focusUserEditor(event: Event) {
+    if (!userEditorToFocus) return;
+    event.preventDefault();
+    const id = userEditorToFocus;
+    userEditorToFocus = "";
+    await tick();
+    document.getElementById(id)?.focus();
   }
 
   async function toggleBan(account: Roles["accounts"][number]) {
@@ -455,7 +464,6 @@
         const updated = response.data;
         if (!updated || !("id" in updated)) throw requestError({ value: updated });
         invitations = invitations?.map((row) => row.id === updated.id ? updated : row) ?? null;
-        notice = "Invitation updated.";
         editInvitation(null);
         return;
       }
@@ -476,7 +484,6 @@
       if (createdInvitation?.id === id) createdInvitation = null;
       if (editedInvitation?.id === id) editInvitation(null);
       deletingInvitation = "";
-      notice = "Invitation deleted.";
     });
   }
 
@@ -484,7 +491,6 @@
     void run(async () => {
       try {
         await navigator.clipboard.writeText(url);
-        notice = "Invitation link copied.";
       } catch {
         throw new Error("Could not copy automatically. Select and copy the invitation link.");
       }
@@ -691,115 +697,140 @@
         <Button variant="outline" onclick={() => loadMembers(pages)}>Load roles</Button>
       {/if}
     {:else if tab === "users" && permissions.includes("manageRoles")}
-      <div class="admin-toolbar">
-        <label class="search-field">
-          <span class="sr-only">Search users</span>
-          <Search size={16} aria-hidden="true" />
-          <Input type="search" placeholder="Search by name or account ID" maxlength={100}
-            bind:value={userSearch} oninput={() => filterUsers(250)} />
-        </label>
-        <SelectField label="Filter users by role" hideLabel options={userRoleOptions} disabled={!members}
-          bind:value={() => userRole, (role) => { if (role === userRole) return; userRole = role; filterUsers(); }} />
-        <SelectField label="Filter users by ban status" hideLabel options={userStatusOptions} disabled={!members}
-          bind:value={() => userStatus, (status) => { if (status === userStatus) return; userStatus = status; filterUsers(); }} />
-        {#if usersFiltered}
-          <Button variant="ghost" onclick={clearUserFilters}>Clear filters</Button>
-        {/if}
-      </div>
-      <section class="admin-panel" aria-label="Users">
-      <div class="panel-heading">
-        <h3>Users</h3>
-        {#if members}<span class="panel-count" title="Users on this page">{members.accounts.length}{members.next ? "+" : ""}</span>{/if}
-      </div>
-      {#if members}
-        {#if !members.accounts.length}
-          <p class="field-hint">{usersFiltered ? "No users match these filters." : "No users yet."}</p>
-        {/if}
-        <ul class="admin-members user-list">
-          {#each members.accounts as account (account.id)}
-            {@const addable = account.editable ? roleOptions.filter(({ value }) => !heldRoles(account).includes(value)) : []}
-            <li>
-              <Avatar name={account.displayName} accountId={account.id} small />
-              <div class="shrinkable user-details">
-                <div class="role-title">
-                  <strong class="truncate" title={account.displayName}>{account.displayName}</strong>
-                  {#if account.badge}<span class="member-badge" title={account.badge}>{account.badge}</span>{/if}
-                  {#if account.banned}
-                    <span class="member-badge banned-tag" title={account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleString()}` : "Banned permanently"}>
-                      {account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleDateString()}` : "Banned"}
-                    </span>
-                  {/if}
-                </div>
-                <small class="field-hint">{account.id}</small>
-                <div class="role-chips" aria-label={`Roles for ${account.displayName}`}>
-                  {#each heldRoles(account) as role (role)}
-                    <span class="member-badge member-role role-chip">
-                      {role}
-                      {#if removable(account, role)}
-                        <button type="button" class="role-chip-remove" disabled={busy}
-                          aria-label={`Remove ${role} from ${account.displayName}`} title={`Remove ${role}`}
-                          onclick={() => void changeRole(account, role, false)}><X /></button>
-                      {/if}
-                    </span>
-                  {/each}
-                  {#if addable.length}
-                    <div class="add-role">
-                      <SelectField label={`Add a role for ${account.displayName} (${account.id})`} hideLabel placeholder="Add role"
-                        options={addable} disabled={busy}
-                        bind:value={() => undefined, (role) => void changeRole(account, role, true)} />
+      <section class="admin-panel users-panel" aria-label="Users">
+        <div class="panel-heading">
+          <div class="users-heading">
+            <h3>Users</h3>
+            {#if members}<span class="panel-count" title="Users on this page">{members.accounts.length}{members.next ? "+" : ""}</span>{/if}
+          </div>
+          {#if usersFiltered}
+            <Button variant="ghost" onclick={clearUserFilters}>Clear filters</Button>
+          {/if}
+        </div>
+        <div class="user-filters">
+          <label class="search-field">
+            <span class="sr-only">Search users by name or account ID</span>
+            <Search size={16} aria-hidden="true" />
+            <Input type="search" placeholder="Search name or ID" maxlength={100}
+              bind:value={userSearch} oninput={() => filterUsers(250)} />
+          </label>
+          <SelectField label="Filter users by role" hideLabel options={userRoleOptions} disabled={!members}
+            bind:value={() => userRole, (role) => { if (role === userRole) return; userRole = role; filterUsers(); }} />
+          <SelectField label="Filter users by ban status" hideLabel options={userStatusOptions} disabled={!members}
+            bind:value={() => userStatus, (status) => { if (status === userStatus) return; userStatus = status; filterUsers(); }} />
+        </div>
+        {#if members}
+          {#if members.accounts.length}
+            <ul class="admin-members user-list">
+              {#each members.accounts as account (account.id)}
+                {@const addable = account.editable ? roleOptions.filter(({ value }) => !heldRoles(account).includes(value)) : []}
+                {@const canEditBadge = account.editable && account.badge !== undefined}
+                {@const badgeEditorId = `${adminId}-badge-${account.id}`}
+                {@const banEditorId = `${adminId}-ban-${account.id}`}
+                <li>
+                  <div class="user-identity">
+                    <Avatar name={account.displayName} accountId={account.id} />
+                    <div class="user-details">
+                      <div class="role-title">
+                        <strong>{account.displayName}</strong>
+                        {#if account.badge}<span class="member-badge">{account.badge}</span>{/if}
+                        {#if account.banned}
+                          <span class="member-badge banned-tag" title={account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleString()}` : "Banned permanently"}>
+                            {account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleDateString()}` : "Banned"}
+                          </span>
+                        {/if}
+                      </div>
+                      <small class="field-hint account-id">{account.id}</small>
+                    </div>
+                  </div>
+                  <div class="role-chips user-roles" role="group" aria-label={`Roles for ${account.displayName}`}>
+                    {#each heldRoles(account) as role (role)}
+                      <span class="member-badge member-role role-chip">
+                        {role}
+                        {#if removable(account, role)}
+                          <button type="button" class="role-chip-remove" disabled={busy}
+                            aria-label={`Remove ${role} from ${account.displayName}`} title={`Remove ${role}`}
+                            onclick={() => void changeRole(account, role, false)}><X /></button>
+                        {/if}
+                      </span>
+                    {/each}
+                    {#if addable.length}
+                      <div class="add-role">
+                        <SelectField label={`Add a role for ${account.displayName} (${account.id})`} hideLabel placeholder="Add role"
+                          options={addable} disabled={busy}
+                          bind:value={() => undefined, (role) => void changeRole(account, role, true)} />
+                      </div>
+                    {/if}
+                  </div>
+                  {#if canEditBadge || account.bannable}
+                    <div class="user-actions">
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger aria-label={`Actions for ${account.displayName}`} disabled={busy}
+                          class={buttonVariants({ variant: "outline", size: "icon", class: "size-11" })}>
+                          <Ellipsis aria-hidden="true" />
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end" class="w-auto" onCloseAutoFocus={focusUserEditor}>
+                          {#if canEditBadge}
+                            <DropdownMenu.Item class="min-h-11 px-3" disabled={editingBadge === account.id}
+                              onSelect={() => { editBadge(account); userEditorToFocus = badgeEditorId; }}>
+                              {account.badge ? "Edit badge" : "Set badge"}
+                            </DropdownMenu.Item>
+                          {/if}
+                          {#if account.bannable}
+                            <DropdownMenu.Item class="min-h-11 px-3" variant={account.banned ? "default" : "destructive"}
+                              disabled={banningAccount === account.id}
+                              onSelect={() => { banningAccount = account.id; banDuration = "never"; userEditorToFocus = banEditorId; }}>
+                              {account.banned ? "Unban" : "Ban"}
+                            </DropdownMenu.Item>
+                          {/if}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Root>
                     </div>
                   {/if}
-                </div>
-              </div>
-              <div class="dialog-actions user-actions">
-                {#if account.editable && account.badge !== undefined && editingBadge !== account.id}
-                  <Button variant="outline" disabled={busy} aria-label={`${account.badge ? "Edit" : "Set"} badge for ${account.displayName}`}
-                    onclick={() => editBadge(account)}>{account.badge ? "Edit badge" : "Set badge"}</Button>
-                {/if}
-                {#if account.bannable && banningAccount !== account.id}
-                  <Button variant={account.banned ? "outline" : "destructive"} disabled={busy}
-                    aria-label={`${account.banned ? "Unban" : "Ban"} ${account.displayName}`}
-                    onclick={() => { banningAccount = account.id; banDuration = "never"; }}>{account.banned ? "Unban" : "Ban"}</Button>
-                {/if}
-              </div>
-              {#if account.editable && account.badge !== undefined && editingBadge === account.id}
-                <form class="user-panel" onsubmit={(event) => saveBadge(event, account)}>
-                  <label>Badge for {account.displayName}<Input bind:value={badgeDraft} maxlength={32} disabled={busy} /></label>
-                  <p class="field-hint">Clear the label to remove the badge.</p>
-                  <div class="dialog-actions">
-                    <Button variant="outline" type="button" disabled={busy} onclick={() => { editingBadge = ""; }}>Cancel</Button>
-                    <Button type="submit" disabled={busy || (badgeDraft.trim() || null) === account.badge}>Save badge</Button>
-                  </div>
-                </form>
-              {/if}
-              {#if account.bannable && banningAccount === account.id}
-                <div class="user-panel" role="group" aria-label={`${account.banned ? "Unban" : "Ban"} ${account.displayName}`}>
-                  {#if account.banned}
-                    <p>Allow {account.displayName} to connect again?</p>
-                  {:else}
-                    <SelectField label={`Ban ${account.displayName} for`} options={banDurationOptions} disabled={busy} bind:value={banDuration} />
-                    <p class="field-hint">They are disconnected and cannot sign in until the ban ends.</p>
+                  {#if canEditBadge && editingBadge === account.id}
+                    <form id={badgeEditorId} class="user-panel" aria-label={`Badge for ${account.displayName}`} tabindex="-1"
+                      onsubmit={(event) => saveBadge(event, account)}>
+                      <label>Badge for {account.displayName}<Input bind:value={badgeDraft} maxlength={32} disabled={busy} /></label>
+                      <p class="field-hint">Clear the label to remove the badge.</p>
+                      <div class="dialog-actions">
+                        <Button variant="outline" type="button" disabled={busy} onclick={() => { editingBadge = ""; }}>Cancel</Button>
+                        <Button type="submit" disabled={busy || (badgeDraft.trim() || null) === account.badge}>Save badge</Button>
+                      </div>
+                    </form>
                   {/if}
-                  <div class="dialog-actions">
-                    <Button variant="outline" disabled={busy} onclick={() => { banningAccount = ""; }}>Cancel</Button>
-                    <Button variant={account.banned ? "default" : "destructive"} disabled={busy} onclick={() => toggleBan(account)}>
-                      {account.banned ? "Confirm unban" : "Confirm ban"}
-                    </Button>
-                  </div>
-                </div>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-        {#if pages.length > 1 || members.next}
-          <div class="dialog-actions">
-            <Button variant="outline" disabled={busy || pages.length < 2} onclick={() => loadMembers(pages.slice(0, -1))}>Previous</Button>
-            <Button variant="outline" disabled={busy || !members.next} onclick={() => loadMembers([...pages, members?.next ?? undefined])}>Next</Button>
-          </div>
+                  {#if account.bannable && banningAccount === account.id}
+                    <div id={banEditorId} class="user-panel" role="group" tabindex="-1"
+                      aria-label={`${account.banned ? "Unban" : "Ban"} ${account.displayName}`}>
+                      {#if account.banned}
+                        <p>Allow {account.displayName} to connect again?</p>
+                      {:else}
+                        <SelectField label={`Ban ${account.displayName} for`} options={banDurationOptions} disabled={busy} bind:value={banDuration} />
+                        <p class="field-hint">They are disconnected and cannot sign in until the ban ends.</p>
+                      {/if}
+                      <div class="dialog-actions">
+                        <Button variant="outline" disabled={busy} onclick={() => { banningAccount = ""; }}>Cancel</Button>
+                        <Button variant={account.banned ? "default" : "destructive"} disabled={busy} onclick={() => toggleBan(account)}>
+                          {account.banned ? "Confirm unban" : "Confirm ban"}
+                        </Button>
+                      </div>
+                    </div>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="field-hint user-empty">{usersFiltered ? "No users match these filters." : "No users yet."}</p>
+          {/if}
+          {#if pages.length > 1 || members.next}
+            <nav class="user-pagination" aria-label="User pages">
+              <Button variant="outline" disabled={busy || pages.length < 2} onclick={() => loadMembers(pages.slice(0, -1))}>Previous</Button>
+              <span class="field-hint">Page {pages.length}</span>
+              <Button variant="outline" disabled={busy || !members.next} onclick={() => loadMembers([...pages, members?.next ?? undefined])}>Next</Button>
+            </nav>
+          {/if}
+        {:else if !busy}
+          <Button variant="outline" class="fit-action" onclick={() => loadMembers(pages)}>Load users</Button>
         {/if}
-      {:else if !busy}
-        <Button variant="outline" class="fit-action" onclick={() => loadMembers(pages)}>Load users</Button>
-      {/if}
       </section>
     {:else if tab === "invitation" && permissions.includes("manageInvitations")}
       <form class="dialog-form" onsubmit={saveInvitation}>
@@ -874,12 +905,60 @@
   .search-field > :global(input) { padding-inline-start: 2rem; }
   .role-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .role-summary { display: grid; gap: 2px; }
-  .user-list li { flex-wrap: wrap; align-items: flex-start; justify-content: flex-start; gap: 10px; padding: 10px 4px; }
-  .user-details { display: grid; flex: 1 1 14rem; gap: 4px; }
-  .user-actions { margin-inline-start: auto; }
-  .add-role { min-width: 8.5rem; }
-  .user-panel { display: grid; flex-basis: 100%; gap: .5rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+  .users-panel { container-type: inline-size; grid-template-columns: minmax(0, 1fr); }
+  .users-heading { display: flex; align-items: center; gap: .5rem; }
+  .user-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .user-filters .search-field { grid-column: 1 / -1; }
+  .users-panel .user-empty { margin: 0; padding-block: .75rem; }
+  .user-list { overflow: visible; }
+  .user-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "identity actions" "roles roles";
+    align-items: start;
+    gap: .5rem .75rem;
+    padding-block: .75rem;
+  }
+  .user-identity { grid-area: identity; display: flex; align-items: flex-start; gap: .625rem; }
+  .user-details { display: grid; min-width: 0; gap: .125rem; overflow-wrap: anywhere; }
+  .user-details .member-badge, .user-roles .role-chip { white-space: normal; overflow-wrap: anywhere; }
+  .account-id { font-size: var(--type-caption); }
+  .user-roles { grid-area: roles; gap: .375rem; }
+  .user-roles .role-chip { min-height: 1.625rem; padding-inline: .5rem; gap: .25rem; overflow: visible; }
+  .user-roles .role-chip:has(.role-chip-remove) { padding-inline-end: .125rem; }
+  .user-roles .role-chip-remove { flex: none; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; }
+  .user-actions { grid-area: actions; }
+  .add-role { width: min(100%, 8.5rem); }
+  .user-panel {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .5rem;
+    padding: .65rem .75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--background);
+    overflow-wrap: anywhere;
+  }
   .user-panel label { display: grid; gap: .25rem; }
+  .user-pagination { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+  .users-panel :global([data-slot="button"]) { height: auto; min-height: var(--control-height); white-space: normal; }
+  @container (min-width: 32rem) {
+    .user-filters { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
+    .user-filters .search-field { grid-column: auto; }
+  }
+  @container (min-width: 42rem) {
+    .user-list li {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2.75rem;
+      grid-template-areas: "identity roles actions";
+      align-items: center;
+      column-gap: 1rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .users-panel { --control-height: 44px; }
+    .user-roles .role-chip-remove { width: 2rem; height: 2rem; }
+  }
   .banned-tag { border-color: color-mix(in srgb, var(--destructive) 40%, var(--border)); background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
   .permission-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
   .permission-group { display: flex; flex-direction: column; gap: .55rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-md); }

@@ -76,8 +76,9 @@ async function edit(page: Page, text: string, next: string, direct = false) {
   const log = direct ? directLog(page) : channelLog(page);
   await log.getByText(text, { exact: true }).click({ button: "right" });
   await menuItem(page, "Edit message").click();
-  await page.getByRole("textbox", { name: "Edit message" }).fill(next);
-  await exactButton(page, "Save").click();
+  const composer = page.getByRole("textbox", { name: direct ? "Encrypted message" : "Channel message" });
+  await composer.and(page.locator('textarea, input, [contenteditable="true"]')).fill(next);
+  await exactButton(page, "Save edit").click();
   await log.getByText(next, { exact: true }).waitFor();
 }
 

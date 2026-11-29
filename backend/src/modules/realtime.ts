@@ -2,7 +2,7 @@ import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, no
 import { alias } from "drizzle-orm/sqlite-core";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Config } from "../config";
-import { audit, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editableBuiltInRoles, INITIAL_ROLE, isBaseRole, LOBBY,
+import { audit, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editableBuiltInRoles, INITIAL_ROLE, LOBBY,
   MAX_ACCOUNT_ROLES, inheritedChannelPermissions, limitAuditInserts, memberPermissions, permissions, pruneAudit, roles, type Permission, type Role, type Store } from "../database";
 import { accountRoleNames } from "./auth";
 import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions } from "../database/schema";
@@ -439,9 +439,9 @@ export class Realtime {
     const rank = roles.findIndex((name) => name === role);
     return rank < 0 ? fail("NOT_FOUND") : rank;
   }
-  /** An account's place in the hierarchy is that of its highest-ranked role. */
+  /** An account's place in the hierarchy is that of its highest-ranked role; one without roles ranks below every role. */
   private effectiveRank(account: { roles: readonly Role[] }) {
-    return Math.max(...account.roles.map((role) => this.rank(role)));
+    return Math.max(-1, ...account.roles.map((role) => this.rank(role)));
   }
   private holdsServerGrants(actor: Account, grants?: ReadonlySet<Permission>) {
     return [...grants ?? []].every((permission) => this.allowed(actor, permission));
@@ -490,7 +490,7 @@ export class Realtime {
     const actorRank = this.effectiveRank(actor);
     const accountsPage = page.map((row) => {
       const roles = held.get(row.id)!;
-      const account = { ...row, role: roles[0]!, roles };
+      const account = { ...row, role: roles[0], roles };
       const bannedUntil = banExpiry(this.db, account.id);
       return {
         ...account,
@@ -538,9 +538,6 @@ export class Realtime {
     if (target.roles.includes(role) === add) return { roles: target.roles };
     if (add && target.roles.length >= MAX_ACCOUNT_ROLES) {
       throw new ProtocolError("CONFLICT", `An account can hold at most ${MAX_ACCOUNT_ROLES} roles.`);
-    }
-    if (!add && isBaseRole(role) && !target.roles.some((held) => held !== role && isBaseRole(held))) {
-      throw new ProtocolError("CONFLICT", "An account must keep the Guest or Member role.");
     }
     this.authorizeRoleSetChange(actor, target.roles, add ? [...target.roles, role] : target.roles.filter((held) => held !== role));
     const roles = this.db.transaction((tx) => {

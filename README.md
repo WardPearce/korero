@@ -14,6 +14,7 @@
 
 # Table of Contents
 
+- [App previews](#app-previews)
 - [Features](#features)
 - [Quick deploy](#quick-deploy)
 - [Run a standalone server](#run-a-standalone-server)
@@ -24,6 +25,14 @@
 - [Documentation](#documentation)
 - [Contributing](#contributing)
 - [License](#license)
+
+# App previews
+
+![Desktop workspace with members in voice channels, a pinned chat message, reactions, and replies](docs/previews/voice-and-chat.png)
+
+| Server settings | Encrypted direct messages on mobile |
+| :---: | :---: |
+| <a href="docs/previews/server-settings.png"><img src="docs/previews/server-settings.png" width="288" alt="Server settings showing the message of the day, default role, voice bitrate, and attachment limit" /></a> | <a href="docs/previews/mobile-direct-messages.png"><img src="docs/previews/mobile-direct-messages.png" width="240" alt="Mobile direct message conversation with the safety code control visible" /></a> |
 
 # Features
 

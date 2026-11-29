@@ -3,15 +3,30 @@
   import { hasTimestamps, refreshRelativeTimestamps, renderTimestamps } from "#lib/chat/chat-timestamps";
   import { parseMention, type MentionKind } from "#lib/chat/mentions";
 
-  let { text, html, onlink, mention }: {
+  let { text, html, edited, onlink, mention }: {
     text: string;
     html?: string;
+    /** When the message was last edited; shows an "(edited)" label at the end of its text. */
+    edited?: number | null;
     onlink?: (url: string) => void;
     /** Resolves a mention pill's current label and whether it refers to the reader. */
     mention?: (kind: MentionKind, target: string) => { label?: string; me: boolean };
   } = $props();
   const formatted = $derived(html ? sanitizeChatMarkup(html) : undefined);
   const timestamps = $derived(hasTimestamps(text));
+  const editedTitle = $derived(edited ? `Edited ${new Date(edited).toLocaleString()}` : "");
+
+  /** Puts the label in the last paragraph or list item so it flows after the text; after a code block it sits below. */
+  function appendEditedLabel(fragment: DocumentFragment, inline: boolean) {
+    if (!editedTitle) return;
+    const label = document.createElement("span");
+    label.className = "chat-edited";
+    label.title = editedTitle;
+    let target: Element | null = fragment.lastElementChild;
+    while (target?.lastElementChild && /^(UL|OL|LI|BLOCKQUOTE)$/.test(target.tagName)) target = target.lastElementChild;
+    if (!inline && target && /^(P|LI)$/.test(target.tagName)) target.append(label);
+    else fragment.append(label);
+  }
 
   function addTextLinks(fragment: DocumentFragment) {
     const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
@@ -52,6 +67,7 @@
     const fragment = formatted ? formatted.cloneNode(true) as DocumentFragment : document.createDocumentFragment();
     if (!formatted) fragment.append(text);
     renderTimestamps(fragment);
+    appendEditedLabel(fragment, !formatted);
     for (const pill of fragment.querySelectorAll<HTMLElement>("span[data-mention]")) {
       const parsed = parseMention(pill.dataset.mention);
       const resolved = parsed && mention?.(parsed.kind, parsed.target);
@@ -83,10 +99,15 @@
 {:else if (onlink || timestamps) && text}
   <p class="rich-message" {@attach renderMessage}></p>
 {:else if text}
-  <p>{text}</p>
+  <p>{text}{#if edited}<span class="chat-edited" title={editedTitle}></span>{/if}</p>
+{:else if edited}
+  <p><span class="chat-edited" title={editedTitle}></span></p>
 {/if}
 
 <style>
+  :global(.chat-edited) { margin-inline-start: .3em; color: var(--muted-foreground); font-size: var(--type-small); user-select: none; white-space: nowrap; }
+  /* Generated text keeps the label out of the message's copied and searchable text. */
+  :global(.chat-edited)::after { content: "(edited)"; }
   .rich-message { overflow-wrap: anywhere; }
   .rich-message > :global(* + *) { margin-block-start: .35em; }
   .rich-message :global(a), .rich-message :global(button[role="link"]) { color: var(--primary); text-decoration: underline; }

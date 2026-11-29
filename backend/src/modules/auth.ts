@@ -10,7 +10,7 @@ import { fail, ProtocolError, RateLimit } from "../security/errors";
 import { PasswordWork } from "../security/work";
 
 /** `roles` is ordered by rank, highest first, and `role` is the highest (display) role. */
-export type Account = typeof accounts.$inferSelect & { roles: Role[]; role: Role; avatarId: string | null };
+export type Account = typeof accounts.$inferSelect & { roles: Role[]; /** The highest-ranked held role, absent when the account holds none. */ role?: Role; avatarId: string | null };
 const { accessDigest: _, ...sessionColumns } = getTableColumns(sessions);
 export type Session = Omit<typeof sessions.$inferSelect, "accessDigest">;
 type IdentityOperation = "login" | "register" | "bootstrap";
@@ -79,8 +79,8 @@ function getAccount(db: Queries, id: string): Account {
   const row = db.select({ ...getTableColumns(accounts), avatarId: profilePictures.revision })
     .from(accounts).leftJoin(profilePictures, eq(accounts.id, profilePictures.accountId)).where(eq(accounts.id, id)).get();
   const roles = row && accountRoleNames(db, [id]).get(id);
-  if (!row || !roles?.length) fail("NOT_FOUND");
-  return { ...row, roles, role: roles[0]! };
+  if (!row || !roles) fail("NOT_FOUND");
+  return { ...row, roles, role: roles[0] };
 }
 
 function hasOwner(db: Queries) {

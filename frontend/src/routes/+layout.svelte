@@ -1095,7 +1095,8 @@
       if (command === "set_presence") return session.setPresence(args);
       if (command === "send_message") return session.channel(args?.channelId as string).send({ text: args?.text as string, html: args?.html as string | undefined,
         replyTo: args?.replyTo as string | undefined, mentions: args?.mentions as { accounts?: string[]; roles?: string[] } | undefined });
-      if (command === "edit_message") return session.editMessage(args?.messageId as string, args?.text as string);
+      if (command === "edit_message") return session.editMessage(args?.messageId as string, args?.text as string, args?.html as string | undefined,
+        args?.mentions as { accounts?: string[]; roles?: string[] } | undefined);
       if (command === "delete_message") return session.deleteMessage(args?.messageId as string);
       if (command === "react_message") return session.reactToMessage(args?.channelId as string, args?.messageId as string,
         args?.emoji as string, args?.reacted === true);

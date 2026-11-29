@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { AtSign, Bold, Code, CornerUpLeft, Italic, List, ListOrdered, Paperclip, Quote, Send, Smile, SquareCode, Strikethrough, Underline, Users, X } from "@lucide/svelte";
+  import { AtSign, Bold, Check, Code, CornerUpLeft, Italic, List, ListOrdered, Paperclip, Pencil, Quote, Send, Smile, SquareCode, Strikethrough, Underline, Users, X } from "@lucide/svelte";
   import { Tipex, type TipexEditor } from "@friendofsvelte/tipex";
   import { Placeholder } from "@tiptap/extensions";
   import StarterKit from "@tiptap/starter-kit";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
+  import type { JSONContent } from "@tiptap/core";
   import { buttonVariants, Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import EmojiPicker from "#lib/components/EmojiPicker.svelte";
@@ -11,18 +12,26 @@
   import IconButton from "#lib/components/IconButton.svelte";
   import { uploadAttachment } from "#lib/chat/chat-attachments";
   import { maxChatHtmlLength, maxChatTextLength, sanitizeChatHtml } from "#lib/chat/rich-chat";
-  import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate } from "#lib/chat/mentions";
+  import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
   import { getWorkspace } from "#lib/workspace";
 
   type DirectComposer = { busy: boolean; maxBytes: number; send: (text: string, html?: string) => Promise<boolean> };
   type ReplyDraft = { id: string; name: string; text: string };
-  let { channelId, channelName, direct, enabled, disabledHint = "Join a channel to send a message", replyTo, oncancelreply }: {
+  /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
+  type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
+  let { channelId, channelName, direct, enabled, disabledHint = "Join a channel to send a message", replyTo, oncancelreply,
+    editing, oncanceledit, onsaveedit }: {
     enabled: boolean;
     /** Placeholder shown while sending is unavailable. */
     disabledHint?: string;
     /** The channel message this draft answers. */
     replyTo?: ReplyDraft;
     oncancelreply?: () => void;
+    /** The message being edited; while set, submitting saves the edit instead of sending. */
+    editing?: EditDraft;
+    oncanceledit?: () => void;
+    /** Saves the edit; resolves true when it was saved. */
+    onsaveedit?: (text: string, html?: string, mentions?: MessageMentions) => Promise<boolean>;
   } & (
     { channelId: string; channelName: string; direct?: never } |
     { channelId?: never; channelName?: never; direct: DirectComposer }
@@ -41,7 +50,7 @@
   const busy = $derived(direct ? direct.busy : Boolean(workspace.pending));
   const rich = $derived(Boolean(direct) || workspace.richChat);
   const label = $derived(direct ? "Encrypted message" : "Channel message");
-  const sendLabel = $derived(direct ? "Send direct message" : "Send message");
+  const sendLabel = $derived(editing ? "Save edit" : direct ? "Send direct message" : "Send message");
   const placeholder = $derived(direct ? "Write a direct message"
     : enabled ? `Message #${channelName}` : disabledHint);
   const textLimit = $derived(direct?.maxBytes ?? maxChatTextLength);
@@ -73,6 +82,55 @@
     { label: "Bulleted list", icon: List, mark: "bulletList", apply: (draft: Editor) => draft.chain().focus().toggleBulletList().run() },
     { label: "Numbered list", icon: ListOrdered, mark: "orderedList", apply: (draft: Editor) => draft.chain().focus().toggleOrderedList().run() },
   ];
+
+  /** The unsent draft set aside while a message is being edited, restored afterwards. */
+  let setAside: { content: JSONContent | string; mentions: MentionCandidate[]; file?: File } | undefined;
+  let loadedEdit: string | undefined;
+
+  $effect(() => {
+    const target = editing;
+    const draft = editor;
+    if (rich && !draft) return;
+    untrack(() => {
+      if (target?.id === loadedEdit) return;
+      if (target) {
+        if (loadedEdit === undefined) setAside = { content: draft ? draft.getJSON() : message, mentions: plainMentions, file };
+        loadedEdit = target.id;
+        fill(draft ? target.html ?? plainDocument(target.text) : target.text, []);
+        file = undefined;
+      } else {
+        loadedEdit = undefined;
+        const previous = setAside;
+        setAside = undefined;
+        fill(previous?.content ?? "", previous?.mentions ?? []);
+        file = previous?.file;
+      }
+      mention = null;
+      formattingError = "";
+      void tick().then(focusComposer);
+    });
+  });
+
+  function plainDocument(text: string): JSONContent {
+    return { type: "doc", content: text.split("\n").map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })) };
+  }
+
+  /** Replaces the draft: editor JSON or HTML in the rich editor, plain text in the input. */
+  function fill(content: JSONContent | string, mentions: MentionCandidate[]) {
+    if (editor) {
+      editor.commands.setContent(content);
+      message = editor.getText({ blockSeparator: "\n" });
+    } else {
+      message = typeof content === "string" ? content : "";
+    }
+    plainMentions = mentions;
+  }
+
+  function focusComposer() {
+    if (editor) { editor.commands.focus("end"); return; }
+    field?.focus();
+    field?.setSelectionRange(message.length, message.length);
+  }
 
   $effect(() => {
     const editable = enabled && !busy;
@@ -124,8 +182,9 @@
 
   /** Handles suggestion navigation; returns true when the key was used. */
   function mentionKeys(event: KeyboardEvent) {
-    if (event.key === "Escape" && !candidates.length && replyTo) {
-      oncancelreply?.();
+    if (event.key === "Escape" && !candidates.length && (editing || replyTo)) {
+      if (editing) oncanceledit?.();
+      else oncancelreply?.();
       return true;
     }
     if (!candidates.length) return false;
@@ -240,20 +299,45 @@
     void insertText(`${before && !/\s/.test(before) ? " " : ""}${token} `);
   }
 
+  /** The draft's HTML, or undefined when it has no formatting; reports an error and returns null when it has too much. */
+  function draftHtml(text: string) {
+    const markup = rich && text && editor ? formattedMessage(editor) : undefined;
+    const html = markup ? sanitizeChatHtml(markup) || undefined : undefined;
+    if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
+    if (direct) formattingError = "This message has too much formatting.";
+    else workspace.actionError = "This message has too much formatting.";
+    return null;
+  }
+
+  async function saveEdit(target: EditDraft, text: string) {
+    if (!enabled || busy || draftTooLong || !onsaveedit || (!text && !target.attachment)) return;
+    const html = draftHtml(text);
+    if (html === null) return;
+    if (text === target.text.trim() && (html ?? "") === (target.html ?? "")) { oncanceledit?.(); return; }
+    // The editor holds every mention in the edited message, so an empty set clears the old ones.
+    const mentions = direct ? undefined : draftMentions() ?? (editor ? { accounts: [], roles: [] } : undefined);
+    if (!direct) {
+      const limit = workspace.maxWebSocketBytes;
+      const request = JSON.stringify({ version: 1, id: Number.MAX_SAFE_INTEGER, type: "message.edit", payload: { messageId: target.id, text, html, mentions } });
+      if (limit !== undefined && new TextEncoder().encode(request).byteLength > limit) {
+        workspace.actionError = "This message exceeds the server’s size limit. Shorten it or remove some formatting.";
+        return;
+      }
+    }
+    formattingError = "";
+    if (await onsaveedit(text, html, mentions)) oncanceledit?.();
+  }
+
   async function send(event: SubmitEvent) {
     event.preventDefault();
     const text = message.trim();
-    if (!enabled || busy || draftTooLong || (!text && !file)) return;
-    const markup = rich && text && editor ? formattedMessage(editor) : undefined;
-    const html = markup ? sanitizeChatHtml(markup) || undefined : undefined;
-    if ((markup?.length ?? 0) > maxChatHtmlLength || (html?.length ?? 0) > maxChatHtmlLength) {
-      if (direct) {
-        formattingError = "This message has too much formatting.";
-        return;
-      }
-      workspace.actionError = "This message has too much formatting.";
+    if (editing) {
+      await saveEdit(editing, text);
       return;
     }
+    if (!enabled || busy || draftTooLong || (!text && !file)) return;
+    const html = draftHtml(text);
+    if (html === null) return;
     if (direct) {
       formattingError = "";
       if (await direct.send(text, html)) {
@@ -298,7 +382,7 @@
 </script>
 
 {#snippet actions()}
-  {#if attaching}
+  {#if attaching && !editing}
     <input type="file" hidden bind:this={fileInput} onchange={(event) => {
       attachFile(event.currentTarget.files?.[0]);
       event.currentTarget.value = "";
@@ -312,13 +396,21 @@
   <TimestampPicker disabled={!enabled || busy} oninsert={insertTimestamp}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
   <Button type="submit" class="send-button" variant="default" aria-label={sendLabel} title={sendLabel}
-    disabled={!enabled || (!message.trim() && !file) || busy || draftTooLong}>
-    <Send size={17} />
+    disabled={!enabled || (!message.trim() && !file && !editing?.attachment) || busy || draftTooLong}>
+    {#if editing}<Check size={17} />{:else}<Send size={17} />{/if}
   </Button>
 {/snippet}
 
-<form class="composer" class:formatted={rich} class:replying={Boolean(replyTo)} onsubmit={send} ondragover={dragOver} ondrop={dropFile}>
-  {#if replyTo}
+<form class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile}>
+  {#if editing}
+    <div class="reply-draft" role="status">
+      <Pencil size={14} aria-hidden="true" />
+      <span class="reply-draft-label"><span class="reply-draft-heading"><strong>Editing message</strong></span>
+        <span class="reply-draft-text">Escape to cancel, Enter to save</span></span>
+      <button type="button" class="reply-draft-cancel" aria-label="Cancel edit" title="Cancel edit (Esc)" disabled={busy}
+        onclick={() => oncanceledit?.()}><X size={14} aria-hidden="true" /></button>
+    </div>
+  {:else if replyTo}
     <div class="reply-draft" role="status">
       <CornerUpLeft size={14} aria-hidden="true" />
       <span class="reply-draft-label">

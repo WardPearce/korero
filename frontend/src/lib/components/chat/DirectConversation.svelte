@@ -41,6 +41,8 @@
   let externalUrl = $state("");
   let pending = $state(false);
   let error = $state("");
+  /** The sent message loaded into the composer for editing. */
+  let editing = $state.raw<{ message: DirectMessageReference; text: string; html?: string } | null>(null);
   let historyError = $state("");
   let loadingHistory = $state(false);
   let historyLoaded = $state(false);
@@ -238,12 +240,24 @@
     return new TextEncoder().encode(content).length <= policy.maxBytes;
   }
 
-  async function edit(message: DirectMessageReference, text: string) {
-    if (!conversation) throw new Error("The conversation is unavailable.");
-    const content = encodeDirectContent(text);
-    if (!fits(content)) throw new Error(`Messages can use up to ${policy.maxBytes} bytes on this server.`);
-    const packet = await conversation.encrypt(content, message.id);
-    await directRequest(scope.connectionId, "direct.edit", packet);
+  async function edit(message: DirectMessageReference, text: string, html?: string) {
+    if (!conversation || !canSend || pending) return false;
+    const content = encodeDirectContent(text, html);
+    if (!fits(content)) {
+      error = `Messages can use up to ${policy.maxBytes} bytes on this server. Shorten this message or remove formatting.`;
+      return false;
+    }
+    pending = true;
+    error = "";
+    try {
+      await directRequest(scope.connectionId, "direct.edit", await conversation.encrypt(content, message.id));
+      return true;
+    } catch (cause) {
+      error = messageFrom(cause);
+      return false;
+    } finally {
+      pending = false;
+    }
   }
 
   async function remove(message: DirectMessageReference) {
@@ -309,10 +323,10 @@
         {@const previous = messages[index - 1]?.message}
         {#if content}
           <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
-            editText={own && canSendDirectMessages ? content.text : undefined} editLimit={policy.maxBytes}
-            onedit={own ? (text) => edit(message, text) : undefined}
+            editing={editing?.message.id === message.id}
+            onedit={own && canSendDirectMessages ? () => { editing = { message, text: content.text, html: content.html }; } : undefined}
             ondelete={own ? () => remove(message) : undefined}>
-            <RichMessage text={content.text} html={content.html} onlink={confirmLink} />
+            <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
           </ChatMessage>
         {:else}
           <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>
@@ -334,7 +348,10 @@
     {:else if !online}
       <p class="px-3 text-sm text-muted-foreground">This contact is offline. The server delivers your messages when they next connect.</p>
     {/if}
-    <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }} />
+    <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }}
+      editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html } : undefined}
+      oncanceledit={() => { editing = null; }}
+      onsaveedit={(text, html) => editing ? edit(editing.message, text, html) : Promise.resolve(false)} />
   </section>
   <Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title="Open external link?"
     description="This link opens a website outside Korero.chat. Check the address before continuing.">

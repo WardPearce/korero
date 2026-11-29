@@ -12,6 +12,7 @@
   import { apiFor, messageFrom, requestError, type Channel, type Member, type MemberRequest } from "#lib/connection/client";
   import { banDurationOptions, banPayload, type BanDuration } from "#lib/ban-duration";
   import { maxMemberVolume } from "#lib/preferences";
+  import { outranks } from "#lib/permissions";
   import { getWorkspace } from "#lib/workspace";
 
   let { channel, member, selected, onToggleSelection, onDragStart, onDragEnd }: {
@@ -30,15 +31,10 @@
   const ownAccount = $derived(member.accountId === snapshot?.account.id);
   const canOpenDirectMessage = $derived(!ownAccount && Boolean(snapshot?.directMessages && workspace.serverId));
   const canPoke = $derived(!ownAccount && Boolean(snapshot?.pokeMaxLength && snapshot.directMessages?.canSend));
-  const canModerate = $derived(!ownAccount && Boolean(member.role && snapshot?.lowerRoles?.includes(member.role)));
+  const canModerate = $derived(!ownAccount && outranks(snapshot, member.role));
   const displayedRole = $derived(member.role === "Guest" || member.role === "Member" ? undefined : member.role);
   const roles = $derived(canModerate ? snapshot?.assignableRoles ?? [] : []);
   const heldRoles = $derived(member.roles ?? (member.role ? [member.role] : []));
-  const baseRoles = ["Guest", "Member"];
-  /** Every account keeps Guest or Member, so the last one cannot be removed. */
-  function isLastBaseRole(role: string) {
-    return baseRoles.includes(role) && !heldRoles.some((held) => held !== role && baseRoles.includes(held));
-  }
   const canMute = $derived(canModerate && channel.canMute);
   const canKick = $derived(canModerate && snapshot?.serverPermissions.includes("kick"));
   const canBan = $derived(canModerate && snapshot?.serverPermissions.includes("ban"));
@@ -150,7 +146,7 @@
           <ContextMenu.SubContent class="max-h-(--bits-context-menu-content-available-height) overflow-y-auto">
             {#each roles as role (role)}
               {@const held = heldRoles.includes(role)}
-              <ContextMenu.CheckboxItem checked={held} disabled={held && isLastBaseRole(role)}
+              <ContextMenu.CheckboxItem checked={held}
                 onCheckedChange={(checked) => act({ kind: checked ? "role.add" : "role.remove", payload: { accountId: member.accountId, role } })}>
                 {role}
               </ContextMenu.CheckboxItem>

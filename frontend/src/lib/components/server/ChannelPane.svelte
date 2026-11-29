@@ -11,6 +11,7 @@
   import { groupChannelsByParent } from "#lib/channel-tree";
   import type { Channel, Member } from "#lib/connection/client";
   import { getWorkspace, type ChannelPlacement } from "#lib/workspace";
+  import { outranks } from "#lib/permissions";
 
   let { onjoin, oncreate, onedit, ondelete, onfooter }: {
     onjoin: (channel: Channel) => void;
@@ -87,7 +88,7 @@
   let online = $derived(view.phase === "online");
   const movableMembers = $derived(new Map(channels.flatMap((channel) =>
     channel.canMove ? membersIn(channel.id)
-      .filter((member) => member.accountId !== me?.id && member.role && snapshot?.lowerRoles?.includes(member.role))
+      .filter((member) => member.accountId !== me?.id && outranks(snapshot, member.role))
       .map((member) => [member.connectionId, channel.id] as const) : [])));
   const selectedMembers = $derived(new Map(
     memberSelection && online && memberSelection.connectionId === snapshot?.connectionId
@@ -99,7 +100,7 @@
   let filteredChannels = $derived(
     search.trim() ? channels.filter((channel) => channel.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : [],
   );
-  let canCreate = $derived(online && Boolean(snapshot?.serverPermissions.includes("createChannels")));
+  let canCreate = $derived(Boolean(snapshot?.serverPermissions.includes("createChannels")));
   let canReorder = $derived(online && !search.trim() && !pending &&
     Boolean(snapshot?.canReorderChannels || snapshot?.channels.some((channel) => channel.canEdit)));
 
@@ -530,9 +531,11 @@
     {/if}
   </div>
   <div class="channel-footer" {@attach onfooter}>
-    <Button variant="outline" title="Create channel" disabled={!canCreate || Boolean(pending)} onclick={oncreate}>
-      <Plus size={18} aria-hidden="true" /> Channel
-    </Button>
+    {#if canCreate}
+      <Button variant="outline" title="Create channel" disabled={!online || Boolean(pending)} onclick={oncreate}>
+        <Plus size={18} aria-hidden="true" /> Channel
+      </Button>
+    {/if}
     <div class="contents" bind:this={workspace.screenShareControlsTarget}></div>
   </div>
 </aside>

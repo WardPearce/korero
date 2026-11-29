@@ -185,7 +185,8 @@ export class Desktop {
           replyTo: typeof args.replyTo === "string" ? args.replyTo : undefined, mentions: args.mentions ?? undefined }));
       }
       case "view_channel": return this.#session(origin).viewChannel(connectionId, typeof channelId === "string" ? channelId : null);
-      case "edit_message": return this.#session(origin).run((wire) => wire.rpc("message.edit", { messageId, text }));
+      case "edit_message": return this.#session(origin).run((wire) => wire.rpc("message.edit", { messageId, text, html: html ?? undefined,
+        mentions: args.mentions ?? undefined }));
       case "delete_message": return this.#session(origin).run((wire) => wire.rpc("message.delete", { messageId }));
       case "react_message": return this.#session(origin).run((wire) => wire.rpc("message.react",
         { channelId, messageId, emoji: args.emoji, reacted: args.reacted === true }));

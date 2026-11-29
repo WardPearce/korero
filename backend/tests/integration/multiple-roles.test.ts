@@ -133,13 +133,21 @@ test("an actor cannot grant a role carrying permissions they lack", () => withSe
   expect((await grant(admin, member, "Cleaner")).status).toBe(200);
 }));
 
-test("an account keeps at least one base role", () => withServer(async (server, owner) => {
+test("an account can lose every role and then holds no permissions", () => withServer(async (server, owner) => {
   const { grant, revoke } = helpers(server, owner);
   const member = await server.register("Member");
-  expect((await revoke(owner, member, "Member")).status).toBe(409);
   expect((await grant(owner, member, "Guest")).status).toBe(200);
   expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Guest"] } });
-  expect((await revoke(owner, member, "Guest")).status).toBe(409);
+  expect(await revoke(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: [] } });
+  const socket = await server.ws(member);
+  const state = await socket.rpc<{ canSendText: boolean; serverPermissions: string[]; account: Device["account"] }>("state.get");
+  expect(state.serverPermissions).toEqual([]);
+  expect(state.canSendText).toBe(false);
+  expect(state.account.roles).toEqual([]);
+  await expect(socket.rpc("channel.join", { channelId: LOBBY })).rejects.toThrow("FORBIDDEN");
+  const listing = await server.call<{ accounts: { id: string; roles: string[]; editable: boolean }[] }>("/api/v1/admin/accounts", undefined, owner.accessToken);
+  expect(listing.payload.accounts.find(({ id }) => id === member.account.id)).toMatchObject({ roles: [], editable: true });
+  expect(await grant(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Member"] } });
 }));
 
 test("an account holds at most 25 roles", () => withServer(async (server, owner) => {

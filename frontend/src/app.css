@@ -539,6 +539,8 @@ body {
   padding: 8px 12px;
   border-top: 1px solid var(--border);
 }
+/* Members without the create-channel permission get no button; drop the bar until controls are portalled in. */
+.channel-footer:not(:has(> :not(.contents:empty))) { display: none; }
 
 /* A narrow channel pane compacts its top and bottom controls so they hold their
    shape instead of wrapping into tall, awkward stacks. */
