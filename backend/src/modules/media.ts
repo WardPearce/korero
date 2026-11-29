@@ -449,6 +449,18 @@ export class Media {
       workers: await Promise.all(this.slots.map(async ({ index, worker, rooms }) =>
         ({ index, pid: worker?.pid, rooms, usage: await worker?.getResourceUsage().catch(() => undefined) }))) };
   }
+  /** Live RTP throughput summed over every open WebRTC transport. */
+  async bandwidth() {
+    const transports = [...this.resources.values()].flatMap(({ transports }) => [...transports.values()]);
+    const stats = await Promise.all(transports.map(({ rtc }) => rtc.getStats().catch(() => [])));
+    let inboundBitrate = 0;
+    let outboundBitrate = 0;
+    for (const entry of stats.flat()) {
+      inboundBitrate += entry.recvBitrate ?? 0;
+      outboundBitrate += entry.sendBitrate ?? 0;
+    }
+    return { inboundBitrate, outboundBitrate, transports: transports.length };
+  }
   async close() {
     this.closed = true;
     for (const peerId of this.resources.keys()) this.detach(peerId);

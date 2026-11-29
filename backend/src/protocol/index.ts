@@ -48,6 +48,8 @@ export const httpBodies = {
   deleteRole: object({ name: roleName }),
   serverPreferences: object({
     motd: optional(t.String({ maxLength: 1000, pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$" })),
+    /** Formatted MOTD in the chat markup allowlist; an empty string clears it. Omitted alongside a new `motd` clears it too. */
+    motdHtml: optional(t.String({ maxLength: 32768 })),
     defaultRole: optional(roleName),
     defaultAudioBitrate: optional(nullable(int(32000, 128000))),
     maxAttachmentMiB: optional(int(1, maxSupportedAttachmentMiB)),
@@ -153,6 +155,7 @@ export const payloads = {
   "invitation.create": object({ expiresInSeconds: optional(int(1, 31536000)), expiresAt: optional(invitationExpiry),
     uses: optional(int(1, 10000)) }),
   "invitation.list": empty,
+  "invitation.analytics": empty,
   "invitation.update": object({ invitationId: id, ...httpBodies.invitationUpdate.properties }),
   "invitation.revoke": object({ invitationId: id }),
   "admin.diagnostics": empty,
@@ -176,6 +179,7 @@ export const payloads = {
   "direct.delete": object({ ...directAccount, id }),
   "direct.pending": empty,
   "direct.ack": object({ ids: list(id, 100, 1) }),
+  "chat.typing": t.Union([object({ channelId: id }), object({ accountId: id })]),
   "direct.poke": object({ ...directAccount, message: optional(t.String({ maxLength: pokeMaxLength, pattern: "^[^\\u0000-\\u001f\\u007f]*$" })) }),
   "media.capabilities": object({ kind: optional(t.Literal("video")) }),
   "media.transport.create": object({ direction: t.UnionEnum(["send", "receive"]), forceTcp: optional(t.Boolean()),

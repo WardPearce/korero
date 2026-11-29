@@ -56,6 +56,12 @@ export const invitations = sqliteTable("invitations", {
   expiresAt: integer("expires_at"), usesLeft: integer("uses_left"), revokedAt: integer("revoked_at"),
   adminOnly: integer("admin_only", { mode: "boolean" }).notNull().default(false),
 });
+/** One row per account that registered through an invitation. */
+export const invitationRedemptions = sqliteTable("invitation_redemptions", {
+  accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
+  invitationId: text("invitation_id").notNull().references(() => invitations.id),
+  redeemedAt: integer("redeemed_at").notNull(),
+}, (table) => [index("invitation_redemptions_invitation").on(table.invitationId, table.redeemedAt)]);
 export const setup = sqliteTable("setup", {
   id: integer().primaryKey(), digest: text().notNull(), expiresAt: integer("expires_at").notNull(),
 }, (table) => [check("setup_singleton", sql`${table.id} = 1`)]);

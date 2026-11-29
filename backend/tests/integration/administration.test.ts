@@ -498,6 +498,12 @@ test("live server preferences and paged audit history enforce role permissions",
       channels: expect.arrayContaining([expect.objectContaining({ id: channelId, audioBitrate: 128000 })]),
     });
     expect((await server.call("/api/v1/server/capabilities")).payload).toMatchObject({ targetAudioBitrate: 40000 });
+    const formattedMotd = { motd: "Bold welcome", motdHtml: "<p><strong>Bold</strong> welcome<script>alert(1)</script></p>" };
+    expect((await save(formattedMotd)).payload).toMatchObject({ motd: "Bold welcome", motdHtml: "<p><strong>Bold</strong> welcome</p>" });
+    expect(await ownerWs.rpc("state.get")).toMatchObject({ motd: "Bold welcome", motdHtml: "<p><strong>Bold</strong> welcome</p>" });
+    expect((await save({ motd: "Plain welcome" })).payload).toMatchObject({ motd: "Plain welcome", motdHtml: "" });
+    expect(await ownerWs.rpc("state.get")).not.toHaveProperty("motdHtml");
+    expect((await save({ motd: "", motdHtml: "<p>Orphaned</p>" })).payload).toMatchObject({ motd: "", motdHtml: "" });
     expect((await server.call("/api/v1/account", undefined, member.accessToken)).payload).toMatchObject({ role: "Member" });
     const registered = await server.register("New listener");
     expect(registered.account.role).toBe(listener.name);
@@ -637,3 +643,73 @@ test("channel permission settings list and apply per-role overrides over HTTP", 
       owner.accessToken, "PATCH")).status).toBe(403);
   } finally { await server.cleanup(); }
 }, 20000);
+
+test("server metrics report connected users, bandwidth and storage budgets to viewAdmin holders", async () => {
+  const server = await fixture();
+  try {
+    const owner = await server.owner();
+    const member = await server.register("Member");
+    const metrics = "/api/v1/admin/metrics";
+    expect((await server.call(metrics, undefined, member.accessToken)).response.status).toBe(403);
+    const ownerWs = await server.ws(owner);
+    await server.ws(owner);
+    await server.ws(member);
+    await ownerWs.rpc("message.send", { channelId: LOBBY, text: "hello metrics" });
+    type Metrics = {
+      connections: { users: number; connections: number; voiceChannels: number; maxUsers: number };
+      bandwidth: { inboundBitrate: number; outboundBitrate: number; egressLimit: number; transports: number };
+      storage: { messages: { used: number; limit: number }; attachments: { used: number; limit: number; enabled: boolean };
+        hostedAccounts: { used: number; limit: number; accounts: number; accountLimit: number; registration: string };
+        database: { bytes: number } };
+    };
+    const { response, payload } = await server.call<Metrics>(metrics, undefined, owner.accessToken);
+    expect(response.status).toBe(200);
+    expect(payload.connections).toMatchObject({ users: 2, connections: 3, voiceChannels: 0 });
+    expect(payload.connections.maxUsers).toBeGreaterThan(0);
+    expect(payload.bandwidth).toMatchObject({ inboundBitrate: 0, outboundBitrate: 0, transports: 0 });
+    expect(payload.bandwidth.egressLimit).toBeGreaterThan(0);
+    expect(payload.storage.messages.used).toBeGreaterThan(256);
+    expect(payload.storage.messages.limit).toBeGreaterThan(payload.storage.messages.used);
+    expect(payload.storage.attachments).toMatchObject({ used: 0, enabled: true });
+    expect(payload.storage.hostedAccounts).toMatchObject({ accounts: 0, registration: "closed" });
+    expect(payload.storage.database.bytes).toBeGreaterThan(0);
+  } finally { await server.cleanup(); }
+});
+
+test("invitation analytics report who invited whom and how many times each invitation was used", async () => {
+  const server = await fixture({ environment: { VOICE_SERVER_REGISTRATION: "invitation" } });
+  try {
+    const owner = await server.owner();
+    const path = "/api/v1/admin/invitations";
+    const moderatorInvite = (await server.call<{ token: string }>(path, {}, owner.accessToken)).payload;
+    const register = async (displayName: string, invitation: string) => (await server.call<Device>("/api/v1/auth/register", {
+      displayName, deviceName: "Test", identity: await server.proof("register", testIdentity()), invitation,
+    })).payload;
+    const moderator = await register("Moderator", moderatorInvite.token);
+    expect((await server.fail("/api/v1/admin/accounts/roles", { accountId: moderator.account.id, role: "Moderator" },
+      owner.accessToken, "POST")).status).toBe(200);
+    const created = (await server.call<{ id: string; token: string }>(path, {}, moderator.accessToken)).payload;
+    const alice = await register("Alice", created.token);
+    const bobby = await register("Bobby", created.token);
+    await server.call(`${path}/${created.id}`, undefined, owner.accessToken, "DELETE");
+
+    type Analytics = {
+      inviters: { accountId: string; displayName: string; invitations: number; uses: number }[];
+      redemptions: { invitationId: string; accountId: string; displayName: string; invitedBy: string; invitedByName: string; redeemedAt: number }[];
+    };
+    const analytics = (device: Device) => server.call<Analytics>(`${path}/analytics`, undefined, device.accessToken);
+    const all = (await analytics(owner)).payload;
+    expect(all.inviters).toEqual([
+      { accountId: moderator.account.id, displayName: "Moderator", invitations: 1, uses: 2 },
+      { accountId: owner.account.id, displayName: "Owner", invitations: 1, uses: 1 },
+    ]);
+    expect(all.redemptions.map(({ displayName, invitedByName }) => [displayName, invitedByName]).sort())
+      .toEqual([["Alice", "Moderator"], ["Bobby", "Moderator"], ["Moderator", "Owner"]]);
+    expect(all.redemptions.find(({ accountId }) => accountId === alice.account.id)).toMatchObject({ invitationId: created.id, invitedBy: moderator.account.id });
+
+    const own = (await analytics(moderator)).payload;
+    expect(own.inviters.map(({ accountId }) => accountId)).toEqual([moderator.account.id]);
+    expect(own.redemptions.map(({ accountId }) => accountId).sort()).toEqual([alice.account.id, bobby.account.id].sort());
+    expect((await server.fail(`${path}/analytics`, undefined, alice.accessToken, "GET")).status).toBe(403);
+  } finally { await server.cleanup(); }
+});

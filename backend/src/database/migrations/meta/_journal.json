@@ -176,6 +176,13 @@
       "when": 1795878665558,
       "tag": "0024_replies_reactions_mentions",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795928978582,
+      "tag": "0025_invitation_redemptions",
+      "breakpoints": true
     }
   ]
 }

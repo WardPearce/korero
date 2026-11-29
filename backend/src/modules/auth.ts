@@ -1,9 +1,9 @@
-import { and, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, type SQL } from "drizzle-orm";
-import { integer, sqliteTable } from "drizzle-orm/sqlite-core";
+import { and, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { alias, integer, sqliteTable } from "drizzle-orm/sqlite-core";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 import type { Config } from "../config";
 import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, sortRoles, type Queries, type Role, type Store } from "../database";
-import { accountIdentities, accounts, accountRoles, bans, invitations, profilePictures, refreshHistory, rolesTable, sessions, settings, setup } from "../database/schema";
+import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions, invitations, profilePictures, refreshHistory, rolesTable, sessions, settings, setup } from "../database/schema";
 import { maxProfilePictureBytes } from "../protocol";
 import { Credentials, equalDigest, randomToken } from "../security/credentials";
 import { fail, ProtocolError, RateLimit } from "../security/errors";
@@ -26,7 +26,10 @@ const invitationRow = sqliteTable("invitations", { rowId: integer("rowid") });
 const invitationDetails = {
   id: invitations.id, createdBy: invitations.createdBy, expiresAt: invitations.expiresAt,
   usesLeft: invitations.usesLeft, revokedAt: invitations.revokedAt,
+  uses: sql<number>`(SELECT count(*) FROM ${invitationRedemptions} WHERE ${invitationRedemptions.invitationId} = ${invitations.id})`.mapWith(Number),
 };
+const inviter = alias(accounts, "inviter");
+const maxAnalyticsRedemptions = 200;
 const passwordKey = "serverPasswordHash";
 const maxIdentityChallenges = 512;
 const maxIdentityChallengesPerSource = 16;
@@ -267,6 +270,9 @@ export class Auth {
       }
       const role = tx.select({ value: settings.value }).from(settings).where(eq(settings.key, DEFAULT_ROLE_KEY)).get()?.value ?? INITIAL_ROLE;
       const result = this.createAccount(tx, name, device, role, identity, invitationId !== null);
+      if (invitationId !== null) {
+        tx.insert(invitationRedemptions).values({ accountId: result.account.id, invitationId, redeemedAt: Date.now() }).run();
+      }
       audit(tx, result.account.id, "account.registered", result.account.id, { role, invitationId });
       return result;
     }, { behavior: "immediate" });
@@ -524,6 +530,35 @@ export class Auth {
       .where(and(invitationScope(actor), includeRevoked ? undefined : isNull(invitations.revokedAt)))
       .orderBy(desc(invitationRow.rowId));
     return includeRevoked ? query.limit(100).all() : query.all();
+  }
+
+  /** Who invited whom. Administrators see every invitation, including revoked ones; others see their own. */
+  invitationAnalytics(actor: Account) {
+    const scope = invitationScope(actor);
+    const created = this.db.select({ accountId: invitations.createdBy, displayName: inviter.displayName, uses: invitationDetails.uses })
+      .from(invitations).innerJoin(inviter, eq(inviter.id, invitations.createdBy)).where(scope).all();
+    const inviters = new Map<string, { accountId: string; displayName: string; invitations: number; uses: number }>();
+    for (const row of created) {
+      const entry = inviters.get(row.accountId) ?? { accountId: row.accountId, displayName: row.displayName, invitations: 0, uses: 0 };
+      entry.invitations++;
+      entry.uses += row.uses;
+      inviters.set(row.accountId, entry);
+    }
+    const redemptions = this.db.select({
+      invitationId: invitationRedemptions.invitationId, redeemedAt: invitationRedemptions.redeemedAt,
+      accountId: accounts.id, displayName: accounts.displayName,
+      invitedBy: inviter.id, invitedByName: inviter.displayName,
+    }).from(invitationRedemptions)
+      .innerJoin(invitations, eq(invitations.id, invitationRedemptions.invitationId))
+      .innerJoin(accounts, eq(accounts.id, invitationRedemptions.accountId))
+      .innerJoin(inviter, eq(inviter.id, invitations.createdBy))
+      .where(scope)
+      .orderBy(desc(invitationRedemptions.redeemedAt), desc(invitationRedemptions.accountId))
+      .limit(maxAnalyticsRedemptions).all();
+    return {
+      inviters: [...inviters.values()].sort((a, b) => b.uses - a.uses || b.invitations - a.invitations || a.displayName.localeCompare(b.displayName)),
+      redemptions,
+    };
   }
 
   updateInvitation(actor: Account, id: string, changes: { expiresAt?: number | null; usesLeft?: number | null }) {

@@ -307,6 +307,9 @@ try {
   await alice.getByText("Bobby Renamed", { exact: true }).waitFor();
   await exactButton(alice, "Audit log").click();
   await alice.getByText("Updated message of the day", { exact: true }).waitFor();
+  await exactButton(alice, "Metrics").click();
+  await alice.getByText("Users online", { exact: true }).waitFor();
+  await alice.getByRole("meter", { name: "Messages" }).waitFor();
   await exactButton(alice, "Users").click();
   await exactButton(alice, "Ban Bobby Renamed").click();
   await alice.getByRole("combobox", { name: "Ban Bobby Renamed for" }).click();

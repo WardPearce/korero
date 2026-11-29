@@ -51,6 +51,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `name, permissions, mentionable?` | `{name, permissions, mentionable}` |
 | DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `name` | `{}` |
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
+| GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment and hosted-account storage budgets plus the database file size |
 | GET `/api/v1/admin/preferences` | `manageSettings` | — | Server preferences and allowed default roles |
 | PATCH `/api/v1/admin/preferences` | `manageSettings` | `motd?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?` | Updated server preferences |
 | POST `/api/v1/admin/invitations` | `manageInvitations` | `expiresAt?, expiresInSeconds?, uses?` | `id, token, expiresAt, usesLeft` |
@@ -249,6 +250,7 @@ password or permission-override fields.
 | `channel.view` | `channelId`, or null to stop | `{}` |
 | `channel.move` | `channelId` and either `connectionId` or `connectionIds` | `{}` |
 | `presence.set` | `muted?, deafened?, afk?, afkMessage?` | Member |
+| `chat.typing` | `channelId` or `accountId` | `{}` |
 | `role.add` | `accountId, role` | `{roles}` |
 | `role.remove` | `accountId, role` | `{roles}` |
 | `channel.override` | `channelId, role, permission, allow` | `{}` |
@@ -428,6 +430,15 @@ settings. Channel members include `afk` and `afkMessage` in snapshots and member
 events. Messages are single lines of up to 120 characters and are shared while
 AFK. An empty string clears the message.
 
+Typing indicators are ephemeral and never stored. Servers that support them
+advertise `typingIndicators` in server info. Clients send `chat.typing` at most
+once every 3 seconds while drafting a new message. They treat an indicator as
+ended 6 seconds after the last ping or when that account's message arrives.
+Channel pings require chat access to the channel and reach its chat readers,
+except the sender's own connections. Direct pings require `sendDirectMessages`
+and reach the recipient's online devices; they succeed without effect when the
+recipient is offline. Pings share a per-account limit of 40 per minute.
+
 ## Encrypted direct messages
 
 Snapshots advertise `directMessages: {maxBytes, persistent, offlineDelivery, canSend}`.
@@ -590,6 +601,7 @@ in `cameras` or through `media.cameraAvailable`.
 | `direct.edited` | Encrypted direct message packet with `editedAt` |
 | `direct.deleted` | `id, senderId, recipientId` |
 | `direct.poked` | `id, senderId, senderName, recipientId, message?` |
+| `chat.typing` | `channelId?, accountId, displayName` (no `channelId` for direct messages) |
 | `media.producerAvailable` | `channelId, producerId, connectionId` |
 | `media.producerClosed` | `channelId, producerId` |
 | `media.producerState` | `producerId, paused` |

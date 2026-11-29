@@ -5,7 +5,8 @@ import type { Config } from "../config";
 import { audit, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editableBuiltInRoles, INITIAL_ROLE, LOBBY,
   MAX_ACCOUNT_ROLES, inheritedChannelPermissions, limitAuditInserts, memberPermissions, permissions, pruneAudit, roles, type Permission, type Role, type Store } from "../database";
 import { accountRoleNames } from "./auth";
-import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions } from "../database/schema";
+import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions,
+  hostedAccounts, hostedAccountUsage, storedMessageUsage } from "../database/schema";
 import { attachmentDataLength, bytesPerMiB, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request } from "../protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "../security/errors";
 import { sanitizeChatHtml } from "../security/html";
@@ -95,6 +96,7 @@ export class Realtime {
   private readonly requestRate: RateLimit;
   private readonly messageRate: RateLimit;
   private readonly pokeRate = new RateLimit(6);
+  private readonly typingRate = new RateLimit(40);
   private readonly directMessages: DirectMessages;
   private readonly messageSearch: MessageSearch;
   private readonly messageStorage: MessageStorage;
@@ -109,6 +111,7 @@ export class Realtime {
   private readonly passwordWork = new PasswordWork();
   private readonly kicked = new Map<string, number>();
   private motd: string;
+  private motdHtml: string;
   private defaultRole: Role;
   private defaultAudioBitrate: number | null;
   private maxAttachmentMiB: number;
@@ -120,6 +123,7 @@ export class Realtime {
     this.directMessages = new DirectMessages(db, config, this.messageStorage);
     this.banner = db.select().from(settings).where(eq(settings.key, "bannerImageUrl")).get()?.value ?? null;
     this.motd = db.select().from(settings).where(eq(settings.key, "motd")).get()?.value ?? "";
+    this.motdHtml = db.select().from(settings).where(eq(settings.key, "motdHtml")).get()?.value ?? "";
     this.defaultRole = db.select().from(settings).where(eq(settings.key, DEFAULT_ROLE_KEY)).get()?.value ?? INITIAL_ROLE;
     const bitrate = db.select().from(settings).where(eq(settings.key, "defaultAudioBitrate")).get()?.value;
     this.defaultAudioBitrate = bitrate === undefined ? null : Number(bitrate);
@@ -674,7 +678,7 @@ export class Realtime {
   serverPreferences(accountId: string) {
     const actor = this.authorize(accountId, "manageSettings");
     const canSetDefaultRole = this.allowed(actor, "manageRoles");
-    return { motd: this.motd, defaultRole: this.defaultRole, canSetDefaultRole,
+    return { motd: this.motd, motdHtml: this.motdHtml, defaultRole: this.defaultRole, canSetDefaultRole,
       defaultRoles: canSetDefaultRole ? this.registrationRoles().filter((role) => this.canManageRole(actor, role)) : [],
       defaultAudioBitrate: this.defaultAudioBitrate, configuredAudioBitrate: this.config.media.target_audio_bitrate,
       audioBitrateLocked: process.env.VOICE_MEDIA_TARGET_AUDIO_BITRATE !== undefined,
@@ -683,6 +687,9 @@ export class Realtime {
   saveServerPreferences(accountId: string, changes: typeof httpBodies.serverPreferences.static) {
     const actor = this.authorize(accountId, "manageSettings");
     const motd = changes.motd?.trim() ?? this.motd;
+    // New text without markup is plain, so formatting from the previous message is dropped.
+    const motdHtml = !motd ? "" : changes.motdHtml !== undefined ? sanitizeChatHtml(changes.motdHtml) ?? ""
+      : changes.motd !== undefined && motd !== this.motd ? "" : this.motdHtml;
     const defaultRole = changes.defaultRole?.trim() ?? this.defaultRole;
     const bitrate = changes.defaultAudioBitrate === undefined ? this.defaultAudioBitrate : changes.defaultAudioBitrate;
     const attachmentMiB = changes.maxAttachmentMiB ?? this.maxAttachmentMiB;
@@ -692,7 +699,12 @@ export class Realtime {
     }
     if (bitrate !== this.defaultAudioBitrate && process.env.VOICE_MEDIA_TARGET_AUDIO_BITRATE !== undefined) fail("FORBIDDEN");
     this.db.transaction((tx) => {
-      if (motd !== this.motd) {
+      if (motdHtml !== this.motdHtml) {
+        if (motdHtml) tx.insert(settings).values({ key: "motdHtml", value: motdHtml })
+          .onConflictDoUpdate({ target: settings.key, set: { value: motdHtml } }).run();
+        else tx.delete(settings).where(eq(settings.key, "motdHtml")).run();
+      }
+      if (motd !== this.motd || motdHtml !== this.motdHtml) {
         tx.insert(settings).values({ key: "motd", value: motd }).onConflictDoUpdate({ target: settings.key, set: { value: motd } }).run();
         audit(tx, actor.id, "server.motd_changed", null, { enabled: Boolean(motd) });
       }
@@ -717,8 +729,9 @@ export class Realtime {
         });
       }
     }, { behavior: "immediate" });
-    const updateSnapshot = motd !== this.motd || bitrate !== this.defaultAudioBitrate || attachmentMiB !== this.maxAttachmentMiB;
+    const updateSnapshot = motd !== this.motd || motdHtml !== this.motdHtml || bitrate !== this.defaultAudioBitrate || attachmentMiB !== this.maxAttachmentMiB;
     this.motd = motd;
+    this.motdHtml = motdHtml;
     this.defaultRole = defaultRole;
     this.defaultAudioBitrate = bitrate;
     this.maxAttachmentMiB = attachmentMiB;
@@ -741,6 +754,31 @@ export class Realtime {
     const events = rows.slice(0, 100).map(({ event, actorName, targetAccountName, targetChannelName }) =>
       ({ ...event, actorName, targetName: targetAccountName ?? targetChannelName }));
     return { events, next: rows.length > 100 ? events.at(-1)!.id : null };
+  }
+  async metrics(accountId: string) {
+    this.authorize(accountId, "viewAdmin");
+    const bandwidth = await this.media.bandwidth();
+    this.authorize(accountId, "viewAdmin");
+    const { limits, messaging, server } = this.config;
+    const bytes = (value: unknown) => Number(value ?? 0);
+    const messageBytes = this.db.select({ bytes: storedMessageUsage.bytes }).from(storedMessageUsage).get()?.bytes ?? 0;
+    const attachmentBytes = bytes(this.db.select({ size: sum(attachments.size) }).from(attachments).get()?.size);
+    const hostedBytes = this.db.select({ bytes: hostedAccountUsage.bytes }).from(hostedAccountUsage).get()?.bytes ?? 0;
+    const hosted = this.db.select({ total: count() }).from(hostedAccounts).get()?.total ?? 0;
+    const [[databaseBytes] = []] = this.db.values<[number]>(sql`select page_count * page_size from pragma_page_count(), pragma_page_size()`);
+    return {
+      sampledAt: Date.now(),
+      connections: { users: this.online.size, connections: this.connected.size, voiceChannels: this.memberships.size,
+        maxUsers: server.max_users },
+      bandwidth: { ...bandwidth, egressLimit: this.config.media.max_rtp_egress_bitrate },
+      storage: {
+        messages: { used: messageBytes, limit: messaging.stored_message_bytes },
+        attachments: { used: attachmentBytes, limit: limits.stored_attachment_bytes, enabled: messaging.persistence },
+        hostedAccounts: { used: hostedBytes, limit: limits.hosted_account_bytes, accounts: hosted, accountLimit: limits.hosted_accounts,
+          registration: this.config["remote-account-host"].registration },
+        database: { bytes: bytes(databaseBytes) },
+      },
+    };
   }
   setBanner(accountId: string, url: string | null) {
     const actor = this.authorize(accountId, "manageSettings");
@@ -836,6 +874,7 @@ export class Realtime {
       ...this.allowed(account, "manageRoles") ? { accountsRevision: this.accountsRevision } : {},
       bannerImageUrl: this.bannerImageUrl,
       motd: this.motd,
+      ...this.motdHtml ? { motdHtml: this.motdHtml } : {},
       targetAudioBitrate: this.targetAudioBitrate,
       maxAttachmentBytes: this.maxAttachmentBytes,
       canReorderChannels: visible.some((channel) => this.allowed(account, "editChannels", channel)),
@@ -1747,6 +1786,7 @@ export class Realtime {
         return this.auth.invitation(actor, expiresInSeconds, uses, expiresAt);
       }
       case "invitation.list": this.require(actor, "manageInvitations"); return this.auth.invitations(actor);
+      case "invitation.analytics": this.require(actor, "manageInvitations"); return this.auth.invitationAnalytics(actor);
       case "invitation.update": {
         this.require(actor, "manageInvitations");
         const { invitationId, ...changes } = request.payload;
@@ -1824,6 +1864,23 @@ export class Realtime {
       case "direct.ack": {
         this.directMessages.acknowledge(actor.id, request.payload.ids);
         break;
+      }
+      case "chat.typing": {
+        this.typingRate.take(actor.id);
+        const payload = request.payload;
+        if ("channelId" in payload) {
+          const channel = this.channel(payload.channelId);
+          if (!this.canChat(peer, channel)) fail("FORBIDDEN");
+          this.broadcast(this.chatAudience(channel).filter((reader) => reader.account?.id !== actor.id), "chat.typing",
+            { channelId: channel.id, accountId: actor.id, displayName: actor.displayName });
+          return {};
+        }
+        this.require(actor, "sendDirectMessages");
+        if (actor.id === payload.accountId) fail("INVALID_REQUEST");
+        if (!isBanned(this.db, payload.accountId)) {
+          this.broadcast(this.activeDevices(payload.accountId), "chat.typing", { accountId: actor.id, displayName: actor.displayName });
+        }
+        return {};
       }
       case "direct.poke": {
         const { accountId, message } = request.payload;

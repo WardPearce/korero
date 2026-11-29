@@ -212,7 +212,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       identityEnrollment: true, channelBackgrounds: true, channelIcons: true, channelPermissions: true, serverAdministration: true, extendedServerAdministration: true,
       passwordRequired: auth.passwordRequired(),
       invitationPasswordBypass: true, bannerImageUrl: realtime.bannerImageUrl,
-      screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true,
+      screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true, typingIndicators: true,
       maxWebSocketBytes: config.limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes }))
     .get("/api/v1/server/capabilities", ({ request }) => {
       const access = request.headers.get("authorization");
@@ -335,6 +335,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       realtime.deleteRole(bearer(request).accountId, body.name.trim()), { body: httpBodies.deleteRole })
     .get("/api/v1/admin/audit", ({ request, query }) =>
       realtime.listAudit(bearer(request).accountId, query), { query: auditQuery })
+    .get("/api/v1/admin/metrics", ({ request }) => realtime.metrics(bearer(request).accountId))
     .get("/api/v1/admin/preferences", ({ request }) => realtime.serverPreferences(bearer(request).accountId))
     .patch("/api/v1/admin/preferences", ({ request, body }) =>
       realtime.saveServerPreferences(bearer(request).accountId, body), { body: httpBodies.serverPreferences })
@@ -348,6 +349,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
     .patch("/api/v1/channels/order", ({ request, body }) =>
       realtime.reorderChannel(bearer(request).accountId, body), { body: httpBodies.channelOrder })
     .get("/api/v1/admin/invitations", ({ request }) => ({ invitations: auth.invitations(manageInvitations(request), false) }))
+    .get("/api/v1/admin/invitations/analytics", ({ request }) => auth.invitationAnalytics(manageInvitations(request)))
     .post("/api/v1/admin/invitations", ({ request, body: { expiresInSeconds, uses, expiresAt } }) =>
       auth.invitation(manageInvitations(request), expiresInSeconds, uses, expiresAt),
       { body: payloads["invitation.create"] })
