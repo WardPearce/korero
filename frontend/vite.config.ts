@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { parse } from "smol-toml";
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 
 function loadBackendConfig() {
   const backend = resolve(__dirname, "../backend");
@@ -38,6 +38,7 @@ export default defineConfig(({ command, isPreview }) => {
       host: "127.0.0.1",
       port: 1420,
       strictPort: true,
+      fs: { allow: [searchForWorkspaceRoot(__dirname), resolve(__dirname, "../sdk")] },
       proxy: {
         "/api/v1/hosted-account/": {
           target: `${backendProtocol}://127.0.0.1:${port}`,
