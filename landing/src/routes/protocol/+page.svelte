@@ -534,7 +534,7 @@
 						</td>
 						<td><code>manageSettings</code></td>
 						<td>
-							<code>motd?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?</code>
+							<code>motd?, motdHtml?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?</code>
 						</td>
 						<td>Updated server preferences</td>
 					</tr>
@@ -652,7 +652,9 @@
 			changes. It stores event metadata, excluding credentials, message contents, and voice data.
 		</p>
 		<p>
-			Preferences apply live. Set <code>motd</code> to an empty string to clear the message. Set
+			Preferences apply live. Set <code>motd</code> to an empty string to clear the message.
+			<code>motdHtml</code> carries its formatting in the same markup allowlist as chat messages; the
+			server sanitizes it, and a new <code>motd</code> sent without <code>motdHtml</code> clears it. Set
 			<code>defaultAudioBitrate</code> to null to use the configured server value. The
 			<code>VOICE_MEDIA_TARGET_AUDIO_BITRATE</code> environment variable locks that default.
 			Changing
@@ -779,7 +781,8 @@
 				serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels
 			</code>. <code>totalUsers</code> counts registered accounts, including offline accounts. Each
 			presence entry represents one online account, even when that account has multiple connected
-			devices. Extended administration adds <code>motd</code> and the effective server
+			devices. Extended administration adds <code>motd</code>, <code>motdHtml</code> when the message has
+			formatting, and the effective server
 			<code>targetAudioBitrate</code> in bits per second. Changes to either value trigger
 			<code>state.invalidated</code>. <code>lowerRoles</code> lists roles below the caller in the
 			server hierarchy. <code>assignableRoles</code> lists roles the caller can assign to a

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowRight, Cable, LockKeyhole } from "@lucide/svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
+  import PasswordField from "#lib/components/fields/PasswordField.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -80,7 +81,7 @@
         <p class="field-hint">Enter the token to claim ownership, or leave it blank to connect as a member.</p>
       {/if}
       {#if needsPassword}
-        <label>Server password<Input type="password" autocomplete="current-password" required maxlength={128} bind:value={serverPassword} /></label>
+        <PasswordField label="Server password" autocomplete="current-password" required maxlength={128} bind:value={serverPassword} />
       {/if}
       {#if invitationRequired && !claimOwnership}
         <label>Invitation code

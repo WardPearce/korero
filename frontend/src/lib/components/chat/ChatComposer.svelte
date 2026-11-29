@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { AtSign, Bold, Check, Code, CornerUpLeft, Italic, List, ListOrdered, Paperclip, Pencil, Quote, Send, Smile, SquareCode, Strikethrough, Underline, Users, X } from "@lucide/svelte";
-  import { Tipex, type TipexEditor } from "@friendofsvelte/tipex";
-  import { Placeholder } from "@tiptap/extensions";
-  import StarterKit from "@tiptap/starter-kit";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { AtSign, Check, CornerUpLeft, Paperclip, Pencil, Send, Smile, Users, X } from "@lucide/svelte";
+  import type { TipexEditor } from "@friendofsvelte/tipex";
+  import { tick, untrack } from "svelte";
   import type { JSONContent } from "@tiptap/core";
   import { buttonVariants, Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import EmojiPicker from "#lib/components/EmojiPicker.svelte";
   import TimestampPicker from "#lib/components/chat/TimestampPicker.svelte";
+  import RichTextEditor from "#lib/components/chat/RichTextEditor.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import { uploadAttachment } from "#lib/chat/chat-attachments";
   import { maxChatHtmlLength, maxChatTextLength, sanitizeChatHtml } from "#lib/chat/rich-chat";
+  import { editorCharBefore, editorText, formattedHtml, paddedTimestamp, plainDocument, type RichEditor } from "#lib/chat/rich-editor";
   import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
   import { getWorkspace } from "#lib/workspace";
 
@@ -63,25 +63,7 @@
   const candidates = $derived(!direct && mention && enabled && !busy
     ? mentionCandidates(workspace.view.snapshot, workspace.view.messages.filter((entry) => entry.channelId === channelId), mention.query) : []);
   const selectedCandidate = $derived(activeCandidate < candidates.length ? activeCandidate : 0);
-  const extensions = [
-    StarterKit.configure({ heading: false, horizontalRule: false, trailingNode: false,
-      link: { openOnClick: false, defaultProtocol: "https" } }),
-    Placeholder.configure({ placeholder: () => placeholder, showOnlyWhenEditable: false }),
-    MentionNode,
-  ];
-
-  type Editor = NonNullable<TipexEditor>;
-  const formatting = [
-    { label: "Bold", icon: Bold, mark: "bold", apply: (draft: Editor) => draft.chain().focus().toggleBold().run() },
-    { label: "Italic", icon: Italic, mark: "italic", apply: (draft: Editor) => draft.chain().focus().toggleItalic().run() },
-    { label: "Underline", icon: Underline, mark: "underline", apply: (draft: Editor) => draft.chain().focus().toggleUnderline().run() },
-    { label: "Strikethrough", icon: Strikethrough, mark: "strike", apply: (draft: Editor) => draft.chain().focus().toggleStrike().run() },
-    { label: "Inline code", icon: Code, mark: "code", apply: (draft: Editor) => draft.chain().focus().toggleCode().run() },
-    { label: "Code block", icon: SquareCode, mark: "codeBlock", apply: (draft: Editor) => draft.chain().focus().toggleCodeBlock().run() },
-    { label: "Quote", icon: Quote, mark: "blockquote", apply: (draft: Editor) => draft.chain().focus().toggleBlockquote().run() },
-    { label: "Bulleted list", icon: List, mark: "bulletList", apply: (draft: Editor) => draft.chain().focus().toggleBulletList().run() },
-    { label: "Numbered list", icon: ListOrdered, mark: "orderedList", apply: (draft: Editor) => draft.chain().focus().toggleOrderedList().run() },
-  ];
+  type Editor = RichEditor;
 
   /** The unsent draft set aside while a message is being edited, restored afterwards. */
   let setAside: { content: JSONContent | string; mentions: MentionCandidate[]; file?: File } | undefined;
@@ -111,15 +93,11 @@
     });
   });
 
-  function plainDocument(text: string): JSONContent {
-    return { type: "doc", content: text.split("\n").map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })) };
-  }
-
   /** Replaces the draft: editor JSON or HTML in the rich editor, plain text in the input. */
   function fill(content: JSONContent | string, mentions: MentionCandidate[]) {
     if (editor) {
       editor.commands.setContent(content);
-      message = editor.getText({ blockSeparator: "\n" });
+      message = editorText(editor);
     } else {
       message = typeof content === "string" ? content : "";
     }
@@ -131,17 +109,6 @@
     field?.focus();
     field?.setSelectionRange(message.length, message.length);
   }
-
-  $effect(() => {
-    const editable = enabled && !busy;
-    if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
-  });
-
-  onDestroy(() => {
-    const draft = editor;
-    // TipTap can emit a final transaction during destruction.
-    queueMicrotask(() => draft?.destroy());
-  });
 
   function trackEditorMention(draft: Editor) {
     const { selection } = draft.state;
@@ -216,28 +183,12 @@
     return collectMentions(plainMentions.filter(({ label }) => message.includes(`@${label}`)));
   }
 
-  function configureEditor({ editor: draft }: { editor: Editor }) {
-    draft.on("selectionUpdate", () => trackEditorMention(draft));
-    draft.setOptions({ editorProps: {
-      attributes: { "aria-label": label, "aria-multiline": "true", role: "textbox" },
-      transformPastedHTML: sanitizeChatHtml,
-      handleKeyDown(view, event) {
-        if (draft.isEditable && mentionKeys(event)) { event.preventDefault(); return true; }
-        if (!draft.isEditable || event.key !== "Enter" || event.isComposing || view.composing || event.keyCode === 229 || event.shiftKey || event.altKey) return false;
-        if (!direct && !event.ctrlKey && !event.metaKey && (draft.isActive("listItem") || draft.isActive("codeBlock"))) return false;
-        view.dom.closest("form")?.requestSubmit();
-        return true;
-      },
-    } });
-  }
-
-  function formattedMessage(draft: Editor) {
-    let formatted = false;
-    draft.state.doc.descendants((node) => {
-      if (node.marks.length || (!node.isText && node.type.name !== "paragraph" && node.type.name !== "hardBreak")) formatted = true;
-      return !formatted;
-    });
-    return formatted ? draft.getHTML() : undefined;
+  function editorKeys(draft: Editor, view: Editor["view"], event: KeyboardEvent) {
+    if (draft.isEditable && mentionKeys(event)) { event.preventDefault(); return true; }
+    if (!draft.isEditable || event.key !== "Enter" || event.isComposing || view.composing || event.keyCode === 229 || event.shiftKey || event.altKey) return false;
+    if (!direct && !event.ctrlKey && !event.metaKey && (draft.isActive("listItem") || draft.isActive("codeBlock"))) return false;
+    view.dom.closest("form")?.requestSubmit();
+    return true;
   }
 
   function attachFile(next?: File) {
@@ -293,15 +244,13 @@
   }
 
   function insertTimestamp(token: string) {
-    // Pad with spaces so the token never merges into a neighbouring word.
-    const before = editor ? editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 1), editor.state.selection.from)
-      : message.slice(0, field?.selectionStart ?? message.length).slice(-1);
-    void insertText(`${before && !/\s/.test(before) ? " " : ""}${token} `);
+    const before = editor ? editorCharBefore(editor) : message.slice(0, field?.selectionStart ?? message.length).slice(-1);
+    void insertText(paddedTimestamp(token, before));
   }
 
   /** The draft's HTML, or undefined when it has no formatting; reports an error and returns null when it has too much. */
   function draftHtml(text: string) {
-    const markup = rich && text && editor ? formattedMessage(editor) : undefined;
+    const markup = rich && text && editor ? formattedHtml(editor) : undefined;
     const html = markup ? sanitizeChatHtml(markup) || undefined : undefined;
     if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
     if (direct) formattingError = "This message has too much formatting.";
@@ -443,23 +392,12 @@
     </div>
   {/if}
   {#if rich}
-    <div class="rich-editor">
-      <Tipex {extensions} autofocus={false} focal={false} controlComponent={null} bind:tipex={editor}
-        oncreate={configureEditor} onupdate={({ editor: draft }) => {
-          message = draft.getText({ blockSeparator: "\n" });
-          formattingError = "";
-          trackEditorMention(draft);
-        }} />
-      <div class="editor-footer">
-        <div class="formatting" role="group" aria-label="Message formatting">
-          {#each formatting as format (format.mark)}
-            <IconButton label={format.label} active={editor?.isActive(format.mark) ?? false} disabled={!enabled || busy || !editor}
-              onclick={() => { if (editor) format.apply(editor); }}><format.icon size={15} /></IconButton>
-          {/each}
-        </div>
-        <div class="message-actions">{@render actions()}</div>
-      </div>
-    </div>
+    <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} extensions={[MentionNode]}
+      onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
+        message = editorText(draft);
+        formattingError = "";
+        trackEditorMention(draft);
+      }} />
     {#if formattingError}<p class="draft-limit" role="alert">{formattingError}</p>{/if}
     {#if draftTooLong}<p class="draft-limit" role="status">Messages can contain up to {textLimit} characters.</p>{/if}
   {:else}
@@ -473,24 +411,7 @@
 
 <style>
   .composer.formatted { grid-template-columns: minmax(0, 1fr); }
-  .rich-editor { border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); }
-  .rich-editor:focus-within { border-color: var(--input); }
-  .rich-editor :global(.tiptap) { min-height: 2.6rem; max-height: min(12rem, 30dvh); overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; padding: .55rem .7rem; outline: none; }
-  .rich-editor :global(.tiptap .is-editor-empty:first-child::before) { content: attr(data-placeholder); color: var(--muted-foreground); float: left; height: 0; pointer-events: none; }
-  .rich-editor :global(.tiptap ul), .rich-editor :global(.tiptap ol) { padding-inline-start: 1.45em; }
-  .rich-editor :global(.tiptap ul) { list-style: disc; }
-  .rich-editor :global(.tiptap ol) { list-style: decimal; }
-  .rich-editor :global(.tiptap a) { color: var(--primary); text-decoration: underline; }
-  .rich-editor :global(.tiptap blockquote) { border-inline-start: 2px solid var(--border); padding-inline-start: .65em; }
-  .rich-editor :global(.tiptap pre), .rich-editor :global(.tiptap code) { background: var(--muted); border-radius: var(--radius-sm); }
-  .rich-editor :global(.tiptap pre) { overflow-x: auto; padding: .4rem .55rem; }
-  .editor-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .5rem; padding: .25rem; border-top: 1px solid var(--border); }
-  .formatting, .message-actions { display: flex; align-items: center; gap: .25rem; }
-  .formatting { flex-wrap: wrap; }
-  .message-actions { margin-inline-start: auto; }
-  .formatting :global(.icon-button) { width: 1.8rem; height: 1.8rem; border-color: transparent; background: transparent; }
-  .formatting :global(.icon-button:hover) { background: var(--control-hover); }
-  .formatting :global(.icon-button[aria-pressed="true"]) { background: var(--control-selected); color: var(--primary); }
+  .message-actions { display: flex; align-items: center; gap: .25rem; margin-inline-start: auto; }
   .draft-limit { color: var(--destructive); font-size: var(--type-caption); }
   .attachment-draft, .reply-draft { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
   .reply-draft {
@@ -505,7 +426,7 @@
   }
   /* In the rich editor the strip sits on top of the editor as one control. */
   .composer.formatted.replying .reply-draft { margin-bottom: -8px; border-bottom: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
-  .composer.formatted.replying .rich-editor { border-start-start-radius: 0; border-start-end-radius: 0; }
+  .composer.formatted.replying :global(.rich-editor) { border-start-start-radius: 0; border-start-end-radius: 0; }
   .reply-draft :global(svg) { flex: none; }
   .reply-draft > :global(svg) { color: var(--primary); }
   .reply-draft-label { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; }
@@ -542,6 +463,5 @@
   .mention-suggestions button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius-sm); text-align: start; }
   .mention-suggestions [aria-selected="true"] button { background: var(--control-selected); }
   .mention-kind { margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--type-small); }
-  .rich-editor :global(.tiptap [data-mention]) { padding: 0 .2em; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); font-weight: 600; }
   .attachment-draft :global(svg) { flex: none; }
 </style>

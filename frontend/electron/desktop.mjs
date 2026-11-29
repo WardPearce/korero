@@ -6,7 +6,7 @@ import { TalkShortcut } from "./shortcuts.mjs";
 const publicEndpoints = new Set(["GET /api/v1/server/info", "GET /api/v1/server/capabilities"]);
 const endpoints = new Set([
   "GET /api/v1/account", "GET /api/v1/account/sessions", "PATCH /api/v1/account", "PATCH /api/v1/account/picture",
-  "GET /api/v1/admin/accounts", "GET /api/v1/admin/invitations", "GET /api/v1/admin/audit",
+  "GET /api/v1/admin/accounts", "GET /api/v1/admin/invitations", "GET /api/v1/admin/invitations/analytics", "GET /api/v1/admin/audit", "GET /api/v1/admin/metrics",
   "GET /api/v1/admin/password", "GET /api/v1/admin/preferences", "POST /api/v1/admin/accounts/roles", "DELETE /api/v1/admin/accounts/roles",
   "PATCH /api/v1/admin/roles/definition", "DELETE /api/v1/admin/roles/definition", "PATCH /api/v1/admin/banner",
   "PATCH /api/v1/admin/password", "PATCH /api/v1/admin/preferences", "PATCH /api/v1/admin/badges",
@@ -183,6 +183,16 @@ export class Desktop {
         if (typeof channelId !== "string") throw new Error("Choose a channel first.");
         return this.#session(origin).run((wire) => wire.rpc("message.send", { channelId, text, html: html ?? undefined,
           replyTo: typeof args.replyTo === "string" ? args.replyTo : undefined, mentions: args.mentions ?? undefined }));
+      }
+      case "send_typing": {
+        const target = typeof channelId === "string" ? { channelId }
+          : typeof args.accountId === "string" ? { accountId: args.accountId } : null;
+        if (!target) throw new Error("Unsupported server operation.");
+        const session = this.#connection(connectionId);
+        return session.run((wire) => {
+          if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+          return wire.rpc("chat.typing", target);
+        });
       }
       case "view_channel": return this.#session(origin).viewChannel(connectionId, typeof channelId === "string" ? channelId : null);
       case "edit_message": return this.#session(origin).run((wire) => wire.rpc("message.edit", { messageId, text, html: html ?? undefined,

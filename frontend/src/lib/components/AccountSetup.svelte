@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
+  import PasswordField from "#lib/components/fields/PasswordField.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Fingerprint } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -90,8 +91,10 @@
       bind:value={provider} disabled={busy} placeholder={defaultAccountProvider} /></label>
     <label>Username<Input autocomplete="username" required spellcheck="false" autocapitalize="off" maxlength={32}
       bind:value={username} disabled={busy} /></label>
-    <label>Password<Input type="password" required minlength={12} maxlength={256}
-      autocomplete={registering ? "new-password" : "current-password"} bind:value={password} disabled={busy} /></label>
+    {#key registering}
+      <PasswordField label="Password" required minlength={12} maxlength={256}
+        autocomplete={registering ? "new-password" : "current-password"} bind:value={password} disabled={busy} />
+    {/key}
     {#if creating}
       <Checkbox label="Use an identity backup" bind:checked={importing} disabled={busy} />
       {#if importing}

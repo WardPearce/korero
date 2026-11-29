@@ -8,7 +8,10 @@
 
   const workspace = getWorkspace();
   let account = $derived(workspace.view.snapshot?.account);
-  let accountName = $derived(account?.displayName ?? "");
+  // Depend on the name string, not the account object: the snapshot is replaced on every
+  // server update, which would otherwise reset the field while the user is typing.
+  let serverDisplayName = $derived(account?.displayName ?? "");
+  let accountName = $derived(serverDisplayName);
   let status = $state("");
   let profileError = $state("");
   let signOutError = $state("");

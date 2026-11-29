@@ -5,12 +5,13 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import VoiceBitrateField from "#lib/components/fields/VoiceBitrateField.svelte";
-  import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import MotdEditor from "./MotdEditor.svelte";
   import { onMount, tick, untrack } from "svelte";
-  import { Ellipsis, Search, Settings2, X } from "@lucide/svelte";
+  import { Ellipsis, Search, Settings2, UserRoundPlus, X } from "@lucide/svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ServerAuditLog from "./ServerAuditLog.svelte";
+  import ServerMetrics from "./ServerMetrics.svelte";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";
   import { banDurationOptions, banDurations, banPayload, type BanDuration } from "#lib/ban-duration";
@@ -33,6 +34,7 @@
     { id: "overview", label: "Overview", permission: "manageSettings" },
     { id: "users", label: "Users", permission: "manageRoles" },
     { id: "roles", label: "Roles", permission: "manageRoles" },
+    { id: "metrics", label: "Metrics", permission: "viewAdmin" },
     { id: "audit", label: "Audit log", permission: "viewAdmin" },
     { id: "invitation", label: "Invitations", permission: "manageInvitations" },
   ] as const;
@@ -58,15 +60,20 @@
   type ServerPreferences = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["preferences"]["get"]>>["data"], { motd: string }>;
   type InvitationList = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["invitations"]["get"]>>["data"], { invitations: unknown }>;
   type Invitation = InvitationList["invitations"][number];
+  type InvitationAnalytics = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["invitations"]["analytics"]["get"]>>["data"], { inviters: unknown }>;
   let tab = $state<Tab>("roles");
   let availableTabs = $derived(tabs.filter(({ id, permission }) => permissions.includes(permission) &&
-    (id === "overview" ? extended || bannerSupported : id !== "audit" || extended)));
+    (id === "overview" ? extended || bannerSupported : (id !== "audit" && id !== "metrics") || extended)));
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
   let members = $state.raw<Roles | null>(null);
   let pages = $state<(string | undefined)[]>([undefined]);
   let invitations = $state.raw<Invitation[] | null>(null);
+  let invitationAnalytics = $state.raw<InvitationAnalytics | null>(null);
+  let inviterNames = $derived(new Map(invitationAnalytics?.inviters.map(({ accountId, displayName }) => [accountId, displayName])));
+  let totalInvitations = $derived(invitationAnalytics?.inviters.reduce((total, { invitations }) => total + invitations, 0) ?? 0);
+  let totalInvitedJoins = $derived(invitationAnalytics?.inviters.reduce((total, { uses }) => total + uses, 0) ?? 0);
   let createdInvitation = $state.raw<{ id: string; url: string } | null>(null);
   let editedInvitation = $state.raw<Invitation | null>(null);
   let deletingInvitation = $state("");
@@ -141,12 +148,18 @@
   ];
   let serverPreferences = $state.raw<ServerPreferences | null>(null);
   let motd = $state("");
+  let motdHtml = $state("");
+  const maxMotdLength = 1000;
+  const motdTooLong = $derived(motd.trim().length > maxMotdLength);
+  /** Servers from before formatted messages keep the message as plain text. */
+  const motdFormatting = $derived(Boolean(serverPreferences && "motdHtml" in serverPreferences));
   let defaultRole = $state("");
   let voiceBitrate = $state<number | null>(null);
   let attachmentMiB = $state<number | undefined>();
   let defaultRoleOptions = $derived([...new Set([...(serverPreferences?.defaultRoles ?? []), serverPreferences?.defaultRole ?? ""])]
     .filter(Boolean).map((role) => ({ value: role, label: role })));
   let preferencesChanged = $derived(serverPreferences && (motd.trim() !== serverPreferences.motd ||
+    (motdFormatting && motdHtml !== (serverPreferences.motdHtml ?? "")) ||
     defaultRole !== serverPreferences.defaultRole || voiceBitrate !== serverPreferences.defaultAudioBitrate ||
     attachmentMiB !== serverPreferences.maxAttachmentMiB));
   let heading: HTMLHeadingElement;
@@ -350,6 +363,7 @@
   function applyPreferences(preferences: ServerPreferences) {
     serverPreferences = preferences;
     motd = preferences.motd;
+    motdHtml = preferences.motdHtml ?? "";
     defaultRole = preferences.defaultRole;
     voiceBitrate = preferences.defaultAudioBitrate;
     attachmentMiB = preferences.maxAttachmentMiB;
@@ -370,10 +384,16 @@
     const savePreferences = Boolean(current && preferencesChanged);
     const saveBanner = bannerChanged;
     if (!savePreferences && !saveBanner) return;
+    if (savePreferences && motdTooLong) {
+      notice = `The message of the day can contain up to ${maxMotdLength} characters.`;
+      return;
+    }
     void run(async () => {
       if (current && savePreferences) {
+        const motdChanged = motd.trim() !== current.motd || (motdFormatting && motdHtml !== (current.motdHtml ?? ""));
         const response = await apiFor(origin).admin.preferences.patch({
-          motd: motd.trim() === current.motd ? undefined : motd.trim(),
+          motd: motdChanged ? motd.trim() : undefined,
+          motdHtml: motdChanged && motdFormatting ? motdHtml : undefined,
           defaultRole: defaultRole === current.defaultRole ? undefined : defaultRole,
           defaultAudioBitrate: voiceBitrate === current.defaultAudioBitrate ? undefined : voiceBitrate,
           maxAttachmentMiB: attachmentMiB === current.maxAttachmentMiB ? undefined : attachmentMiB,
@@ -425,10 +445,14 @@
   }
 
   async function fetchInvitations() {
-    const response = await apiFor(origin).admin.invitations.get();
+    const api = apiFor(origin).admin.invitations;
+    const [response, analytics] = await Promise.all([api.get(), api.analytics.get()]);
     if (response.error) throw requestError(response.error);
     if (!response.data || !("invitations" in response.data)) throw requestError({ value: response.data });
+    if (analytics.error) throw requestError(analytics.error);
+    if (!analytics.data || !("inviters" in analytics.data)) throw requestError({ value: analytics.data });
     invitations = response.data.invitations;
+    invitationAnalytics = analytics.data;
   }
 
   function loadInvitations() {
@@ -504,6 +528,14 @@
   }
 </script>
 
+{#snippet analyticsEmpty(title: string, hint: string)}
+  <div class="analytics-empty">
+    <UserRoundPlus size={20} aria-hidden="true" />
+    <strong>{title}</strong>
+    <p class="field-hint">{hint}</p>
+  </div>
+{/snippet}
+
 {#snippet panelHeading(title: string, hint: string)}
   <div class="panel-heading"><div><h3>{title}</h3><p class="field-hint">{hint}</p></div></div>
 {/snippet}
@@ -539,10 +571,14 @@
           {#if extended && serverPreferences}
             <section class="admin-panel">
               {@render panelHeading("General", "What members see when they connect, and the role new accounts start with.")}
-              <label>Message of the day
-                <Textarea rows={4} maxlength={1000} disabled={busy} bind:value={motd} placeholder="Leave blank to hide the message" />
-              </label>
-              <p class="field-hint">Appears above the chat for connected members.</p>
+              <div class="motd-field">
+                <span>Message of the day</span>
+                <MotdEditor bind:text={motd} bind:html={motdHtml} disabled={busy} />
+              </div>
+              {#if motdTooLong}
+                <p class="field-hint motd-limit" role="status">The message of the day can contain up to {maxMotdLength} characters.</p>
+              {/if}
+              <p class="field-hint">Appears above the chat for connected members.{#if !motdFormatting} This server shows it as plain text.{/if}</p>
               <SelectField label="Default role for new members" options={defaultRoleOptions} bind:value={defaultRole}
                 disabled={busy || !serverPreferences.canSetDefaultRole || defaultRoleOptions.length < 2} />
               <p class="field-hint">New accounts get this role when they register.</p>
@@ -580,6 +616,8 @@
           </div>
         </form>
       {/if}
+    {:else if tab === "metrics" && extended && permissions.includes("viewAdmin")}
+      <ServerMetrics {origin} />
     {:else if tab === "audit" && extended && permissions.includes("viewAdmin")}
       <ServerAuditLog {origin} />
     {:else if tab === "roles" && permissions.includes("manageRoles")}
@@ -870,9 +908,13 @@
               <div>
                 <strong>{label}</strong>
                 <p class="field-hint">
-                  {invitationStatus(invitation)} · {invitation.usesLeft === null ? "Unlimited uses" : `${invitation.usesLeft} remaining`}
+                  {invitationStatus(invitation)} · {invitation.uses} joined
+                  · {invitation.usesLeft === null ? "Unlimited uses" : `${invitation.usesLeft} remaining`}
                   · {invitation.expiresAt === null ? "No expiration" : new Date(invitation.expiresAt).toLocaleString()}
                 </p>
+                {#if inviterNames.has(invitation.createdBy)}
+                  <p class="field-hint">Created by {inviterNames.get(invitation.createdBy)}</p>
+                {/if}
               </div>
               <div class="dialog-actions">
                 {#if deletingInvitation === invitation.id}
@@ -892,6 +934,56 @@
         <Button variant="outline" class="fit-action" onclick={loadInvitations}>Load invitations</Button>
       {/if}
       </section>
+      {#if invitationAnalytics}
+        <section class="admin-panel" aria-label="Invitation analytics">
+          {@render panelHeading("Invitation analytics", "Who invited whom, including deleted invitations. Administrators see every invitation; others see their own.")}
+          <dl class="stat-tiles">
+            <div><dt>Invitations created</dt><dd>{totalInvitations}</dd></div>
+            <div><dt>Joined by invitation</dt><dd>{totalInvitedJoins}</dd></div>
+            <div><dt>Inviters</dt><dd>{invitationAnalytics.inviters.length}</dd></div>
+          </dl>
+          <div class="analytics-columns">
+            <section aria-label="Top inviters">
+              <h4>Top inviters</h4>
+              {#if invitationAnalytics.inviters.length}
+                <ul class="analytics-list">
+                  {#each invitationAnalytics.inviters as inviter (inviter.accountId)}
+                    <li>
+                      <div>
+                        <strong>{inviter.displayName}</strong>
+                        <span class="field-hint">{inviter.invitations} {inviter.invitations === 1 ? "invitation" : "invitations"}</span>
+                      </div>
+                      <span class="analytics-count">{inviter.uses} joined</span>
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                {@render analyticsEmpty("No inviters yet", "Create an invitation above to start tracking who brings people in.")}
+              {/if}
+            </section>
+            <section aria-label="Recent joins">
+              <h4>Recent joins</h4>
+              {#if invitationAnalytics.redemptions.length}
+                <ul class="analytics-list">
+                  {#each invitationAnalytics.redemptions as joined (joined.accountId)}
+                    {@const when = new Date(joined.redeemedAt)}
+                    <li>
+                      <span class="join-avatar" aria-hidden="true">{Array.from(joined.displayName)[0]?.toUpperCase()}</span>
+                      <div>
+                        <strong>{joined.displayName}</strong>
+                        <span class="field-hint" title={`Invitation ${joined.invitationId.slice(0, 8)}`}>via {joined.invitedByName}</span>
+                      </div>
+                      <time class="field-hint" datetime={when.toISOString()} title={when.toLocaleString()}>{when.toLocaleDateString()}</time>
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                {@render analyticsEmpty("No joins yet", "People who register with an invitation link will appear here.")}
+              {/if}
+            </section>
+          </div>
+        </section>
+      {/if}
     {/if}
   </div>
 </div>
@@ -965,7 +1057,8 @@
   .permission-group legend { padding-inline: .25rem; font-weight: 600; }
   .admin-form { display: grid; gap: var(--ui-gap); }
   .admin-panel { display: grid; gap: 1rem; padding: var(--ui-gap); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
-  .admin-panel > label { display: grid; gap: .25rem; }
+  .admin-panel > label, .motd-field { display: grid; gap: .25rem; }
+  .motd-limit { color: var(--destructive); }
   .admin-panel > .field-hint { margin-block-start: -.6rem; }
   .panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; }
   .panel-heading h3 { margin: .2rem 0; }
@@ -973,6 +1066,24 @@
   .panel-count { min-width: 2rem; height: 2rem; padding-inline: .4rem; display: grid; place-items: center; border-radius: var(--radius-md); background: var(--muted); color: var(--muted-foreground); }
   .admin-panel .admin-members { max-height: none; }
   .admin-panel .admin-members li:last-child { border-bottom: 0; }
+  .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; margin: 0; }
+  .stat-tiles div { padding: .6rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
+  .stat-tiles dt { color: var(--muted-foreground); font-size: .8rem; }
+  .stat-tiles dd { margin: .15rem 0 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .analytics-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem 1.5rem; align-items: start; }
+  .analytics-columns > section { display: grid; gap: .4rem; min-width: 0; }
+  .analytics-columns h4 { margin: 0; font-size: .8rem; font-weight: 600; color: var(--muted-foreground); }
+  .analytics-columns p { margin: 0; }
+  .analytics-list { display: grid; max-height: 18rem; overflow: auto; margin: 0; padding: 0; list-style: none; }
+  .analytics-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--border); }
+  .analytics-list li:last-child { border-bottom: 0; }
+  .analytics-list li > div { display: grid; flex: 1; min-width: 0; }
+  .join-avatar { flex: none; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-weight: 600; font-size: .85rem; }
+  .analytics-empty { display: grid; justify-items: center; gap: .25rem; padding: 1rem; border: 1px dashed var(--border); border-radius: var(--radius-md); text-align: center; color: var(--muted-foreground); }
+  .analytics-empty strong { color: var(--foreground); font-weight: 600; }
+  .analytics-list strong, .analytics-list .field-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .analytics-list time, .analytics-count { flex: none; font-variant-numeric: tabular-nums; }
+  .analytics-count { font-weight: 600; }
   .invite-link { padding: var(--ui-gap); border: 1px solid var(--border); border-radius: var(--radius-md); }
 
 </style>

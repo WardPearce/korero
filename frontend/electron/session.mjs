@@ -18,8 +18,16 @@ function applyReaction(reactions = [], change, mine) {
   return next.filter(({ count }) => count > 0);
 }
 
+/** How long a typing indicator lasts after its most recent ping; matches the SDK's `typingExpiryMs`. */
+const typingExpiryMs = 6000;
+
+/** Removes the typing entry for an account whose message arrived; `channelId` is undefined for direct messages. */
+function withoutTyping(typing = [], channelId, accountId) {
+  return typing.filter((entry) => entry.accountId !== accountId || entry.channelId !== channelId);
+}
+
 export function offlineView(origin) {
-  return { origin, phase: "offline", snapshot: null, messages: [], messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, speaking: [], error: null };
+  return { origin, phase: "offline", snapshot: null, messages: [], messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], speaking: [], error: null };
 }
 
 export function readCredentials(value) {
@@ -375,7 +383,14 @@ export class DesktopSession {
     } else if (type === "message.created" && this.#chatChannels().has(payload.channelId) && !messages.some(({ id }) => id === payload.id)) {
       const inChannel = messages.filter(({ channelId }) => channelId === payload.channelId);
       const oldest = new Set(inChannel.slice(0, Math.max(0, inChannel.length + 1 - channelMessageLimit)));
-      this.#show({ messages: [...messages.filter((message) => !oldest.has(message)), payload] });
+      this.#show({ messages: [...messages.filter((message) => !oldest.has(message)), payload],
+        typing: withoutTyping(this.view.typing, payload.channelId, payload.senderId) });
+    } else if (type === "chat.typing") {
+      if (payload.accountId === snapshot.account.id) return;
+      const now = Date.now();
+      const entry = { ...payload, at: now };
+      this.#show({ typing: [...(this.view.typing ?? []).filter((current) => now - current.at <= typingExpiryMs &&
+        !(current.accountId === entry.accountId && current.channelId === entry.channelId)), entry] });
     } else if (type === "message.edited") {
       this.#show({ messages: messages.map((message) => message.id === payload.messageId
         ? { ...message, text: payload.text, html: payload.html, editedAt: payload.editedAt,
@@ -397,7 +412,11 @@ export class DesktopSession {
       this.#show({ lastPoke: payload });
     } else if (type.startsWith("direct.") && [payload?.senderId, payload?.recipientId].includes(snapshot.account.id)) {
       const matches = (message) => isSameDirectMessage(message, payload);
-      if (type === "direct.created") this.#addDirect(payload);
+      if (type === "direct.created") {
+        const typing = withoutTyping(this.view.typing, undefined, payload.senderId);
+        if (typing.length !== (this.view.typing ?? []).length) this.#show({ typing });
+        this.#addDirect(payload);
+      }
       if (type === "direct.edited") {
         const known = directMessages.find(matches);
         if (!known && payload.createdAt === undefined) return;

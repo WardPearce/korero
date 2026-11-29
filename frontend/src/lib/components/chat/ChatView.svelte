@@ -369,7 +369,7 @@
   {#if online && snapshot?.motd}
     <details class="server-motd" open>
       <summary>Message of the day</summary>
-      <p>{snapshot.motd}</p>
+      <div class="motd-body"><RichMessage text={snapshot.motd} html={snapshot.motdHtml} /></div>
     </details>
   {/if}
   {#if actionError || view.error || view.voiceError}
@@ -573,7 +573,8 @@
     background: var(--card);
   }
   .server-motd summary { width: fit-content; font-weight: 600; cursor: pointer; }
-  .server-motd p { margin: .25rem 0 0; max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .motd-body { margin: .25rem 0 0; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; }
+  .motd-body :global(p) { margin: 0; white-space: pre-wrap; }
   :global(.pins-popover) {
     width: min(26rem, calc(100vw - 1rem));
     max-height: min(70vh, 36rem);

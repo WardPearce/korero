@@ -6,7 +6,7 @@ export {
   isSameDirectMessage, messageFrom, offline, requestError,
   type Account, type ChannelData as Channel, type DirectMessage, type DirectMessageChange,
   type DirectMessageReference, type Member, type MemberRequest, type Message, type MessageReaction, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type Poke,
-  type ReplyPreview, type SearchCursor,
+  type ReplyPreview, type SearchCursor, type TypingEntry, typingExpiryMs,
   type RelayResponse, type ScreenShare, type ServerInfo, type Snapshot, type VoiceState,
 } from "korero-chat/source";
 export { call, desktopApp } from "./platform";
@@ -36,6 +36,14 @@ export async function channelMessageContext(origin: string, connectionId: string
   const session = browserSessions.session(origin);
   if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
   return session.messageContext(channelId, messageId);
+}
+
+/** Sends a typing ping to a channel's readers or a direct conversation partner. */
+export async function sendTyping(origin: string, connectionId: string, target: { channelId: string } | { accountId: string }) {
+  if (desktopApp()) return call("send_typing", { origin, connectionId, ...target });
+  const session = browserSessions.session(origin);
+  if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+  return session.typing(target);
 }
 
 /** Starts the signed-in session for a server prepared with `browserSessions.select` or `prepare_server`. */

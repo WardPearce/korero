@@ -28,6 +28,8 @@ export default defineConfig(({ command, isPreview }) => {
   return {
     plugins: [tailwindcss(), sveltekit()],
     clearScreen: false,
+    // The SDK is imported from source; pre-bundling would cache a stale copy after SDK edits.
+    optimizeDeps: { exclude: ["korero-chat"] },
     define: {
       "import.meta.env.VITE_DEFAULT_SERVER": JSON.stringify(voiceServer),
       "import.meta.env.VITE_DEV_ACCOUNT_PROVIDER": JSON.stringify(`localhost:${port}`),
