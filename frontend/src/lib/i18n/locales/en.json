@@ -126,6 +126,7 @@
     },
     "audio": {
       "modes": {
+        "automatic": "Automatic voice activation (Recommended)",
         "open": "Open microphone",
         "activity": "Voice activity",
         "pushToTalk": "Push-to-talk",
@@ -150,6 +151,8 @@
       "stopListening": "Stop listening",
       "listen": "Listen to microphone",
       "inputMode": "Input mode",
+      "automaticHint": "Adjusts when your microphone starts and stops transmitting as background noise changes.",
+      "automaticWaiting": "Waiting for voice",
       "holdHint": "Hold the shortcut to transmit.",
       "toggleHint": "Press once to transmit and again to stop.",
       "configureShortcut": "Configure talk shortcut",

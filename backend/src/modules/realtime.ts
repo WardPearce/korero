@@ -881,6 +881,7 @@ export class Realtime {
       motd: this.motd,
       ...this.motdHtml ? { motdHtml: this.motdHtml } : {},
       targetAudioBitrate: this.targetAudioBitrate,
+      messageHistoryCursor: true,
       maxAttachmentBytes: this.maxAttachmentBytes,
       canReorderChannels: visible.some((channel) => this.allowed(account, "editChannels", channel)),
       mentionableRoles: [...this.mentionableRoles],
@@ -1282,13 +1283,23 @@ export class Realtime {
     return this.db.select({ message: messages, senderName: accounts.displayName, attachment: { name: attachments.name, size: attachments.size } })
       .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, eq(attachments.messageId, messages.id));
   }
-  private history(peer: Peer, payload: { channelId: string; before?: number }) {
-    const channel = this.textChannel(peer, payload.channelId);
+  private history(peer: Peer, { channelId, before, beforeId }: { channelId: string; before?: number; beforeId?: string }) {
+    const channel = this.textChannel(peer, channelId);
+    if (beforeId !== undefined && before === undefined) fail("INVALID_REQUEST");
     if (!this.config.messaging.persistence) return [];
     const rows = this.storedChannelMessages().where(and(eq(messages.channelId, channel.id), gte(messages.createdAt, this.messageStorage.channelCutoff()),
-      payload.before === undefined ? undefined : lt(messages.createdAt, payload.before)))
+      before === undefined ? undefined : beforeId === undefined ? lt(messages.createdAt, before)
+        : sql`(${messages.createdAt}, ${messages.id}) < (${before}, ${beforeId})`))
       .orderBy(desc(messages.createdAt), desc(messages.id)).limit(100).all();
-    return this.messagePayloads(rows, peer.account!.id);
+    const page = [];
+    let bytes = 0;
+    for (const entry of this.messagePayloads(rows, peer.account!.id)) {
+      bytes += Buffer.byteLength(JSON.stringify(entry)) + 1;
+      // Leave room for the response envelope within the desktop client's 256 KiB frame limit.
+      if (bytes > 240 * 1024) break;
+      page.push(entry);
+    }
+    return page;
   }
   private pinnedMessages(peer: Peer, { channelId, before }: { channelId: string; before?: { id: string; pinnedAt: number } }) {
     const channel = this.textChannel(peer, channelId);

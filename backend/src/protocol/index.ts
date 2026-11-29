@@ -162,7 +162,7 @@ export const payloads = {
   "admin.audit": object({ before: optional(int(1, Number.MAX_SAFE_INTEGER)) }),
   "server.settings": object({ name: optional(displayName) }),
   "message.send": object({ channelId: id, text: text(8192), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions }),
-  "message.history": object({ channelId: id, before: optional(int(1, Number.MAX_SAFE_INTEGER)) }),
+  "message.history": object({ channelId: id, before: optional(int(1, Number.MAX_SAFE_INTEGER)), beforeId: optional(id) }),
   "message.context": object({ channelId: id, messageId: id }),
   "message.pins": object({ channelId: id, before: optional(object({ id, pinnedAt: int(1, Number.MAX_SAFE_INTEGER) })) }),
   "message.pin": object({ channelId: id, messageId: id, pinned: t.Boolean() }),

@@ -27,7 +27,7 @@ function withoutTyping(typing = [], channelId, accountId) {
 }
 
 export function offlineView(origin) {
-  return { origin, phase: "offline", snapshot: null, messages: [], messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], speaking: [], error: null };
+  return { origin, phase: "offline", snapshot: null, messages: [], channelHistory: {}, messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], speaking: [], error: null };
 }
 
 export function readCredentials(value) {
@@ -53,8 +53,8 @@ export class DesktopSession {
   #speaking = new Set();
   /** A channel whose chat is followed without joining it. */
   #viewed = null;
-  /** Channels whose history has been loaded on the current wire. */
-  #loaded = new Set();
+  /** History cursors for the channels kept on the current wire. */
+  #loaded = new Map();
 
   constructor(server, credentials, emit) {
     this.server = server;
@@ -247,9 +247,14 @@ export class DesktopSession {
 
   #keepChatMessages() {
     const channels = this.#chatChannels();
-    for (const id of this.#loaded) if (!channels.has(id)) this.#loaded.delete(id);
+    const channelHistory = {};
+    for (const [id, history] of this.#loaded) {
+      if (channels.has(id)) channelHistory[id] = history.next !== null;
+      else this.#loaded.delete(id);
+    }
+    const leftChannel = Object.keys(channelHistory).length !== Object.keys(this.view.channelHistory).length;
     const messages = this.view.messages.filter(({ channelId }) => channels.has(channelId));
-    if (messages.length !== this.view.messages.length) this.#show({ messages });
+    if (messages.length !== this.view.messages.length || leftChannel) this.#show({ messages, channelHistory });
   }
 
   /** Loads history for kept channels that have none yet. Runs on the session queue, so events wait for it. */
@@ -257,19 +262,41 @@ export class DesktopSession {
     this.#keepChatMessages();
     for (const channelId of this.#chatChannels()) {
       if (this.#loaded.has(channelId)) continue;
-      this.#loaded.add(channelId);
+      const history = { next: undefined, expanded: false };
+      this.#loaded.set(channelId, history);
       try {
-        const history = await wire.rpc("message.history", { channelId });
-        if (this.#wire !== wire || !this.#loaded.has(channelId)) continue;
-        const entries = new Map(history.reverse().map((message) => [message.id, message]));
-        const others = [];
-        for (const message of this.view.messages) {
-          if (message.channelId === channelId) entries.set(message.id, message);
-          else others.push(message);
-        }
-        this.#show({ messages: [...others, ...[...entries.values()].slice(-channelMessageLimit)] });
-      } catch {}
+        await this.#loadHistoryPage(wire, channelId, history);
+      } catch {
+        if (this.#wire === wire) this.#show({ channelHistory: { ...this.view.channelHistory, [channelId]: true } });
+      }
     }
+  }
+
+  loadOlderMessages(connectionId, channelId) {
+    return this.run(async (wire) => {
+      const history = this.#loaded.get(channelId);
+      if (this.connectionId !== connectionId || !history) throw new Error("The active channel changed.");
+      if (history.next === null) return false;
+      return this.#loadHistoryPage(wire, channelId, history);
+    });
+  }
+
+  async #loadHistoryPage(wire, channelId, history) {
+    const before = history.next;
+    const page = await wire.rpc("message.history", { channelId, before: before?.createdAt,
+      beforeId: this.view.snapshot?.messageHistoryCursor ? before?.id : undefined });
+    if (this.#wire !== wire) return false;
+    if (before && page.length) history.expanded = true;
+    history.next = page.at(-1) ?? null;
+    const entries = new Map(page.reverse().map((message) => [message.id, message]));
+    const others = [];
+    for (const message of this.view.messages) {
+      if (message.channelId === channelId) entries.set(message.id, message);
+      else others.push(message);
+    }
+    this.#show({ messages: [...others, ...entries.values()],
+      channelHistory: { ...this.view.channelHistory, [channelId]: history.next !== null } });
+    return page.length > 0;
   }
 
   viewChannel(connectionId, channelId) {
@@ -383,8 +410,12 @@ export class DesktopSession {
       this.#updateMember(payload, type === "channel.userLeft");
     } else if (type === "message.created" && this.#chatChannels().has(payload.channelId) && !messages.some(({ id }) => id === payload.id)) {
       const inChannel = messages.filter(({ channelId }) => channelId === payload.channelId);
-      const oldest = new Set(inChannel.slice(0, Math.max(0, inChannel.length + 1 - channelMessageLimit)));
+      const history = this.#loaded.get(payload.channelId);
+      const excess = history?.expanded ? 0 : Math.max(0, inChannel.length + 1 - channelMessageLimit);
+      const oldest = new Set(inChannel.slice(0, excess));
+      if (history && excess) history.next = inChannel[excess];
       this.#show({ messages: [...messages.filter((message) => !oldest.has(message)), payload],
+        channelHistory: history && excess ? { ...this.view.channelHistory, [payload.channelId]: true } : this.view.channelHistory,
         typing: withoutTyping(this.view.typing, payload.channelId, payload.senderId) });
     } else if (type === "chat.typing") {
       if (payload.accountId === snapshot.account.id) return;

@@ -87,13 +87,13 @@ export function disposeDeepFilter(node: AudioWorkletNode) {
   node.port.close();
 }
 
-export async function microphoneProcessor(audio: AudioContext, profile: AudioPreferences, whisper: boolean) {
+export async function microphoneProcessor(audio: AudioContext, profile: AudioPreferences, whisper: boolean, reportActivity = false) {
   await loadWorklet(audio, workletUrl);
   return new AudioWorkletNode(audio, "korero-voice", {
     channelCount: 1,
     channelCountMode: "explicit",
     outputChannelCount: [1],
-    processorOptions: { profile, whisper },
+    processorOptions: { profile, whisper, reportActivity },
   });
 }
 

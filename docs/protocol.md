@@ -273,7 +273,7 @@ password or permission-override fields.
 | `admin.diagnostics` | — | Counts, process CPU and memory, worker PID and native resource usage where available |
 | `admin.audit` | `before?` audit ID | Latest 100 matching audit records |
 | `message.send` | `channelId, text, html?, replyTo?, mentions?: {accounts?, roles?}` | `{messageId}` |
-| `message.history` | `channelId` and optional `before` timestamp | Up to 100 channel messages in descending time order |
+| `message.history` | `channelId, before?, beforeId?` | Up to 100 channel messages, ordered by descending timestamp and ID, within a 240 KiB page budget |
 | `message.context` | `channelId, messageId` | Target message and up to 20 stored messages on either side, oldest first |
 | `message.pins` | `channelId, before?: {pinnedAt, id}` | `{messages, next}` with up to 50 pinned-message previews, newest pin first |
 | `message.pin` | `channelId, messageId, pinned` | `{}` |
@@ -410,6 +410,10 @@ plain-text representation. `maxWebSocketBytes` caps the UTF-8 request envelope.
 Treat received markup as untrusted and render it only
 after sanitizing it against a strict formatting allowlist, or display `text`.
 Channel message objects have a null `recipientId`.
+When the snapshot advertises `messageHistoryCursor: true`, pass the last returned
+message's `createdAt` as `before` and its `id` as `beforeId` to fetch the next
+older page. A request with just `before` returns messages with strictly older
+timestamps. History ends when the server returns an empty array.
 An attachment is sent as one channel message with an optional caption. Use standard
 padded base64 for `data`. Server info and connection snapshots advertise the current
 decoded file limit as `maxAttachmentBytes`. Administrators can set `maxAttachmentMiB`

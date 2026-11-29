@@ -81,6 +81,19 @@ jobs:
             fi
           done
 
+      - name: Verify Linux update metadata
+        if: runner.os == 'Linux'
+        run: |
+          bun -e '
+            const manifest = Bun.YAML.parse(await Bun.file("desktop-dist/latest-linux.yml").text());
+            for (const format of ["deb", "rpm", "AppImage"]) {
+              const packages = new Bun.Glob(`*.${format}`).scanSync("desktop-dist");
+              if (![...packages].some((name) => manifest.files?.some(({ url, sha512 }) => url === name && sha512))) {
+                throw new Error(`Missing update metadata for .${format}`);
+              }
+            }
+          '
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runtime }}

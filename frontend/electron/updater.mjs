@@ -7,29 +7,40 @@ import { promisify } from "node:util";
 
 const checkInterval = 6 * 60 * 60 * 1000;
 
-async function supportsUpdates() {
-  if (!app.isPackaged || !existsSync(join(process.resourcesPath, "app-update.yml"))) return false;
+async function getUpdater() {
+  if (!app.isPackaged || !existsSync(join(process.resourcesPath, "app-update.yml"))) return;
   switch (process.platform) {
-    case "linux":
-      return isAbsolute(process.env.APPIMAGE ?? "") && !process.env.SNAP;
+    case "linux": {
+      if (process.env.SNAP) return;
+      if (isAbsolute(process.env.APPIMAGE ?? "")) return new electronUpdater.AppImageUpdater();
+
+      let packageType;
+      try {
+        packageType = readFileSync(join(process.resourcesPath, "package-type"), "utf8").trim();
+      } catch (error) {
+        if (error.code !== "ENOENT") console.error("Could not read update package type:", error);
+      }
+      if (packageType === "deb") return new electronUpdater.DebUpdater();
+      if (packageType === "rpm") return new electronUpdater.RpmUpdater();
+      return;
+    }
     case "win32": {
       // The ZIP and 7z packages share the Windows app bundle. Only NSIS adds an uninstaller.
       const executable = basename(process.execPath, ".exe");
-      return existsSync(join(dirname(process.execPath), `Uninstall ${executable}.exe`));
+      if (existsSync(join(dirname(process.execPath), `Uninstall ${executable}.exe`))) return electronUpdater.autoUpdater;
+      return;
     }
     case "darwin":
       // Squirrel.Mac requires a signing identity. Release builds can also be ad hoc signed.
       return promisify(execFile)("/usr/bin/codesign", [
         "--verify", "--ignore-resources", "-R=anchor apple generic", resolve(process.resourcesPath, "../.."),
-      ]).then(() => true, () => false);
-    default:
-      return false;
+      ]).then(() => electronUpdater.autoUpdater, () => undefined);
   }
 }
 
 export async function createUpdater(send) {
-  const supported = await supportsUpdates();
-  const updater = supported ? electronUpdater.autoUpdater : undefined;
+  const updater = await getUpdater();
+  const supported = Boolean(updater);
   const settingsFile = join(app.getPath("userData"), "updates.json");
   let automatic = false;
   if (supported) {
@@ -89,7 +100,7 @@ export async function createUpdater(send) {
     await download();
     if (!["ready", "installFailed"].includes(state.status)) return;
     publish({ status: "installing" });
-    if (process.platform === "linux") {
+    if (updater instanceof electronUpdater.AppImageUpdater) {
       // The AppImage updater starts its replacement before this process releases the single-instance lock.
       // Schedule the replacement through Electron after a successful install instead.
       let executable = process.env.APPIMAGE;

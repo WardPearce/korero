@@ -25,6 +25,11 @@ export async function channelPins(origin: string, connectionId: string, channelI
   return session.pinnedMessages(channelId, before);
 }
 
+export async function loadOlderChannelMessages(origin: string, connectionId: string, channelId: string) {
+  return desktopApp() ? call<boolean>("load_older_messages", { origin, connectionId, channelId })
+    : browserSessions.session(origin).loadOlderMessages(connectionId, channelId);
+}
+
 export async function channelSearch(origin: string, connectionId: string, channelId: string, query: string, before?: SearchCursor) {
   if (desktopApp()) return call<MessageSearchPage>("message_search", { origin, connectionId, channelId, query, before });
   const session = browserSessions.session(origin);
