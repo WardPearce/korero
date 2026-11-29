@@ -31,8 +31,8 @@ that shows up next to the other storage budgets.
 
 - Uploads letting a client store unbounded data, or bypassing the budget through renames or
   races.
-- A served image running script. No SVG, and responses use a fixed image `Content-Type`
-  with `nosniff`.
+- A served image running script. No SVG is accepted, and the MIME type always comes from
+  the bytes.
 - Deleting an emoji breaking how old messages render.
 - Custom emojis disappearing when message retention expires or when persistence is off.
 
@@ -114,10 +114,10 @@ WebSocket frames:
 
 - `POST /api/v1/emojis` with `{ kind, name, data: base64 }`. Needs `manageEmojis`, is
   rate-limited per account and returns the emoji metadata.
-- `GET /api/v1/emojis/:id` returns the image bytes. Any signed-in account can call it. The
-  response has `Content-Type` from the stored MIME type, `X-Content-Type-Options: nosniff`,
-  and `Cache-Control: private, max-age=31536000, immutable`. That caching is safe because
-  the ID never points to different bytes.
+- `GET /api/v1/emojis/:id` returns `{ mime, data: base64 }` as JSON, matching how profile
+  pictures load with a bearer token. Any signed-in account can call it. The response has
+  `Cache-Control: private, max-age=31536000, immutable`. That caching is safe because the
+  ID never points to different bytes. Clients cache the image by ID with no expiry.
 
 The realtime requests are:
 
