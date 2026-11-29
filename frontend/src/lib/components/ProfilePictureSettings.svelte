@@ -5,7 +5,6 @@
   import { Upload } from "@lucide/svelte";
   import { onDestroy } from "svelte";
   import Cropper from "cropperjs";
-  import "cropperjs/dist/cropper.css";
   import { Button } from "#lib/components/ui/button/index.js";
   import { messageFrom, type Account } from "#lib/connection/client";
   import { encodeProfilePictureCanvas, maxProfilePictureBytes, updateProfilePicture } from "#lib/identity/profile-picture";
@@ -60,21 +59,26 @@
     source = objectUrl;
   }
 
+  // A square canvas with the selection pinned over all of it: dragging pans the image and the wheel
+  // or a pinch zooms it. `max-inset="0"` rejects any transform that would leave part of the selection
+  // uncovered, so the crop is always filled by the picture.
+  const cropTemplate = `<cropper-canvas background>
+    <cropper-image initial-fit="cover" min-fit="cover" max-inset="0" translatable scalable></cropper-image>
+    <cropper-selection initial-coverage="1" aspect-ratio="1" outlined>
+      <cropper-grid role="grid" covered></cropper-grid>
+      <cropper-handle action="move" plain></cropper-handle>
+    </cropper-selection>
+  </cropper-canvas>`;
+
   function initCropper() {
     const image = imageElement;
     if (!image || cropper) return;
-    cropper = new Cropper(image, {
-      aspectRatio: 1,
-      viewMode: 1,
-      dragMode: "move",
-      autoCropArea: 1,
-      movable: true,
-      zoomable: true,
-      scalable: true,
-      rotatable: true,
-      zoomOnWheel: true,
-      responsive: true,
-      ready: () => { cropReady = true; },
+    const instance = new Cropper(image, { template: cropTemplate });
+    cropper = instance;
+    instance.getCropperImage()?.$ready().then(() => {
+      if (cropper === instance) cropReady = true;
+    }, () => {
+      if (cropper === instance) handleImageError();
     });
   }
 
@@ -98,15 +102,13 @@
     closeCropper();
   }
 
-  function confirmCrop() {
-    if (!cropper || !cropReady) return;
-    const canvas = cropper.getCroppedCanvas({
-      maxWidth: 1024,
-      maxHeight: 1024,
-      imageSmoothingEnabled: true,
-      imageSmoothingQuality: "high",
-    });
-    if (!canvas) {
+  async function confirmCrop() {
+    const selection = cropReady ? cropper?.getCropperSelection() : null;
+    if (!selection) return;
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = await selection.$toCanvas({ width: 1024, height: 1024 });
+    } catch {
       closeCropper();
       error = $_("errors.imagePrepare");
       return;
@@ -170,10 +172,10 @@
     font-size: var(--type-small);
   }
   .crop-stage { margin-bottom: 16px; }
-  .crop-stage :global(.cropper-container) {
-    display: block;
-    max-width: 100%;
-    margin: 0 auto;
+  .crop-stage :global(cropper-canvas) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
     border-radius: var(--radius-lg);
     overflow: hidden;
     background: var(--muted);

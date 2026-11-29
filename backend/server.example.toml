@@ -176,6 +176,8 @@ websocket_requests_per_minute = 3600
 # Channel history searches per account and across the server, per minute.
 message_searches_per_minute = 60
 message_searches_global_per_minute = 600
+# Link preview lookups per account per minute. Valid: 1-1000.
+link_previews_per_minute = 60
 # Media operations per account per minute. Valid: 1-20000.
 media_per_minute = 1800
 # ICE restarts per account per minute. Valid: 1-1000.
@@ -245,3 +247,8 @@ offline_delivery_per_sender = 100
 max_length = 2000
 # Chat messages per account per minute. Valid: 1-10000.
 per_minute = 120
+# Fetch the title, description and image of links posted in chat and direct messages so
+# clients can show link cards. The server requests only public addresses, but it reads every
+# URL a client asks it to preview, including links from encrypted direct messages.
+# Valid: true or false.
+link_previews = true

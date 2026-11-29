@@ -48,6 +48,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/account/sessions` | Access token | — | Array of active sessions for the caller’s account with `id, deviceName, createdAt, lastActive, expiresAt, current`. `current` is true for the session that authenticated the request. |
 | POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, name, data` | `{messageId}` |
 | GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId` | `{data}` |
+| GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image` or `video`), `title, description, siteName, image, themeColor`, each nullable, or `null` when the page has nothing to show |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
 | GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?`, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after adding the role |
@@ -432,6 +433,17 @@ minute, and uploads are capped at 120 requests per minute. Hosts can adjust thes
 with `limits.attachment_downloads_per_minute`,
 `limits.attachment_download_bytes_per_minute` and
 `limits.attachment_uploads_per_minute`.
+
+Clients ask `GET /api/v1/chat/link-preview` for the metadata of links in channel and
+direct messages. The server fetches the page itself, so a client's address is not
+revealed by the lookup. A direct message's link is revealed to the server when its
+client asks for a preview. The server connects only to publicly routable addresses
+and checks every address a host name resolves to, including after redirects. It
+follows up to three redirects, gives up after five seconds and reads at most 512 KiB of
+the document's head. Results are cached for an hour, and failures for ten minutes.
+Each account may make 60 lookups per minute (`limits.link_previews_per_minute`), and
+`messaging.link_previews = false` turns the endpoint off. The `image` it returns is an
+`https` URL that the client loads directly from its host.
 
 AFK is connection-scoped. While `afk` is true, both `muted` and `deafened` are
 reported as true and the server closes and blocks producers and consumers for

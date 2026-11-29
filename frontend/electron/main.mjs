@@ -227,10 +227,19 @@ else {
     protocol.handle("korero", serveApp);
     const appSession = session.defaultSession;
     const permissions = new Set(["media", "display-capture", "speaker-selection", "clipboard-sanitized-write", "notifications"]);
+    // Fullscreen is also allowed for embedded frames, which need an `allowfullscreen` iframe to ask.
+    const allowed = (contents, permission, mainFrame, url) => contents === window?.webContents &&
+      (permission === "fullscreen" || (mainFrame && isAppPage(url) && permissions.has(permission)));
     appSession.setPermissionRequestHandler((contents, permission, callback, details) =>
-      callback(contents === window?.webContents && details.isMainFrame && isAppPage(details.requestingUrl) && permissions.has(permission)));
+      callback(allowed(contents, permission, details.isMainFrame, details.requestingUrl)));
     appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
-      contents === window?.webContents && details.isMainFrame && isAppPage(origin) && permissions.has(permission));
+      allowed(contents, permission, details.isMainFrame, origin));
+    // YouTube refuses embeds without a web referrer, and the app's own scheme sends none.
+    appSession.webRequest.onBeforeSendHeaders({ urls: ["https://www.youtube-nocookie.com/embed/*"] }, (details, callback) => {
+      const headers = details.requestHeaders;
+      if (!headers.Referer && !headers.referer) headers.Referer = "https://korero.chat/";
+      callback({ requestHeaders: headers });
+    });
     appSession.setDisplayMediaRequestHandler(chooseCapture, { useSystemPicker: true });
     desktop = new Desktop(sendToWindow);
     const updates = await createUpdater(sendToWindow);

@@ -1,7 +1,7 @@
 import * as Tone from "tone";
+import { parseCue, readCustomSounds, type BuiltInInstrument, type Cue, type Sound } from "./custom-sounds";
 
-export type Sound = "channel" | "connect" | "disconnect" | "mute" | "unmute" | "deafen" | "undeafen" | "message" | "directMessage" | "mention"
-  | "poke" | "afk" | "back" | "screenShareStart" | "screenShareStop" | "cameraStart" | "cameraStop" | "memberLeft";
+export type { Sound };
 
 /**
  * Each cue is a short phrase rather than a single glide, so families of sounds stay recognisable:
@@ -11,9 +11,7 @@ export type Sound = "channel" | "connect" | "disconnect" | "mute" | "unmute" | "
  * - knock: a pitched thump that asks for attention.
  * Turning something on rises and turning it off falls; everything sits in C major so overlapping cues stay consonant.
  */
-type Instrument = "bell" | "pluck" | "pad" | "knock";
-type Note = [instrument: Instrument, pitch: string, at: number, length: number, velocity: number];
-type Cue = { notes: Note[]; swish?: "up" | "down" };
+type Instrument = BuiltInInstrument;
 
 const cues: Record<Sound, Cue> = {
   connect: { notes: [["pad", "C4", 0, 0.5, 0.5], ["bell", "C5", 0, 0.3, 0.45], ["bell", "E5", 0.08, 0.3, 0.45], ["bell", "G5", 0.16, 0.45, 0.5]] },
@@ -43,7 +41,36 @@ type Voices = {
   instruments: Record<Instrument, Tone.PolySynth>;
   swish: Tone.NoiseSynth;
   swishFilter: Tone.Filter;
+  /** Where a custom cue's own synths connect, so they share the built-in filter, reverb and limiter. */
+  input: Tone.Filter;
 };
+
+/** The built-in cue, for the custom sound editor to start from. */
+export function defaultCue(sound: Sound): Cue {
+  return structuredClone(cues[sound]);
+}
+
+let custom: Partial<Record<Sound, Cue>> | undefined;
+
+/** Replaces the custom cues in use; `sources` is the saved JSON per sound. */
+export function setCustomSounds(sources: Partial<Record<Sound, string>>) {
+  custom = {};
+  for (const [sound, source] of Object.entries(sources) as [Sound, string][]) {
+    const parsed = parseCue(source);
+    if (parsed.ok) custom[sound] = parsed.cue;
+  }
+}
+
+function cueFor(sound: Sound) {
+  if (!custom) {
+    try {
+      setCustomSounds(readCustomSounds());
+    } catch {
+      custom = {};
+    }
+  }
+  return custom![sound] ?? cues[sound];
+}
 
 /** Repeats of one cue inside this window (e.g. several streams appearing at once) play only once. */
 const repeatWindowMs = 90;
@@ -93,7 +120,58 @@ async function createVoices(): Promise<Voices> {
     volume: -24,
   }).connect(swishFilter);
 
-  return { instruments, swish, swishFilter };
+  return { instruments, swish, swishFilter, input: tone };
+}
+
+function loadVoices() {
+  voicesReady ??= createVoices().catch((error) => {
+    voicesReady = undefined;
+    throw error;
+  });
+  return voicesReady;
+}
+
+/** How long a cue's own synths live after its last note ends, so their release tails can finish. */
+const customTailSeconds = 2.5;
+
+function schedule(cue: Cue, { instruments, swish, swishFilter, input }: Voices) {
+  const start = Tone.now() + 0.01;
+  const extra: Record<string, Tone.PolySynth> = {};
+  try {
+    for (const [name, { synth, options }] of Object.entries(cue.instruments ?? {})) {
+      // `synth` is checked against a fixed list of Tone's monophonic synths by `parseCue`.
+      const Voice = Tone[synth] as unknown as typeof Tone.Synth;
+      const poly = new Tone.PolySynth(Voice, options as Partial<Tone.SynthOptions> | undefined);
+      poly.maxPolyphony = 16;
+      extra[name] = poly.connect(input);
+    }
+    if (cue.swish) {
+      const [from, to] = cue.swish === "up" ? [500, 3200] : [3200, 500];
+      swishFilter.frequency.setValueAtTime(from, start);
+      swishFilter.frequency.exponentialRampToValueAtTime(to, start + 0.22);
+      swish.triggerAttackRelease(0.16, start);
+    }
+    for (const [instrument, pitch, at, length, velocity] of cue.notes) {
+      const voice = extra[instrument] ?? instruments[instrument as Instrument];
+      voice.triggerAttackRelease(pitch, length, start + at, velocity);
+    }
+  } finally {
+    const synths = Object.values(extra);
+    if (synths.length) {
+      const end = Math.max(0, ...cue.notes.map(([, , at, length]) => at + length));
+      setTimeout(() => { for (const synth of synths) synth.dispose(); }, (end + customTailSeconds) * 1000);
+    }
+  }
+}
+
+/** Plays `cue` straight away, for the custom sound editor. Resolves false if Tone rejects it. */
+export async function previewCue(cue: Cue) {
+  try {
+    schedule(cue, await loadVoices());
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Plays a short synthesized UI cue; Tone's audio context starts on the user's gesture. */
@@ -103,21 +181,13 @@ export function playUiSound(sound: Sound) {
   lastPlayed.set(sound, now);
 
   try {
-    voicesReady ??= createVoices().catch((error) => {
-      voicesReady = undefined;
-      throw error;
-    });
-    void voicesReady.then(({ instruments, swish, swishFilter }) => {
-      const cue = cues[sound];
-      const start = Tone.now() + 0.01;
-      if (cue.swish) {
-        const [from, to] = cue.swish === "up" ? [500, 3200] : [3200, 500];
-        swishFilter.frequency.setValueAtTime(from, start);
-        swishFilter.frequency.exponentialRampToValueAtTime(to, start + 0.22);
-        swish.triggerAttackRelease(0.16, start);
-      }
-      for (const [instrument, pitch, at, length, velocity] of cue.notes) {
-        instruments[instrument].triggerAttackRelease(pitch, length, start + at, velocity);
+    const cue = cueFor(sound);
+    void loadVoices().then((voices) => {
+      try {
+        schedule(cue, voices);
+      } catch {
+        // A custom cue Tone rejects falls back to the built-in one.
+        if (cue !== cues[sound]) schedule(cues[sound], voices);
       }
     }).catch(() => {});
   } catch {

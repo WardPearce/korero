@@ -15,6 +15,7 @@
   } = $props();
   const formatted = $derived(html ? sanitizeChatMarkup(html) : undefined);
   const timestamps = $derived(hasTimestamps(text));
+  const links = $derived(/\b(?:https?:\/\/|www\.)/i.test(text));
   const editedTitle = $derived(edited ? $_("chat.edited", { date: new Date(edited).toLocaleString($locale) }) : "");
 
   /** Puts the label in the last paragraph or list item so it flows after the text; after a code block it sits below. */
@@ -57,6 +58,8 @@
         }
         const link = document.createElement("a");
         link.href = destination;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
         link.textContent = label;
         replacement.append(link, part.slice(label.length));
       }
@@ -76,9 +79,10 @@
       pill.classList.add("chat-mention");
       if (resolved?.me) pill.classList.add("mine");
     }
+    // Plain URLs become links in every message, so they share the link colour.
+    addTextLinks(fragment);
     const confirm = onlink;
     if (confirm) {
-      addTextLinks(fragment);
       for (const link of fragment.querySelectorAll<HTMLAnchorElement>("a[href]")) {
         const destination = link.href;
         // Keep the destination out of href so alternate click actions also require confirmation.
@@ -97,7 +101,7 @@
 
 {#if formatted}
   <div class="rich-message" {@attach renderMessage}></div>
-{:else if (onlink || timestamps) && text}
+{:else if (links || timestamps) && text}
   <p class="rich-message" {@attach renderMessage}></p>
 {:else if text}
   <p>{text}{#if edited}<span class="chat-edited" title={editedTitle}></span>{/if}</p>

@@ -25,6 +25,17 @@ a member with `deleteChannels` in the channel can delete another member's messag
 Direct messages follow the same rules for their sender. The client shows the
 `editedAt` marker after an edit is accepted.
 
+Image and video attachments, direct image and video links, YouTube links and other
+web links show previews below the message. Click an image to open it full screen. You
+can zoom with the wheel, a pinch, a double-click, the toolbar or the `+`, `-` and `0` keys.
+Videos play in a [Video.js](https://videojs.org) player themed with the app colours and
+never start on their own. A YouTube link shows a thumbnail. The `youtube-nocookie.com`
+player loads only after you press play, and it is the only frame the content security
+policy allows. Other links show a card with the page's title, description and image,
+which the server fetches (see [link previews](protocol.md)). **Settings → Chat →
+Preview media automatically**, on by default, controls whether previews load as messages
+appear. When it is off, each message has a button that loads its previews.
+
 Search a channel from the search button in its header. The server searches the
 channel's stored messages, and **Jump** opens the surrounding messages.
 

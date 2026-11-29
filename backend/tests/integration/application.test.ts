@@ -625,3 +625,27 @@ test("Capacitor origins can be explicitly allowed without opening access to othe
     }
   } finally { await server.cleanup(); }
 });
+
+test("link previews require a session, refuse private hosts and follow the server setting", async () => {
+  const path = (url: string) => `/api/v1/chat/link-preview?url=${encodeURIComponent(url)}`;
+  const server = await fixture({ environment: { VOICE_LIMITS_LINK_PREVIEWS_PER_MINUTE: "3" } });
+  try {
+    const owner = await server.owner();
+    expect((await server.fail(path("https://example.com/"))).status).toBe(401);
+    expect(await server.fail(path("ftp://example.com/"), undefined, owner.accessToken)).toMatchObject({ status: 400 });
+    expect((await server.call<{ preview: unknown }>(path("https://localhost/"), undefined, owner.accessToken)).payload)
+      .toEqual({ preview: null });
+    expect((await server.call<{ preview: unknown }>(path("http://127.0.0.1/"), undefined, owner.accessToken)).payload).toEqual({ preview: null });
+    expect(await server.fail(path("http://127.0.0.1/"), undefined, owner.accessToken))
+      .toMatchObject({ status: 429, payload: { error: { code: "RATE_LIMITED" } } });
+  } finally {
+    await server.cleanup();
+  }
+  const disabled = await fixture({ environment: { VOICE_MESSAGING_LINK_PREVIEWS: "false" } });
+  try {
+    const owner = await disabled.owner();
+    expect(await disabled.fail(path("https://example.com/"), undefined, owner.accessToken)).toMatchObject({ status: 404 });
+  } finally {
+    await disabled.cleanup();
+  }
+});

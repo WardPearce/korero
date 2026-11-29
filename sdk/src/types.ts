@@ -133,6 +133,18 @@ export interface Message {
   reactions?: MessageReaction[];
 }
 
+/** Page metadata from `GET /api/v1/chat/link-preview`. `kind` is `image` or `video` when the URL serves that media directly. */
+export interface LinkPreview {
+  url: string;
+  kind: "page" | "image" | "video";
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  /** An `https` image the client loads from its host. */
+  image: string | null;
+  themeColor: string | null;
+}
+
 export interface ReplyPreview {
   id: string;
   senderId: string;

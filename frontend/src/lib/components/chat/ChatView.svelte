@@ -6,6 +6,9 @@
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
+  import AttachmentEmbed from "./embeds/AttachmentEmbed.svelte";
+  import MessageEmbeds from "./embeds/MessageEmbeds.svelte";
+  import { followEmbeds } from "#lib/chat/follow-embeds";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
@@ -148,9 +151,11 @@
     });
     element.addEventListener("scroll", recordScrollPosition);
     observer.observe(element);
+    const stopFollowing = followEmbeds(element, () => followingLatest && !showingHistory);
     void scrollMessages();
     return () => {
       observer.disconnect();
+      stopFollowing();
       element.removeEventListener("scroll", recordScrollPosition);
       if (messageList === element) messageList = undefined;
     };
@@ -447,8 +452,10 @@
             ondelete={own || currentChannel?.canDeleteMessages
               ? () => changeMessage("message-delete", "delete_message", { messageId: entry.id }) : undefined}>
             <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
+            <MessageEmbeds text={entry.text} html={entry.html} origin={workspace.serverOrigin} />
             {#if entry.attachment && snapshot}
               {@const connectionId = snapshot.connectionId}
+              <AttachmentEmbed origin={workspace.serverOrigin} {connectionId} message={entry} />
               <Button type="button" variant="outline" class="chat-attachment" disabled={!canChat || Boolean(pending)}
                 onclick={() => workspace.runAction("attachment-download", () => downloadAttachment(workspace.serverOrigin, connectionId, entry))}>
                 <Download size={15} /><span class="truncate">{entry.attachment.name}</span>

@@ -21,7 +21,8 @@
     display.value.density === defaultChatDisplay.density &&
     display.value.showAvatars === defaultChatDisplay.showAvatars &&
     display.value.showTimestamps === defaultChatDisplay.showTimestamps &&
-    display.value.groupMessages === defaultChatDisplay.groupMessages,
+    display.value.groupMessages === defaultChatDisplay.groupMessages &&
+    display.value.previewMedia === defaultChatDisplay.previewMedia,
   );
   let saveFailed = $state(false);
 
@@ -55,6 +56,10 @@
             <Checkbox label={$_("settings.chat.showTimestamps")} bind:checked={() => display.value.showTimestamps, (showTimestamps) => update({ showTimestamps })} />
             <Checkbox label={$_("settings.chat.groupMessages")} bind:checked={() => display.value.groupMessages, (groupMessages) => update({ groupMessages })} />
             <p class="field-hint">{$_("settings.chat.groupHint")}</p>
+          </div>
+          <div>
+            <Checkbox label={$_("settings.chat.previewMedia")} bind:checked={() => display.value.previewMedia, (previewMedia) => update({ previewMedia })} />
+            <p class="field-hint">{$_("settings.chat.previewMediaHint")}</p>
           </div>
         </div>
         <div class="display-preview">

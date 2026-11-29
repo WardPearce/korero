@@ -5,6 +5,8 @@ export interface ChatDisplay {
   showAvatars: boolean;
   showTimestamps: boolean;
   groupMessages: boolean;
+  /** Load images, videos and link cards when a message appears rather than on request. */
+  previewMedia: boolean;
 }
 
 export const defaultChatDisplay: Readonly<ChatDisplay> = {
@@ -12,6 +14,7 @@ export const defaultChatDisplay: Readonly<ChatDisplay> = {
   showAvatars: true,
   showTimestamps: true,
   groupMessages: false,
+  previewMedia: true,
 };
 
 const storageKey = "korero:chat-display";
@@ -24,6 +27,7 @@ export function readChatDisplay(): ChatDisplay {
       showAvatars: typeof saved?.showAvatars === "boolean" ? saved.showAvatars : defaultChatDisplay.showAvatars,
       showTimestamps: typeof saved?.showTimestamps === "boolean" ? saved.showTimestamps : defaultChatDisplay.showTimestamps,
       groupMessages: typeof saved?.groupMessages === "boolean" ? saved.groupMessages : defaultChatDisplay.groupMessages,
+      previewMedia: typeof saved?.previewMedia === "boolean" ? saved.previewMedia : defaultChatDisplay.previewMedia,
     };
   } catch {
     return { ...defaultChatDisplay };

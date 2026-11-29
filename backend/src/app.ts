@@ -4,6 +4,7 @@ import type { Config } from "./config";
 import type { Auth } from "./modules/auth";
 import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
+import { LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
 import type { Realtime } from "./modules/realtime";
 import { attachmentDataLength, auditQuery, bytesPerMiB, httpBodies, id, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "./security/errors";
@@ -90,6 +91,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const globalAuth = new RateLimit(Math.max(240, config.limits.auth_per_minute * 8, config.server.max_users * 4), 1);
   const attachmentRequests = new RateLimit(config.limits.attachment_uploads_per_minute);
   const attachmentDownloads = new RateLimit(config.limits.attachment_downloads_per_minute);
+  const linkPreviewRequests = new RateLimit(config.limits.link_previews_per_minute);
+  const linkPreviews = new LinkPreviews(config.messaging.link_previews);
   const connectionInfoRequests = new RateLimit(30);
   const profilePictureUpdates = new RateLimit(10);
   const profilePictureDownloads = new RateLimit(300);
@@ -302,6 +305,10 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       attachmentDownloads.take(session.accountId);
       return realtime.downloadAttachment(session, query.connectionId, params.messageId);
     }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id }) })
+    .get("/api/v1/chat/link-preview", async ({ request, query }) => {
+      linkPreviewRequests.take(bearer(request).accountId);
+      return { preview: await linkPreviews.preview(query.url) };
+    }, { query: t.Object({ url: t.String({ minLength: 8, maxLength: maxPreviewUrlLength }) }) })
     .patch("/api/v1/account", ({ request, body }) => auth.updateAccount(bearer(request).accountId, body.displayName.trim()), { body: httpBodies.account })
     .patch(picturePath, ({ request, body }) => auth.updateProfilePicture(bearer(request).accountId, body.data), {
       body: httpBodies.profilePicture,

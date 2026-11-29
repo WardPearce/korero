@@ -1,6 +1,7 @@
 <script lang="ts">
   import { AtSign, Bell, BellRing, MessageCircle } from "@lucide/svelte";
   import { onMount } from "svelte";
+  import CustomSounds from "#lib/components/CustomSounds.svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { desktopApp } from "#lib/connection/platform";
@@ -134,6 +135,8 @@
         </div>
       </section>
     {/each}
+
+    <CustomSounds />
   </div>
 </main>
 

@@ -71,6 +71,8 @@
   let audioKbps = $state("128");
   let sourceHasAudio = $state(false);
   let requestedAudio = $state(false);
+  let cameraDevice = $state("");
+  let cameraDevices = $state.raw<{ value: string; label: string }[]>([]);
   let destroyed = false;
 
   const camera = $derived(source === "camera");
@@ -184,6 +186,10 @@
         audioMode = availableAudioMode(saved.audioMode);
       }
     }).catch(() => {});
+    if (!camera || !navigator.mediaDevices?.addEventListener) return;
+    const refresh = () => { if (setupOpen) void refreshCameras(); };
+    navigator.mediaDevices.addEventListener("devicechange", refresh);
+    return () => navigator.mediaDevices.removeEventListener("devicechange", refresh);
   });
 
   onDestroy(() => {
@@ -236,7 +242,9 @@
     audioKbps = String((entry?.settings.audioBitrate ?? 128000) / 1000);
     requestedAudio = entry?.requestedAudio ?? false;
     sourceHasAudio = Boolean(draft?.getAudioTracks().some((track) => track.readyState === "live"));
+    cameraDevice = (draft && trackDevice(draft)) || captureDefaults.deviceId || "";
     setupOpen = true;
+    if (camera) void refreshCameras();
     if (audioMode === "applications") void refreshApplications();
   }
 
@@ -273,6 +281,32 @@
     else if (!audioApplications.some(({ id }) => id === application.id)) audioApplications.push({ ...application, volume: 100 });
   }
 
+  function trackDevice(stream: MediaStream) {
+    return stream.getVideoTracks()[0]?.getSettings().deviceId ?? "";
+  }
+
+  async function refreshCameras() {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      // Labels and ids stay hidden until camera permission is granted.
+      cameraDevices = devices.filter(({ kind, deviceId }) => kind === "videoinput" && deviceId)
+        .map(({ deviceId, label }, index) => ({ value: deviceId, label: label || $_("screen.share.unnamedCamera", { number: index + 1 }) }));
+    } catch {
+      cameraDevices = [];
+    }
+  }
+
+  function changeCamera(device: string | undefined) {
+    if (!device || device === cameraDevice) return;
+    cameraDevice = device;
+    if (draft) void selectSource();
+  }
+
+  function openCamera(device: string) {
+    const video = { height: { ideal: Number(resolution) || 720 }, frameRate: { ideal: Number(frameRate) } };
+    return navigator.mediaDevices.getUserMedia({ video: device ? { ...video, deviceId: { exact: device } } : video, audio: false });
+  }
+
   async function selectSource() {
     if (choosing || publishing || (!canShare && !editing)) return;
     choosing = true;
@@ -280,8 +314,11 @@
     const audio = sourceAudio;
     const version = setupVersion;
     try {
-      const stream = camera ? await navigator.mediaDevices.getUserMedia({
-        video: { height: { ideal: Number(resolution) || 720 }, frameRate: { ideal: Number(frameRate) } }, audio: false,
+      const device = cameraDevice;
+      const stream = camera ? await openCamera(device).catch((failure) => {
+        // A remembered camera may have been unplugged; fall back to the default one.
+        if (device && failure instanceof DOMException && ["NotFoundError", "OverconstrainedError"].includes(failure.name)) return openCamera("");
+        throw failure;
       }) : await chooseScreen(audio);
       if (destroyed || !setupOpen || version !== setupVersion || (!canShare && !editing)) {
         stopCapture(stream);
@@ -290,6 +327,10 @@
       if (draft !== editing?.capture) stopCapture(draft);
       draft = stream;
       requestedAudio = audio;
+      if (camera) {
+        cameraDevice = trackDevice(stream) || device;
+        void refreshCameras();
+      }
       sourceHasAudio = stream.getAudioTracks().length > 0;
       stream.getVideoTracks()[0]?.addEventListener("ended", () => {
         if (draft === stream && !publications.some((entry) => entry.capture === stream)) {
@@ -357,6 +398,7 @@
       else if (error === applicationAudioEnded) error = "";
       captureDefaults = {
         resolution: settings.resolution, frameRate: settings.frameRate, videoBitrate: settings.videoBitrate, audioMode,
+        ...(camera && cameraDevice ? { deviceId: cameraDevice } : {}),
       };
       void saveCapturePreferences(source, captureDefaults).catch(() => {});
       setupOpen = false;
@@ -595,6 +637,12 @@
       {#if setupForm}
         <BitsConfig defaultPortalTo={setupForm}>
           <div class="capture-fields">
+            {#if camera && cameraDevices.length > 1}
+              <div class="camera-device">
+                <SelectField label={$_("screen.share.cameraDevice")} options={cameraDevices}
+                  bind:value={() => cameraDevice, changeCamera} disabled={choosing || publishing} />
+              </div>
+            {/if}
             <SelectField label={$_("screen.share.resolution")} options={camera ? cameraResolutions : screenResolutions} bind:value={resolution} disabled={publishing} />
             <SelectField label={$_("screen.share.frameRate")} options={frameRates} bind:value={frameRate} disabled={publishing} />
             <label>{$_("screen.share.videoBitrate")}
@@ -676,6 +724,7 @@
     object-fit: contain;
   }
   .capture-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .camera-device { grid-column: 1 / -1; }
   .application-audio { display: grid; min-width: 0; gap: 6px; }
   .application-audio legend { font-size: .875rem; font-weight: 500; }
   .application-audio-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

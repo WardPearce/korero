@@ -1,5 +1,5 @@
 import { serverOrigin, webTransport } from "./transport.js";
-import type { Account, ServerInfo } from "./types.js";
+import type { Account, LinkPreview, ServerInfo } from "./types.js";
 
 type Query = Record<string, string | number | boolean | undefined>;
 type QueryOptions<T extends Query> = { query: T };
@@ -238,7 +238,10 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       get: () => request<ConnectionDetails>("GET", "connections/" + encodeURIComponent(id)),
     }),
     channels,
-    chat: { attachments },
+    chat: {
+      attachments,
+      linkPreview: { get: ({ query }: QueryOptions<{ url: string }>) => request<{ preview: LinkPreview | null }>("GET", "chat/link-preview", undefined, query) },
+    },
     admin: {
       accounts: {
         get: (options?: QueryOptions<AccountQuery>) => request<AccountPage>("GET", "admin/accounts", undefined, options?.query),

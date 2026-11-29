@@ -269,6 +269,26 @@ try {
   assert.equal(await Bun.file((await downloaded.path())!).text(), "SDK attachment round trip");
   console.log("PASS attachment upload and cross-client download with byte equality");
 
+  await until(() => exactButton(alice, "Attach file").isEnabled(), Boolean);
+  await alice.locator(".composer input[type=file]").setInputFiles({
+    name: "sdk-e2e.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  });
+  await exactButton(alice, "Send message").click();
+  const imagePreview = channelLog(bob).getByRole("button", { name: "View sdk-e2e.png", exact: true });
+  await imagePreview.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+  await imagePreview.click();
+  const viewer = bob.getByRole("dialog", { name: "sdk-e2e.png" });
+  await exactButton(bob, "Zoom in").click();
+  await viewer.getByRole("status").or(viewer.locator("output")).filter({ hasText: "125%" }).waitFor();
+  await bob.keyboard.press("Escape");
+  await viewer.waitFor({ state: "hidden" });
+  await send(alice, "Watch https://youtu.be/dQw4w9WgXcQ");
+  // The embed waits for a click, so no YouTube frame exists until then.
+  await channelLog(bob).getByRole("button", { name: "Play YouTube video", exact: true }).waitFor();
+  assert.equal(await bob.locator("iframe").count(), 0);
+  console.log("PASS image attachment preview with zoomable viewer, and click-to-load YouTube embed");
+
   const codes = await Promise.all([safetyCode(alice, "Bobby SDK"), safetyCode(bob, "Alice SDK")]);
   assert.match(codes[0]!, /[a-f0-9]/i);
   assert.equal(codes[0], codes[1]);
