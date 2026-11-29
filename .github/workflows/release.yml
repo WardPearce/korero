@@ -96,7 +96,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{android,desktop-linux-x64,desktop-osx-arm64,desktop-win-x64,server-linux-amd64,server-linux-arm64}"
           path: release-assets
