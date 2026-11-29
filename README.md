@@ -1,13 +1,13 @@
 <div align="center">
   <img src="landing/static/favicon.svg" width="120" alt="Korero.chat logo" />
   <h1>Korero.chat</h1>
-  <blockquote>A self-hosted, voice-first server with an open protocol and clients for desktop, mobile and browsers.</blockquote>
+  <blockquote>A self-hosted, voice-first server with an open protocol and clients for desktop & mobile.</blockquote>
   <br />
 
-  [![License](https://img.shields.io/github/license/WardPearce/korero)](LICENSE)
-  [![Latest release](https://img.shields.io/github/v/release/WardPearce/korero)](https://github.com/WardPearce/korero/releases/latest)
-  [![Downloads](https://img.shields.io/github/downloads/WardPearce/korero/total)](https://github.com/WardPearce/korero/releases)
-  [![Stars](https://img.shields.io/github/stars/WardPearce/korero)](https://github.com/WardPearce/korero/stargazers)
+[![License](https://img.shields.io/github/license/WardPearce/korero)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/WardPearce/korero)](https://github.com/WardPearce/korero/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/WardPearce/korero/total)](https://github.com/WardPearce/korero/releases)
+[![Stars](https://img.shields.io/github/stars/WardPearce/korero)](https://github.com/WardPearce/korero/stargazers)
 </div>
 
 ---
@@ -30,8 +30,8 @@
 
 ![Desktop workspace with members in voice channels, a pinned chat message, reactions, and replies](docs/previews/voice-and-chat.png)
 
-| Server settings | Encrypted direct messages on mobile |
-| :---: | :---: |
+|                                                                                                   Server settings                                                                                                   |                                                                                   Encrypted direct messages on mobile                                                                                   |
+| :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 | <a href="docs/previews/server-settings.png"><img src="docs/previews/server-settings.png" width="288" alt="Server settings showing the message of the day, default role, voice bitrate, and attachment limit" /></a> | <a href="docs/previews/mobile-direct-messages.png"><img src="docs/previews/mobile-direct-messages.png" width="240" alt="Mobile direct message conversation with the safety code control visible" /></a> |
 
 # Features
@@ -72,13 +72,13 @@ curl -fsSL https://raw.githubusercontent.com/WardPearce/korero/main/scripts/inst
 Run it again to update; it offers to keep the existing configuration and never deletes data.
 Pass options after `bash -s --`:
 
-| Option | Effect |
-| --- | --- |
-| `--docker` / `--binary` | Choose the deploy method without asking |
-| `--dry-run` | Print the files it would write, then exit |
-| `--yes` | Accept every default; set `KORERO_PUBLIC_ADDRESS` and optionally `KORERO_PASSWORD` |
-| `--dir PATH` | Docker project directory (default `/opt/korero`) |
-| `--version TAG` | Release tag to deploy (default latest) |
+| Option                  | Effect                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `--docker` / `--binary` | Choose the deploy method without asking                                            |
+| `--dry-run`             | Print the files it would write, then exit                                          |
+| `--yes`                 | Accept every default; set `KORERO_PUBLIC_ADDRESS` and optionally `KORERO_PASSWORD` |
+| `--dir PATH`            | Docker project directory (default `/opt/korero`)                                   |
+| `--version TAG`         | Release tag to deploy (default latest)                                             |
 
 For example, `curl -fsSL … | sudo bash -s -- --docker --dry-run`. Read
 [the script](scripts/install.sh) before running it, or set things up by hand below.
