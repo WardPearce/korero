@@ -48,6 +48,13 @@ media signaling for the renderer, which uses `mediasoup-client` for voice, camer
 and screen sharing. Electron supplies microphone and camera permissions and the
 screen or window picker.
 
+Enhanced noise suppression in Audio settings runs DeepFilterNet3 on the
+microphone before voice activity detection and the noise gate. Electron bundles
+the 34 MB [WASM model and licences](../frontend/electron/vendor/deepfilternet/)
+with the main process. The renderer requests it on demand and compiles it for
+the `korero-deep-filter` audio worklet. If the filter fails, capture falls back
+to Chromium's noise suppression.
+
 Install Bun 1.4.5 and Node.js 22.12 or newer.
 If you previously selected individual audio devices, choose them again in Audio
 settings. The renderer uses Chromium device IDs and falls back to system defaults

@@ -24,6 +24,8 @@ export interface AudioPreferences {
   gateAttenuationDb: number;
   gateHoldMs: number;
   noiseSuppression: boolean;
+  /** Desktop only: use DeepFilterNet3 instead of the browser's noise suppression. */
+  deepFilter: boolean;
   automaticGain: boolean;
   echoCancellation: boolean;
 }
@@ -33,7 +35,7 @@ export const defaultAudio: AudioPreferences = {
   transmitMode: "open", activityThreshold: 8, activityHoldMs: 250,
   talkShortcut: { code: "KeyV", alt: true, ctrl: false, shift: false, meta: false }, globalTalkShortcut: false,
   noiseGate: false, gateThresholdDb: -45, gateAttenuationDb: 30, gateHoldMs: 150,
-  noiseSuppression: true, automaticGain: true, echoCancellation: true,
+  noiseSuppression: true, deepFilter: false, automaticGain: true, echoCancellation: true,
 };
 
 class Preferences extends Dexie {

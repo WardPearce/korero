@@ -10,6 +10,7 @@ declare global {
     koreroDesktop: { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
     voiceConnections: RTCPeerConnection[];
     playbackLevels: Map<string, () => number>;
+    capturedMicrophones: MediaStreamTrack[];
     screenCaptures: MediaStreamTrack[];
   }
 }
@@ -38,7 +39,17 @@ try {
       const page = await app.firstWindow();
       page.setDefaultTimeout(8000);
       page.on("pageerror", (error) => console.error(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "warning" && message.text().includes("DeepFilterNet")) console.warn(message.text());
+      });
       await page.addInitScript(() => {
+        window.capturedMicrophones = [];
+        const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          const stream = await getUserMedia(constraints);
+          window.capturedMicrophones.push(...stream.getAudioTracks());
+          return stream;
+        };
         const connections: RTCPeerConnection[] = [];
         window.voiceConnections = connections;
         window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
@@ -154,6 +165,33 @@ try {
           throw new Error("Changing the bitrate replaced the voice producer");
         }
       }
+
+      await page.getByRole("link", { name: "Account settings", exact: true }).click();
+      await page.getByRole("link", { name: "Audio", exact: true }).click();
+      const enhancedSuppression = page.getByRole("checkbox", { name: "Enhanced (DeepFilterNet)" });
+      const waitForSuppression = (enabled: boolean, browserSuppression: boolean) => page.waitForFunction(
+        ({ enabled, browserSuppression }) => {
+          const mic = window.capturedMicrophones.at(-1);
+          return mic?.readyState === "live" && mic.enabled === enabled &&
+            mic.getConstraints().noiseSuppression === browserSuppression;
+        }, { enabled, browserSuppression }).catch(async (error) => {
+          const captures = await page.evaluate(() => window.capturedMicrophones.map((mic) => ({
+            state: mic.readyState, enabled: mic.enabled, constraints: mic.getConstraints(),
+          })));
+          throw new Error(`Expected microphone enabled=${enabled}, browser suppression=${browserSuppression}. Captures: ${JSON.stringify(captures)}`, { cause: error });
+        });
+      await enhancedSuppression.click();
+      await waitForSuppression(false, false);
+      await until(async () => (await producers()).some((entry) => entry.connectionId === connectionId &&
+        entry.producerId !== producer.producerId), Boolean);
+      await page.keyboard.down("F8");
+      await waitForSuppression(true, false);
+      await microphoneEnabled(true);
+      await page.keyboard.up("F8");
+      await waitForSuppression(false, false);
+      await enhancedSuppression.click();
+      await waitForSuppression(true, true);
+      await page.getByRole("link", { name: "Back", exact: true }).click();
 
       await command("set_presence", { muted: true });
       await until(async () => !(await producers()).some(({ connectionId: id }) => id === connectionId), Boolean);

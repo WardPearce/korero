@@ -9,7 +9,7 @@ export default {
     csp: {
       mode: "auto",
       directives: {
-        "script-src": ["self"],
+        "script-src": ["self", "wasm-unsafe-eval"], // Compile the bundled DeepFilterNet model on desktop.
         "worker-src": ["self", "blob:"], // Tone.js creates a Blob worker for UI sounds.
         "object-src": ["none"],
         "frame-src": ["none"],

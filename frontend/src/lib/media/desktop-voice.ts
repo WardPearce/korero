@@ -32,7 +32,8 @@ export class DesktopVoice {
       if (!roomChanged) return this.status(origin);
       const previous = this.room?.origin;
       this.room?.voice.close();
-      const audio = this.audio ??= new AudioContext();
+      // DeepFilterNet only runs at 48 kHz, which is also Opus's rate.
+      const audio = this.audio ??= new AudioContext({ sampleRate: 48000 });
       void audio.resume().catch(() => {});
       void selectPlaybackDevice(audio, this.profile.output).catch(() => {});
       const voice = new WebVoice(channelId, connectionId, audio, this.callAudio,

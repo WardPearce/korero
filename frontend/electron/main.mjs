@@ -8,6 +8,8 @@ import { startUpdater } from "./updater.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const dist = resolve(directory, "../dist");
+// Kept out of `dist` so mobile builds do not carry the 34 MB model.
+const deepFilterModel = new URL("./vendor/deepfilternet/df_bg.wasm", import.meta.url);
 const development = !app.isPackaged && process.argv.includes("--dev");
 const appUrl = development ? "http://127.0.0.1:1420/" : "korero://app/";
 if (development) app.setPath("userData", join(app.getPath("appData"), "Korero.chat Dev"));
@@ -245,6 +247,7 @@ else {
           case "application_audio_start": return await applicationAudio.start(args.applications);
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
+          case "deep_filter_model": return await readFile(deepFilterModel);
           default: return await desktop.invoke(command, args);
         }
       }

@@ -1,7 +1,7 @@
 import type { Consumer, ConsumerOptions, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import type { Snapshot, VoiceState } from "../connection/client";
 import type { AudioPreferences } from "../preferences";
-import { microphoneProcessor, openMicrophone } from "./desktop-audio";
+import { deepFilterProcessor, disposeDeepFilter, microphoneProcessor, openMicrophone, usesDeepFilter } from "./desktop-audio";
 import type { MobileCallAudio } from "./mobile-call-audio";
 import type { MediaRequest } from "./screen-media";
 import { speakerphone } from "./speakerphone.svelte";
@@ -43,7 +43,7 @@ export class WebVoice {
   private producer?: Producer;
   private receiver?: Transport;
   private microphone?: MediaStreamTrack;
-  private capture?: { source: MediaStreamAudioSourceNode; processor: AudioWorkletNode; track: MediaStreamTrack };
+  private capture?: { source: MediaStreamAudioSourceNode; filter?: AudioWorkletNode; processor: AudioWorkletNode; track: MediaStreamTrack };
   private output: GainNode;
   private talking = false;
   private whisperTalking = false;
@@ -85,7 +85,7 @@ export class WebVoice {
     this.profile = profile;
     this.output.gain.value = profile.outputLevel / 100;
     this.updateTransmission();
-    if (previous && (["input", "echoCancellation", "noiseSuppression", "automaticGain"] as const)
+    if (previous && (["input", "echoCancellation", "noiseSuppression", "deepFilter", "automaticGain"] as const)
       .some((key) => previous[key] !== profile[key])) {
       this.whisper = undefined;
       this.whisperTalking = false;
@@ -129,6 +129,8 @@ export class WebVoice {
     const keyed = mode === "pushToTalk" || mode === "toggleToTalk";
     const pressed = this.whisper ? this.whisperTalking : !this.whisperTalking && this.talking;
     capture.track.enabled = this.whisper || keyed ? pressed : !this.whisperTalking;
+    // Keep audio captured before a talk shortcut out of the denoiser's buffers.
+    if (capture.filter && this.microphone) this.microphone.enabled = capture.track.enabled;
     capture.processor.port.postMessage(pressed);
     // Keep the audio thread muted if the renderer stops processing the held shortcut.
     if (pressed && (keyed || this.whisper)) {
@@ -288,9 +290,14 @@ export class WebVoice {
       const route = this.whisper;
       const profile = this.profile;
       const processor = profile && await microphoneProcessor(this.audio, profile, Boolean(route));
+      const filter = profile && usesDeepFilter(profile) ? await deepFilterProcessor(this.audio).catch((error: unknown) => {
+        // Fall back to the browser's noise suppression.
+        console.warn("Could not load DeepFilterNet noise suppression:", error);
+        return undefined;
+      }) : undefined;
       try {
         if (!current()) return;
-        const stream = profile ? await openMicrophone(profile) : await navigator.mediaDevices.getUserMedia({
+        const stream = profile ? await openMicrophone(profile, Boolean(filter)) : await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         const microphone = stream.getAudioTracks()[0];
@@ -309,13 +316,33 @@ export class WebVoice {
           const destination = new MediaStreamAudioDestinationNode(this.audio, { channelCount: 1 });
           const track = destination.stream.getAudioTracks()[0];
           if (!track) throw new Error("Could not create the microphone track.");
-          this.capture = { source, processor, track };
+          this.capture = { source, filter, processor, track };
           this.setCaptureProfile();
           this.updateTransmission();
-          source.connect(processor).connect(destination);
+          // Activity detection and the noise gate then see the denoised signal.
+          if (filter) {
+            const fallback = (error: unknown) => {
+              if (!current() || this.capture?.filter !== filter) return;
+              console.warn("DeepFilterNet noise suppression is unavailable:", error);
+              source.disconnect(filter);
+              disposeDeepFilter(filter);
+              this.capture.filter = undefined;
+              microphone.enabled = true;
+              source.connect(processor);
+              void microphone.applyConstraints({ ...microphone.getConstraints(), noiseSuppression: true })
+                .catch((error) => console.warn("Could not restore Chromium noise suppression:", error));
+            };
+            filter.onprocessorerror = fallback;
+            filter.port.onmessage = ({ data }) => fallback(data.message);
+            source.connect(filter).connect(processor);
+          } else source.connect(processor);
+          processor.connect(destination);
         }
       } finally {
-        if (this.capture?.processor !== processor) processor?.port.close();
+        if (this.capture?.processor !== processor) {
+          processor?.port.close();
+          if (filter) disposeDeepFilter(filter);
+        }
       }
       const opened = await this.open("send", current, route);
       if (!opened) return;
@@ -369,9 +396,10 @@ export class WebVoice {
     this.microphone?.stop();
     this.microphone = undefined;
     if (this.capture) {
-      const { source, processor, track } = this.capture;
+      const { source, filter, processor, track } = this.capture;
       track.stop();
       source.disconnect();
+      if (filter) disposeDeepFilter(filter);
       processor.disconnect();
       processor.port.close();
       this.capture = undefined;

@@ -202,33 +202,44 @@
 
     <section class="settings-card" aria-labelledby="audio-processing">
       <h2 id="audio-processing"><SlidersHorizontal size={16} aria-hidden="true" /> Processing</h2>
-      <div class="audio-option">
-        <Checkbox label="Noise gate" {disabled}
-          bind:checked={() => audio.profile.noiseGate, (checked) => { void audio.update("noiseGate", checked); }} />
-        <p class="field-hint">Turn down quiet sounds between words, even when the microphone is open.</p>
-        {#if audio.profile.noiseGate}
-          <div class="gate-fields">
-            <div class="audio-option">
-              <AudioLevel setting="gateThresholdDb" label="Gate threshold" min={-80} max={-5} unit="dBFS" />
-              <p class="field-hint">Raise the threshold until background sounds stay below it and speech still opens the gate.</p>
-            </div>
-            <div class="audio-option">
-              <AudioLevel setting="gateAttenuationDb" label="Closed attenuation" max={60} unit="dB" />
-              <p class="field-hint">Higher attenuation makes the background quieter when the gate closes.</p>
-            </div>
-            <div class="audio-option">
-              <AudioLevel setting="gateHoldMs" label="Gate hold" max={1000} step={10} unit="ms" />
-              <p class="field-hint">Keep the gate open through short pauses in speech.</p>
-            </div>
-          </div>
-        {/if}
-      </div>
       <div class="processing-options">
+        <div class="processing-row">
+          <div class="processing-option">
+            <Checkbox label="Noise gate" {disabled}
+              bind:checked={() => audio.profile.noiseGate, (checked) => { void audio.update("noiseGate", checked); }} />
+            <p class="field-hint">Turn down quiet sounds between words, even when the microphone is open.</p>
+          </div>
+          {#if audio.profile.noiseGate}
+            <div class="processing-details gate-fields">
+              <div class="audio-option">
+                <AudioLevel setting="gateThresholdDb" label="Gate threshold" min={-80} max={-5} unit="dBFS" />
+                <p class="field-hint">Raise the threshold until background sounds stay below it and speech still opens the gate.</p>
+              </div>
+              <div class="audio-option">
+                <AudioLevel setting="gateAttenuationDb" label="Closed attenuation" max={60} unit="dB" />
+                <p class="field-hint">Higher attenuation makes the background quieter when the gate closes.</p>
+              </div>
+              <div class="audio-option">
+                <AudioLevel setting="gateHoldMs" label="Gate hold" max={1000} step={10} unit="ms" />
+                <p class="field-hint">Keep the gate open through short pauses in speech.</p>
+              </div>
+            </div>
+          {/if}
+        </div>
         {#each processing as item (item.key)}
-          <div class="audio-option">
-            <Checkbox label={item.label} {disabled}
-              bind:checked={() => audio.profile[item.key], (checked) => { void audio.update(item.key, checked); }} />
-            <p class="field-hint">{item.description}</p>
+          <div class="processing-row">
+            <div class="processing-option">
+              <Checkbox label={item.label} {disabled}
+                bind:checked={() => audio.profile[item.key], (checked) => { void audio.update(item.key, checked); }} />
+              <p class="field-hint">{item.description}</p>
+            </div>
+            {#if item.key === "noiseSuppression" && audio.available && audio.profile.noiseSuppression}
+              <div class="processing-details processing-option">
+                <Checkbox label="Enhanced (DeepFilterNet)" {disabled}
+                  bind:checked={() => audio.profile.deepFilter, (checked) => { void audio.update("deepFilter", checked); }} />
+                <p class="field-hint">Reduce background noise such as fans and typing. Adds a short microphone delay.</p>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -239,13 +250,36 @@
 
 <style>
   h2 { display: flex; align-items: center; gap: .5rem; }
-  .audio-device-grid, .processing-options, .gate-fields { display: grid; gap: var(--settings-padding); }
+  .audio-device-grid, .gate-fields { display: grid; gap: var(--settings-padding); }
   .audio-device-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
-  .processing-options, .gate-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
-  .processing-options { padding-block-start: .5rem; border-block-start: 1px solid var(--border); }
-  .audio-option, .activity-preview { display: grid; min-width: 0; gap: .25rem; }
-  .audio-option :global(.check-control) { font-weight: 600; }
-  .gate-fields { margin-block-start: .5rem; padding-inline-start: .75rem; border-inline-start: 1px solid var(--border); }
+  .gate-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+  .processing-options { container: processing / inline-size; }
+  .processing-row + .processing-row { border-block-start: 1px solid var(--border); }
+  .processing-row { padding-block: .625rem; }
+  .processing-row:first-child { padding-block-start: 0; }
+  .processing-row:last-child { padding-block-end: 0; }
+  .processing-option, .audio-option, .activity-preview { display: grid; min-width: 0; gap: .25rem; }
+  .processing-option :global(.check-control) { font-weight: 600; }
+  .processing-option > .field-hint { padding-inline-start: 1.5rem; }
+  .processing-details {
+    margin-block-start: .5rem;
+    margin-inline-start: .5rem;
+    padding-inline-start: .875rem;
+    border-inline-start: 1px solid var(--border);
+  }
+  @container processing (min-width: 36rem) {
+    .processing-row {
+      display: grid;
+      grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+      column-gap: var(--settings-padding);
+    }
+    .processing-option, .gate-fields { grid-column: 1 / -1; }
+    .processing-option {
+      grid-template-columns: subgrid;
+      align-items: center;
+    }
+    .processing-option > .field-hint { padding-inline-start: 0; }
+  }
   .peak-reading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; font-size: var(--type-small); }
   .live-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .live-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--warning); }
