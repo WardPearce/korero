@@ -11,6 +11,38 @@
 	import MonitorPlay from '@lucide/svelte/icons/monitor-play';
 	import Radio from '@lucide/svelte/icons/radio';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import Seo from '#lib/components/Seo.svelte';
+	import { siteName, siteUrl } from '#lib/seo.js';
+
+	const description =
+		'Kōrero protocol v1: HTTPS routes, WebSocket envelopes, application requests, encrypted direct messages, WebRTC negotiation, events and error codes.';
+	const canonicalUrl = `${siteUrl}/protocol`;
+	const structuredData = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'TechArticle',
+				'@id': `${canonicalUrl}#article`,
+				headline: 'Kōrero protocol v1',
+				description,
+				url: canonicalUrl,
+				inLanguage: 'en-NZ',
+				isPartOf: { '@type': 'WebSite', name: siteName, url: `${siteUrl}/` },
+				author: {
+					'@type': 'Organization',
+					name: siteName,
+					url: 'https://github.com/WardPearce/korero'
+				}
+			},
+			{
+				'@type': 'BreadcrumbList',
+				itemListElement: [
+					{ '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+					{ '@type': 'ListItem', position: 2, name: 'Protocol', item: canonicalUrl }
+				]
+			}
+		]
+	};
 
 	const toc = [
 		{ id: 'http', label: 'HTTP', kicker: 'REST endpoints' },
@@ -74,13 +106,12 @@
 	});
 </script>
 
-<svelte:head>
-	<title>Protocol v1: Kōrero client and server API</title>
-	<meta
-		name="description"
-		content="Kōrero protocol v1: HTTPS routes, WebSocket envelopes, application requests, encrypted direct messages, WebRTC negotiation, events and error codes."
-	/>
-</svelte:head>
+<Seo
+	title="Protocol v1: Kōrero client and server API"
+	{description}
+	type="article"
+	jsonLd={structuredData}
+/>
 
 <SiteHeader />
 
@@ -653,8 +684,9 @@
 		</p>
 		<p>
 			Preferences apply live. Set <code>motd</code> to an empty string to clear the message.
-			<code>motdHtml</code> carries its formatting in the same markup allowlist as chat messages; the
-			server sanitizes it, and a new <code>motd</code> sent without <code>motdHtml</code> clears it. Set
+			<code>motdHtml</code> carries its formatting in the same markup allowlist as chat messages;
+			the server sanitizes it, and a new <code>motd</code> sent without <code>motdHtml</code> clears
+			it. Set
 			<code>defaultAudioBitrate</code> to null to use the configured server value. The
 			<code>VOICE_MEDIA_TARGET_AUDIO_BITRATE</code> environment variable locks that default.
 			Changing
@@ -781,8 +813,8 @@
 				serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels
 			</code>. <code>totalUsers</code> counts registered accounts, including offline accounts. Each
 			presence entry represents one online account, even when that account has multiple connected
-			devices. Extended administration adds <code>motd</code>, <code>motdHtml</code> when the message has
-			formatting, and the effective server
+			devices. Extended administration adds <code>motd</code>, <code>motdHtml</code> when the
+			message has formatting, and the effective server
 			<code>targetAudioBitrate</code> in bits per second. Changes to either value trigger
 			<code>state.invalidated</code>. <code>lowerRoles</code> lists roles below the caller in the
 			server hierarchy. <code>assignableRoles</code> lists roles the caller can assign to a

@@ -9,6 +9,7 @@
 	import FileCog from '@lucide/svelte/icons/file-cog';
 	import Hammer from '@lucide/svelte/icons/hammer';
 	import Terminal from '@lucide/svelte/icons/terminal';
+	import Seo from '#lib/components/Seo.svelte';
 
 	const repo = 'https://github.com/WardPearce/korero';
 	const deploymentGuide = `${repo}/blob/main/docs/deployment.md`;
@@ -88,13 +89,11 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Host a Kōrero server: Docker and binary</title>
-	<meta
-		name="description"
-		content="Run a Kōrero voice server with Docker Compose or the standalone Linux binary, then claim it, configure it, update it and back it up."
-	/>
-</svelte:head>
+<Seo
+	title="Host a Kōrero server: Docker and binary"
+	description="Run a Kōrero voice server with Docker Compose or the standalone Linux binary, then claim it, configure it, update it and back it up."
+	type="article"
+/>
 
 <SiteHeader />
 

@@ -5,6 +5,7 @@
 	import DocsToc from '#lib/components/DocsToc.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
+	import Seo from '#lib/components/Seo.svelte';
 
 	const source = 'https://github.com/WardPearce/korero/tree/main/sdk';
 	const toc = [
@@ -91,13 +92,11 @@ for (const message of messages) {
 	];
 </script>
 
-<svelte:head>
-	<title>Kōrero TypeScript SDK</title>
-	<meta
-		name="description"
-		content="Install the Kōrero TypeScript SDK, build a bot, and use channel actions and typed events in your own client."
-	/>
-</svelte:head>
+<Seo
+	title="Kōrero TypeScript SDK"
+	description="Install the Kōrero TypeScript SDK, build a bot, and use channel actions and typed events in your own client."
+	type="article"
+/>
 
 <SiteHeader />
 

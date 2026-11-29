@@ -31,6 +31,8 @@
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Terminal from '@lucide/svelte/icons/terminal';
 	import { openDownloadDialog } from '#lib/download-dialog.js';
+	import Seo from '#lib/components/Seo.svelte';
+	import { siteDescription, siteName, siteUrl } from '#lib/seo.js';
 
 	const pillars = [
 		{
@@ -152,7 +154,40 @@
 		{ name: 'Linux', detail: 'AppImage, .deb or .rpm', icon: Terminal },
 		{ name: 'Android', detail: 'APK for phones and tablets', icon: Smartphone }
 	];
+
+	const canonicalUrl = `${siteUrl}/`;
+	const description = siteDescription;
+
+	const structuredData = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'WebSite',
+				'@id': `${canonicalUrl}#website`,
+				name: siteName,
+				url: canonicalUrl,
+				description,
+				inLanguage: 'en-NZ'
+			},
+			{
+				'@type': 'SoftwareApplication',
+				'@id': `${canonicalUrl}#application`,
+				name: siteName,
+				url: canonicalUrl,
+				description,
+				applicationCategory: 'CommunicationApplication',
+				applicationSubCategory: 'Voice and chat',
+				operatingSystem: 'Windows, macOS, Linux, Android',
+				isAccessibleForFree: true,
+				offers: { '@type': 'Offer', price: 0, priceCurrency: 'NZD' },
+				license: 'https://github.com/WardPearce/korero/blob/main/LICENSE',
+				sameAs: ['https://github.com/WardPearce/korero']
+			}
+		]
+	};
 </script>
+
+<Seo title="Kōrero: self-hosted voice and chat" {description} jsonLd={structuredData} />
 
 <SiteHeader />
 
