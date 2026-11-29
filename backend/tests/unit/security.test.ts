@@ -82,7 +82,7 @@ test("realtime and attachment rate limits have relaxed defaults and accept host 
       attachment_downloads_per_minute: 240, attachment_download_bytes_per_minute: 134217728,
       attachment_uploads_concurrent: 32 });
     expect(defaults.messaging.per_minute).toBe(120);
-    expect(defaults.limits).toMatchObject({ auth_per_minute: 60, connections_per_account: 8, pending_connections: 64,
+    expect(defaults.limits).toMatchObject({ auth_per_minute: 60, connections_per_account: 24, pending_connections: 64,
       stored_attachment_bytes: 2147483648, stored_attachment_bytes_per_account: 268435456 });
     const file = join(directory, "server.toml");
     await Bun.write(file, `[limits]

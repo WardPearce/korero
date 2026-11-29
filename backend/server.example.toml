@@ -149,7 +149,7 @@ max_sessions = 32
 # ---------------------------------------------------------------------------
 [limits]
 # Maximum simultaneous WebSocket connections per account. Valid: 1-32.
-connections_per_account = 8
+connections_per_account = 24
 # Maximum unauthenticated WebSocket connections across the server. Valid: 1-2048.
 pending_connections = 64
 # Maximum unauthenticated WebSocket connections per client IP. Valid: 1-2048; also capped

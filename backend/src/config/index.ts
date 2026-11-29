@@ -47,7 +47,7 @@ const defaults: Settings = {
     target_audio_bitrate: 64000, max_audio_ingress_bitrate: 256000, max_rtp_egress_bitrate: 250000000,
     enable_udp: true, enable_tcp: true, ice_servers: [] },
   authentication: { access_seconds: 900, refresh_seconds: 7776000, setup_seconds: 900, ticket_seconds: 20, refresh_retry_seconds: 10, max_sessions: 32 },
-  limits: { connections_per_account: 8, pending_connections: 64, pending_connections_per_ip: 4, transports: 2, producers: 1, consumers: 128, users_per_channel: 32,
+  limits: { connections_per_account: 24, pending_connections: 64, pending_connections_per_ip: 4, transports: 2, producers: 1, consumers: 128, users_per_channel: 32,
     websocket_bytes: 65536, websocket_pending: 16, websocket_requests_per_minute: 3600, media_per_minute: 1800, ice_restarts_per_minute: 30,
     message_searches_per_minute: 60, message_searches_global_per_minute: 600,
     channel_joins_per_minute: 60, attachment_uploads_per_minute: 120, attachment_downloads_per_minute: 240,

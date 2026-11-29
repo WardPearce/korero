@@ -97,7 +97,8 @@ also capped at the largest of 240, eight times that value and four per allowed
 user (`server.max_users`). Each source can hold up to 16 pending identity
 challenges. Valid refresh tokens and authenticated ticket requests have separate
 limits per device session and per account, respectively. Each account can hold up
-to eight simultaneous WebSocket connections (`limits.connections_per_account`).
+to 24 simultaneous WebSocket connections (`limits.connections_per_account`) by
+default, allowing headroom for three devices and overlapping reconnects.
 
 `messaging.stored_message_bytes` sets a shared budget for channel messages and
 encrypted direct messages, including offline delivery. The default is 512 MiB of
