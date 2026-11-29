@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { resolve } from "$app/paths";
   import { ChevronDown, Settings2 } from "@lucide/svelte";
   import * as Popover from "#lib/components/ui/popover/index.js";
@@ -9,7 +10,7 @@
 
   let { direction }: { direction: "input" | "output" } = $props();
   const audio = getAudioSettings();
-  let label = $derived(direction === "input" ? "Quick microphone settings" : "Quick playback settings");
+  let label = $derived($_(direction === "input" ? "audio.quick.microphone" : "audio.quick.playback"));
 </script>
 
 <span class="quick-audio">
@@ -22,9 +23,9 @@
       class="w-64 max-w-[calc(100vw-1.5rem)] max-h-[min(24rem,var(--bits-popover-content-available-height))] overflow-auto"
       {@attach () => { void untrack(() => audio.refreshDevices()); }}>
       <AudioDeviceFields {direction} />
-      {#if !audio.available}<p class="field-hint">Available in the Korero.chat desktop app.</p>{/if}
+      {#if !audio.available}<p class="field-hint">{$_("common.desktopOnly")}</p>{/if}
       {#if audio.error || audio.deviceError}<p role="status" class="form-error">{audio.error || audio.deviceError}</p>{/if}
-      <a class="audio-settings-link" href={resolve("/settings/audio")}><Settings2 size={15} aria-hidden="true" /> Audio settings</a>
+      <a class="audio-settings-link" href={resolve("/settings/audio")}><Settings2 size={15} aria-hidden="true" /> {$_("audio.quick.settingsLink")}</a>
     </Popover.Content>
   </Popover.Root>
 </span>

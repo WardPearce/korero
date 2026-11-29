@@ -164,6 +164,32 @@ test("connection info keeps diagnostics scoped to the session and visible channe
   } finally { await server.cleanup(); }
 });
 
+test("a WebSocket that stops answering pings releases its account slot", async () => {
+  const server = await fixture({ environment: { VOICE_LIMITS_CONNECTIONS_PER_ACCOUNT: "1" } });
+  try {
+    const healthy = await server.ws(await server.owner());
+    const device = await server.register("Silent client");
+    const stale = await server.ws(device);
+    try {
+      // Simulate a silent network drop without closing the underlying socket.
+      expect(stale.raw.pause()).toBe(true);
+      await expect(server.ws(device)).rejects.toThrow("LIMIT");
+
+      const path = `/api/v1/connections/${stale.state.connectionId}`;
+      await until(async () => {
+        await Bun.sleep(1000);
+        return (await server.call(path, undefined, device.accessToken)).response.status;
+      }, (status) => status === 404, 34000);
+
+      stale.raw.resume();
+      expect((await stale.closed).code).toBe(1006);
+      const replacement = await server.ws(device);
+      expect(await replacement.rpc("heartbeat")).toHaveProperty("time");
+      expect(await healthy.rpc("heartbeat")).toHaveProperty("time");
+    } finally { stale.raw.terminate(); }
+  } finally { await server.cleanup(); }
+}, 40000);
+
 test("attachments follow session ownership, channel permissions, history and deletion", async () => {
   const server = await fixture({ environment: { VOICE_MESSAGING_PERSISTENCE: "true",
     VOICE_LIMITS_ATTACHMENT_DOWNLOAD_BYTES_PER_MINUTE: "33554432" } });

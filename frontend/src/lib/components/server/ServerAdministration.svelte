@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
@@ -31,12 +32,12 @@
   const adminId = $props.id();
 
   const tabs = [
-    { id: "overview", label: "Overview", permission: "manageSettings" },
-    { id: "users", label: "Users", permission: "manageRoles" },
-    { id: "roles", label: "Roles", permission: "manageRoles" },
-    { id: "metrics", label: "Metrics", permission: "viewAdmin" },
-    { id: "audit", label: "Audit log", permission: "viewAdmin" },
-    { id: "invitation", label: "Invitations", permission: "manageInvitations" },
+    { id: "overview", label: "channelForm.overview", permission: "manageSettings" },
+    { id: "users", label: "admin.tabs.users", permission: "manageRoles" },
+    { id: "roles", label: "channelForm.roles", permission: "manageRoles" },
+    { id: "metrics", label: "admin.tabs.metrics", permission: "viewAdmin" },
+    { id: "audit", label: "audit.label", permission: "viewAdmin" },
+    { id: "invitation", label: "audit.categories.invitation", permission: "manageInvitations" },
   ] as const;
   type Tab = typeof tabs[number]["id"];
   type Roles = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["accounts"]["get"]>>["data"], { accounts: unknown }>;
@@ -44,19 +45,19 @@
   type Permission = RoleDefinition["permissions"][number];
   const permissionLabels: Record<Permission, string> = sharedPermissionLabels;
   const permissionGroups = [
-    { label: "Channel access and voice", permissions: ["join", "speak", "shareScreen", "useCamera", "whisper"] },
-    { label: "Messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
-    { label: "Channel management", permissions: ["createChannels", "editChannels", "removeChannels"] },
-    { label: "Moderation", permissions: ["move", "mute", "kick", "ban"] },
-    { label: "Server administration", permissions: ["manageRoles", "manageInvitations", "manageSettings", "viewAdmin"] },
+    { label: "admin.groups.access", permissions: ["join", "speak", "shareScreen", "useCamera", "whisper"] },
+    { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
+    { label: "admin.groups.channels", permissions: ["createChannels", "editChannels", "removeChannels"] },
+    { label: "permissions.groups.moderation", permissions: ["move", "mute", "kick", "ban"] },
+    { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "viewAdmin"] },
   ] satisfies { label: string; permissions: Permission[] }[];
-  const roleTemplates: RoleDefinition[] = [
-    { name: "Listener", permissions: ["join"] },
-    { name: "Text-only", permissions: ["join", "text"] },
-    { name: "Presenter", permissions: ["join", "speak", "shareScreen", "useCamera"] },
-    { name: "Channel Manager", permissions: ["join", "speak", "text", "createChannels", "editChannels", "removeChannels", "move"] },
-    { name: "Invitation Manager", permissions: ["join", "manageInvitations"] },
-  ];
+  const roleTemplates: RoleDefinition[] = $derived([
+    { name: $_("admin.templates.listener"), permissions: ["join"] },
+    { name: $_("admin.templates.textOnly"), permissions: ["join", "text"] },
+    { name: $_("admin.templates.presenter"), permissions: ["join", "speak", "shareScreen", "useCamera"] },
+    { name: $_("admin.templates.channelManager"), permissions: ["join", "speak", "text", "createChannels", "editChannels", "removeChannels", "move"] },
+    { name: $_("admin.templates.invitationManager"), permissions: ["join", "manageInvitations"] },
+  ]);
   type ServerPreferences = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["preferences"]["get"]>>["data"], { motd: string }>;
   type InvitationList = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["invitations"]["get"]>>["data"], { invitations: unknown }>;
   type Invitation = InvitationList["invitations"][number];
@@ -79,7 +80,11 @@
   let deletingInvitation = $state("");
   let invitationLimit = $state<number | undefined>(1);
   const expiryOptions = ["1 hour", "2 hours", "3 hours", "6 hours", "12 hours", "24 hours", "1 week", "3 months", "Never"] as const;
-  const expirySelectOptions = expiryOptions.map((option) => ({ value: option, label: option }));
+  const expiryLabels: Record<ExpiryOption, string> = {
+    "1 hour": "ban.duration.hour1", "2 hours": "admin.expiry.hours2", "3 hours": "admin.expiry.hours3", "6 hours": "admin.expiry.hours6",
+    "12 hours": "admin.expiry.hours12", "24 hours": "ban.duration.hours24", "1 week": "admin.expiry.week1", "3 months": "admin.expiry.months3", Never: "ban.duration.never",
+  };
+  const expirySelectOptions = $derived(expiryOptions.map((option) => ({ value: option, label: $_(expiryLabels[option]) })));
   type ExpiryOption = typeof expiryOptions[number];
   let invitationExpiry = $state<ExpiryOption>("24 hours");
   let originalExpiryChoice = $state<ExpiryOption>("24 hours");
@@ -123,10 +128,10 @@
       (roleFilter === "any" || role.permissions.includes(roleFilter)));
   });
   const permissionFilterOptions = $derived([
-    { value: "any" as const, label: "Any permission" },
+    { value: "any" as const, label: $_("admin.anyPermission") },
     ...permissionGroups.flatMap(({ permissions }) => permissions)
       .filter((permission) => roleRows.some((role) => role.permissions.includes(permission)))
-      .map((permission) => ({ value: permission, label: permissionLabels[permission] })),
+      .map((permission) => ({ value: permission, label: $_(permissionLabels[permission]) })),
   ]);
   const totalPermissions = $derived(Math.max(members?.assignablePermissions.length ?? 0,
     ...roleRows.map(({ permissions }) => permissions.length)));
@@ -138,14 +143,14 @@
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   const usersFiltered = $derived(Boolean(userSearch.trim()) || userRole !== "any" || userStatus !== "all");
   const userRoleOptions = $derived([
-    { value: "any", label: "All roles" },
+    { value: "any", label: $_("admin.allRoles") },
     ...(members?.allRoles ?? members?.roles ?? []).map((role) => ({ value: role, label: role })),
   ]);
-  const userStatusOptions: { value: UserStatus; label: string }[] = [
-    { value: "all", label: "Any status" },
-    { value: "active", label: "Not banned" },
-    { value: "banned", label: "Banned" },
-  ];
+  const userStatusOptions: { value: UserStatus; label: string }[] = $derived([
+    { value: "all", label: $_("admin.anyStatus") },
+    { value: "active", label: $_("admin.notBanned") },
+    { value: "banned", label: $_("admin.banned") },
+  ]);
   let serverPreferences = $state.raw<ServerPreferences | null>(null);
   let motd = $state("");
   let motdHtml = $state("");
@@ -281,7 +286,7 @@
       if (members) {
         members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, roles, role: roles[0] } : row) };
       }
-      notice = add ? `${account.displayName} now has the ${role} role.` : `${account.displayName} no longer has the ${role} role.`;
+      notice = add ? $_("admin.roleAdded", { name: account.displayName, role }) : $_("admin.roleRemoved", { name: account.displayName, role });
     });
   }
 
@@ -306,13 +311,13 @@
       const ok = await workspace.memberAction(banned
         ? { kind: "moderation.unban", payload: { accountId: account.id } }
         : { kind: "moderation.ban", payload: banPayload(account.id, banDuration) });
-      if (!ok) throw new Error(workspace.actionError || `Could not ${banned ? "unban" : "ban"} ${account.displayName}.`);
+      if (!ok) throw new Error(workspace.actionError || (banned ? $_("admin.unbanError", { name: account.displayName }) : $_("admin.banError", { name: account.displayName })));
       if (members) {
         const bannedUntil = seconds === undefined ? null : Date.now() + seconds * 1000;
         members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, banned: !banned, bannedUntil } : row) };
       }
       banningAccount = "";
-      notice = banned ? `Unbanned ${account.displayName}.` : `Banned ${account.displayName}.`;
+      notice = banned ? $_("admin.unbannedNotice", { name: account.displayName }) : $_("admin.bannedNotice", { name: account.displayName });
     });
   }
 
@@ -327,7 +332,7 @@
         members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, badge } : row) };
       }
       editingBadge = "";
-      notice = badge ? `Badge saved for ${account.displayName}.` : `Badge removed for ${account.displayName}.`;
+      notice = badge ? $_("admin.badgeSaved", { name: account.displayName }) : $_("admin.badgeRemoved", { name: account.displayName });
     });
   }
 
@@ -356,7 +361,7 @@
       if (members) members = { ...members, roles: members.roles.filter((role) => role !== name),
         customRoles: members.customRoles.filter((role) => role.name !== name) };
       deletingRole = "";
-      notice = `Deleted ${name}.`;
+      notice = $_("admin.deletedRole", { name });
     });
   }
 
@@ -385,7 +390,7 @@
     const saveBanner = bannerChanged;
     if (!savePreferences && !saveBanner) return;
     if (savePreferences && motdTooLong) {
-      notice = `The message of the day can contain up to ${maxMotdLength} characters.`;
+      notice = $_("admin.motdTooLong", { max: maxMotdLength });
       return;
     }
     void run(async () => {
@@ -408,7 +413,7 @@
         if (!response.data || !("bannerImageUrl" in response.data)) throw requestError({ value: response.data });
         bannerUrl = savedBannerUrl = response.data.bannerImageUrl ?? "";
       }
-      notice = "Server settings saved.";
+      notice = $_("admin.saved");
     });
   }
 
@@ -440,7 +445,7 @@
         };
       }
       roleEditing = false;
-      notice = editedRole ? `Updated permissions for ${role.name}.` : `Created ${role.name}.`;
+      notice = editedRole ? $_("admin.roleUpdated", { name: role.name }) : $_("admin.roleCreated", { name: role.name });
     });
   }
 
@@ -476,7 +481,7 @@
     void run(async () => {
       const expiresAt = expiryChanged ? expiryTimestamp(invitationExpiry) : undefined;
       if (expiryChanged && expiresAt !== undefined && expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
-        throw new Error("Choose a future expiration date.");
+        throw new Error($_("admin.futureExpiry"));
       }
       const api = apiFor(origin).admin.invitations;
       if (editing) {
@@ -516,15 +521,15 @@
       try {
         await navigator.clipboard.writeText(url);
       } catch {
-        throw new Error("Could not copy automatically. Select and copy the invitation link.");
+        throw new Error($_("admin.copyError"));
       }
     });
   }
 
   function invitationStatus(invitation: Invitation) {
-    if (invitation.expiresAt !== null && invitation.expiresAt <= Date.now()) return "Expired";
-    if (invitation.usesLeft === 0) return "Out of uses";
-    return "Active";
+    if (invitation.expiresAt !== null && invitation.expiresAt <= Date.now()) return $_("admin.status.expired");
+    if (invitation.usesLeft === 0) return $_("admin.status.exhausted");
+    return $_("admin.status.active");
   }
 </script>
 
@@ -544,59 +549,59 @@
   <div class="heading-icon"><Settings2 size={19} aria-hidden="true" /></div>
   <div class="flex-content">
     <div class="breadcrumb truncate">{title}</div>
-    <h2 bind:this={heading} tabindex="-1">Server settings</h2>
+    <h2 bind:this={heading} tabindex="-1">{$_("channelPane.serverSettings")}</h2>
   </div>
-  <IconButton label="Back to chat" disabled={busy} onclick={onclose}><X size={18} aria-hidden="true" /></IconButton>
+  <IconButton label={$_("admin.backToChat")} disabled={busy} onclick={onclose}><X size={18} aria-hidden="true" /></IconButton>
 </header>
 
 <div class="workspace">
   <div class="server-admin">
-    <div class="admin-tabs" aria-label="Administration sections">
+    <div class="admin-tabs" aria-label={$_("admin.sections")}>
       {#each availableTabs as section (section.id)}
         <Button variant="outline" aria-pressed={tab === section.id} disabled={busy} onclick={() => selectTab(section.id)}>
-          {section.label}
+          {$_(section.label)}
         </Button>
       {/each}
     </div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="field-hint" role="status">{notice}</p>{/if}
-    {#if busy}<p class="field-hint" role="status">Working…</p>{/if}
+    {#if busy}<p class="field-hint" role="status">{$_("admin.working")}</p>{/if}
 
     {#if tab === "overview" && permissions.includes("manageSettings") && (extended || bannerSupported)}
       {#if extended && !serverPreferences && !busy}
-        <Button variant="outline" onclick={loadPreferences}>Load server settings</Button>
+        <Button variant="outline" onclick={loadPreferences}>{$_("admin.loadSettings")}</Button>
       {/if}
       {#if (extended && serverPreferences) || bannerSupported}
         <form class="dialog-form admin-form" onsubmit={saveSettings}>
           {#if extended && serverPreferences}
             <section class="admin-panel">
-              {@render panelHeading("General", "What members see when they connect, and the role new accounts start with.")}
+              {@render panelHeading($_("settings.general.title"), $_("admin.generalHint"))}
               <div class="motd-field">
-                <span>Message of the day</span>
+                <span>{$_("server.motd.label")}</span>
                 <MotdEditor bind:text={motd} bind:html={motdHtml} disabled={busy} />
               </div>
               {#if motdTooLong}
-                <p class="field-hint motd-limit" role="status">The message of the day can contain up to {maxMotdLength} characters.</p>
+                <p class="field-hint motd-limit" role="status">{$_("admin.motdTooLong", { max: maxMotdLength })}</p>
               {/if}
-              <p class="field-hint">Appears above the chat for connected members.{#if !motdFormatting} This server shows it as plain text.{/if}</p>
-              <SelectField label="Default role for new members" options={defaultRoleOptions} bind:value={defaultRole}
+              <p class="field-hint">{$_("admin.motdHint")}{#if !motdFormatting} {$_("admin.motdPlain")}{/if}</p>
+              <SelectField label={$_("admin.defaultRole")} options={defaultRoleOptions} bind:value={defaultRole}
                 disabled={busy || !serverPreferences.canSetDefaultRole || defaultRoleOptions.length < 2} />
-              <p class="field-hint">New accounts get this role when they register.</p>
+              <p class="field-hint">{$_("admin.defaultRoleHint")}</p>
             </section>
             <section class="admin-panel">
-              {@render panelHeading("Voice and chat", "Defaults for voice quality and file uploads.")}
+              {@render panelHeading($_("admin.voiceAndChat"), $_("admin.voiceAndChatHint"))}
               {#if serverPreferences.audioBitrateLocked}
-                <VoiceBitrateField label="Default voice bitrate" defaultLabel="Server configuration"
+                <VoiceBitrateField label={$_("admin.defaultBitrate")} defaultLabel={$_("audit.serverConfiguration")}
                   defaultBitrate={serverPreferences.configuredAudioBitrate} value={null} disabled />
               {:else}
-                <VoiceBitrateField label="Default voice bitrate" defaultLabel="Server configuration"
+                <VoiceBitrateField label={$_("admin.defaultBitrate")} defaultLabel={$_("audit.serverConfiguration")}
                   defaultBitrate={serverPreferences.configuredAudioBitrate} savedBitrate={serverPreferences.defaultAudioBitrate}
                   bind:value={voiceBitrate} disabled={busy} />
               {/if}
-              <p class="field-hint">{serverPreferences.audioBitrateLocked ? "The server environment sets this value." :
-                "Used by voice channels that inherit the default."}</p>
+              <p class="field-hint">{serverPreferences.audioBitrateLocked ? $_("admin.bitrateLocked") :
+                $_("admin.bitrateInherit")}</p>
               {#if serverPreferences.maxSupportedAttachmentMiB !== undefined}
-                <label>Maximum chat attachment size (MiB)
+                <label>{$_("admin.maxAttachment")}
                   <Input type="number" min="1" max={serverPreferences.maxSupportedAttachmentMiB} step="1" required
                     disabled={busy} bind:value={attachmentMiB} />
                 </label>
@@ -605,14 +610,14 @@
           {/if}
           {#if bannerSupported}
             <section class="admin-panel">
-              {@render panelHeading("Appearance", "The image shown at the top of the channel list.")}
-              <label>Banner image URL<Input type="url" pattern="https://.+" maxlength={512} placeholder="https://example.com/banner.jpg"
+              {@render panelHeading($_("settings.appearance.title"), $_("admin.appearanceHint"))}
+              <label>{$_("admin.banner")}<Input type="url" pattern="https://.+" maxlength={512} placeholder="https://example.com/banner.jpg"
                 disabled={busy} bind:value={bannerUrl} /></label>
-              <p class="field-hint">Clear the URL to remove the banner.</p>
+              <p class="field-hint">{$_("admin.bannerClear")}</p>
             </section>
           {/if}
           <div class="dialog-actions">
-            <Button variant="default" type="submit" disabled={busy || (!preferencesChanged && !bannerChanged)}>Save settings</Button>
+            <Button variant="default" type="submit" disabled={busy || (!preferencesChanged && !bannerChanged)}>{$_("admin.saveSettings")}</Button>
           </div>
         </form>
       {/if}
@@ -626,40 +631,40 @@
           {#if !roleEditing}
             <div class="admin-toolbar">
               <label class="search-field">
-                <span class="sr-only">Search roles</span>
+                <span class="sr-only">{$_("admin.searchRoles")}</span>
                 <Search size={16} aria-hidden="true" />
-                <Input type="search" placeholder="Search roles" bind:value={roleSearch} />
+                <Input type="search" placeholder={$_("admin.searchRoles")} bind:value={roleSearch} />
               </label>
-              <SelectField label="Filter roles by permission" hideLabel options={permissionFilterOptions}
+              <SelectField label={$_("admin.filterRoles")} hideLabel options={permissionFilterOptions}
                 bind:value={roleFilter} />
             </div>
           {/if}
-          <section class="admin-panel" aria-label="Role definitions">
+          <section class="admin-panel" aria-label={$_("admin.roleDefinitions")}>
             {#if roleEditing}
-              {@render panelHeading(editedRole ? `Edit ${editedRole}` : "Create a role",
-                editedRole ? "Choose what members with this role can do." : "Start from a template or pick permissions yourself.")}
+              {@render panelHeading(editedRole ? $_("admin.editRole", { name: editedRole }) : $_("admin.createRoleTitle"),
+                editedRole ? $_("admin.editRoleHint") : $_("admin.createRoleHint"))}
               <form class="dialog-form" onsubmit={saveRole}>
                 {#if !editedRole}
-                  <SelectField label="Start from a template" placeholder="Choose a template (optional)" options={templateOptions}
+                  <SelectField label={$_("admin.template")} placeholder={$_("admin.templatePlaceholder")} options={templateOptions}
                     disabled={busy} bind:value={() => selectedTemplate, applyRoleTemplate} />
-                  <label>Role name<Input required maxlength={80} disabled={busy} bind:value={roleName} /></label>
+                  <label>{$_("admin.roleName")}<Input required maxlength={80} disabled={busy} bind:value={roleName} /></label>
                 {/if}
                 {#if editingDefaultRole}
-                  <p class="field-hint">New accounts receive this role. Choose a different default in Overview to grant channel management, moderation, or administration permissions.</p>
+                  <p class="field-hint">{$_("admin.defaultRoleLimit")}</p>
                 {/if}
                 {#if members.assignablePermissions.includes("shareScreen")}
-                  <p class="field-hint">Screen sharing, camera, and whispering also require voice access. Attachments require channel chat access.</p>
+                  <p class="field-hint">{$_("admin.dependencies")}</p>
                 {/if}
-                <Checkbox label="Allow anyone to @mention this role" disabled={busy} bind:checked={roleMentionable} />
-                <p class="field-hint">Members holding the role hear a sound when someone mentions it.</p>
+                <Checkbox label={$_("admin.mentionable")} disabled={busy} bind:checked={roleMentionable} />
+                <p class="field-hint">{$_("admin.mentionableHint")}</p>
                 <div class="permission-groups">
                   {#each permissionGroups as group (group.label)}
                     {@const options = group.permissions.filter((permission) => members?.assignablePermissions.includes(permission))}
                     {#if options.length}
                       <fieldset class="permission-group" disabled={busy}>
-                        <legend>{group.label}</legend>
+                        <legend>{$_(group.label)}</legend>
                         {#each options as permission (permission)}
-                          <Checkbox label={permissionLabels[permission]}
+                          <Checkbox label={$_(permissionLabels[permission])}
                             disabled={busy || (editingDefaultRole && !members.registrationPermissions?.includes(permission))}
                             bind:checked={() => rolePermissions.includes(permission), (checked) => setRolePermission(permission, checked)} />
                         {/each}
@@ -670,22 +675,22 @@
                 <div class="dialog-actions">
                   {#if roleDefaults}
                     <Button variant="outline" type="button" disabled={busy}
-                      onclick={() => { rolePermissions = [...roleDefaults]; }}>Restore defaults</Button>
+                      onclick={() => { rolePermissions = [...roleDefaults]; }}>{$_("admin.restoreDefaults")}</Button>
                   {/if}
-                  <Button variant="outline" type="button" disabled={busy} onclick={() => { roleEditing = false; }}>Cancel</Button>
-                  <Button variant="default" type="submit" disabled={busy}>{editedRole ? "Save permissions" : "Create role"}</Button>
+                  <Button variant="outline" type="button" disabled={busy} onclick={() => { roleEditing = false; }}>{$_("common.cancel")}</Button>
+                  <Button variant="default" type="submit" disabled={busy}>{editedRole ? $_("admin.savePermissions") : $_("admin.createRole")}</Button>
                 </div>
               </form>
             {:else}
               <div class="panel-heading">
-                <h3>Roles</h3>
+                <h3>{$_("channelForm.roles")}</h3>
                 <div class="panel-heading-actions">
-                  <span class="panel-count" title="Roles">{roleRows.length}</span>
-                  <Button variant="outline" disabled={busy} onclick={() => editRole()}>Create role</Button>
+                  <span class="panel-count" title={$_("channelForm.roles")}>{roleRows.length}</span>
+                  <Button variant="outline" disabled={busy} onclick={() => editRole()}>{$_("admin.createRole")}</Button>
                 </div>
               </div>
               {#if visibleRoles.length < roleRows.length}
-                <p class="field-hint" role="status">Showing {visibleRoles.length} of {roleRows.length} roles.</p>
+                <p class="field-hint" role="status">{$_("admin.showingRoles", { shown: visibleRoles.length, total: roleRows.length })}</p>
               {/if}
               {#if visibleRoles.length}
                 <ul class="admin-members">
@@ -694,27 +699,27 @@
                       <div class="shrinkable role-summary">
                         <div class="role-title">
                           <strong class="truncate" title={role.name}>{role.name}</strong>
-                          <span class="member-badge">{role.builtIn ? "Built-in" : "Custom"}</span>
-                          {#if members.defaultRole === role.name}<span class="member-badge member-role">Default</span>{/if}
+                          <span class="member-badge">{role.builtIn ? $_("admin.builtIn") : $_("admin.custom")}</span>
+                          {#if members.defaultRole === role.name}<span class="member-badge member-role">{$_("admin.default")}</span>{/if}
                         </div>
                         <p class="field-hint">
-                          {role.permissions.length === totalPermissions ? "All permissions" :
-                            `${role.permissions.length} of ${totalPermissions} permissions`}
-                          {#if roleFilter !== "any"} · includes {permissionLabels[roleFilter].toLocaleLowerCase()}{/if}
+                          {role.permissions.length === totalPermissions ? $_("admin.allPermissions") :
+                            $_("admin.somePermissions", { count: role.permissions.length, total: totalPermissions })}
+                          {#if roleFilter !== "any"} · {$_("admin.includes", { permission: $_(permissionLabels[roleFilter]).toLocaleLowerCase($locale) })}{/if}
                         </p>
                       </div>
                       <div class="dialog-actions">
                         {#if deletingRole === role.name}
-                          <Button variant="outline" disabled={busy} onclick={() => { deletingRole = ""; }}>Cancel</Button>
-                          <Button variant="destructive" disabled={busy} onclick={() => deleteRole(role.name)}>Confirm deletion</Button>
+                          <Button variant="outline" disabled={busy} onclick={() => { deletingRole = ""; }}>{$_("common.cancel")}</Button>
+                          <Button variant="destructive" disabled={busy} onclick={() => deleteRole(role.name)}>{$_("admin.confirmDelete")}</Button>
                         {:else}
                           {#if role.editable}
-                            <Button variant="outline" aria-label={`Edit permissions for ${role.name}`} disabled={busy} onclick={() => editRole(role)}>Edit</Button>
+                            <Button variant="outline" aria-label={$_("admin.editPermissionsFor", { name: role.name })} disabled={busy} onclick={() => editRole(role)}>{$_("common.edit")}</Button>
                           {:else}
-                            <span class="field-hint">Not editable</span>
+                            <span class="field-hint">{$_("admin.notEditable")}</span>
                           {/if}
                           {#if role.deletable}
-                            <Button variant="outline" aria-label={`Delete ${role.name}`} disabled={busy} onclick={() => { deletingRole = role.name; }}>Delete</Button>
+                            <Button variant="outline" aria-label={$_("admin.deleteNamed", { name: role.name })} disabled={busy} onclick={() => { deletingRole = role.name; }}>{$_("common.delete")}</Button>
                           {/if}
                         {/if}
                       </div>
@@ -722,39 +727,39 @@
                   {/each}
                 </ul>
               {:else}
-                <p class="field-hint">No roles match.</p>
+                <p class="field-hint">{$_("admin.noRolesMatch")}</p>
               {/if}
             {/if}
           </section>
         {:else}
           <section class="admin-panel">
-            {@render panelHeading("Roles", "You can view and assign member roles from the Users tab.")}
+            {@render panelHeading($_("channelForm.roles"), $_("admin.rolesReadOnly"))}
           </section>
         {/if}
       {:else if !busy}
-        <Button variant="outline" onclick={() => loadMembers(pages)}>Load roles</Button>
+        <Button variant="outline" onclick={() => loadMembers(pages)}>{$_("admin.loadRoles")}</Button>
       {/if}
     {:else if tab === "users" && permissions.includes("manageRoles")}
-      <section class="admin-panel users-panel" aria-label="Users">
+      <section class="admin-panel users-panel" aria-label={$_("admin.tabs.users")}>
         <div class="panel-heading">
           <div class="users-heading">
-            <h3>Users</h3>
-            {#if members}<span class="panel-count" title="Users on this page">{members.accounts.length}{members.next ? "+" : ""}</span>{/if}
+            <h3>{$_("admin.tabs.users")}</h3>
+            {#if members}<span class="panel-count" title={$_("admin.usersOnPage")}>{members.accounts.length}{members.next ? "+" : ""}</span>{/if}
           </div>
           {#if usersFiltered}
-            <Button variant="ghost" onclick={clearUserFilters}>Clear filters</Button>
+            <Button variant="ghost" onclick={clearUserFilters}>{$_("admin.clearFilters")}</Button>
           {/if}
         </div>
         <div class="user-filters">
           <label class="search-field">
-            <span class="sr-only">Search users by name or account ID</span>
+            <span class="sr-only">{$_("admin.searchUsers")}</span>
             <Search size={16} aria-hidden="true" />
-            <Input type="search" placeholder="Search name or ID" maxlength={100}
+            <Input type="search" placeholder={$_("admin.searchUsersPlaceholder")} maxlength={100}
               bind:value={userSearch} oninput={() => filterUsers(250)} />
           </label>
-          <SelectField label="Filter users by role" hideLabel options={userRoleOptions} disabled={!members}
+          <SelectField label={$_("admin.filterUsersRole")} hideLabel options={userRoleOptions} disabled={!members}
             bind:value={() => userRole, (role) => { if (role === userRole) return; userRole = role; filterUsers(); }} />
-          <SelectField label="Filter users by ban status" hideLabel options={userStatusOptions} disabled={!members}
+          <SelectField label={$_("admin.filterUsersBan")} hideLabel options={userStatusOptions} disabled={!members}
             bind:value={() => userStatus, (status) => { if (status === userStatus) return; userStatus = status; filterUsers(); }} />
         </div>
         {#if members}
@@ -773,28 +778,28 @@
                         <strong>{account.displayName}</strong>
                         {#if account.badge}<span class="member-badge">{account.badge}</span>{/if}
                         {#if account.banned}
-                          <span class="member-badge banned-tag" title={account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleString()}` : "Banned permanently"}>
-                            {account.bannedUntil ? `Banned until ${new Date(account.bannedUntil).toLocaleDateString()}` : "Banned"}
+                          <span class="member-badge banned-tag" title={account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleString($locale) }) : $_("admin.bannedForever")}>
+                            {account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleDateString($locale) }) : $_("admin.banned")}
                           </span>
                         {/if}
                       </div>
                       <small class="field-hint account-id">{account.id}</small>
                     </div>
                   </div>
-                  <div class="role-chips user-roles" role="group" aria-label={`Roles for ${account.displayName}`}>
+                  <div class="role-chips user-roles" role="group" aria-label={$_("admin.rolesFor", { name: account.displayName })}>
                     {#each heldRoles(account) as role (role)}
                       <span class="member-badge member-role role-chip">
                         {role}
                         {#if removable(account, role)}
                           <button type="button" class="role-chip-remove" disabled={busy}
-                            aria-label={`Remove ${role} from ${account.displayName}`} title={`Remove ${role}`}
+                            aria-label={$_("admin.removeRoleFrom", { role, name: account.displayName })} title={$_("admin.removeRole", { role })}
                             onclick={() => void changeRole(account, role, false)}><X /></button>
                         {/if}
                       </span>
                     {/each}
                     {#if addable.length}
                       <div class="add-role">
-                        <SelectField label={`Add a role for ${account.displayName} (${account.id})`} hideLabel placeholder="Add role"
+                        <SelectField label={$_("admin.addRoleFor", { name: account.displayName, id: account.id })} hideLabel placeholder={$_("admin.addRole")}
                           options={addable} disabled={busy}
                           bind:value={() => undefined, (role) => void changeRole(account, role, true)} />
                       </div>
@@ -803,7 +808,7 @@
                   {#if canEditBadge || account.bannable}
                     <div class="user-actions">
                       <DropdownMenu.Root>
-                        <DropdownMenu.Trigger aria-label={`Actions for ${account.displayName}`} disabled={busy}
+                        <DropdownMenu.Trigger aria-label={$_("admin.actionsFor", { name: account.displayName })} disabled={busy}
                           class={buttonVariants({ variant: "outline", size: "icon", class: "size-11" })}>
                           <Ellipsis aria-hidden="true" />
                         </DropdownMenu.Trigger>
@@ -811,14 +816,14 @@
                           {#if canEditBadge}
                             <DropdownMenu.Item class="min-h-11 px-3" disabled={editingBadge === account.id}
                               onSelect={() => { editBadge(account); userEditorToFocus = badgeEditorId; }}>
-                              {account.badge ? "Edit badge" : "Set badge"}
+                              {account.badge ? $_("admin.editBadge") : $_("admin.setBadge")}
                             </DropdownMenu.Item>
                           {/if}
                           {#if account.bannable}
                             <DropdownMenu.Item class="min-h-11 px-3" variant={account.banned ? "default" : "destructive"}
                               disabled={banningAccount === account.id}
                               onSelect={() => { banningAccount = account.id; banDuration = "never"; userEditorToFocus = banEditorId; }}>
-                              {account.banned ? "Unban" : "Ban"}
+                              {account.banned ? $_("admin.unban") : $_("admin.ban")}
                             </DropdownMenu.Item>
                           {/if}
                         </DropdownMenu.Content>
@@ -826,29 +831,29 @@
                     </div>
                   {/if}
                   {#if canEditBadge && editingBadge === account.id}
-                    <form id={badgeEditorId} class="user-panel" aria-label={`Badge for ${account.displayName}`} tabindex="-1"
+                    <form id={badgeEditorId} class="user-panel" aria-label={$_("admin.badgeFor", { name: account.displayName })} tabindex="-1"
                       onsubmit={(event) => saveBadge(event, account)}>
-                      <label>Badge for {account.displayName}<Input bind:value={badgeDraft} maxlength={32} disabled={busy} /></label>
-                      <p class="field-hint">Clear the label to remove the badge.</p>
+                      <label>{$_("admin.badgeFor", { name: account.displayName })}<Input bind:value={badgeDraft} maxlength={32} disabled={busy} /></label>
+                      <p class="field-hint">{$_("admin.badgeClear")}</p>
                       <div class="dialog-actions">
-                        <Button variant="outline" type="button" disabled={busy} onclick={() => { editingBadge = ""; }}>Cancel</Button>
-                        <Button type="submit" disabled={busy || (badgeDraft.trim() || null) === account.badge}>Save badge</Button>
+                        <Button variant="outline" type="button" disabled={busy} onclick={() => { editingBadge = ""; }}>{$_("common.cancel")}</Button>
+                        <Button type="submit" disabled={busy || (badgeDraft.trim() || null) === account.badge}>{$_("admin.saveBadge")}</Button>
                       </div>
                     </form>
                   {/if}
                   {#if account.bannable && banningAccount === account.id}
                     <div id={banEditorId} class="user-panel" role="group" tabindex="-1"
-                      aria-label={`${account.banned ? "Unban" : "Ban"} ${account.displayName}`}>
+                      aria-label={account.banned ? $_("admin.unbanNamed", { name: account.displayName }) : $_("admin.banNamed", { name: account.displayName })}>
                       {#if account.banned}
-                        <p>Allow {account.displayName} to connect again?</p>
+                        <p>{$_("admin.allowAgain", { name: account.displayName })}</p>
                       {:else}
-                        <SelectField label={`Ban ${account.displayName} for`} options={banDurationOptions} disabled={busy} bind:value={banDuration} />
-                        <p class="field-hint">They are disconnected and cannot sign in until the ban ends.</p>
+                        <SelectField label={$_("admin.banFor", { name: account.displayName })} options={banDurationOptions.map((option) => ({ ...option, label: $_(option.label) }))} disabled={busy} bind:value={banDuration} />
+                        <p class="field-hint">{$_("admin.banHint")}</p>
                       {/if}
                       <div class="dialog-actions">
-                        <Button variant="outline" disabled={busy} onclick={() => { banningAccount = ""; }}>Cancel</Button>
+                        <Button variant="outline" disabled={busy} onclick={() => { banningAccount = ""; }}>{$_("common.cancel")}</Button>
                         <Button variant={account.banned ? "default" : "destructive"} disabled={busy} onclick={() => toggleBan(account)}>
-                          {account.banned ? "Confirm unban" : "Confirm ban"}
+                          {account.banned ? $_("admin.confirmUnban") : $_("admin.confirmBan")}
                         </Button>
                       </div>
                     </div>
@@ -857,36 +862,36 @@
               {/each}
             </ul>
           {:else}
-            <p class="field-hint user-empty">{usersFiltered ? "No users match these filters." : "No users yet."}</p>
+            <p class="field-hint user-empty">{usersFiltered ? $_("admin.noUsersMatch") : $_("admin.noUsers")}</p>
           {/if}
           {#if pages.length > 1 || members.next}
-            <nav class="user-pagination" aria-label="User pages">
-              <Button variant="outline" disabled={busy || pages.length < 2} onclick={() => loadMembers(pages.slice(0, -1))}>Previous</Button>
-              <span class="field-hint">Page {pages.length}</span>
-              <Button variant="outline" disabled={busy || !members.next} onclick={() => loadMembers([...pages, members?.next ?? undefined])}>Next</Button>
+            <nav class="user-pagination" aria-label={$_("admin.userPages")}>
+              <Button variant="outline" disabled={busy || pages.length < 2} onclick={() => loadMembers(pages.slice(0, -1))}>{$_("common.previous")}</Button>
+              <span class="field-hint">{$_("admin.page", { page: pages.length })}</span>
+              <Button variant="outline" disabled={busy || !members.next} onclick={() => loadMembers([...pages, members?.next ?? undefined])}>{$_("common.next")}</Button>
             </nav>
           {/if}
         {:else if !busy}
-          <Button variant="outline" class="fit-action" onclick={() => loadMembers(pages)}>Load users</Button>
+          <Button variant="outline" class="fit-action" onclick={() => loadMembers(pages)}>{$_("admin.loadUsers")}</Button>
         {/if}
       </section>
     {:else if tab === "invitation" && permissions.includes("manageInvitations")}
       <form class="dialog-form" onsubmit={saveInvitation}>
         <section class="admin-panel">
-        {@render panelHeading(editedInvitation ? `Edit invitation ${editedInvitation.id.slice(0, 8)}` : "Create an invitation",
-          "Choose how many people can join and when this link expires.")}
-        <label>{editedInvitation ? "Remaining uses" : "Use limit"}
-          <Input type="number" min={editedInvitation ? 0 : 1} max="10000" placeholder="Unlimited" disabled={busy} bind:value={invitationLimit} />
+        {@render panelHeading(editedInvitation ? $_("admin.editInvitation", { id: editedInvitation.id.slice(0, 8) }) : $_("admin.createInvitationTitle"),
+          $_("admin.invitationHint"))}
+        <label>{editedInvitation ? $_("admin.remainingUses") : $_("admin.useLimit")}
+          <Input type="number" min={editedInvitation ? 0 : 1} max="10000" placeholder={$_("admin.unlimited")} disabled={busy} bind:value={invitationLimit} />
         </label>
-        <SelectField label="Expires after" options={expirySelectOptions} disabled={busy} bind:value={invitationExpiry} />
-        <p class="field-hint">Leave the use limit blank for unlimited uses. Three months is calculated from today.</p>
+        <SelectField label={$_("admin.expiresAfter")} options={expirySelectOptions} disabled={busy} bind:value={invitationExpiry} />
+        <p class="field-hint">{$_("admin.limitHint")}</p>
         <div class="dialog-actions">
           {#if editedInvitation}
-            <Button variant="outline" type="button" disabled={busy} onclick={() => editInvitation(null)}>Cancel</Button>
+            <Button variant="outline" type="button" disabled={busy} onclick={() => editInvitation(null)}>{$_("common.cancel")}</Button>
           {/if}
           <Button variant="default" type="submit"
             disabled={busy || Boolean(editedInvitation && !invitationChanged)}>
-            {editedInvitation ? "Save changes" : "Create invitation"}
+            {editedInvitation ? $_("common.saveChanges") : $_("admin.createInvitation")}
           </Button>
         </div>
         </section>
@@ -894,75 +899,75 @@
       {#if createdInvitation}
         {@const url = createdInvitation.url}
         <div class="dialog-form invite-link">
-          <label>Invitation link<Input value={url} readonly /></label>
-          <p class="field-hint">Copy this link before creating another invitation or leaving server settings.</p>
-          <Button variant="outline" class="fit-action" disabled={busy} onclick={() => copyInvitation(url)}>Copy link</Button>
+          <label>{$_("admin.invitationLink")}<Input value={url} readonly /></label>
+          <p class="field-hint">{$_("admin.copyHint")}</p>
+          <Button variant="outline" class="fit-action" disabled={busy} onclick={() => copyInvitation(url)}>{$_("admin.copyLink")}</Button>
         </div>
       {/if}
-      <section class="admin-panel"><div class="panel-heading"><div><h3>Existing invitations</h3></div><span class="panel-count">{invitations?.length ?? 0}</span></div>
+      <section class="admin-panel"><div class="panel-heading"><div><h3>{$_("admin.existingInvitations")}</h3></div><span class="panel-count">{invitations?.length ?? 0}</span></div>
       {#if invitations?.length}
         <ul class="admin-members">
           {#each invitations as invitation (invitation.id)}
-            {@const label = `Invitation ${invitation.id.slice(0, 8)}`}
+            {@const label = $_("admin.invitation", { id: invitation.id.slice(0, 8) })}
             <li>
               <div>
                 <strong>{label}</strong>
                 <p class="field-hint">
-                  {invitationStatus(invitation)} · {invitation.uses} joined
-                  · {invitation.usesLeft === null ? "Unlimited uses" : `${invitation.usesLeft} remaining`}
-                  · {invitation.expiresAt === null ? "No expiration" : new Date(invitation.expiresAt).toLocaleString()}
+                  {invitationStatus(invitation)} · {$_("admin.joined", { count: invitation.uses })}
+                  · {invitation.usesLeft === null ? $_("admin.unlimitedUses") : $_("admin.remaining", { count: invitation.usesLeft })}
+                  · {invitation.expiresAt === null ? $_("admin.noExpiration") : new Date(invitation.expiresAt).toLocaleString($locale)}
                 </p>
                 {#if inviterNames.has(invitation.createdBy)}
-                  <p class="field-hint">Created by {inviterNames.get(invitation.createdBy)}</p>
+                  <p class="field-hint">{$_("admin.createdBy", { name: inviterNames.get(invitation.createdBy) })}</p>
                 {/if}
               </div>
               <div class="dialog-actions">
                 {#if deletingInvitation === invitation.id}
-                  <Button variant="outline" disabled={busy} onclick={() => { deletingInvitation = ""; }}>Cancel</Button>
-                  <Button variant="default" disabled={busy} onclick={() => deleteInvitation(invitation.id)}>Confirm deletion</Button>
+                  <Button variant="outline" disabled={busy} onclick={() => { deletingInvitation = ""; }}>{$_("common.cancel")}</Button>
+                  <Button variant="default" disabled={busy} onclick={() => deleteInvitation(invitation.id)}>{$_("admin.confirmDelete")}</Button>
                 {:else}
-                  <Button variant="outline" aria-label={`Edit ${label.toLowerCase()}`} disabled={busy} onclick={() => editInvitation(invitation)}>Edit</Button>
-                  <Button variant="outline" aria-label={`Delete ${label.toLowerCase()}`} disabled={busy} onclick={() => { deletingInvitation = invitation.id; }}>Delete</Button>
+                  <Button variant="outline" aria-label={$_("admin.editNamed", { name: label.toLocaleLowerCase($locale) })} disabled={busy} onclick={() => editInvitation(invitation)}>{$_("common.edit")}</Button>
+                  <Button variant="outline" aria-label={$_("admin.deleteNamed", { name: label.toLocaleLowerCase($locale) })} disabled={busy} onclick={() => { deletingInvitation = invitation.id; }}>{$_("common.delete")}</Button>
                 {/if}
               </div>
             </li>
           {/each}
         </ul>
       {:else if invitations}
-        <p class="field-hint">No invitations yet.</p>
+        <p class="field-hint">{$_("admin.noInvitations")}</p>
       {:else if !busy}
-        <Button variant="outline" class="fit-action" onclick={loadInvitations}>Load invitations</Button>
+        <Button variant="outline" class="fit-action" onclick={loadInvitations}>{$_("admin.loadInvitations")}</Button>
       {/if}
       </section>
       {#if invitationAnalytics}
-        <section class="admin-panel" aria-label="Invitation analytics">
-          {@render panelHeading("Invitation analytics", "Who invited whom, including deleted invitations. Administrators see every invitation; others see their own.")}
+        <section class="admin-panel" aria-label={$_("admin.analytics")}>
+          {@render panelHeading($_("admin.analytics"), $_("admin.analyticsHint"))}
           <dl class="stat-tiles">
-            <div><dt>Invitations created</dt><dd>{totalInvitations}</dd></div>
-            <div><dt>Joined by invitation</dt><dd>{totalInvitedJoins}</dd></div>
-            <div><dt>Inviters</dt><dd>{invitationAnalytics.inviters.length}</dd></div>
+            <div><dt>{$_("admin.invitationsCreated")}</dt><dd>{totalInvitations}</dd></div>
+            <div><dt>{$_("admin.joinedByInvitation")}</dt><dd>{totalInvitedJoins}</dd></div>
+            <div><dt>{$_("admin.inviters")}</dt><dd>{invitationAnalytics.inviters.length}</dd></div>
           </dl>
           <div class="analytics-columns">
-            <section aria-label="Top inviters">
-              <h4>Top inviters</h4>
+            <section aria-label={$_("admin.topInviters")}>
+              <h4>{$_("admin.topInviters")}</h4>
               {#if invitationAnalytics.inviters.length}
                 <ul class="analytics-list">
                   {#each invitationAnalytics.inviters as inviter (inviter.accountId)}
                     <li>
                       <div>
                         <strong>{inviter.displayName}</strong>
-                        <span class="field-hint">{inviter.invitations} {inviter.invitations === 1 ? "invitation" : "invitations"}</span>
+                        <span class="field-hint">{$_("admin.invitationCount", { count: inviter.invitations })}</span>
                       </div>
-                      <span class="analytics-count">{inviter.uses} joined</span>
+                      <span class="analytics-count">{$_("admin.joined", { count: inviter.uses })}</span>
                     </li>
                   {/each}
                 </ul>
               {:else}
-                {@render analyticsEmpty("No inviters yet", "Create an invitation above to start tracking who brings people in.")}
+                {@render analyticsEmpty($_("admin.noInviters"), $_("admin.noInvitersHint"))}
               {/if}
             </section>
-            <section aria-label="Recent joins">
-              <h4>Recent joins</h4>
+            <section aria-label={$_("admin.recentJoins")}>
+              <h4>{$_("admin.recentJoins")}</h4>
               {#if invitationAnalytics.redemptions.length}
                 <ul class="analytics-list">
                   {#each invitationAnalytics.redemptions as joined (joined.accountId)}
@@ -971,14 +976,14 @@
                       <span class="join-avatar" aria-hidden="true">{Array.from(joined.displayName)[0]?.toUpperCase()}</span>
                       <div>
                         <strong>{joined.displayName}</strong>
-                        <span class="field-hint" title={`Invitation ${joined.invitationId.slice(0, 8)}`}>via {joined.invitedByName}</span>
+                        <span class="field-hint" title={$_("admin.invitation", { id: joined.invitationId.slice(0, 8) })}>{$_("admin.via", { name: joined.invitedByName })}</span>
                       </div>
-                      <time class="field-hint" datetime={when.toISOString()} title={when.toLocaleString()}>{when.toLocaleDateString()}</time>
+                      <time class="field-hint" datetime={when.toISOString()} title={when.toLocaleString($locale)}>{when.toLocaleDateString($locale)}</time>
                     </li>
                   {/each}
                 </ul>
               {:else}
-                {@render analyticsEmpty("No joins yet", "People who register with an invitation link will appear here.")}
+                {@render analyticsEmpty($_("admin.noJoins"), $_("admin.noJoinsHint"))}
               {/if}
             </section>
           </div>

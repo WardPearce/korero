@@ -226,7 +226,7 @@ else {
   app.whenReady().then(async () => {
     protocol.handle("korero", serveApp);
     const appSession = session.defaultSession;
-    const permissions = new Set(["media", "display-capture", "speaker-selection", "clipboard-sanitized-write"]);
+    const permissions = new Set(["media", "display-capture", "speaker-selection", "clipboard-sanitized-write", "notifications"]);
     appSession.setPermissionRequestHandler((contents, permission, callback, details) =>
       callback(contents === window?.webContents && details.isMainFrame && isAppPage(details.requestingUrl) && permissions.has(permission)));
     appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
@@ -257,6 +257,18 @@ else {
       if (action === "minimize") window?.minimize();
       else if (action === "maximize") { if (window?.isMaximized()) window.unmaximize(); else window?.maximize(); }
       else if (action === "close") window?.close();
+      else if (action === "attention" && window && !window.isFocused()) {
+        // Flashing stops by itself on macOS. Windows and Linux keep flashing until told to stop.
+        if (process.platform === "darwin") app.dock?.bounce("informational");
+        else {
+          window.flashFrame(true);
+          window.once("focus", () => window?.flashFrame(false));
+        }
+      } else if (action === "focus" && window) {
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+      }
     });
     ipcMain.handle("korero:window-maximized", (event) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) {

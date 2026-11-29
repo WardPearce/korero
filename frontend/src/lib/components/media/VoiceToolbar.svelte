@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { ChevronDown, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Speaker } from "@lucide/svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -45,9 +46,9 @@
   }
 </script>
 
-<div class="voice-toolbar" role="group" aria-label="Voice controls">
-  <div class="voice-split" role="group" aria-label="Microphone">
-    <IconButton label={ownMember?.muted ? "Unmute microphone" : "Mute microphone"}
+<div class="voice-toolbar" role="group" aria-label={$_("voice.controls")}>
+  <div class="voice-split" role="group" aria-label={$_("audio.devices.microphone")}>
+    <IconButton label={ownMember?.muted ? $_("voice.unmute") : $_("voice.mute")}
       disabled={!workspace.canSetVoicePresence("muted")}
       active={Boolean(ownMember?.muted || ownMember?.adminMuted)}
       onclick={() => workspace.setVoicePresence("muted")}>
@@ -55,9 +56,9 @@
     </IconButton>
     <QuickAudio direction="input" />
   </div>
-  {#if audio.talking}<span class="text-xs font-medium text-[var(--success)]" role="status">Transmitting</span>{/if}
-  <div class="voice-split" role="group" aria-label="Playback">
-    <IconButton label={ownMember?.adminDeafened ? "Server deafened" : ownMember?.deafened ? "Undeafen" : "Deafen"}
+  {#if audio.talking}<span class="text-xs font-medium text-[var(--success)]" role="status">{$_("voice.transmitting")}</span>{/if}
+  <div class="voice-split" role="group" aria-label={$_("audio.devices.playback")}>
+    <IconButton label={ownMember?.adminDeafened ? $_("voice.serverDeafened") : ownMember?.deafened ? $_("voice.undeafen") : $_("voice.deafen")}
       disabled={!workspace.canSetVoicePresence("deafened")}
       active={Boolean(ownMember?.deafened || ownMember?.adminDeafened)}
       onclick={() => workspace.setVoicePresence("deafened")}>
@@ -66,28 +67,28 @@
     <QuickAudio direction="output" />
   </div>
   {#if speakerphone.available() && voice}
-    <IconButton label="Speaker"
+    <IconButton label={$_("voice.speaker")}
       active={speakerphone.on} onclick={() => speakerphone.toggle()}>
       <Speaker size={18} aria-hidden="true" />
     </IconButton>
   {/if}
   {#if onleave}
-    <IconButton label="Leave voice" disabled={Boolean(pending)} onclick={onleave}>
+    <IconButton label={$_("voice.leave")} disabled={Boolean(pending)} onclick={onleave}>
       <PhoneOff size={18} aria-hidden="true" />
     </IconButton>
   {/if}
-  <div class="voice-afk" role="group" aria-label="AFK">
+  <div class="voice-afk" role="group" aria-label={$_("voice.afk")}>
     <Button variant="outline" type="button" class="afk-main" disabled={!canSetAfk}
-      aria-pressed={Boolean(ownMember?.afk)} title={ownMember?.afk ? "Return from AFK" : "Mark as AFK"}
+      aria-pressed={Boolean(ownMember?.afk)} title={ownMember?.afk ? $_("voice.returnFromAfk") : $_("voice.markAfk")}
       onclick={() => workspace.setVoicePresence("afk")}>
-      {ownMember?.afk ? "AFK (away)" : "AFK"}
+      {ownMember?.afk ? $_("voice.afkAway") : $_("voice.afk")}
     </Button>
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger disabled={!canSetAfk} aria-label="AFK options" class="afk-menu {buttonVariants({ variant: "outline", size: "icon" })}">
+      <DropdownMenu.Trigger disabled={!canSetAfk} aria-label={$_("voice.afkOptions")} class="afk-menu {buttonVariants({ variant: "outline", size: "icon" })}">
         <ChevronDown aria-hidden="true" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start">
-        <DropdownMenu.Item onSelect={showAfkForm}>Set AFK message</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={showAfkForm}>{$_("voice.setAfkMessage")}</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Root>
   </div>
@@ -96,12 +97,12 @@
   {/if}
 </div>
 
-<Modal bind:open={afkFormOpen} title="AFK message" description="People who can see your voice channel can read this message while you’re AFK." dismissible={pending !== "afk"}>
+<Modal bind:open={afkFormOpen} title={$_("voice.afkMessageTitle")} description={$_("voice.afkMessageDescription")} dismissible={pending !== "afk"}>
   {#if workspace.actionError}<p class="form-error" role="alert">{workspace.actionError}</p>{/if}
   <form class="dialog-form" onsubmit={saveAfkMessage}>
-    <label>Message <Input type="text" maxlength={120} placeholder="Optional" autofocus bind:value={afkMessage} /></label>
+    <label>{$_("voice.message")} <Input type="text" maxlength={120} placeholder={$_("common.optional")} autofocus bind:value={afkMessage} /></label>
     <Button variant="default" type="submit" disabled={!canSetAfk || afkFormOrigin !== origin}>
-      {ownMember?.afk ? "Save message" : "Go AFK"}
+      {ownMember?.afk ? $_("voice.saveMessage") : $_("voice.goAfk")}
     </Button>
   </form>
 </Modal>

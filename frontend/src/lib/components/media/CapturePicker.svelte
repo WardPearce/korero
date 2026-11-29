@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { AppWindow, Monitor } from "@lucide/svelte";
   import { onDestroy, onMount } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -84,13 +85,13 @@
 {/snippet}
 
 <Modal class="capture-picker" bind:open={() => Boolean(request), (open) => { if (!open) answer(null); }}
-  title="Choose what to share" description="Select an entire screen or a single window.">
+  title={$_("capture.title")} description={$_("capture.description")}>
   <div class="capture-sections">
-    {@render tiles("Screens", screens)}
-    {@render tiles("Windows", windows)}
+    {@render tiles($_("capture.screens"), screens)}
+    {@render tiles($_("capture.windows"), windows)}
   </div>
   <div class="dialog-actions">
-    <Button type="button" variant="outline" onclick={() => answer(null)}>Cancel</Button>
+    <Button type="button" variant="outline" onclick={() => answer(null)}>{$_("common.cancel")}</Button>
   </div>
 </Modal>
 

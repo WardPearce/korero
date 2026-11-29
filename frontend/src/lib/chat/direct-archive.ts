@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import Dexie, { liveQuery, type Table } from "dexie";
 import { directRequest, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference } from "../connection/client";
 import { getIdentity } from "../identity/identity";
@@ -77,13 +78,13 @@ export function openConversation({ serverId, ownerId, connectionId }: ArchiveSco
     opened = (async () => {
       const identity = getIdentity();
       const contact = await directRequest<DirectPeer & { ownPublicKey: string }>(connectionId, "direct.peer", { accountId: peerId });
-      if (!identity || contact.accountId !== peerId) throw new Error("The conversation identity is unavailable.");
-      if (identity.publicKey !== contact.ownPublicKey) throw new Error("Reconnect with this account’s identity to open direct messages.");
+      if (!identity || contact.accountId !== peerId) throw new Error(t("errors.conversationIdentity"));
+      if (identity.publicKey !== contact.ownPublicKey) throw new Error(t("errors.reconnectIdentity"));
       const conversation = await directConversation(serverId, ownerId, identity, contact);
       const pinKey = `direct-safety-code:${JSON.stringify([serverId, identity.publicKey, ownerId, peerId])}`;
       const pinned = await preferences.local.get(pinKey);
       if (pinned && pinned.value !== conversation.safetyCode) {
-        throw new Error("This contact’s identity differs from the verified identity on this device.");
+        throw new Error(t("errors.contactIdentityChanged"));
       }
       return { peer: contact, conversation, pinKey, verified: Boolean(pinned) };
     })();
@@ -139,6 +140,11 @@ export function archiveMessages(scope: ArchiveScope, messages: readonly DirectMe
     }
     return failed;
   });
+}
+
+/** A message's decrypted text, once `archiveMessages` has stored it. */
+export async function archivedText(serverId: string, message: DirectMessageReference) {
+  return (await database.messages.get(archiveKey(serverId, message)))?.text;
 }
 
 /** Applies a live edit or delete. An edit of a message missing from the archive needs its `createdAt`. */

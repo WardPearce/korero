@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { downloadFile } from "#lib/download-file";
   import { Check, Download, Image as ImageIcon, MessageCircle, Palette, Pencil, Plus, Send, Smile, Upload } from "@lucide/svelte";
   import { onDestroy, tick } from "svelte";
@@ -15,19 +16,19 @@
   } from "#lib/theme";
 
   const sampleStatuses = [
-    ["success", "Success"], ["danger", "Danger"], ["warning", "Warning"], ["info", "Info"],
+    ["success", "appearance.colors.success"], ["danger", "appearance.colors.danger"], ["warning", "appearance.colors.warning"], ["info", "appearance.colors.info"],
   ] as const;
   const themeFilters = [
-    ["all", "All"], ["dark", "Dark"], ["light", "Light"], ["playful", "Playful"],
+    ["all", "settings.appearance.filters.all"], ["dark", "settings.appearance.filters.dark"], ["light", "settings.appearance.filters.light"], ["playful", "settings.appearance.filters.playful"],
   ] as const;
   const schemeOptions = [
-    { value: "dark", label: "Dark" },
-    { value: "light", label: "Light" },
+    { value: "dark", label: "settings.appearance.filters.dark" },
+    { value: "light", label: "settings.appearance.filters.light" },
   ] as const;
   const densityOptions = [
-    { value: "compact", label: "Compact" },
-    { value: "comfortable", label: "Comfortable" },
-    { value: "spacious", label: "Spacious" },
+    { value: "compact", label: "settings.appearance.density.compact" },
+    { value: "comfortable", label: "settings.appearance.density.comfortable" },
+    { value: "spacious", label: "settings.appearance.density.spacious" },
   ] as const;
 
   const settings = getWorkspace();
@@ -76,11 +77,11 @@
     saving = true;
     error = "";
     try {
-      status = await settings.updateAppearance(edit) ? message : "This device blocked storage. Changes apply until you close or reload the app.";
+      status = await settings.updateAppearance(edit) ? message : $_("settings.appearance.storageBlocked");
       return true;
     } catch (cause) {
       status = "";
-      error = cause instanceof Error ? cause.message : "Could not sync your appearance.";
+      error = cause instanceof Error ? cause.message : $_("settings.appearance.syncError");
       return false;
     } finally {
       saving = false;
@@ -91,9 +92,9 @@
     previewInApp = false;
     void updateAppearance((current) => {
       const next = { ...current, active: theme.id };
-      if (themeFor(next).id !== theme.id) throw new Error("This theme was deleted on another device.");
+      if (themeFor(next).id !== theme.id) throw new Error($_("settings.appearance.themeDeletedElsewhere"));
       return next;
-    }, theme.name + " applied.");
+    }, $_("settings.appearance.applied", { name: theme.name }));
   }
 
   function toggleGlassmorphism(glassmorphism: boolean) {
@@ -102,7 +103,7 @@
 
   function toggleNativeTitleBar(nativeTitleBar: boolean) {
     void updateAppearance((current) => ({ ...current, nativeTitleBar }),
-      nativeTitleBar ? "Native title bar enabled." : "Custom title bar enabled.");
+      nativeTitleBar ? $_("settings.appearance.nativeTitleBarOn") : $_("settings.appearance.customTitleBarOn"));
   }
 
   function applyImageUrl(event: Event & { currentTarget: HTMLInputElement }) {
@@ -120,7 +121,7 @@
     event.currentTarget.value = "";
     if (!file || !draft) return;
     try {
-      if (file.size > backgroundMaxBytes) throw new Error("Choose an image smaller than 10 MiB.");
+      if (file.size > backgroundMaxBytes) throw new Error($_("settings.appearance.imageTooLarge"));
       const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
       try {
         const scale = Math.min(1, backgroundMaxDimension / Math.max(bitmap.width, bitmap.height));
@@ -128,7 +129,7 @@
         canvas.width = Math.max(1, Math.round(bitmap.width * scale));
         canvas.height = Math.max(1, Math.round(bitmap.height * scale));
         const context = canvas.getContext("2d");
-        if (!context) throw new Error("This device could not prepare the image.");
+        if (!context) throw new Error($_("errors.imagePrepare"));
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         draft.image = canvas.toDataURL("image/jpeg", 0.8);
         imageUrl = "";
@@ -136,7 +137,7 @@
         bitmap.close();
       }
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "Choose a readable PNG, JPEG, or WebP image.";
+      error = cause instanceof Error ? cause.message : $_("settings.appearance.imageUnreadable");
     }
   }
 
@@ -150,7 +151,7 @@
   }
 
   function createTheme(event: MouseEvent & { currentTarget: HTMLElement }) {
-    startEditor({ ...active, name: "My " + active.name.slice(0, 37) }, event.currentTarget);
+    startEditor({ ...active, name: $_("settings.appearance.copyName", { name: active.name }).slice(0, 40) }, event.currentTarget);
   }
 
   function customizeTheme(event: MouseEvent & { currentTarget: HTMLElement }) {
@@ -179,17 +180,17 @@
     event.preventDefault();
     const theme = parseTheme(draft);
     if (!theme) {
-      error = "Enter a theme name and valid appearance values.";
+      error = $_("settings.appearance.invalidTheme");
       return;
     }
     const editing = editingId !== undefined;
     const id = editingId ?? "custom-" + crypto.randomUUID();
     const saved = { ...theme, id };
     if (await updateAppearance((current) => {
-      if (editing && !current.custom.some((entry) => entry.id === id)) throw new Error("This theme was deleted on another device.");
+      if (editing && !current.custom.some((entry) => entry.id === id)) throw new Error($_("settings.appearance.themeDeletedElsewhere"));
       const custom = editing ? current.custom.map((entry) => entry.id === id ? saved : entry) : [...current.custom, saved];
       return { ...current, active: id, custom };
-    }, theme.name + " saved and applied.")) await closeEditor();
+    }, $_("settings.appearance.saved", { name: theme.name }))) await closeEditor();
   }
 
   async function deleteTheme() {
@@ -200,7 +201,7 @@
       ...current,
       active: current.active === id ? defaultTheme.id : current.active,
       custom: current.custom.filter((entry) => entry.id !== id),
-    }), "Theme deleted.")) await closeEditor();
+    }), $_("settings.appearance.deleted"))) await closeEditor();
   }
 
   async function importTheme(event: Event & { currentTarget: HTMLInputElement }) {
@@ -214,7 +215,7 @@
       if (!theme) throw new Error();
       if (!draft) startEditor(theme, importButton);
     } catch {
-      error = "Choose a valid Korero.chat theme JSON file.";
+      error = $_("settings.appearance.invalidImport");
     }
   }
 
@@ -226,12 +227,12 @@
     try {
       await downloadFile(name + ".json", new Blob([JSON.stringify({ version: 1, theme }, null, 2)], { type: "application/json" }));
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "Could not export the theme.";
+      error = cause instanceof Error ? cause.message : $_("settings.appearance.exportError");
     }
   }
 </script>
 
-<svelte:head><title>Appearance · Korero.chat</title></svelte:head>
+<svelte:head><title>{$_("settings.appearance.pageTitle")}</title></svelte:head>
 
 {#snippet themeTile(theme: SavedTheme)}
   <button class="theme-tile" type="button" aria-pressed={active.id === theme.id} disabled={saving} onclick={() => select(theme)}>
@@ -254,34 +255,34 @@
 {/snippet}
 
 {#snippet channelPreview(theme: Theme, showStatuses = false)}
-  <div class="sample theme-sample" data-glass={appearance.glassmorphism ? "" : undefined} data-image={theme.image ? "" : undefined} style={themeStyle(theme)} aria-label="Sample channel" role="group">
+  <div class="sample theme-sample" data-glass={appearance.glassmorphism ? "" : undefined} data-image={theme.image ? "" : undefined} style={themeStyle(theme)} aria-label={$_("settings.appearance.sampleChannel")} role="group">
     <div class="sample-sidebar">
       <div class="sample-header"><strong>Korero</strong></div>
       <div class="sample-channels">
-        <span class="sample-row" data-selected>General</span>
-        <span class="sample-row">Lounge</span>
+        <span class="sample-row" data-selected>{$_("settings.appearance.sampleGeneral")}</span>
+        <span class="sample-row">{$_("settings.appearance.sampleLounge")}</span>
       </div>
     </div>
     <div class="sample-channel">
       <div class="sample-header">
         <span class="sample-heading-icon" aria-hidden="true"><MessageCircle size={15} /></span>
-        <div><small>Channel chat</small><strong>General</strong></div>
+        <div><small>{$_("settings.appearance.sampleChannelChat")}</small><strong>{$_("settings.appearance.sampleGeneral")}</strong></div>
       </div>
       <div class="sample-log">
         <div class="sample-message">
           <span class="sample-avatar" aria-hidden="true">M</span>
-          <div><div class="sample-meta"><strong>Moana</strong> <small>10:42 am</small></div><p>See you in voice.</p></div>
+          <div><div class="sample-meta"><strong>Moana</strong> <small>10:42 am</small></div><p>{$_("settings.appearance.sampleMessage")}</p></div>
         </div>
         {#if showStatuses}
           <div class="sample-statuses">
             {#each sampleStatuses as [color, label] (color)}
-              <span style:--status={theme.colors[color]}>{label}</span>
+              <span style:--status={theme.colors[color]}>{$_(label)}</span>
             {/each}
           </div>
         {/if}
       </div>
       <div class="sample-composer">
-        <span class="sample-input">Message General</span>
+        <span class="sample-input">{$_("settings.appearance.sampleComposer")}</span>
         <span class="sample-icon" aria-hidden="true"><Smile size={15} /></span>
         <span class="sample-send" aria-hidden="true"><Send size={15} /></span>
       </div>
@@ -292,28 +293,28 @@
 <main class="room-pane settings-pane appearance-pane">
   <header class="workspace-header">
     <div class="heading-icon"><Palette size={19} aria-hidden="true" /></div>
-    <h1>Appearance</h1>
+    <h1>{$_("settings.appearance.title")}</h1>
     <div class="theme-actions page-actions">
-      <Button bind:ref={importButton} variant="outline" disabled={!!draft} onclick={() => fileInput.click()}><Upload /> Import</Button>
-      <Button disabled={!!draft} onclick={createTheme}><Plus /> Create theme</Button>
+      <Button bind:ref={importButton} variant="outline" disabled={!!draft} onclick={() => fileInput.click()}><Upload /> {$_("settings.appearance.import")}</Button>
+      <Button disabled={!!draft} onclick={createTheme}><Plus /> {$_("settings.appearance.createTheme")}</Button>
       <input type="file" accept=".json,application/json" hidden bind:this={fileInput} onchange={importTheme} />
     </div>
   </header>
   <div class="workspace settings-content" bind:this={workspace}>
     <section class="settings-card current-theme" aria-labelledby="current-theme-heading">
       <div class="current-theme-details">
-        <h2 id="current-theme-heading">Current theme</h2>
+        <h2 id="current-theme-heading">{$_("settings.appearance.currentTheme")}</h2>
         <p class="current-theme-name">{active.name}</p>
         <div class="theme-actions">
           <Button variant="outline" disabled={!!draft} onclick={customizeTheme}
-            aria-label={activeIsCustom ? "Edit theme" : "Customize selected theme"}>
-            <Pencil /> {activeIsCustom ? "Edit theme" : "Customize"}
+            aria-label={activeIsCustom ? $_("settings.appearance.editTheme") : $_("settings.appearance.customizeSelected")}>
+            <Pencil /> {activeIsCustom ? $_("settings.appearance.editTheme") : $_("settings.appearance.customize")}
           </Button>
-          <Button variant="ghost" aria-label="Export selected theme" onclick={exportTheme}><Download /> Export</Button>
+          <Button variant="ghost" aria-label={$_("settings.appearance.exportSelected")} onclick={exportTheme}><Download /> {$_("settings.appearance.export")}</Button>
         </div>
-        <Checkbox label="Frosted glass" disabled={saving} bind:checked={() => appearance.glassmorphism, toggleGlassmorphism} />
+        <Checkbox label={$_("settings.appearance.frostedGlass")} disabled={saving} bind:checked={() => appearance.glassmorphism, toggleGlassmorphism} />
         {#if framelessDesktopWindow()}
-          <Checkbox label="Use native title bar" disabled={saving} bind:checked={() => appearance.nativeTitleBar, toggleNativeTitleBar} />
+          <Checkbox label={$_("settings.appearance.nativeTitleBar")} disabled={saving} bind:checked={() => appearance.nativeTitleBar, toggleNativeTitleBar} />
         {/if}
         <p class="field-hint theme-status" role="status">{status}</p>
       </div>
@@ -323,68 +324,68 @@
 
     {#if draft}
       <section class="settings-card appearance-card" aria-labelledby="editor-heading">
-        <h2 id="editor-heading" tabindex="-1" {@attach (element) => element.focus()}>{editingId ? "Edit theme" : "Create a custom theme"}</h2>
+        <h2 id="editor-heading" tabindex="-1" {@attach (element) => element.focus()}>{editingId ? $_("settings.appearance.editTheme") : $_("settings.appearance.createCustom")}</h2>
         <form class="theme-editor" onsubmit={save}>
           <div class="editor-layout">
             <div class="editor-fields">
-              <label class="editor-field">Theme name<Input required maxlength={40} bind:value={draft.name} /></label>
+              <label class="editor-field">{$_("settings.appearance.themeName")}<Input required maxlength={40} bind:value={draft.name} /></label>
               <div class="editor-options">
-                <SelectField label="Color scheme" options={schemeOptions} bind:value={draft.scheme} />
-                <SelectField label="Density" options={densityOptions} bind:value={draft.density} />
-                <label class="editor-field"><span class="range-label">Corner radius <output>{draft.radius} px</output></span>
-                  <input type="range" aria-label="Corner radius" min="0" max="24" bind:value={draft.radius} />
+                <SelectField label={$_("settings.appearance.colorScheme")} options={schemeOptions.map((option) => ({ ...option, label: $_(option.label) }))} bind:value={draft.scheme} />
+                <SelectField label={$_("settings.appearance.densityLabel")} options={densityOptions.map((option) => ({ ...option, label: $_(option.label) }))} bind:value={draft.density} />
+                <label class="editor-field"><span class="range-label">{$_("settings.appearance.cornerRadius")} <output>{$_("settings.appearance.px", { value: draft.radius })}</output></span>
+                  <input type="range" aria-label={$_("settings.appearance.cornerRadius")} min="0" max="24" bind:value={draft.radius} />
                 </label>
-                <label class="editor-field"><span class="range-label">Text size <output>{draft.textSize}%</output></span>
-                  <input type="range" aria-label="Text size" min="90" max="130" bind:value={draft.textSize} />
+                <label class="editor-field"><span class="range-label">{$_("settings.appearance.textSize")} <output>{draft.textSize}%</output></span>
+                  <input type="range" aria-label={$_("settings.appearance.textSize")} min="90" max="130" bind:value={draft.textSize} />
                 </label>
               </div>
               <fieldset>
-                <legend>Colors</legend>
+                <legend>{$_("settings.appearance.colors")}</legend>
                 <div class="color-grid">
                   {#each colorFields as [key, label] (key)}
                     <label class="color-field">
-                      <input type="color" aria-label={label} bind:value={draft.colors[key]} />
-                      <span>{label}<small>{draft.colors[key]}</small></span>
+                      <input type="color" aria-label={$_(label)} bind:value={draft.colors[key]} />
+                      <span>{$_(label)}<small>{draft.colors[key]}</small></span>
                     </label>
                   {/each}
                 </div>
               </fieldset>
               <fieldset>
-                <legend>Background image</legend>
+                <legend>{$_("settings.appearance.backgroundImage")}</legend>
                 <div class="background-controls">
                   <label class="editor-field background-url">
-                    <span>Image URL</span>
+                    <span>{$_("settings.appearance.imageUrl")}</span>
                     <Input type="url" placeholder="https://example.com/background.jpg" bind:value={imageUrl} oninput={applyImageUrl} />
                   </label>
-                  <span class="background-or">or</span>
-                  <Button variant="outline" onclick={() => imageInput?.click()}><ImageIcon /> Choose image</Button>
+                  <span class="background-or">{$_("settings.appearance.or")}</span>
+                  <Button variant="outline" onclick={() => imageInput?.click()}><ImageIcon /> {$_("settings.appearance.chooseImage")}</Button>
                   <input type="file" accept="image/*" hidden bind:this={imageInput} onchange={chooseBackground} />
                 </div>
                 {#if draft.image}
                   <div class="background-preview">
                     <img src={draft.image} alt="" aria-hidden="true" />
-                    <span>{draft.image.startsWith("data:") ? "Uploaded image" : "Image URL"}</span>
-                    <Button variant="ghost" onclick={removeBackground}>Remove</Button>
+                    <span>{draft.image.startsWith("data:") ? $_("settings.appearance.uploadedImage") : $_("settings.appearance.imageUrl")}</span>
+                    <Button variant="ghost" onclick={removeBackground}>{$_("settings.appearance.remove")}</Button>
                   </div>
                 {/if}
-                <p class="field-hint">The background becomes slightly transparent so the image shows through. Frosted glass blurs it.</p>
+                <p class="field-hint">{$_("settings.appearance.backgroundHint")}</p>
               </fieldset>
             </div>
             <div class="preview-column">
-              <h3>Live preview</h3>
+              <h3>{$_("settings.appearance.livePreview")}</h3>
               {@render channelPreview(draft, true)}
-              <Checkbox label="Preview in app" bind:checked={() => previewInApp, togglePreview} />
+              <Checkbox label={$_("settings.appearance.previewInApp")} bind:checked={() => previewInApp, togglePreview} />
               {#if readability < 4.5}
-                <p class="form-error">Some text colors have low contrast against the selected surfaces.</p>
+                <p class="form-error">{$_("settings.appearance.lowContrast")}</p>
               {/if}
             </div>
           </div>
           {#if error}<p class="form-error" role="alert">{error}</p>{/if}
           <div class="theme-actions theme-footer">
-            {#if editingId}<Button variant="destructive" disabled={saving} onclick={() => { confirmDelete = true; }}>Delete theme</Button>{/if}
+            {#if editingId}<Button variant="destructive" disabled={saving} onclick={() => { confirmDelete = true; }}>{$_("settings.appearance.deleteTheme")}</Button>{/if}
             <span class="flex-content"></span>
-            <Button variant="outline" disabled={saving} onclick={closeEditor}>Cancel</Button>
-            <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save theme"}</Button>
+            <Button variant="outline" disabled={saving} onclick={closeEditor}>{$_("common.cancel")}</Button>
+            <Button type="submit" disabled={saving}>{saving ? $_("common.saving") : $_("settings.appearance.saveTheme")}</Button>
           </div>
         </form>
       </section>
@@ -392,7 +393,7 @@
 
     {#if appearance.custom.length}
       <section class="settings-card theme-gallery" aria-labelledby="custom-heading">
-        <h2 id="custom-heading">My themes</h2>
+        <h2 id="custom-heading">{$_("settings.appearance.myThemes")}</h2>
         <div class="theme-grid">
           {#each appearance.custom as theme (theme.id)}
             {@render themeTile(theme)}
@@ -403,11 +404,11 @@
 
     <section class="settings-card theme-gallery" aria-labelledby="themes-heading">
       <div class="gallery-heading">
-        <h2 id="themes-heading">Built-in themes</h2>
-        <div class="theme-actions theme-filters" role="group" aria-label="Filter built-in themes">
+        <h2 id="themes-heading">{$_("settings.appearance.builtIn")}</h2>
+        <div class="theme-actions theme-filters" role="group" aria-label={$_("settings.appearance.filterBuiltIn")}>
           {#each themeFilters as [value, label] (value)}
             <button type="button" aria-pressed={filter === value} aria-controls="built-in-themes"
-              onclick={() => { filter = value; }}>{label}</button>
+              onclick={() => { filter = value; }}>{$_(label)}</button>
           {/each}
         </div>
       </div>
@@ -420,11 +421,11 @@
   </div>
 </main>
 
-<Modal bind:open={confirmDelete} title="Delete custom theme?"
-  description={`This removes the theme from this device. If it is active, the app switches to ${defaultTheme.name}.`}>
+<Modal bind:open={confirmDelete} title={$_("settings.appearance.deleteTitle")}
+  description={$_("settings.appearance.deleteDescription", { name: defaultTheme.name })}>
   <div class="dialog-actions">
-    <Button variant="outline" onclick={() => { confirmDelete = false; }}>Cancel</Button>
-    <Button variant="destructive" onclick={deleteTheme}>Delete theme</Button>
+    <Button variant="outline" onclick={() => { confirmDelete = false; }}>{$_("common.cancel")}</Button>
+    <Button variant="destructive" onclick={deleteTheme}>{$_("settings.appearance.deleteTheme")}</Button>
   </div>
 </Modal>
 

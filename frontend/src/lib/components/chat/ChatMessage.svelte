@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { CornerUpLeft, Pin, SmilePlus } from "@lucide/svelte";
   import { swipeable, type SwipeEndEventDetail } from "@svelte-put/swipeable";
   import type { Snippet } from "svelte";
@@ -114,15 +115,15 @@
         {/if}
         {#if reply}
           <button type="button" class="chat-reply-target" disabled={!onopenreply} onclick={onopenreply}
-            aria-label={`Replying to ${replyName ?? reply.senderName}: ${reply.text || reply.attachmentName || "attachment"}. Open original message`}>
+            aria-label={$_("chat.message.replyLabel", { name: replyName ?? reply.senderName, text: reply.text || reply.attachmentName || $_("chat.message.attachmentLower") })}>
             {#if display.value.showAvatars}
               <span class="chat-reply-avatar"><Avatar name={replyName ?? reply.senderName} accountId={reply.senderId} small /></span>
             {/if}
             <strong>{replyName ?? reply.senderName}</strong>
-            <span class="chat-reply-text truncate">{reply.text || reply.attachmentName || "Attachment"}</span>
+            <span class="chat-reply-text truncate">{reply.text || reply.attachmentName || $_("chat.message.attachment")}</span>
           </button>
         {:else if missingReply}
-          <span class="chat-reply-missing">Original message unavailable</span>
+          <span class="chat-reply-missing">{$_("chat.message.replyMissing")}</span>
         {/if}
       </div>
     {/if}
@@ -133,7 +134,7 @@
       <div class={["chat-meta", { "sr-only": grouped && !display.value.showTimestamps && !pinned }]}>
         <strong class={grouped ? "sr-only" : undefined}>{name}</strong>
         {#if pinned}
-          <span class="chat-pin-tag"><Pin size={11} strokeWidth={2.5} aria-hidden="true" />Pinned</span>
+          <span class="chat-pin-tag"><Pin size={11} strokeWidth={2.5} aria-hidden="true" />{$_("chat.message.pinned")}</span>
         {/if}
         {#if display.value.showTimestamps}
           <time datetime={new Date(message.createdAt).toISOString()}>{messageTime.format(message.createdAt)}</time>
@@ -143,16 +144,16 @@
         {@render children()}
       </div>
       {#if reactions.length || reactionPickerOpen}
-        <div class="chat-reactions" role="group" aria-label="Reactions">
+        <div class="chat-reactions" role="group" aria-label={$_("chat.message.reactions")}>
           {#each reactions as reaction (reaction.emoji)}
             <button type="button" class="chat-reaction" aria-pressed={reaction.me} disabled={!onreact}
-              aria-label={`${reaction.emoji} ${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}${reaction.me ? ", including yours" : ""}`}
+              aria-label={$_(reaction.me ? "chat.message.reactionMine" : "chat.message.reaction", { emoji: reaction.emoji, count: reaction.count })}
               onclick={() => toggleReaction(reaction.emoji)}>
               <span aria-hidden="true">{reaction.emoji}</span><span aria-hidden="true">{reaction.count}</span>
             </button>
           {/each}
           {#if onreact}
-            <EmojiPicker bind:open={reactionPickerOpen} label="Add reaction" side="top" align="start" triggerClass="chat-reaction add-reaction"
+            <EmojiPicker bind:open={reactionPickerOpen} label={$_("chat.message.addReaction")} side="top" align="start" triggerClass="chat-reaction add-reaction"
               onpick={(emoji) => toggleReaction(emoji)}>
               <SmilePlus size={14} aria-hidden="true" />
             </EmojiPicker>
@@ -169,14 +170,14 @@
       {#snippet child({ props })}{@render article(props)}{/snippet}
     </ContextMenu.Trigger>
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]">
-      {#if onreply}<ContextMenu.Item onSelect={onreply}>Reply</ContextMenu.Item>{/if}
-      {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>Add reaction</ContextMenu.Item>{/if}
-      {#if onedit}<ContextMenu.Item onSelect={onedit}>Edit message</ContextMenu.Item>{/if}
+      {#if onreply}<ContextMenu.Item onSelect={onreply}>{$_("chat.message.reply")}</ContextMenu.Item>{/if}
+      {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>{$_("chat.message.addReaction")}</ContextMenu.Item>{/if}
+      {#if onedit}<ContextMenu.Item onSelect={onedit}>{$_("chat.message.edit")}</ContextMenu.Item>{/if}
       {#if onpin}
-        <ContextMenu.Item disabled={busy} onSelect={onpin}>{pinned ? "Unpin message" : "Pin message"}</ContextMenu.Item>
+        <ContextMenu.Item disabled={busy} onSelect={onpin}>{pinned ? $_("chat.message.unpin") : $_("chat.message.pin")}</ContextMenu.Item>
       {/if}
       {#if ondelete}
-        <ContextMenu.Item variant="destructive" onSelect={() => { error = ""; confirmingDelete = true; }}>Delete message</ContextMenu.Item>
+        <ContextMenu.Item variant="destructive" onSelect={() => { error = ""; confirmingDelete = true; }}>{$_("chat.message.delete")}</ContextMenu.Item>
       {/if}
     </ContextMenu.Content>
   </ContextMenu.Root>
@@ -184,11 +185,11 @@
   {@render article()}
 {/if}
 {#if ondelete}
-  <Modal bind:open={confirmingDelete} title="Delete message?" description="This permanently deletes the message for everyone in the conversation." dismissible={!busy}>
+  <Modal bind:open={confirmingDelete} title={$_("chat.message.deleteTitle")} description={$_("chat.message.deleteDescription")} dismissible={!busy}>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     <div class="dialog-actions">
-      <Button variant="outline" disabled={busy} onclick={() => { confirmingDelete = false; }}>Cancel</Button>
-      <Button variant="destructive" disabled={busy} onclick={confirmDelete}>{busy ? "Deleting…" : "Delete"}</Button>
+      <Button variant="outline" disabled={busy} onclick={() => { confirmingDelete = false; }}>{$_("common.cancel")}</Button>
+      <Button variant="destructive" disabled={busy} onclick={confirmDelete}>{busy ? $_("chat.message.deleting") : $_("common.delete")}</Button>
     </div>
   </Modal>
 {/if}

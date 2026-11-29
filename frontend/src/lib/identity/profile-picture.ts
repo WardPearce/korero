@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { apiFor, requestError } from "../connection/client";
 
 const pictureSize = 192;
@@ -18,7 +19,7 @@ export function encodeProfilePictureCanvas(canvas: HTMLCanvasElement) {
   const output = document.createElement("canvas");
   output.width = output.height = pictureSize;
   const context = output.getContext("2d");
-  if (!context) throw new Error("This device could not prepare the image.");
+  if (!context) throw new Error(t("errors.imagePrepare"));
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, pictureSize, pictureSize);

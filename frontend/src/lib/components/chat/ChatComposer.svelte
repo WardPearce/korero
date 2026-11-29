@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { AtSign, Check, CornerUpLeft, Paperclip, Pencil, Send, Smile, Users, X } from "@lucide/svelte";
   import type { TipexEditor } from "@friendofsvelte/tipex";
   import { tick, untrack } from "svelte";
@@ -19,7 +20,7 @@
   type ReplyDraft = { id: string; name: string; text: string };
   /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
   type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
-  let { channelId, channelName, direct, enabled, disabledHint = "Join a channel to send a message", replyTo, oncancelreply,
+  let { channelId, channelName, direct, enabled, disabledHint, replyTo, oncancelreply,
     editing, oncanceledit, onsaveedit, autofocus = true }: {
     enabled: boolean;
     /** Placeholder shown while sending is unavailable. */
@@ -51,10 +52,10 @@
     (channel?.canAttachFiles ?? workspace.view.snapshot?.canAttachFiles) !== false);
   const busy = $derived(direct ? direct.busy : Boolean(workspace.pending));
   const rich = $derived(Boolean(direct) || workspace.richChat);
-  const label = $derived(direct ? "Encrypted message" : "Channel message");
-  const sendLabel = $derived(editing ? "Save edit" : direct ? "Send direct message" : "Send message");
-  const placeholder = $derived(direct ? "Write a direct message"
-    : enabled ? `Message #${channelName}` : disabledHint);
+  const label = $derived(direct ? $_("chat.composer.encrypted") : $_("chat.composer.channel"));
+  const sendLabel = $derived(editing ? $_("chat.composer.saveEdit") : direct ? $_("chat.composer.sendDirect") : $_("chat.composer.send"));
+  const placeholder = $derived(direct ? $_("chat.composer.directPlaceholder")
+    : enabled ? $_("chat.composer.placeholder", { name: channelName }) : disabledHint ?? $_("chat.composer.joinChannel"));
   const textLimit = $derived(direct?.maxBytes ?? maxChatTextLength);
   const draftTooLong = $derived(message.length > textLimit);
   // An `@` query at the caret: `from`/`to` span the `@` and the typed text, in editor positions or input offsets.
@@ -227,7 +228,7 @@
 
   function validAttachment(attachment: File) {
     if (!attachment.size || attachment.size > workspace.maxAttachmentBytes) {
-      workspace.actionError = `Choose a non-empty file up to ${workspace.maxAttachmentBytes / 1048576} MiB.`;
+      workspace.actionError = $_("chat.composer.fileSize", { size: workspace.maxAttachmentBytes / 1048576 });
       return false;
     }
     return true;
@@ -243,7 +244,7 @@
     if (direct || !event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
     if (event.dataTransfer.files.length > 1) {
-      workspace.actionError = "Attach one file per message.";
+      workspace.actionError = $_("chat.composer.oneFile");
       return;
     }
     attachFile(event.dataTransfer.files[0]);
@@ -280,8 +281,8 @@
     const markup = rich && text && editor ? formattedHtml(editor) : undefined;
     const html = markup ? sanitizeChatHtml(markup) || undefined : undefined;
     if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
-    if (direct) formattingError = "This message has too much formatting.";
-    else workspace.actionError = "This message has too much formatting.";
+    if (direct) formattingError = $_("chat.composer.tooMuchFormatting");
+    else workspace.actionError = $_("chat.composer.tooMuchFormatting");
     return null;
   }
 
@@ -296,7 +297,7 @@
       const limit = workspace.maxWebSocketBytes;
       const request = JSON.stringify({ version: 1, id: Number.MAX_SAFE_INTEGER, type: "message.edit", payload: { messageId: target.id, text, html, mentions } });
       if (limit !== undefined && new TextEncoder().encode(request).byteLength > limit) {
-        workspace.actionError = "This message exceeds the server’s size limit. Shorten it or remove some formatting.";
+        workspace.actionError = $_("chat.composer.tooLarge");
         return;
       }
     }
@@ -327,7 +328,7 @@
     if (!snapshot || !channelId) return;
     const attachment = file;
     if (attachment && !attaching) {
-      workspace.actionError = "Remove the attachment to send this message. Your role cannot upload files in this channel.";
+      workspace.actionError = $_("chat.composer.noUpload");
       return;
     }
     if (attachment && !validAttachment(attachment)) return;
@@ -338,7 +339,7 @@
     if (!attachment && limit !== undefined) {
       const request = JSON.stringify({ version: 1, id: Number.MAX_SAFE_INTEGER, type: "message.send", payload });
       if (new TextEncoder().encode(request).byteLength > limit) {
-        workspace.actionError = "This message exceeds the server’s size limit. Shorten it or remove some formatting.";
+        workspace.actionError = $_("chat.composer.tooLarge");
         return;
       }
     }
@@ -365,7 +366,7 @@
       attachFile(event.currentTarget.files?.[0]);
       event.currentTarget.value = "";
     }} />
-    <IconButton label="Attach file" disabled={!enabled || busy} onclick={() => fileInput?.click()}><Paperclip size={17} /></IconButton>
+    <IconButton label={$_("chat.composer.attach")} disabled={!enabled || busy} onclick={() => fileInput?.click()}><Paperclip size={17} /></IconButton>
   {/if}
   <EmojiPicker bind:open={pickerOpen} disabled={!enabled || busy} onpick={(emoji) => void insertEmoji(emoji)}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })}>
@@ -383,31 +384,31 @@
   {#if editing}
     <div class="reply-draft" role="status">
       <Pencil size={14} aria-hidden="true" />
-      <span class="reply-draft-label"><span class="reply-draft-heading"><strong>Editing message</strong></span>
-        <span class="reply-draft-text">Escape to cancel, Enter to save</span></span>
-      <button type="button" class="reply-draft-cancel" aria-label="Cancel edit" title="Cancel edit (Esc)" disabled={busy}
+      <span class="reply-draft-label"><span class="reply-draft-heading"><strong>{$_("chat.composer.editing")}</strong></span>
+        <span class="reply-draft-text">{$_("chat.composer.editingHint")}</span></span>
+      <button type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelEdit")} title={$_("chat.composer.cancelEditEsc")} disabled={busy}
         onclick={() => oncanceledit?.()}><X size={14} aria-hidden="true" /></button>
     </div>
   {:else if replyTo}
     <div class="reply-draft" role="status">
       <CornerUpLeft size={14} aria-hidden="true" />
       <span class="reply-draft-label">
-        <span class="reply-draft-heading">Replying to <strong>{replyTo.name}</strong></span>
+        <span class="reply-draft-heading">{$_("chat.composer.replyingTo")} <strong>{replyTo.name}</strong></span>
         {#if replyTo.text}<span class="reply-draft-text">{replyTo.text}</span>{/if}
       </span>
-      <button type="button" class="reply-draft-cancel" aria-label="Cancel reply" title="Cancel reply (Esc)" disabled={busy}
+      <button type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelReply")} title={$_("chat.composer.cancelReplyEsc")} disabled={busy}
         onclick={() => oncancelreply?.()}><X size={14} aria-hidden="true" /></button>
     </div>
   {/if}
   {#if candidates.length}
-    <ul class="mention-suggestions" role="listbox" aria-label="Mention suggestions">
+    <ul class="mention-suggestions" role="listbox" aria-label={$_("chat.composer.mentions")}>
       {#each candidates as candidate, index (candidate.kind + candidate.target)}
         <li role="option" aria-selected={index === selectedCandidate}>
           <button type="button" tabindex="-1" onmousedown={(event) => event.preventDefault()} onclick={() => void pickMention(candidate)}
             onmouseenter={() => { activeCandidate = index; }}>
             {#if candidate.kind === "role"}<Users size={14} aria-hidden="true" />{:else}<AtSign size={14} aria-hidden="true" />{/if}
             <span class="truncate">{candidate.label}</span>
-            {#if candidate.kind === "role"}<span class="mention-kind">Role</span>{/if}
+            {#if candidate.kind === "role"}<span class="mention-kind">{$_("channelPermissions.role")}</span>{/if}
           </button>
         </li>
       {/each}
@@ -417,7 +418,7 @@
     <div class="attachment-draft">
       <Paperclip size={15} />
       <span class="truncate">{file.name}</span>
-      <IconButton label="Remove attachment" disabled={busy} onclick={() => { file = undefined; }}><X size={15} /></IconButton>
+      <IconButton label={$_("chat.composer.removeAttachment")} disabled={busy} onclick={() => { file = undefined; }}><X size={15} /></IconButton>
     </div>
   {/if}
   {#if rich}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { LockKeyhole, Pencil, X } from "@lucide/svelte";
   import DirectMessages from "#lib/components/chat/DirectMessages.svelte";
   import ChatView from "#lib/components/chat/ChatView.svelte";
@@ -81,7 +82,7 @@
       channelPassword = "";
       joining = null;
       void savePassword(serverOrigin, serverId, password, id).catch(() => {
-        if (serverOrigin === workspace.serverOrigin) workspace.actionError = "This device could not save the channel password.";
+        if (serverOrigin === workspace.serverOrigin) workspace.actionError = $_("home.passwordSaveError");
       });
     }
   }
@@ -138,7 +139,7 @@
   onfooter={attachFooter}
 />
 
-<PaneDivider label="Resize channel tree" controls="channel-pane" value={workspace.channelWidth} min={222} max={workspace.channelMax} resize={workspace.resizeChannel} />
+<PaneDivider label={$_("home.resizeTree")} controls="channel-pane" value={workspace.channelWidth} min={222} max={workspace.channelMax} resize={workspace.resizeChannel} />
 
 <main class="room-pane">
   {#if workspace.serverSettings}
@@ -152,9 +153,9 @@
       <div class="heading-icon"><Pencil size={19} aria-hidden="true" /></div>
       <div class="flex-content">
         <div class="breadcrumb truncate">{editingChannel.name}</div>
-        <h2 tabindex="-1" {@attach (heading) => heading.focus()}>Channel settings</h2>
+        <h2 tabindex="-1" {@attach (heading) => heading.focus()}>{$_("home.channelSettings")}</h2>
       </div>
-      <IconButton label="Back to chat" disabled={pending === "channel-save"} onclick={closeChannelSettings}><X size={18} aria-hidden="true" /></IconButton>
+      <IconButton label={$_("admin.backToChat")} disabled={pending === "channel-save"} onclick={closeChannelSettings}><X size={18} aria-hidden="true" /></IconButton>
     </header>
     <div class="workspace">
       {#key editingChannel.id}
@@ -170,28 +171,28 @@
 <Modal bind:open={() => passwordOpen && joining?.connectionId === snapshot?.connectionId, (open) => {
   passwordOpen = open;
   if (!open) { channelPassword = ""; joining = null; }
-}} title={joining ? `Join ${joining.channel.name}` : "Join channel"} description="Enter the password for this channel." dismissible={pending !== "join"}>
+}} title={joining ? $_("home.joinNamed", { name: joining.channel.name }) : $_("home.joinChannel")} description={$_("home.passwordPrompt")} dismissible={pending !== "join"}>
   {#snippet icon()}<LockKeyhole size={21} />{/snippet}
   {#if actionError}<p class="form-error" role="alert">{actionError}</p>{/if}
   <form class="dialog-form" onsubmit={submitPassword}>
-    <label>Channel password<Input type="password" required maxlength={128} bind:value={channelPassword} /></label>
-    <Button variant="default" type="submit" disabled={Boolean(pending)}>{pending === "join" ? "Joining…" : voiceAvailable ? "Join voice" : "Join channel"}</Button>
+    <label>{$_("channelForm.password")}<Input type="password" required maxlength={128} bind:value={channelPassword} /></label>
+    <Button variant="default" type="submit" disabled={Boolean(pending)}>{pending === "join" ? $_("home.joining") : voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}</Button>
   </form>
 </Modal>
 
 <Modal bind:open={() => deleteChannelOpen && deletingChannel?.connectionId === snapshot?.connectionId, (open) => { deleteChannelOpen = open; }}
-  title="Delete channel?" description={deletingChannel ? `This permanently deletes ${deletingChannel.channel.name} and its messages.` : "This permanently deletes the channel and its messages."}
+  title={$_("home.deleteTitle")} description={deletingChannel ? $_("home.deleteNamed", { name: deletingChannel.channel.name }) : $_("home.deleteDescription")}
   dismissible={pending !== "channel-delete"}>
   {#if actionError}<p class="form-error" role="alert">{actionError}</p>{/if}
   <div class="dialog-actions">
-    <Button variant="outline" disabled={pending === "channel-delete"} onclick={() => { deleteChannelOpen = false; }}>Cancel</Button>
+    <Button variant="outline" disabled={pending === "channel-delete"} onclick={() => { deleteChannelOpen = false; }}>{$_("common.cancel")}</Button>
     <Button variant="destructive" disabled={Boolean(pending) || !deletingChannel || !channelsById.get(deletingChannel.channel.id)?.canDelete}
-      onclick={deleteChannel}>{pending === "channel-delete" ? "Deleting…" : "Delete channel"}</Button>
+      onclick={deleteChannel}>{pending === "channel-delete" ? $_("chat.message.deleting") : $_("channelPane.delete")}</Button>
   </div>
 </Modal>
 
 {#if createChannelOpen}
-  <Modal bind:open={createChannelOpen} title="Create a channel" description="Add a voice channel to this server." dismissible={pending !== "channel-save"}>
+  <Modal bind:open={createChannelOpen} title={$_("home.createTitle")} description={$_("home.createDescription")} dismissible={pending !== "channel-save"}>
     <ChannelForm editing={null} onsaved={channelSaved} />
   </Modal>
 {/if}

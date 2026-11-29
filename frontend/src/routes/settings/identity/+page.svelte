@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Fingerprint, Smartphone } from "@lucide/svelte";
@@ -27,7 +28,7 @@
       const blob = await exportIdentity(passphrase);
       await downloadFile("korero.identity", new Blob([blob], { type: "text/plain" }));
       passphrase = "";
-      status = "Encrypted identity exported.";
+      status = $_("settings.identity.exported");
     } catch (error) {
       backupError = messageFrom(error);
     } finally {
@@ -36,18 +37,18 @@
   }
 </script>
 
-<svelte:head><title>Identity settings · Korero.chat</title></svelte:head>
+<svelte:head><title>{$_("settings.identity.pageTitle")}</title></svelte:head>
 <main class="room-pane settings-pane">
-  <header class="workspace-header"><div class="heading-icon"><Fingerprint size={19} aria-hidden="true" /></div><h1>Identity</h1></header>
+  <header class="workspace-header"><div class="heading-icon"><Fingerprint size={19} aria-hidden="true" /></div><h1>{$_("settings.identity.title")}</h1></header>
   <div class="workspace settings-content">
     {#if identity}
       <section class="settings-card" aria-labelledby="identity-heading">
         <div class="settings-heading">
           <h2 id="identity-heading">{identity.username}</h2>
-          <p class="field-hint">{providerHost ? `Hosted by ${providerHost}` : "Local identity"}</p>
+          <p class="field-hint">{providerHost ? $_("settings.identity.hostedBy", { host: providerHost }) : $_("settings.identity.local")}</p>
         </div>
         <div class="identity-field">
-          <h3>Ed25519 public key</h3>
+          <h3>{$_("settings.identity.publicKey")}</h3>
           <div class="key-display"><code>{identity.publicKey}</code></div>
         </div>
       </section>
@@ -55,28 +56,28 @@
       <section class="settings-card" aria-labelledby="link-heading">
         <div class="settings-row">
           <div class="settings-heading">
-            <h2 id="link-heading">Link a phone</h2>
+            <h2 id="link-heading">{$_("settings.identity.linkPhone")}</h2>
             <p class="field-hint">
-              {providerHost ? "Sign in on another device without your password." : "Copy this identity and your saved servers to another device."}
-              Scan a QR code, then enter the link code shown with it.
+              {providerHost ? $_("settings.identity.linkHostedHint") : $_("settings.identity.linkLocalHint")}
+              {$_("settings.identity.linkScanHint")}
             </p>
           </div>
           <Button onclick={() => { linking = true; }}>
-            <Smartphone size={16} aria-hidden="true" /> Show link code
+            <Smartphone size={16} aria-hidden="true" /> {$_("settings.identity.showLinkCode")}
           </Button>
         </div>
       </section>
 
       <form class="settings-card dialog-form" aria-labelledby="backup-heading" onsubmit={exportKey}>
         <div class="settings-heading">
-          <h2 id="backup-heading">Encrypted backup</h2>
-          <p class="field-hint" id="backup-hint">Download your private key, encrypted with a passphrase of at least 12 characters.</p>
+          <h2 id="backup-heading">{$_("settings.identity.backup")}</h2>
+          <p class="field-hint" id="backup-hint">{$_("settings.identity.backupHint")}</p>
         </div>
         <div class="settings-form-row">
-          <label>Passphrase<Input type="password" autocomplete="off" required minlength={12} aria-describedby="backup-hint"
+          <label>{$_("settings.identity.passphrase")}<Input type="password" autocomplete="off" required minlength={12} aria-describedby="backup-hint"
             bind:value={passphrase} disabled={busy} /></label>
           <Button variant="outline" type="submit" disabled={busy || passphrase.length < 12}>
-            {busy ? "Exporting…" : "Export identity"}
+            {busy ? $_("settings.identity.exporting") : $_("settings.identity.export")}
           </Button>
         </div>
         {#if status}<p class="form-status" role="status">{status}</p>{/if}
@@ -86,21 +87,21 @@
       <section class="settings-card" aria-labelledby="provider-heading">
         <div class="settings-row">
           <div class="settings-heading">
-            <h2 id="provider-heading">{providerHost ? "Account provider" : "Hosted account"}</h2>
+            <h2 id="provider-heading">{providerHost ? $_("account.provider") : $_("settings.account.hostedAccount")}</h2>
             <p class="field-hint">
-              {providerHost ? "Move your identity and saved servers to a different provider."
-                : "Store your encrypted identity and saved servers with a provider so you can sign in on any device."}
+              {providerHost ? $_("settings.identity.moveHint")
+                : $_("settings.identity.convertHint")}
             </p>
           </div>
           <Button variant="outline" disabled={Boolean(workspace.pending)} onclick={workspace.showAccountSetup}>
-            {providerHost ? "Transfer to another provider" : "Convert to a hosted account"}
+            {providerHost ? $_("account.titleTransfer") : $_("account.titleConvert")}
           </Button>
         </div>
       </section>
 
       {#if linking}<DeviceLinkExport create={workspace.createDeviceLink} onclose={() => { linking = false; }} />{/if}
     {:else}
-      <p class="notice">Sign in or create a local identity to manage device links and backups.</p>
+      <p class="notice">{$_("settings.identity.signInFirst")}</p>
     {/if}
   </div>
 </main>

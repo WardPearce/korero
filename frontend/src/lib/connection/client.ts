@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { createApi, type DirectOperation, type Message, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type RelayResponse, type SearchCursor, type VoiceState } from "korero-chat/source";
 import { browserSessions } from "./browser-session";
 import { call, desktopApp, watchDesktop } from "./platform";
@@ -20,21 +21,21 @@ export function directRequest<T>(connectionId: string, kind: DirectOperation, pa
 export async function channelPins(origin: string, connectionId: string, channelId: string, before?: PinCursor) {
   if (desktopApp()) return call<PinnedMessagePage>("message_pins", { origin, connectionId, channelId, before });
   const session = browserSessions.session(origin);
-  if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+  if (session.connectionId !== connectionId) throw new Error(t("errors.connectionChanged"));
   return session.pinnedMessages(channelId, before);
 }
 
 export async function channelSearch(origin: string, connectionId: string, channelId: string, query: string, before?: SearchCursor) {
   if (desktopApp()) return call<MessageSearchPage>("message_search", { origin, connectionId, channelId, query, before });
   const session = browserSessions.session(origin);
-  if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+  if (session.connectionId !== connectionId) throw new Error(t("errors.connectionChanged"));
   return session.searchMessages(channelId, query, before);
 }
 
 export async function channelMessageContext(origin: string, connectionId: string, channelId: string, messageId: string) {
   if (desktopApp()) return call<Message[]>("message_context", { origin, connectionId, channelId, messageId });
   const session = browserSessions.session(origin);
-  if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+  if (session.connectionId !== connectionId) throw new Error(t("errors.connectionChanged"));
   return session.messageContext(channelId, messageId);
 }
 
@@ -42,7 +43,7 @@ export async function channelMessageContext(origin: string, connectionId: string
 export async function sendTyping(origin: string, connectionId: string, target: { channelId: string } | { accountId: string }) {
   if (desktopApp()) return call("send_typing", { origin, connectionId, ...target });
   const session = browserSessions.session(origin);
-  if (session.connectionId !== connectionId) throw new Error("The server connection changed.");
+  if (session.connectionId !== connectionId) throw new Error(t("errors.connectionChanged"));
   return session.typing(target);
 }
 

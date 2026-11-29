@@ -3,12 +3,12 @@ const day = 24 * hour;
 
 /** Ban lengths offered to moderators; the server caps timed bans at one year. */
 export const banDurations = {
-  never: { label: "Never", seconds: undefined },
-  "1h": { label: "1 hour", seconds: hour },
-  "24h": { label: "24 hours", seconds: day },
-  "7d": { label: "7 days", seconds: 7 * day },
-  "30d": { label: "30 days", seconds: 30 * day },
-  "365d": { label: "1 year", seconds: 365 * day },
+  never: { label: "ban.duration.never", seconds: undefined },
+  "1h": { label: "ban.duration.hour1", seconds: hour },
+  "24h": { label: "ban.duration.hours24", seconds: day },
+  "7d": { label: "ban.duration.days7", seconds: 7 * day },
+  "30d": { label: "ban.duration.days30", seconds: 30 * day },
+  "365d": { label: "ban.duration.year1", seconds: 365 * day },
 } as const;
 
 export type BanDuration = keyof typeof banDurations;

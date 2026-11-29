@@ -40,4 +40,12 @@ export class RateLimit {
     if (bucket.available < cost) fail("RATE_LIMITED");
     bucket.available -= cost;
   }
+
+  /** Milliseconds until `take(key, cost)` would succeed. */
+  retryAfterMs(key: string, cost = 1) {
+    const bucket = this.buckets.get(key);
+    if (!bucket) return 0;
+    const available = Math.min(this.capacity, bucket.available + (performance.now() - bucket.updated) * this.capacity / 60000);
+    return Math.max(0, Math.ceil((cost - available) * 60000 / this.capacity));
+  }
 }

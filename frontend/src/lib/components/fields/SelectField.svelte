@@ -1,7 +1,8 @@
 <script lang="ts" generics="Value extends string">
+  import { _ } from "#lib/i18n";
   import * as Select from "#lib/components/ui/select/index.js";
 
-  let { label, options, value = $bindable(), placeholder = "Choose an option", disabled = false, hideLabel = false }: {
+  let { label, options, value = $bindable(), placeholder, disabled = false, hideLabel = false }: {
     label: string;
     options: readonly { value: Value; label: string; disabled?: boolean; depth?: number }[];
     value?: Value;
@@ -24,12 +25,12 @@
   <Select.Root type="single" {disabled} items={[...options]}
     bind:value={() => value ?? "", changeValue}>
     <Select.Trigger {id} class="w-full min-w-0 text-left">
-      <span class="truncate">{selectedLabel ?? placeholder}</span>
+      <span class="truncate">{selectedLabel ?? placeholder ?? $_("fields.select.placeholder")}</span>
     </Select.Trigger>
     <Select.Content class="app-select-content" align="start">
       {#each options as option (option.value)}
         <Select.Item value={option.value} label={option.label} disabled={option.disabled}
-          aria-label={option.depth ? `${option.label}, level ${option.depth + 1}` : undefined}
+          aria-label={option.depth ? $_("fields.select.level", { label: option.label, level: option.depth + 1 }) : undefined}
           style={option.depth ? `padding-inline-start: calc(0.375rem + ${option.depth} * min(0.625rem, 2vi))` : undefined}
           class="[&>span:last-child]:min-w-0 [&>span:last-child]:shrink [&>span:last-child]:whitespace-normal [&>span:last-child]:wrap-anywhere" />
       {/each}

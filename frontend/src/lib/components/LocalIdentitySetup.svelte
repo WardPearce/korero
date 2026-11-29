@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -26,7 +27,7 @@
     busy = true;
     error = "";
     try {
-      if (importing && !file) throw new Error("Choose an identity backup.");
+      if (importing && !file) throw new Error($_("identity.local.chooseBackup"));
       const result = await saveLocalIdentity(username, async () =>
         identityFromPrivateKey(await preparePrivateKey(importing ? file : undefined, passphrase)));
       passphrase = "";
@@ -40,22 +41,22 @@
   }
 </script>
 
-<Modal {open} title="Set up a local identity"
-  description="This device stores your private key. Export an encrypted backup from Identity settings to use your identity on another device."
+<Modal {open} title={$_("identity.local.title")}
+  description={$_("identity.local.description")}
   dismissible={false}>
   {#snippet icon()}<Fingerprint size={22} />{/snippet}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <form class="dialog-form" onsubmit={submit}>
-    <label>Username<Input autocomplete="nickname" required minlength={4} maxlength={32} bind:value={username} disabled={busy} /></label>
-    <Checkbox label="Use an identity backup" bind:checked={importing} disabled={busy} />
+    <label>{$_("identity.username")}<Input autocomplete="nickname" required minlength={4} maxlength={32} bind:value={username} disabled={busy} /></label>
+    <Checkbox label={$_("identity.local.useBackup")} bind:checked={importing} disabled={busy} />
     {#if importing}
-      <label>Identity backup<input type="file" accept=".identity" required disabled={busy}
+      <label>{$_("identity.local.backup")}<input type="file" accept=".identity" required disabled={busy}
         onchange={(event) => { file = event.currentTarget.files?.[0]; }} /></label>
-      <label>Backup passphrase<Input type="password" required minlength={12} autocomplete="off" bind:value={passphrase} disabled={busy} /></label>
+      <label>{$_("identity.local.passphrase")}<Input type="password" required minlength={12} autocomplete="off" bind:value={passphrase} disabled={busy} /></label>
     {/if}
     <div class="dialog-actions">
-      <Button variant="outline" type="button" disabled={busy} onclick={onback}>Back</Button>
-      <Button variant="default" type="submit" disabled={busy}>{busy ? "Saving…" : "Continue"}</Button>
+      <Button variant="outline" type="button" disabled={busy} onclick={onback}>{$_("common.back")}</Button>
+      <Button variant="default" type="submit" disabled={busy}>{busy ? $_("common.saving") : $_("common.continue")}</Button>
     </div>
   </form>
 </Modal>

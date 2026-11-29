@@ -7,13 +7,13 @@ dayjs.extend(relativeTime);
 
 /** Display styles for `<t:unix:style>` tokens, matching the widely used chat timestamp syntax. */
 export const timestampStyles = [
-  { style: "t", label: "Short time", format: "LT" },
-  { style: "T", label: "Long time", format: "LTS" },
-  { style: "d", label: "Short date", format: "L" },
-  { style: "D", label: "Long date", format: "LL" },
-  { style: "f", label: "Short date and time", format: "LLL" },
-  { style: "F", label: "Long date and time", format: "dddd, LLL" },
-  { style: "R", label: "Relative", format: undefined },
+  { style: "t", label: "chat.timestamp.styles.shortTime", format: "LT" },
+  { style: "T", label: "chat.timestamp.styles.longTime", format: "LTS" },
+  { style: "d", label: "chat.timestamp.styles.shortDate", format: "L" },
+  { style: "D", label: "chat.timestamp.styles.longDate", format: "LL" },
+  { style: "f", label: "chat.timestamp.styles.shortDateTime", format: "LLL" },
+  { style: "F", label: "chat.timestamp.styles.longDateTime", format: "dddd, LLL" },
+  { style: "R", label: "chat.timestamp.styles.relative", format: undefined },
 ] as const;
 
 export type TimestampStyle = (typeof timestampStyles)[number]["style"];

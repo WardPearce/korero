@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Plus, Settings2, X } from "@lucide/svelte";
   import { onDestroy, tick } from "svelte";
   import { on } from "svelte/events";
@@ -155,14 +156,14 @@
   }
 </script>
 
-<aside id="server-rail" class="server-rail" aria-label="Servers">
+<aside id="server-rail" class="server-rail" aria-label={$_("rail.servers")}>
   <div class="rail-top" bind:this={scrollArea}>
     <svg class="brand" viewBox="2 0 126 29" role="img" aria-label="Kōrero.">
       <use href={asset("/korero-logo.svg") + "#wordmark"} />
     </svg>
-    <Button variant="outline" class="rail-connect" disabled={!identityReady || connectBusy || Boolean(pending)} onclick={onconnect}><Plus size={18} /> Connect to server</Button>
+    <Button variant="outline" class="rail-connect" disabled={!identityReady || connectBusy || Boolean(pending)} onclick={onconnect}><Plus size={18} /> {$_("rail.connect")}</Button>
     <section class="rail-section">
-      <div class="rail-section-label"><span>Servers</span></div>
+      <div class="rail-section-label"><span>{$_("rail.servers")}</span></div>
       {#if servers.length}
         <ul class="rail-server-list" bind:this={list}>
           {#each servers as entry, index (entry.origin)}
@@ -173,7 +174,7 @@
                 <button {...props} type="button" class="rail-server" aria-current={entry.focused ? "true" : undefined}
                   aria-keyshortcuts={servers.length > 1 ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                   data-reorderable={servers.length > 1 ? "" : undefined}
-                  title={entry.attention || (servers.length > 1 ? "Hold and drag to reorder" : undefined)}
+                  title={entry.attention || (servers.length > 1 ? $_("rail.reorder") : undefined)}
                   {@attach preventDragScroll}
                   onclick={(event) => {
                     if (event.detail && suppressClick) { suppressClick = false; return; }
@@ -185,9 +186,9 @@
                   oncontextmenu={(event) => { if (press) event.preventDefault(); }}
                   onkeydown={(event) => { props.onkeydown?.(event); void reorderWithKey(event, index); }}>
                   <span class="shrinkable"><strong class="truncate">{entry.name}</strong>
-                    {#if entry.connecting}<small role="status">Connecting…</small>
-                    {:else if entry.attention}<small class="truncate">Select to connect</small>
-                    {:else if entry.phase === "connecting" || entry.phase === "reconnecting"}<small>Connecting…</small>{/if}
+                    {#if entry.connecting}<small role="status">{$_("connect.connecting")}</small>
+                    {:else if entry.attention}<small class="truncate">{$_("rail.selectToConnect")}</small>
+                    {:else if entry.phase === "connecting" || entry.phase === "reconnecting"}<small>{$_("connect.connecting")}</small>{/if}
                   </span>
                   {#if entry.unread}
                     <span class="rail-unread">{entry.unread}<span class="sr-only">{entry.unread === 1 ? " unread message" : " unread messages"}</span></span>
@@ -199,7 +200,7 @@
                   {#if entry.connected}
                     <div class="active-server" data-focused={entry.focused}>
                       {@render serverButton(props)}
-                      <button type="button" class="disconnect-server" aria-label={`Disconnect from ${entry.name}`} title="Disconnect"
+                      <button type="button" class="disconnect-server" aria-label={$_("rail.disconnectFrom", { name: entry.name })} title={$_("settings.account.disconnect")}
                         disabled={connectBusy || Boolean(pending)} onclick={() => ondisconnect(entry.origin)}>
                         <X size={16} aria-hidden="true" />
                       </button>
@@ -213,21 +214,21 @@
           {/each}
         </ul>
       {:else}
-        <p class="rail-empty">No saved servers</p>
+        <p class="rail-empty">{$_("rail.empty")}</p>
       {/if}
     </section>
   </div>
   <div class="rail-bottom">
     <div class="account-line">
-      <a class="account-profile" href={resolve("/settings")} title="Account settings">
+      <a class="account-profile" href={resolve("/settings")} title={$_("rail.accountSettings")}>
         <Avatar name={me?.displayName ?? username} accountId={me?.id} />
         <div class="flex-content">
-          <strong class="truncate">{me?.displayName ?? (username || "Guest")}</strong>
+          <strong class="truncate">{me?.displayName ?? (username || $_("rail.guest"))}</strong>
           <span class="account-status"><span class="connection-dot" data-online={online}></span>{status}</span>
         </div>
       </a>
 
-      <a class="icon-button rail-icon" href={resolve("/settings")} aria-label="Account settings" aria-current={page.route.id === "/settings" ? "page" : undefined} title="Account settings"><Settings2 size={17} /></a>
+      <a class="icon-button rail-icon" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined} title={$_("rail.accountSettings")}><Settings2 size={17} /></a>
     </div>
   </div>
   {#if draggedServer && preview}

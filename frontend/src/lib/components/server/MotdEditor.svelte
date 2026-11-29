@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Smile } from "@lucide/svelte";
   import type { TipexEditor } from "@friendofsvelte/tipex";
   import { untrack } from "svelte";
@@ -10,8 +11,8 @@
   import { editorCharBefore, editorText, formattedHtml, paddedTimestamp, plainDocument, type RichEditor } from "#lib/chat/rich-editor";
 
   /** Edits the message of the day with the chat composer's formatting, emoji and timestamp tools. */
-  let { text = $bindable(""), html = $bindable(""), id, label = "Message of the day", disabled = false,
-    placeholder = "Leave blank to hide the message" }: {
+  let { text = $bindable(""), html = $bindable(""), id, label, disabled = false,
+    placeholder }: {
     /** Plain text of the message, one line per block. */
     text?: string;
     /** Sanitized chat markup, or an empty string when the message has no formatting. */
@@ -70,4 +71,4 @@
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
 {/snippet}
 
-<RichTextEditor bind:editor {id} {label} placeholder={() => placeholder} editable={!disabled} onupdate={update} {actions} />
+<RichTextEditor bind:editor {id} label={label ?? $_("server.motd.label")} placeholder={() => placeholder ?? $_("server.motd.placeholder")} editable={!disabled} onupdate={update} {actions} />

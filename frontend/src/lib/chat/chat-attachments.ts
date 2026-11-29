@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { downloadFile } from "../download-file";
 import { apiFor, requestError, type Message } from "../connection/client";
 
@@ -19,7 +20,7 @@ export async function downloadAttachment(origin: string, connectionId: string, m
   if (!message.attachment) return;
   const result = await apiFor(origin).chat.attachments({ messageId: message.id }).get({ query: { connectionId } });
   if (result.error) throw requestError(result.error);
-  if (!result.data || !("data" in result.data)) throw new Error("The server returned an invalid attachment.");
+  if (!result.data || !("data" in result.data)) throw new Error(t("errors.invalidAttachment"));
   const binary = atob(result.data.data);
   const bytes = new Uint8Array(binary.length);
   for (let offset = 0; offset < binary.length; offset++) {

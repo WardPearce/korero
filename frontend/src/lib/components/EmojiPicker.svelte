@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import type { Snippet } from "svelte";
   import type { Picker } from "emoji-picker-element";
   import emojiData from "emoji-picker-element-data/en/github/data.json?url";
@@ -8,7 +9,7 @@
   let {
     open = $bindable(false),
     disabled = false,
-    label = "Choose emoji",
+    label,
     triggerClass,
     side = "top",
     align = "end",
@@ -52,7 +53,7 @@
       });
       container.replaceChildren(picker);
     }).catch(() => {
-      if (mounted) container.textContent = "Could not load the emoji picker.";
+      if (mounted) container.textContent = $_("emoji.loadError");
     });
     return () => {
       mounted = false;
@@ -62,14 +63,14 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger type="button" aria-label={label} title={label} {disabled} class={triggerClass}>
+  <Popover.Trigger type="button" aria-label={label ?? $_("emoji.choose")} title={label ?? $_("emoji.choose")} {disabled} class={triggerClass}>
     {@render children()}
   </Popover.Trigger>
-  <Popover.Content {side} {align} class="w-auto p-0" aria-label="Emoji picker">
+  <Popover.Content {side} {align} class="w-auto p-0" aria-label={$_("emoji.picker")}>
     {#if open}
       <div class="picker" {@attach mountPicker}></div>
       {#if recent.length > 0}
-        <div class="recent" role="group" aria-label="Recently used" title="Recently used">
+        <div class="recent" role="group" aria-label={$_("emoji.recent")} title={$_("emoji.recent")}>
           {#each recent as emoji (emoji)}
             <button type="button" class="recent-emoji" aria-label={emoji} onclick={() => pick(emoji)}>{emoji}</button>
           {/each}

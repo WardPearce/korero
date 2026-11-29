@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { HeadphoneOff, MicOff } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import type { VoiceState } from "#lib/connection/client";
@@ -20,11 +21,11 @@
 
 <div class="call-pip" role="status" aria-live="polite">
   <header>
-    <span class="call-pip-channel">{channel?.name ?? "Voice"}</span>
+    <span class="call-pip-channel">{channel?.name ?? $_("call.pip.voice")}</span>
     {#if own?.deafened || own?.adminDeafened}
-      <HeadphoneOff size={14} aria-label="Deafened" />
+      <HeadphoneOff size={14} aria-label={$_("common.deafened")} />
     {:else if own?.muted || own?.adminMuted}
-      <MicOff size={14} aria-label="Muted" />
+      <MicOff size={14} aria-label={$_("common.muted")} />
     {/if}
   </header>
   {#if speakers.length}
@@ -32,12 +33,12 @@
       {#each speakers.slice(0, maxShown) as member (member.connectionId)}
         <li>
           <Avatar name={member.displayName} accountId={pictures ? member.accountId : undefined} speaking />
-          <span>{member.connectionId === snapshot?.connectionId ? "You" : member.displayName}</span>
+          <span>{member.connectionId === snapshot?.connectionId ? $_("common.you") : member.displayName}</span>
         </li>
       {/each}
       {#if speakers.length > maxShown}<li class="call-pip-more">+{speakers.length - maxShown}</li>{/if}
     </ul>
   {:else}
-    <p class="call-pip-quiet">{members.length === 1 ? "Only you here" : `${members.length} in channel`}</p>
+    <p class="call-pip-quiet">{members.length === 1 ? $_("call.pip.alone") : $_("call.pip.inChannel", { count: members.length })}</p>
   {/if}
 </div>

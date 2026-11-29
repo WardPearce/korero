@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { X } from "@lucide/svelte";
   import type { Snippet } from "svelte";
   import IconButton from "./IconButton.svelte";
@@ -43,7 +44,7 @@
       {#if icon}<div class="dialog-icon">{@render icon()}</div>{/if}
       <h2 id={id + "-title"}>{title}</h2>
       {#if dismissible}
-        <IconButton label="Close dialog" onclick={dismiss}><X size={18} aria-hidden="true" /></IconButton>
+        <IconButton label={$_("common.closeDialog")} onclick={dismiss}><X size={18} aria-hidden="true" /></IconButton>
       {/if}
     </header>
     <p id={id + "-description"} class="dialog-description">{description}</p>

@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { preferences, type SavedServer } from "../preferences";
 import { parseAppearance, type Appearance } from "../theme";
@@ -19,7 +20,7 @@ function providerOrigin(provider: string) {
   const address = provider.trim();
   const url = parseUrl(address.includes("://") ? address : "https://" + address);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("Enter an HTTPS account provider hostname, with an optional port.");
+    throw new Error(t("errors.providerHostname"));
   }
   return url.origin;
 }
@@ -112,10 +113,10 @@ export class HostedAccount {
     const origin = providerOrigin(provider);
     const username = name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_.-]{3,31}$/.test(username)) {
-      throw new Error("Use 4–32 characters. Start with a letter or digit and use only letters, digits, dots, underscores or hyphens.");
+      throw new Error(t("errors.usernameFormat"));
     }
-    if (Array.from(password).length < 12 || password.length > 256) throw new Error("Use a password between 12 and 256 characters.");
-    if (!globalThis.crypto?.subtle) throw new Error("Open Korero.chat over HTTPS to use hosted accounts.");
+    if (Array.from(password).length < 12 || password.length > 256) throw new Error(t("errors.passwordLength"));
+    if (!globalThis.crypto?.subtle) throw new Error(t("errors.httpsRequired"));
 
     const { credential, encryption } = await accountKeys(password, origin, username);
     const account = new HostedAccount(origin, username, credential, encryption, crypto.randomUUID());
@@ -138,10 +139,10 @@ export class HostedAccount {
     const username = link.username;
     if (origin !== link.origin || !/^[a-z0-9][a-z0-9_.-]{3,31}$/.test(username) ||
         typeof link.credential !== "string" || typeof link.key !== "string") {
-      throw new Error("The device link is damaged.");
+      throw new Error(t("errors.linkDamaged"));
     }
     const raw = decodeBase64Url(link.key);
-    if (raw.length !== 32) throw new Error("The device link is damaged.");
+    if (raw.length !== 32) throw new Error(t("errors.linkDamaged"));
     const encryption = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"])
       .finally(() => raw.fill(0));
     const account = new HostedAccount(origin, username, link.credential, encryption, crypto.randomUUID());
@@ -160,7 +161,7 @@ export class HostedAccount {
 
   async linkData(): Promise<HostedLink> {
     if (!this.encryption.extractable) {
-      throw new Error("Sign out and sign in again on this device to link a phone. Sessions from before device links cannot be shared.");
+      throw new Error(t("errors.signInAgainToLink"));
     }
     const key = new Uint8Array(await crypto.subtle.exportKey("raw", this.encryption));
     try {
@@ -209,11 +210,11 @@ export class HostedAccount {
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
-    }).catch(() => { throw new Error("Could not reach the account provider. Check its address and HTTPS certificate."); });
-    if (response.status === 401) throw new ProviderError(401, "Incorrect username or password.");
+    }).catch(() => { throw new Error(t("errors.providerUnreachable")); });
+    if (response.status === 401) throw new ProviderError(401, t("errors.wrongCredentials"));
     if (!response.ok) {
       const failure = await response.json().catch(() => null);
-      const message = typeof failure?.error?.message === "string" ? failure.error.message : "The account provider rejected the request.";
+      const message = typeof failure?.error?.message === "string" ? failure.error.message : t("errors.providerRejected");
       throw new ProviderError(response.status, message);
     }
     return response;
@@ -226,7 +227,7 @@ export class HostedAccount {
   private async seal(profile: Profile, revision: number) {
     const plain = encoder.encode(JSON.stringify(profile));
     if (plain.byteLength + 28 > maxEncryptedLength * 3 / 4) {
-      throw new Error("Your saved servers and themes exceed the account storage limit.");
+      throw new Error(t("errors.accountStorageLimit"));
     }
     return encrypt(this.encryption, plain, this.additionalData(revision));
   }
@@ -254,12 +255,12 @@ export class HostedAccount {
       if (profile.appearance !== undefined) profile.appearance = parseAppearance(profile.appearance);
       return profile;
     } catch {
-      throw new Error("The account data could not be decrypted or is damaged.");
+      throw new Error(t("errors.accountDataDamaged"));
     }
   }
 
   async transfer(provider: string, username: string, password: string) {
-    if (providerOrigin(provider) === this.origin) throw new Error("Enter a different account provider.");
+    if (providerOrigin(provider) === this.origin) throw new Error(t("errors.differentProvider"));
     const { profile } = await this.read();
     return HostedAccount.open(provider, username, password, {
       ...profile,
@@ -286,6 +287,6 @@ export class HostedAccount {
         if (!(error instanceof ProviderError) || error.status !== 409 || attempt === 2) throw error;
       }
     }
-    throw new Error("Could not sync account preferences.");
+    throw new Error(t("errors.syncFailed"));
   }
 }

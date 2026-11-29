@@ -41,6 +41,9 @@ test("pokes notify only the recipient's active devices and do not enter direct m
     expect(pokes(bystander)).toHaveLength(0);
     expect(await recipient.rpc<unknown>("direct.inbox")).toEqual([]);
     expect(await recipient.rpc<unknown>("direct.history", { accountId: alice.account.id })).toEqual({ messages: [], next: null });
+    // Six pokes a minute. The retried request id above was answered without a new poke, so two count so far.
+    for (let index = 0; index < 4; index++) await sender.rpc("direct.poke", { accountId });
+    await expect(sender.rpc("direct.poke", { accountId })).rejects.toThrow("RATE_LIMITED");
 
     recipient.close();
     recipientOtherDevice.close();

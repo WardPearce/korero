@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { createContext } from "svelte";
 import { messageFrom } from "../connection/client";
 import { preferences } from "../preferences";
@@ -35,8 +36,8 @@ export class ShortcutSettings {
 
   private conflict(id: VoiceShortcutId | "talk" | "whisper", shortcut: TalkShortcut) {
     if (this.audio.available) {
-      if (id !== "talk" && sameShortcut(shortcut, this.audio.profile.talkShortcut)) return "Talk shortcut";
-      if (id !== "whisper" && sameShortcut(shortcut, this.whisper.shortcut)) return "Whisper shortcut";
+      if (id !== "talk" && sameShortcut(shortcut, this.audio.profile.talkShortcut)) return "shortcuts.talkShortcut";
+      if (id !== "whisper" && sameShortcut(shortcut, this.whisper.shortcut)) return "shortcuts.whisperShortcut";
     }
     return voiceShortcutActions.find((action) => {
       const binding = this.voice[action.id];
@@ -49,7 +50,7 @@ export class ShortcutSettings {
     this.error = "";
     const conflict = id && shortcut && this.conflict(id, shortcut);
     if (conflict) {
-      this.error = `That shortcut is already assigned to ${conflict}.`;
+      this.error = t("shortcuts.conflict", { name: t(conflict) });
       return;
     }
     this.saving = true;

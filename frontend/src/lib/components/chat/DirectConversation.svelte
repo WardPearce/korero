@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, ExternalLink, LockKeyhole } from "@lucide/svelte";
+  import { ArrowLeft, BellRing, ExternalLink, LockKeyhole } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
   import ChatMessage from "./ChatMessage.svelte";
   import ChatComposer from "./ChatComposer.svelte";
@@ -8,13 +8,16 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { directRequest, isSameDirectMessage, messageFrom, type DirectMessage, type DirectMessageChange,
+  import { directRequest, isSameDirectMessage, messageFrom, messageTime, type DirectMessage, type DirectMessageChange,
     type DirectMessageReference } from "#lib/connection/client";
   import { archiveMessages, countSince, openConversation, watchConversation, withoutDeleted,
     type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
   import { encodeDirectContent, type DirectCursor, type DirectPacket, type DirectPage, type DirectPeer } from "#lib/chat/direct-crypto";
   import { preferences } from "#lib/preferences";
   import { getWorkspace } from "#lib/workspace";
+  import { watchPokes, type LoggedPoke } from "#lib/pokes/poke-log";
+  import { getPokes, pokeAvailability } from "#lib/pokes/pokes.svelte";
+  import { _, t } from "#lib/i18n";
 
   const pageSize = 50;
   let { accountId, focus, onback }: {
@@ -68,6 +71,42 @@
     return [...entries.values()].sort((a, b) => a.message.createdAt - b.message.createdAt || a.message.id.localeCompare(b.message.id));
   });
   const hasOlder = $derived(Boolean(next) || archived.total > archived.messages.length);
+  const pokes = getPokes();
+  let loggedPokes = $state.raw<LoggedPoke[]>([]);
+  const peerName = $derived(peer?.displayName ?? $_("dm.conversation.contact"));
+  const pokeState = $derived(pokeAvailability(snapshot, accountId));
+  const pokeWait = $derived(pokes.cooldown(workspace.serverOrigin));
+  const pokeLabel = $derived(pokeState === "offline" ? $_("dm.conversation.pokeOffline", { name: peerName })
+    : pokeWait ? $_("dm.conversation.pokeWait", { seconds: pokeWait }) : $_("dm.conversation.poke", { name: peerName }));
+  type TimelineItem = { kind: "message"; key: string; entry: Entry; previous?: Entry["message"] } | { kind: "poke"; key: string; poke: LoggedPoke };
+  /** Messages with this device's logged pokes between them, oldest first. */
+  const timeline = $derived.by(() => {
+    // While older messages are unloaded, older pokes would appear out of place above the first message.
+    const since = hasOlder ? messages[0]?.message.createdAt ?? Infinity : -Infinity;
+    const shown = loggedPokes.filter(({ createdAt }) => createdAt >= since);
+    const items: TimelineItem[] = [];
+    let pokeIndex = 0;
+    let previous: Entry["message"] | undefined;
+    for (const entry of messages) {
+      while (pokeIndex < shown.length && shown[pokeIndex]!.createdAt <= entry.message.createdAt) {
+        const poke = shown[pokeIndex++]!;
+        items.push({ kind: "poke", key: `poke:${poke.key}`, poke });
+        previous = undefined;
+      }
+      items.push({ kind: "message", key: messageKey(entry.message), entry, previous });
+      previous = entry.message;
+    }
+    for (const poke of shown.slice(pokeIndex)) items.push({ kind: "poke", key: `poke:${poke.key}`, poke });
+    return items;
+  });
+
+  $effect(() => {
+    const subscription = watchPokes(scope.serverId, scope.ownerId, accountId).subscribe({
+      next: (value) => { loggedPokes = value; },
+      error: () => { loggedPokes = []; },
+    });
+    return () => subscription.unsubscribe();
+  });
 
   onMount(() => {
     const unwatch = workspace.watchDirectChanges(scope.connectionId, (change) => {
@@ -108,7 +147,7 @@
   }
 
   $effect.pre(() => {
-    const latest = messages.at(-1)?.message.id;
+    const latest = timeline.at(-1)?.key;
     if (latest && latest !== lastMessageId && !highlighted && list && list.scrollHeight - list.scrollTop - list.clientHeight < 90) {
       void scrollToBottom();
     }
@@ -171,7 +210,7 @@
     if (mode !== "unverified" || !conversation || verificationPending) return;
     const code = conversation.safetyCode;
     if (confirmation.replace(/[\s-]/g, "").toLowerCase() !== code) {
-      verificationError = "The safety codes differ. Check the code you received from your contact.";
+      verificationError = t("dm.conversation.codesDiffer");
       return;
     }
     verificationPending = true;
@@ -179,7 +218,7 @@
     try {
       await preferences.transaction("rw", preferences.local, async () => {
         const pinned = await preferences.local.get(pinKey);
-        if (pinned && pinned.value !== code) throw new Error("The verified identity changed on this device.");
+        if (pinned && pinned.value !== code) throw new Error(t("dm.conversation.identityChanged"));
         if (!pinned) await preferences.local.add({ key: pinKey, value: code });
       });
       confirmation = "";
@@ -244,7 +283,7 @@
     if (!conversation || !canSend || pending) return false;
     const content = encodeDirectContent(text, html);
     if (!fits(content)) {
-      error = `Messages can use up to ${policy.maxBytes} bytes on this server. Shorten this message or remove formatting.`;
+      error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
       return false;
     }
     pending = true;
@@ -268,7 +307,7 @@
     if ((mode !== "verified" && mode !== "unverified") || !conversation || !canSend || pending || !text) return false;
     const content = encodeDirectContent(text, html);
     if (!fits(content)) {
-      error = `Messages can use up to ${policy.maxBytes} bytes on this server. Shorten this message or remove formatting.`;
+      error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
       return false;
     }
     pending = true;
@@ -291,36 +330,57 @@
 </script>
 
 <header class="workspace-header">
-  <IconButton label="Back to direct messages" onclick={onback}><ArrowLeft size={18} /></IconButton>
+  <IconButton label={$_("dm.conversation.back")} onclick={onback}><ArrowLeft size={18} /></IconButton>
   <div class="flex-content">
-    <div class="breadcrumb truncate">{workspace.serverTitle} · Direct messages</div>
-    <h2 class="truncate">{peer?.displayName ?? "Conversation"}</h2>
+    <div class="breadcrumb truncate">{$_("dm.conversation.breadcrumb", { server: workspace.serverTitle })}</div>
+    <h2 class="truncate">{peer?.displayName ?? $_("dm.conversation.conversation")}</h2>
   </div>
+  {#if pokeState !== "unavailable"}
+    <!-- The wrapper keeps the explanation visible on hover while the button is disabled. -->
+    <span title={pokeLabel}>
+      <IconButton label={pokeLabel} disabled={pokeState !== "available" || pokeWait > 0}
+        onclick={() => workspace.showPoke({ accountId, displayName: peerName })}>
+        <BellRing size={18} aria-hidden="true" />
+      </IconButton>
+    </span>
+  {/if}
   {#if mode === "unverified" || mode === "verified"}
     <Button variant="outline" aria-haspopup="dialog" onclick={showVerification}>
       <LockKeyhole size={16} aria-hidden="true" />
-      {mode === "verified" ? "Safety code" : "Verify safety code"}
+      {mode === "verified" ? $_("dm.conversation.safetyCode") : $_("dm.conversation.verifySafetyCode")}
     </Button>
   {:else}
-    <LockKeyhole size={18} aria-label="End-to-end encryption" />
+    <LockKeyhole size={18} aria-label={$_("dm.conversation.encryption")} />
   {/if}
 </header>
 
 {#if (mode === "verified" || mode === "unverified") && conversation}
-  <section class="workspace chat-workspace" aria-label="Direct conversation">
-    <div class="chat-log" {@attach attachLog} role="log" aria-label="Direct messages">
+  <section class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}>
+    <div class="chat-log" {@attach attachLog} role="log" aria-label={$_("dm.conversation.log")}>
       {#if hasOlder || historyError}
         <div class="px-3 pt-3">
           {#if historyError}<p class="form-error" role="alert">{historyError}</p>{/if}
           <Button variant="outline" disabled={loadingHistory} onclick={() => historyError && !historyLoaded ? loadHistory() : loadOlder()}>
-            {loadingHistory ? "Loading…" : historyError ? "Retry history" : "Load older messages"}
+            {loadingHistory ? $_("dm.conversation.loading") : historyError ? $_("dm.conversation.retryHistory") : $_("dm.conversation.loadOlder")}
           </Button>
         </div>
       {/if}
-      {#each messages as { message, content }, index (messageKey(message))}
-        {@const name = message.senderId === snapshot.account.id ? snapshot.account.displayName : peer?.displayName ?? content?.peerName ?? "Contact"}
+      {#each timeline as item (item.key)}
+        {#if item.kind === "poke"}
+          {@const poke = item.poke}
+          {@const pokeText = $_(poke.direction === "sent" ? "dm.conversation.youPoked" : "dm.conversation.pokedYou", { name: peerName })}
+          <p class="poke-line">
+            <BellRing size={14} aria-hidden="true" />
+            <span class="min-w-0 wrap-anywhere">
+              {poke.message ? $_("dm.conversation.pokeMessage", { text: pokeText, message: poke.message }) : pokeText}
+            </span>
+            <time datetime={new Date(poke.createdAt).toISOString()}>{messageTime.format(poke.createdAt)}</time>
+          </p>
+        {:else}
+        {@const { message, content } = item.entry}
+        {@const name = message.senderId === snapshot.account.id ? snapshot.account.displayName : peer?.displayName ?? content?.peerName ?? $_("dm.conversation.contact")}
         {@const own = message.senderId === snapshot.account.id}
-        {@const previous = messages[index - 1]?.message}
+        {@const previous = item.previous}
         {#if content}
           <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
             editing={editing?.message.id === message.id}
@@ -330,55 +390,56 @@
           </ChatMessage>
         {:else}
           <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>
-            <p class="form-error">Message could not be verified or decrypted.</p>
+            <p class="form-error">{$_("dm.conversation.undecryptable")}</p>
           </ChatMessage>
+        {/if}
         {/if}
       {:else}
         <div class="chat-empty">
           <LockKeyhole size={23} />
-          <p>{!archiveReady || (policy.persistent && !historyLoaded && !historyError) ? "Loading messages…" : "No messages yet."}</p>
+          <p>{!archiveReady || (policy.persistent && !historyLoaded && !historyError) ? $_("dm.conversation.loadingMessages") : $_("dm.conversation.empty")}</p>
         </div>
       {/each}
     </div>
     {#if error}<p class="form-error px-3" role="alert">{error}</p>{/if}
     {#if !canSendDirectMessages}
-      <p class="px-3 text-sm text-muted-foreground">Your role cannot send direct messages on this server.</p>
+      <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.roleCannotSend")}</p>
     {:else if !online && !policy.persistent && !policy.offlineDelivery}
-      <p class="px-3 text-sm text-muted-foreground">This contact is offline. The server does not retain direct messages.</p>
+      <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineNotRetained")}</p>
     {:else if !online}
-      <p class="px-3 text-sm text-muted-foreground">This contact is offline. The server delivers your messages when they next connect.</p>
+      <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineQueued")}</p>
     {/if}
     <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }} autofocus={!focus}
       editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html } : undefined}
       oncanceledit={() => { editing = null; }}
       onsaveedit={(text, html) => editing ? edit(editing.message, text, html) : Promise.resolve(false)} />
   </section>
-  <Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title="Open external link?"
-    description="This link opens a website outside Korero.chat. Check the address before continuing.">
+  <Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title={$_("dm.conversation.externalTitle")}
+    description={$_("dm.conversation.externalDescription")}>
     {#snippet icon()}<ExternalLink size={20} aria-hidden="true" />{/snippet}
     <div class="key-display mb-3"><code dir="ltr">{externalUrl}</code></div>
     <div class="dialog-actions">
-      <Button variant="outline" onclick={() => { externalUrl = ""; }}>Cancel</Button>
-      <Button onclick={openLink}>Open in browser</Button>
+      <Button variant="outline" onclick={() => { externalUrl = ""; }}>{$_("common.cancel")}</Button>
+      <Button onclick={openLink}>{$_("dm.conversation.openInBrowser")}</Button>
     </div>
   </Modal>
-  <Modal bind:open={verificationOpen} title="Compare safety codes" dismissible={!verificationPending}
+  <Modal bind:open={verificationOpen} title={$_("dm.conversation.compareTitle")} dismissible={!verificationPending}
     description={mode === "verified"
-      ? "You verified this contact’s safety code on this device."
-      : `Ask ${peer?.displayName} to open this conversation and share their safety code in person or through a trusted channel.`}>
+      ? $_("dm.conversation.verifiedDescription")
+      : $_("dm.conversation.compareDescription", { name: peerName })}>
     {#snippet icon()}<LockKeyhole size={20} aria-hidden="true" />{/snippet}
     {#if verificationError}<p class="form-error" role="alert">{verificationError}</p>{/if}
     <form class="dialog-form" onsubmit={verifyContact}>
       <p class="key-display font-mono select-all">{safetyCode}</p>
       {#if mode === "unverified"}
-        <label>Safety code from your contact
+        <label>{$_("dm.conversation.codeFromContact")}
           <Input required bind:value={confirmation} spellcheck={false} autocomplete="off" disabled={verificationPending} />
         </label>
       {/if}
       <div class="dialog-actions">
-        <Button variant="outline" onclick={() => { verificationOpen = false; }} disabled={verificationPending}>Back</Button>
+        <Button variant="outline" onclick={() => { verificationOpen = false; }} disabled={verificationPending}>{$_("common.back")}</Button>
         {#if mode === "unverified"}
-          <Button type="submit" disabled={verificationPending}>{verificationPending ? "Verifying…" : "Verify safety code"}</Button>
+          <Button type="submit" disabled={verificationPending}>{verificationPending ? $_("dm.conversation.verifying") : $_("dm.conversation.verifySafetyCode")}</Button>
         {/if}
       </div>
     </form>
@@ -387,9 +448,22 @@
   <div class="workspace">
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     {#if mode === "loading"}
-      <p role="status">Loading conversation…</p>
+      <p role="status">{$_("dm.conversation.loadingConversation")}</p>
     {:else if mode === "error"}
-      <Button class="self-start" variant="outline" onclick={open}>Retry</Button>
+      <Button class="self-start" variant="outline" onclick={open}>{$_("dm.conversation.retry")}</Button>
     {/if}
   </div>
 {/if}
+
+<style>
+  .poke-line {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    margin: .35rem .75rem;
+    font-size: var(--type-small);
+    color: var(--muted-foreground);
+  }
+  .poke-line :global(svg) { flex-shrink: 0; color: var(--info); }
+  .poke-line time { margin-inline-start: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+</style>

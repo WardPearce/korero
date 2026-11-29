@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { onMount } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
@@ -11,7 +12,7 @@
   let metrics = $state.raw<Metrics | null>(null);
   let loading = false;
   let error = $state("");
-  const formatTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+  const formatTime = $derived(new Intl.DateTimeFormat($locale, { timeStyle: "medium" }));
 
   onMount(() => {
     void load();
@@ -45,10 +46,10 @@
     if (!metrics) return [];
     const { messages, attachments, hostedAccounts } = metrics.storage;
     return [
-      { label: "Messages", hint: "Stored channel messages and encrypted direct messages", ...messages },
-      ...(attachments.enabled ? [{ label: "Attachments", hint: "Files kept with stored chat history", ...attachments }] : []),
+      { label: $_("metrics.messages"), hint: $_("metrics.messagesHint"), ...messages },
+      ...(attachments.enabled ? [{ label: $_("metrics.attachments"), hint: $_("metrics.attachmentsHint"), ...attachments }] : []),
       ...(hostedAccounts.registration === "open" || hostedAccounts.accounts > 0 ? [{
-        label: "Hosted accounts", hint: `${hostedAccounts.accounts.toLocaleString()} of ${hostedAccounts.accountLimit.toLocaleString()} accounts`,
+        label: $_("metrics.hostedAccounts"), hint: $_("metrics.accountsOf", { used: hostedAccounts.accounts.toLocaleString($locale), limit: hostedAccounts.accountLimit.toLocaleString($locale) }),
         used: hostedAccounts.used, limit: hostedAccounts.limit,
       }] : []),
     ];
@@ -61,14 +62,14 @@
     <div class="meter-heading">
       <div class="meter-label">
         <strong>{label}</strong>
-        <span class="field-hint">{hint}{#if level === "critical"} · <span class="meter-alert">Nearly full</span>{/if}</span>
+        <span class="field-hint">{hint}{#if level === "critical"} · <span class="meter-alert">{$_("metrics.nearlyFull")}</span>{/if}</span>
       </div>
       <span class="meter-value"><strong>{format(used)}</strong>
-        <span class="field-hint">of {format(limit)}</span>
+        <span class="field-hint">{$_("metrics.ofLimit", { limit: format(limit) })}</span>
         <span class="meter-percent" data-level={level}>{shownPercent(used, limit)}</span></span>
     </div>
     <div class="meter" data-level={level} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit}
-      aria-valuenow={Math.min(used, limit)} aria-valuetext={`${format(used)} of ${format(limit)}`}>
+      aria-valuenow={Math.min(used, limit)} aria-valuetext={$_("metrics.usedOf", { used: format(used), limit: format(limit) })}>
       {#if used > 0}<div class="meter-fill" style:width={`max(4px, ${percent(used, limit)}%)`}></div>{/if}
     </div>
   </div>
@@ -78,12 +79,12 @@
   <div class="panel-heading"><div><h3>{title}</h3><p class="field-hint">{hint}</p></div></div>
 {/snippet}
 
-<section aria-label="Server metrics" class="server-metrics" aria-busy={!metrics && !error}>
+<section aria-label={$_("metrics.label")} class="server-metrics" aria-busy={!metrics && !error}>
   <div class="metrics-toolbar">
     <p class="field-hint" role="status">
-      {#if metrics}Updated {formatTime.format(metrics.sampledAt)} · refreshes every {refreshMs / 1000} seconds{:else if !error}Loading metrics…{/if}
+      {#if metrics}{$_("metrics.updated", { time: formatTime.format(metrics.sampledAt), seconds: refreshMs / 1000 })}{:else if !error}{$_("metrics.loading")}{/if}
     </p>
-    <Button variant="outline" onclick={load}>Refresh</Button>
+    <Button variant="outline" onclick={load}>{$_("common.refresh")}</Button>
   </div>
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
@@ -91,32 +92,32 @@
     {@const { connections, bandwidth, storage } = metrics}
     <div class="metrics-grid">
       <section class="admin-panel">
-        {@render heading("Connected users", "One account can be connected from several devices.")}
+        {@render heading($_("metrics.connectedUsers"), $_("metrics.connectedUsersHint"))}
         <dl class="stat-tiles">
-          <div><dt>Users online</dt><dd>{connections.users.toLocaleString()}</dd></div>
-          <div><dt>Connections</dt><dd>{connections.connections.toLocaleString()}</dd></div>
-          <div><dt>Voice channels</dt><dd>{connections.voiceChannels.toLocaleString()}</dd></div>
+          <div><dt>{$_("metrics.usersOnline")}</dt><dd>{connections.users.toLocaleString($locale)}</dd></div>
+          <div><dt>{$_("metrics.connections")}</dt><dd>{connections.connections.toLocaleString($locale)}</dd></div>
+          <div><dt>{$_("metrics.voiceChannels")}</dt><dd>{connections.voiceChannels.toLocaleString($locale)}</dd></div>
         </dl>
-        {@render meter("Capacity", "server.max_users", connections.connections, connections.maxUsers,
-          (value) => value.toLocaleString())}
+        {@render meter($_("metrics.capacity"), "server.max_users", connections.connections, connections.maxUsers,
+          (value) => value.toLocaleString($locale))}
       </section>
 
       <section class="admin-panel">
-        {@render heading("Bandwidth", "Live voice, camera and screen share traffic.")}
+        {@render heading($_("metrics.bandwidth"), $_("metrics.bandwidthHint"))}
         <dl class="stat-tiles">
-          <div><dt>Inbound</dt><dd>{formatBitrate(bandwidth.inboundBitrate)}</dd></div>
-          <div><dt>Outbound</dt><dd>{formatBitrate(bandwidth.outboundBitrate)}</dd></div>
-          <div><dt>Media transports</dt><dd>{bandwidth.transports.toLocaleString()}</dd></div>
+          <div><dt>{$_("metrics.inbound")}</dt><dd>{formatBitrate(bandwidth.inboundBitrate)}</dd></div>
+          <div><dt>{$_("metrics.outbound")}</dt><dd>{formatBitrate(bandwidth.outboundBitrate)}</dd></div>
+          <div><dt>{$_("metrics.transports")}</dt><dd>{bandwidth.transports.toLocaleString($locale)}</dd></div>
         </dl>
-        {@render meter("Outbound capacity", "media.max_rtp_egress_bitrate", bandwidth.outboundBitrate, bandwidth.egressLimit,
+        {@render meter($_("metrics.outboundCapacity"), "media.max_rtp_egress_bitrate", bandwidth.outboundBitrate, bandwidth.egressLimit,
           formatBitrate)}
       </section>
     </div>
 
     <section class="admin-panel">
       <div class="panel-heading">
-        <div><h3>Storage</h3><p class="field-hint">Usage against the storage budgets in the server configuration.</p></div>
-        <span class="panel-count" title="Size of the server database file">Database {formatBytes(storage.database.bytes)}</span>
+        <div><h3>{$_("metrics.storage")}</h3><p class="field-hint">{$_("metrics.storageHint")}</p></div>
+        <span class="panel-count" title={$_("metrics.databaseHint")}>{$_("metrics.database", { size: formatBytes(storage.database.bytes) })}</span>
       </div>
       <div class="meter-list">
         {#each budgets as budget (budget.label)}
@@ -124,7 +125,7 @@
         {/each}
       </div>
       {#if !storage.attachments.enabled}
-        <p class="field-hint">Attachments are not stored because message persistence is off.</p>
+        <p class="field-hint">{$_("metrics.attachmentsOff")}</p>
       {/if}
     </section>
   {/if}

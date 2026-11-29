@@ -1,14 +1,13 @@
 <script lang="ts">
   import { playUiSound } from "#lib/ui-sounds";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { Input } from "#lib/components/ui/input/index.js";
   import "../app.css";
 
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { AudioLines, BellRing, ListTree, Server, Settings2, X } from "@lucide/svelte";
-  import { onMount } from "svelte";
+  import { AudioLines, ListTree, Server, Settings2 } from "@lucide/svelte";
+  import { onDestroy, onMount } from "svelte";
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
   import type { VoicePresence } from "#lib/media/voice-shortcuts";
@@ -33,11 +32,11 @@
   import ServerRail from "#lib/components/server/ServerRail.svelte";
   import {
     apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, shortHost, startSession, watchDesktopSession,
-    type DesktopSessionState, type DirectMessageChange, type DirectMessageReference, type Member, type MemberRequest, type Poke, type ServerInfo, type VoiceState,
+    type DesktopSessionState, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
-  import { archiveChange, archiveMessages, forgetIdentityArchive, forgetServerArchive } from "#lib/chat/direct-archive";
+  import { archiveChange, archivedText, archiveMessages, forgetIdentityArchive, forgetServerArchive } from "#lib/chat/direct-archive";
   import { HostedAccount, type AccountPreferences, type BookmarkPassword } from "#lib/identity/hosted-account";
   import { identityModeKey, readLocalIdentity, rememberIdentityMode, type LocalProfile } from "#lib/identity/local-identity";
   import { createProfilePictureCache } from "#lib/identity/profile-picture";
@@ -47,6 +46,12 @@
   import { readChatDisplay, saveChatDisplay, setChatDisplay, type ChatDisplay } from "#lib/chat/chat-display";
   import { mobilePaneSwipe } from "#lib/mobile-pane-swipe";
   import { setWorkspace, type ChannelPlacement, type MobilePane, type RoomView } from "#lib/workspace";
+  import PokeBanner from "#lib/components/pokes/PokeBanner.svelte";
+  import PokeDialog from "#lib/components/pokes/PokeDialog.svelte";
+  import { forgetAllPokes, forgetServerPokes } from "#lib/pokes/poke-log";
+  import { PokeCenter, pokeAvailability, setPokes, type IncomingPoke, type PokeTarget } from "#lib/pokes/pokes.svelte";
+  import { NotificationCenter, setNotifications } from "#lib/notifications/notifications.svelte";
+  import { _, t } from "#lib/i18n";
 
   let { children } = $props();
   const desktopVoice = new DesktopVoice(updateDesktopVoice);
@@ -159,11 +164,14 @@
   let connectionInfo = $state.raw<{ origin: string; viewerId: string; connectionId: string } | null>(null);
   const unreadDirectCounts = $derived(focused?.unread ?? new Map<string, number>());
   const unreadDirectCount = $derived([...unreadDirectCounts.values()].reduce((total, count) => total + count, 0));
-  let poke = $state.raw<(Poke & { origin: string }) | null>(null);
-  let pokeTarget = $state.raw<(Pick<Member, "accountId" | "displayName"> & { viewerId: string }) | null>(null);
-  let pokeDraft = $state("");
-  let pokeError = $state("");
-  let sendingPoke = $state(false);
+  const notifications = setNotifications(new NotificationCenter(desktopApp()));
+  const pokes = setPokes(new PokeCenter(notifications, {
+    request: (viewerId, accountId, message) => directRequest(viewerId, "direct.poke", { accountId, message }),
+    activate: replyToPoke,
+    serverName,
+  }));
+  onDestroy(() => pokes.dispose());
+  let pokeTarget = $state.raw<(PokeTarget & { maxLength: number }) | null>(null);
 
   let me = $derived(view.snapshot?.account);
   let online = $derived(view.phase === "online");
@@ -213,15 +221,13 @@
       return renamedEntry ? { ...entry, name: renamedEntry.name } : entry;
     })).catch(() => {});
   });
-  let serverTitle = $derived(serverInfo?.name ?? (serverOrigin ? shortHost(serverOrigin) : online ? "Connected server" : "No server connected"));
+  let serverTitle = $derived(serverInfo?.name ?? (serverOrigin ? shortHost(serverOrigin) : online ? $_("app.connectedServer") : $_("app.noServer")));
   let bannerImageUrl = $derived(view.snapshot?.bannerImageUrl === undefined ? serverInfo?.bannerImageUrl ?? null : view.snapshot.bannerImageUrl);
   let claimOwnership = $derived(Boolean(discovery?.info.setupRequired && setupToken.trim()));
   let needsPassword = $derived(Boolean(discovery?.info.passwordRequired && !savedServerPassword &&
     (claimOwnership || !discovery.info.invitationPasswordBypass || !serverCode.trim())));
-  let status = $derived(
-    view.phase === "online" ? "Connected" : view.phase === "connecting" ? "Connecting" :
-      view.phase === "reconnecting" ? "Reconnecting" : view.phase === "error" ? "Connection lost" : "Offline",
-  );
+  let status = $derived($_(`app.status.${
+    view.phase === "online" || view.phase === "connecting" || view.phase === "reconnecting" || view.phase === "error" ? view.phase : "offline"}`));
 
   setWorkspace({
     get identity() {
@@ -232,7 +238,7 @@
     async createDeviceLink() {
       if (hostedAccount) return createHostedDeviceLink(hostedAccount);
       const profile = await readLocalIdentity();
-      if (!profile) throw new Error("This device has no identity to link.");
+      if (!profile) throw new Error(t("app.noIdentityToLink"));
       return createLocalDeviceLink(profile);
     },
     signOut,
@@ -297,6 +303,7 @@
     },
     showDirectMessages,
     showPoke,
+    poke: quickPoke,
     showConnectionInfo,
     showConnect,
     showServerSettings,
@@ -417,7 +424,7 @@
     await profileUpdate;
     if (hostedAccount) return hostedAccount.transfer(provider, name, password);
     const profile = await readLocalIdentity();
-    if (!profile) throw new Error("The local identity could not be loaded.");
+    if (!profile) throw new Error(t("app.localIdentityUnavailable"));
     return HostedAccount.open(provider, name, password, {
       privateKey: async () => profile.identity.privateKey,
       servers: profile.servers,
@@ -454,6 +461,7 @@
       await account.signOut();
       const identity = getIdentity();
       if (identity) await forgetIdentityArchive(identity.publicKey);
+      await forgetAllPokes().catch(() => {});
       setIdentity();
       username = "";
       savedServers = [];
@@ -557,18 +565,19 @@
       announceRoomChanges(previous.snapshot, state.snapshot);
     }
     if (notify && state.lastPoke && state.lastPoke.id !== previous.lastPoke?.id) {
-      poke = { ...state.lastPoke, origin };
-      playUiSound("poke");
+      pokes.receive(origin, state.lastPoke, entry.info?.serverId ?? "");
     }
-    if (notify && state.lastMention && state.lastMention.messageId !== previous.lastMention?.messageId) playUiSound("mention");
-    archiveDirectMessages(entry, previous, state);
+    if (notify && state.lastMention && state.lastMention.messageId !== previous.lastMention?.messageId) {
+      notifyMention(origin, state.lastMention, state.snapshot);
+    }
+    const archiving = archiveDirectMessages(entry, previous, state);
     let unread = entry.unread;
     if (state.directMessages?.at(-1)?.id !== previous.directMessages?.at(-1)?.id) {
       const seen = new Set(previous.directMessages?.map(({ id }) => id));
       const incoming = state.directMessages?.filter((message) =>
         message.recipientId === state.snapshot?.account.id && !seen.has(message.id)) ?? [];
       if (incoming.length) {
-        if (notify) playUiSound("directMessage");
+        if (notify) notifyDirectMessages(origin, entry.info?.serverId, incoming, state.snapshot, archiving);
         const next = new Map(unread);
         const viewingDirect = origin === serverOrigin && onWorkspace && roomView === "directMessages" &&
           (mobilePane === "room" || viewport > 760);
@@ -597,8 +606,51 @@
     const key = ({ id, senderId, recipientId }: DirectMessageReference) => `${senderId}/${recipientId}/${id}`;
     const seen = new Set(previous.directMessages?.map(key));
     const arrived = state.directMessages?.filter((message) => !seen.has(key(message))) ?? [];
-    if (arrived.length) void archiveMessages(scope, arrived).catch(() => {});
+    const archiving = arrived.length ? archiveMessages(scope, arrived).catch(() => {}) : undefined;
     if (state.directChange) void archiveChange(scope, state.directChange).catch(() => {});
+    return archiving;
+  }
+
+  function notifyMention(origin: string, mention: NonNullable<VoiceState["lastMention"]>, snapshot: Snapshot | null | undefined) {
+    const channel = snapshot?.channels.find(({ id }) => id === mention.channelId);
+    notifications.alert("mentions", {
+      sound: "mention",
+      title: t("app.mentionedYou", { name: mention.senderName }),
+      body: channel ? t("app.mentionLocation", { channel: channel.name, server: serverName(origin) }) : serverName(origin),
+      preview: mention.text,
+      tag: `mention:${origin}/${mention.channelId}`,
+      onclick: () => openChannelChat(origin, mention.channelId),
+    });
+  }
+
+  /** Alerts once per sender, so a burst of messages from one person is a single notification. */
+  function notifyDirectMessages(origin: string, serverId: string | undefined, incoming: readonly DirectMessage[],
+    snapshot: Snapshot | null | undefined, archiving: Promise<unknown> | undefined) {
+    const latest = new Map(incoming.map((message) => [message.senderId, message]));
+    for (const message of latest.values()) {
+      const name = message.senderName ?? snapshot?.presence.find(({ accountId }) => accountId === message.senderId)?.displayName ?? t("app.someone");
+      notifications.alert("directMessages", {
+        sound: "directMessage",
+        title: t("app.newDirectMessage", { name }),
+        body: serverName(origin),
+        // Direct messages are end-to-end encrypted, so the text exists only once this device decrypts it.
+        preview: serverId && notifications.preferences.previews
+          ? Promise.resolve(archiving).then(() => archivedText(serverId, message)) : undefined,
+        tag: `direct:${origin}/${message.senderId}`,
+        onclick: () => {
+          if (connections.get(origin)?.view.phase !== "online") return;
+          focusServer(origin);
+          showDirectMessages(message.senderId);
+        },
+      });
+    }
+  }
+
+  function openChannelChat(origin: string, channelId: string) {
+    if (connections.get(origin)?.view.phase !== "online") return;
+    focusServer(origin);
+    selectedChannelId = channelId;
+    showChat();
   }
 
   /**
@@ -692,7 +744,7 @@
         const contact = await inspectServer(origin);
         const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
         if (contact.origin !== origin || !(previous === contact.fingerprint || (!previous && contact.publiclyTrusted))) {
-          throw new Error("Check this server's certificate to connect.");
+          throw new Error(t("app.checkCertificate"));
         }
         if (!connections.has(origin)) return;
         await trustServer(origin, previous ?? null);
@@ -701,12 +753,12 @@
       const info = await getServerInfo(origin);
       setConnection(origin, { info }, false);
       if (!info.identityAuthentication || !info.identityEnrollment || info.setupRequired) {
-        throw new Error("Open this server to finish connecting.");
+        throw new Error(t("app.openToFinish"));
       }
       const password = info.passwordRequired ? await getBookmarkPassword(origin, info.serverId) : undefined;
       if (!connections.has(origin)) return;
       const login = await authenticateIdentity(origin, info.serverId, deviceName, { operation: "login", password });
-      if (login.status === 401 && info.passwordRequired && !password) throw new Error("Enter the server password to connect.");
+      if (login.status === 401 && info.passwordRequired && !password) throw new Error(t("app.enterPassword"));
       if (login.status !== 200) throw identityError(login);
       if (!connections.has(origin)) return;
       await beginSession(origin, info);
@@ -784,7 +836,7 @@
     const target = { origin, info: await getServerInfo(origin) };
     discovery = target;
     if (!target.info.identityAuthentication || !target.info.identityEnrollment) {
-      throw new Error("Update this server to a Korero.chat version that supports identity sign-in.");
+      throw new Error(t("app.updateServer"));
     }
     if (target.info.passwordRequired) {
       savedServerPassword = await getBookmarkPassword(origin, target.info.serverId);
@@ -800,7 +852,7 @@
   async function getServerInfo(origin: string): Promise<ServerInfo> {
     const result = await apiFor(origin).server.info.get();
     if (result.error) throw requestError(result.error);
-    if (!result.data || !("serverId" in result.data)) throw new Error("This server did not return Korero.chat server details.");
+    if (!result.data || !("serverId" in result.data)) throw new Error(t("app.noServerDetails"));
     return result.data;
   }
 
@@ -833,7 +885,7 @@
       serverCode = "";
       invitationRequired = false;
       promptServerPassword(target, password);
-      if (!password) throw new Error("Enter the server password to connect.");
+      if (!password) throw new Error(t("app.enterPassword"));
       throw identityError(login);
     }
     return login;
@@ -844,7 +896,7 @@
     if (login.status === 200) return;
     if (login.status !== 404) throw identityError(login);
     if (target.info.registration === "disabled") {
-      throw new Error("This server has closed registration for new identities.");
+      throw new Error(t("app.registrationClosed"));
     }
     const needsInvitation = target.info.registration !== "open" && !serverCode.trim();
     if (needsInvitation || (needsPassword && !serverPassword)) {
@@ -868,7 +920,7 @@
     try {
       const [address, invitation, ...extra] = discoverAddress.trim().split("#");
       if (extra.length || (invitation !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(invitation))) {
-        throw new Error("Enter the full invitation link, including the code after #.");
+        throw new Error(t("app.fullInvitation"));
       }
       serverCode = invitation ?? "";
       if (!certificateApproval()) {
@@ -941,7 +993,7 @@
     const password = target.info.passwordRequired && (bootstrap || !code || !target.info.invitationPasswordBypass)
       ? serverPassword || savedServerPassword : undefined;
     if (!bootstrap && target.info.registration === "disabled") {
-      throw new Error("This server has closed registration for new identities.");
+      throw new Error(t("app.registrationClosed"));
     }
     const result = await authenticateIdentity(target.origin, target.info.serverId, deviceName,
       bootstrap
@@ -963,16 +1015,16 @@
     }
     if (bootstrap && result.status === 401 && target.info.passwordRequired) {
       promptServerPassword(target, password);
-      throw new Error("Check the server setup token and server password, then try again.");
+      throw new Error(t("app.checkSetupToken"));
     }
     if (!bootstrap && result.status === 401) {
-      if (code && !needsPassword) throw new Error("This invitation is invalid, expired, or out of uses.");
+      if (code && !needsPassword) throw new Error(t("app.invitationInvalid"));
       if (!code && target.info.passwordRequired) promptServerPassword(target, password);
     }
     if (result.status !== 201) throw identityError(result);
     const account = result.body;
     if (!account || typeof account !== "object" || !("account" in account)) {
-      throw new Error("This server did not return an account.");
+      throw new Error(t("app.noAccount"));
     }
     if (bootstrap) {
       target = { ...target, info: { ...target.info, setupRequired: false } };
@@ -992,7 +1044,7 @@
     if (connections.get(target.origin)?.view.phase === "online") playUiSound("connect");
     if (!hostedAccount && password && password !== savedServerPassword) {
       await savePassword(target.origin, target.info.serverId, password).catch(() => {
-        actionError = "This device could not save the server password.";
+        actionError = t("app.passwordSaveError");
       });
     }
     if (remembered) {
@@ -1088,7 +1140,7 @@
   /** Runs a session command on a specific server connection. */
   function runFor(origin: string, action: string, command: string, args?: Record<string, unknown>) {
     return runAction(action, () => {
-      if (!origin) throw new Error("Connect to a server first.");
+      if (!origin) throw new Error(t("errors.connectFirst"));
       if (desktopApp()) return call(command, { ...args, origin });
       if (command === "join_channel") return browserSessions.joinChannel(origin, args?.channelId as string, (args?.password as string | null) ?? undefined);
       const session = browserSessions.session(origin);
@@ -1104,7 +1156,7 @@
       if (command === "react_message") return session.reactToMessage(args?.channelId as string, args?.messageId as string,
         args?.emoji as string, args?.reacted === true);
       if (command === "pin_message") return session.setMessagePin(args?.channelId as string, args?.messageId as string, args?.pinned === true);
-      throw new Error("Open Korero.chat in the desktop app to use voice.");
+      throw new Error(t("app.voiceDesktopOnly"));
     });
   }
 
@@ -1193,35 +1245,57 @@
     openWorkspace("room");
   }
 
-  function showPoke({ accountId, displayName }: Pick<Member, "accountId" | "displayName">) {
-    const snapshot = view.snapshot;
-    if (!online || !snapshot?.pokeMaxLength || !snapshot.directMessages?.canSend || sendingPoke) return;
-    pokeDraft = "";
-    pokeError = "";
-    pokeTarget = { accountId, displayName, viewerId: snapshot.connectionId };
+  /** Who the user can poke on `origin` right now, or undefined when the server or recipient does not allow it. */
+  function pokeTargetFor(origin: string, { accountId, displayName }: Pick<Member, "accountId" | "displayName">): PokeTarget | undefined {
+    const connection = connections.get(origin);
+    const snapshot = connection?.view.snapshot;
+    if (connection?.view.phase !== "online" || !snapshot || pokeAvailability(snapshot, accountId) !== "available") return;
+    return { origin, serverId: connection.info?.serverId ?? "", ownerId: snapshot.account.id, viewerId: snapshot.connectionId, accountId, displayName };
   }
 
-  async function sendPoke(event: SubmitEvent) {
-    event.preventDefault();
-    const target = pokeTarget;
-    if (!target || sendingPoke) return;
-    sendingPoke = true;
-    pokeError = "";
-    try {
-      await directRequest(target.viewerId, "direct.poke", { accountId: target.accountId, message: pokeDraft.trim() || undefined });
-      pokeTarget = null;
-    } catch (error) {
-      pokeError = messageFrom(error);
-    } finally {
-      sendingPoke = false;
-    }
+  function showPoke(member: Pick<Member, "accountId" | "displayName">) {
+    const target = pokeTargetFor(serverOrigin, member);
+    if (!target) return;
+    pokeTarget = { ...target, maxLength: view.snapshot!.pokeMaxLength! };
   }
 
-  function replyToPoke() {
-    if (!poke || connections.get(poke.origin)?.view.phase !== "online") return;
+  function quickPoke(member: Pick<Member, "accountId" | "displayName">) {
+    const target = pokeTargetFor(serverOrigin, member);
+    if (target) void pokes.quickSend(target);
+  }
+
+  function replyToPoke(poke: IncomingPoke) {
+    if (connections.get(poke.origin)?.view.phase !== "online") return;
     focusServer(poke.origin);
     showDirectMessages(poke.senderId);
-    poke = null;
+    pokes.dismiss(poke.key);
+  }
+
+  function pokeBack(poke: IncomingPoke) {
+    const target = pokeTargetFor(poke.origin, { accountId: poke.senderId, displayName: poke.senderName });
+    if (target) void pokes.quickSend(target);
+  }
+
+  /** The voice channel a poke's sender is in, when the user could join them there. */
+  function pokeChannel(poke: IncomingPoke) {
+    const snapshot = connections.get(poke.origin)?.view.snapshot;
+    if (!voiceAvailable || connections.get(poke.origin)?.view.phase !== "online" || !snapshot) return;
+    const rosters = { ...snapshot.channelMembers, ...(snapshot.channelId ? { [snapshot.channelId]: snapshot.members } : {}) };
+    const channelId = Object.keys(rosters).find((id) => rosters[id]?.some((member) => member.accountId === poke.senderId));
+    if (!channelId || channelId === snapshot.channelId) return;
+    return snapshot.channels.find((channel) => channel.id === channelId);
+  }
+
+  function joinPokeChannel(poke: IncomingPoke) {
+    const channel = pokeChannel(poke);
+    if (!channel) return;
+    focusServer(poke.origin);
+    roomView = "chat";
+    selectedChannelId = channel.id;
+    pokes.dismiss(poke.key);
+    // A password-protected channel opens so the user can join it with the usual password prompt.
+    openWorkspace(channel.passwordRequired ? "channels" : mobilePane);
+    if (!channel.passwordRequired) void runFor(poke.origin, "join", "join_channel", { channelId: channel.id, password: null });
   }
 
   function showConnectionInfo(connectionId: string) {
@@ -1233,14 +1307,14 @@
     const actions = [];
     if (entry.origin === serverOrigin && online && view.snapshot) {
       const { connectionId } = view.snapshot;
-      actions.push({ label: "Connection info", onSelect: () => showConnectionInfo(connectionId) });
-      if (canAdminister) actions.push({ label: "Server settings", onSelect: showServerSettings });
+      actions.push({ label: t("app.connectionInfo"), onSelect: () => showConnectionInfo(connectionId) });
+      if (canAdminister) actions.push({ label: t("app.serverSettings"), onSelect: showServerSettings });
     }
     const saved = savedServers.find(({ origin }) => origin === entry.origin);
     if (!saved) return actions;
     const autoConnect = saved.autoConnect !== false;
-    actions.push({ label: autoConnect ? "Disable auto-connect" : "Enable auto-connect", onSelect: () => setAutoConnect(entry.origin, !autoConnect) });
-    actions.push({ label: "Remove server", onSelect: () => {
+    actions.push({ label: autoConnect ? t("app.disableAutoConnect") : t("app.enableAutoConnect"), onSelect: () => setAutoConnect(entry.origin, !autoConnect) });
+    actions.push({ label: t("app.removeServer"), onSelect: () => {
       removingServer = entry;
       removeError = "";
       removeServerOpen = true;
@@ -1280,13 +1354,15 @@
     removing = true;
     removeError = "";
     try {
-      if (connections.has(origin) && !await disconnect(origin)) throw new Error(actionError || "Could not disconnect from the server.");
+      if (connections.has(origin) && !await disconnect(origin)) throw new Error(actionError || t("app.disconnectFailed"));
       await updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
       if (!hostedAccount) await preferences.passwords.where("origin").equals(origin).delete();
       // Another saved address can reach the same server and keeps its archive.
       if (serverId && ![...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId)) {
         await forgetServerArchive(serverId);
+        await forgetServerPokes(serverId).catch(() => {});
       }
+      pokes.forget(origin);
       removeServerOpen = false;
     } catch (error) {
       removeError = messageFrom(error);
@@ -1304,7 +1380,7 @@
   onfocus={refreshHostedAccount} />
 
 {#if import.meta.env.DEV && !(pictureInPicture && voiceConnection)}
-  <div class="dev-banner" role="note">Development build — not for production use</div>
+  <div class="dev-banner" role="note">{$_("app.devBuild")}</div>
 {/if}
 
 {#if pictureInPicture && voiceConnection}
@@ -1320,7 +1396,7 @@
   {@attach viewport <= 760 ? swipePanes : undefined}>
   <ServerRail servers={railServers} {identityReady} {connectBusy} {pending} {username} {me} {online} {status}
     onconnect={() => showConnect()} onselect={selectServer} ondisconnect={(origin) => { void disconnect(origin); }} onreorder={reorderServer} />
-  <PaneDivider label="Resize server sidebar" controls="server-rail" value={railWidth} min={180} max={railMax} resize={(value, commit) => resizePane("rail", value, commit)} />
+  <PaneDivider label={$_("app.resizeRail")} controls="server-rail" value={railWidth} min={180} max={railMax} resize={(value, commit) => resizePane("rail", value, commit)} />
 
 
   {@render children()}
@@ -1337,46 +1413,20 @@
       <VoiceToolbar onleave={voiceConnection ? leaveVoice : undefined} />
     </div>
   {/if}
-  <nav class="mobile-nav" aria-label="Workspace navigation">
-    <button aria-current={onWorkspace && mobilePane === "servers" ? "page" : undefined} onclick={() => openWorkspace("servers")}><Server size={18} /> Servers</button>
-    <button aria-current={onWorkspace && mobilePane === "channels" ? "page" : undefined} onclick={() => openWorkspace("channels")}><ListTree size={18} /> Channels</button>
-    <button aria-current={onWorkspace && mobilePane === "room" && roomView === "chat" ? "page" : undefined} onclick={showChat}><AudioLines size={18} /> Chat</button>
-    <a href={resolve("/settings")} aria-current={!onWorkspace ? "page" : undefined}><Settings2 size={18} /> Settings</a>
+  <nav class="mobile-nav" aria-label={$_("app.workspaceNav")}>
+    <button aria-current={onWorkspace && mobilePane === "servers" ? "page" : undefined} onclick={() => openWorkspace("servers")}><Server size={18} /> {$_("app.navServers")}</button>
+    <button aria-current={onWorkspace && mobilePane === "channels" ? "page" : undefined} onclick={() => openWorkspace("channels")}><ListTree size={18} /> {$_("app.navChannels")}</button>
+    <button aria-current={onWorkspace && mobilePane === "room" && roomView === "chat" ? "page" : undefined} onclick={showChat}><AudioLines size={18} /> {$_("app.navChat")}</button>
+    <a href={resolve("/settings")} aria-current={!onWorkspace ? "page" : undefined}><Settings2 size={18} /> {$_("app.navSettings")}</a>
   </nav>
 </div>
 
-<div class="sr-only" role="status">
-  {#if poke}{poke.senderName} poked you. {poke.message}{/if}
-</div>
-{#if poke}
-  <div class="fixed inset-x-3 top-[max(0.75rem,var(--safe-area-inset-top))] z-50 mx-auto flex max-w-md items-start gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
-    <button type="button" class="flex min-w-0 flex-1 items-start gap-3 rounded-md p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-      onclick={replyToPoke}>
-      <BellRing size={20} class="mt-0.5 shrink-0 text-(--info)" aria-hidden="true" />
-      <span class="min-w-0 flex-1 wrap-anywhere">
-        <strong class="block text-sm">{poke.senderName} poked you</strong>
-        {#if connections.size > 1}<span class="block text-xs text-muted-foreground">{serverName(poke.origin)}</span>{/if}
-        {#if poke.message}<span class="block text-sm">{poke.message}</span>{/if}
-        <span class="block text-xs text-muted-foreground">Reply in direct messages</span>
-      </span>
-    </button>
-    <IconButton label="Dismiss poke" onclick={() => { poke = null; }}><X size={16} aria-hidden="true" /></IconButton>
-  </div>
-{/if}
+<PokeBanner {pokes} showServer={connections.size > 1} {serverName} channelFor={pokeChannel}
+  canPokeBack={(poke) => Boolean(pokeTargetFor(poke.origin, { accountId: poke.senderId, displayName: poke.senderName }))}
+  onreply={replyToPoke} onpokeback={pokeBack} onjoin={joinPokeChannel} />
 
 {#if pokeTarget}
-  <Modal bind:open={() => true, (open) => { if (!open) pokeTarget = null; }}
-    title={`Poke ${pokeTarget.displayName}`} description="Send a sound and a pop-up to get their attention." dismissible={!sendingPoke}>
-    {#snippet icon()}<BellRing size={21} aria-hidden="true" />{/snippet}
-    <form class="dialog-form" onsubmit={sendPoke}>
-      <label>Message (optional)<Input autofocus maxlength={view.snapshot?.pokeMaxLength} bind:value={pokeDraft} /></label>
-      {#if pokeError}<p class="form-error" role="alert">{pokeError}</p>{/if}
-      <div class="dialog-actions">
-        <Button type="button" variant="outline" disabled={sendingPoke} onclick={() => { pokeTarget = null; }}>Cancel</Button>
-        <Button type="submit" disabled={sendingPoke}>{sendingPoke ? "Sending…" : "Send poke"}</Button>
-      </div>
-    </form>
-  </Modal>
+  <PokeDialog {pokes} target={pokeTarget} maxLength={pokeTarget.maxLength} onclose={() => { pokeTarget = null; }} />
 {/if}
 
 {#if setup === "transfer"}
@@ -1401,17 +1451,17 @@
 {#if connectionInfo && online && connectionInfo.origin === serverOrigin && connectionInfo.viewerId === view.snapshot?.connectionId}
   {#key connectionInfo}
     <Modal bind:open={() => true, (open) => { if (!open) connectionInfo = null; }}
-      title="Connection info" description="Latency measures the round trip to the server.">
+      title={$_("app.connectionInfo")} description={$_("app.connectionInfoDescription")}>
       <ConnectionInfo origin={connectionInfo.origin} connectionId={connectionInfo.connectionId} />
     </Modal>
   {/key}
 {/if}
 
-<Modal bind:open={removeServerOpen} title="Remove server?" description={removingServer?.name ?? "Remove this server from your list."} dismissible={!removing}>
+<Modal bind:open={removeServerOpen} title={$_("app.removeTitle")} description={removingServer?.name ?? $_("app.removeDescription")} dismissible={!removing}>
   {#if removeError}<p class="form-error" role="alert">{removeError}</p>{/if}
   <div class="dialog-actions">
-    <Button variant="outline" onclick={() => { removeServerOpen = false; }} disabled={removing}>Cancel</Button>
-    <Button variant="default" onclick={removeServer} disabled={removing}>{removing ? "Removing…" : "Remove server"}</Button>
+    <Button variant="outline" onclick={() => { removeServerOpen = false; }} disabled={removing}>{$_("common.cancel")}</Button>
+    <Button variant="default" onclick={removeServer} disabled={removing}>{removing ? $_("app.removing") : $_("app.removeServer")}</Button>
   </div>
 </Modal>
 

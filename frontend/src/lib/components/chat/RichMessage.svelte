@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { chatLinkUrl, sanitizeChatMarkup } from "#lib/chat/rich-chat";
   import { hasTimestamps, refreshRelativeTimestamps, renderTimestamps } from "#lib/chat/chat-timestamps";
   import { parseMention, type MentionKind } from "#lib/chat/mentions";
@@ -14,7 +15,7 @@
   } = $props();
   const formatted = $derived(html ? sanitizeChatMarkup(html) : undefined);
   const timestamps = $derived(hasTimestamps(text));
-  const editedTitle = $derived(edited ? `Edited ${new Date(edited).toLocaleString()}` : "");
+  const editedTitle = $derived(edited ? $_("chat.edited", { date: new Date(edited).toLocaleString($locale) }) : "");
 
   /** Puts the label in the last paragraph or list item so it flows after the text; after a code block it sits below. */
   function appendEditedLabel(fragment: DocumentFragment, inline: boolean) {

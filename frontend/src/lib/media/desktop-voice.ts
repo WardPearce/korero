@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { call } from "../connection/platform";
 import type { VoiceState } from "../connection/client";
 import { defaultAudio, type AudioPreferences } from "../preferences";
@@ -80,7 +81,7 @@ export class DesktopVoice {
 
   async setWhisper(connectionId: string, channelId: string, targetId?: string, password?: string) {
     const voice = this.room?.voice;
-    if (voice?.connectionId !== connectionId || voice.channelId !== channelId) throw new Error("The active channel changed.");
+    if (voice?.connectionId !== connectionId || voice.channelId !== channelId) throw new Error(t("errors.channelChanged"));
     await voice.setWhisper(targetId ? { targetId, password } : undefined);
   }
 

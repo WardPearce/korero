@@ -157,6 +157,16 @@ test("rate limits group IPv6 clients by /64 and evict the oldest bucket when ful
   limit.take("a");
 });
 
+test("rate limits report how long until the next request is allowed", async () => {
+  const { RateLimit } = await import("../../src/security/errors");
+  const limit = new RateLimit(6);
+  expect(limit.retryAfterMs("fresh")).toBe(0);
+  for (let index = 0; index < 6; index++) limit.take("a");
+  const wait = limit.retryAfterMs("a");
+  expect(wait).toBeGreaterThan(9_000);
+  expect(wait).toBeLessThanOrEqual(10_000);
+});
+
 test("server-side chat markup keeps only the client allowlist", async () => {
   const { sanitizeChatHtml } = await import("../../src/security/html");
   expect(sanitizeChatHtml('<p onclick="x()">Hi <a href="https://example.com" style="x">there</a></p>'))

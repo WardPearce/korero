@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import jsQR from "jsqr";
 
   let { onscan, onerror }: { onscan: (payload: string) => void; onerror: (message: string) => void } = $props();
@@ -37,7 +38,7 @@
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      onerror("This device cannot open a camera here. Use a phone or a browser with camera access.");
+      onerror($_("deviceLink.scanner.noCamera"));
       return;
     }
     navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
@@ -49,7 +50,7 @@
         frame = requestAnimationFrame(scan);
       })
       .catch(() => {
-        if (!stopped) onerror("Allow camera access to scan a device link.");
+        if (!stopped) onerror($_("deviceLink.scanner.allowCamera"));
       });
 
     return () => {
@@ -61,8 +62,8 @@
 </script>
 
 <div class="scanner">
-  <video {@attach camera} class="scanner-video" playsinline muted aria-label="Camera preview for scanning the device link"></video>
-  <p class="field-hint">Point the camera at the QR code on the other device.</p>
+  <video {@attach camera} class="scanner-video" playsinline muted aria-label={$_("deviceLink.scanner.preview")}></video>
+  <p class="field-hint">{$_("deviceLink.scanner.hint")}</p>
 </div>
 
 <style>

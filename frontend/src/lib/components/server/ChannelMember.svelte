@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { Activity, Ban, BellRing, HeadphoneOff, LogOut, MessageCircle, MicOff, MonitorUp, Shield, Volume2 } from "@lucide/svelte";
+  import { Activity, Ban, BellOff, BellRing, HeadphoneOff, LogOut, MessageCircle, MicOff, MonitorUp, Shield, Volume2 } from "@lucide/svelte";
   import { tick } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
@@ -14,6 +14,8 @@
   import { maxMemberVolume } from "#lib/preferences";
   import { outranks } from "#lib/permissions";
   import { getWorkspace } from "#lib/workspace";
+  import { _ } from "#lib/i18n";
+  import { getPokes, pokeAvailability } from "#lib/pokes/pokes.svelte";
 
   let { channel, member, selected, onToggleSelection, onDragStart, onDragEnd }: {
     channel: Channel;
@@ -30,7 +32,10 @@
   const snapshot = $derived(workspace.view.snapshot);
   const ownAccount = $derived(member.accountId === snapshot?.account.id);
   const canOpenDirectMessage = $derived(!ownAccount && Boolean(snapshot?.directMessages && workspace.serverId));
-  const canPoke = $derived(!ownAccount && Boolean(snapshot?.pokeMaxLength && snapshot.directMessages?.canSend));
+  const pokes = getPokes();
+  const pokeState = $derived(pokeAvailability(snapshot, member.accountId));
+  const pokeWait = $derived(pokes.cooldown(workspace.serverOrigin));
+  const pokesMuted = $derived(Boolean(workspace.serverId) && pokes.isMuted(workspace.serverId, member.accountId));
   const canModerate = $derived(!ownAccount && outranks(snapshot, member.role));
   const displayedRole = $derived(member.role === "Guest" || member.role === "Member" ? undefined : member.role);
   const roles = $derived(canModerate ? snapshot?.assignableRoles ?? [] : []);
@@ -114,35 +119,47 @@
     onOpenChange={(open) => { if (open) previewVolume(undefined); }}>
     {#snippet content()}
       {#if displayedRole}
-        <ContextMenu.Label class="wrap-anywhere">Role: {displayedRole}</ContextMenu.Label>
+        <ContextMenu.Label class="wrap-anywhere">{$_("member.role", { role: displayedRole })}</ContextMenu.Label>
         <ContextMenu.Separator />
       {/if}
       {#if canOpenDirectMessage}
-        <ContextMenu.Item onSelect={openDirectMessage}><MessageCircle /> Direct message</ContextMenu.Item>
+        <ContextMenu.Item onSelect={openDirectMessage}><MessageCircle /> {$_("member.directMessage")}</ContextMenu.Item>
       {/if}
-      {#if canPoke}
-        <ContextMenu.Item onSelect={() => workspace.showPoke(member)}><BellRing /> Poke…</ContextMenu.Item>
+      {#if pokeState === "available"}
+        <ContextMenu.Item disabled={pokeWait > 0} onSelect={() => workspace.poke(member)}>
+          <BellRing /> {pokeWait ? $_("member.pokeWait", { seconds: pokeWait }) : $_("member.poke")}
+        </ContextMenu.Item>
+        <ContextMenu.Item disabled={pokeWait > 0} onSelect={() => workspace.showPoke(member)}><BellRing /> {$_("member.pokeWithMessage")}</ContextMenu.Item>
+      {:else if pokeState === "offline"}
+        <ContextMenu.Item disabled><BellRing /> {$_("member.pokeOffline")}</ContextMenu.Item>
+      {/if}
+      {#if !ownAccount && workspace.serverId && snapshot?.pokeMaxLength}
+        <ContextMenu.Item onSelect={() => pokesMuted
+          ? pokes.unmute(workspace.serverId, member.accountId)
+          : pokes.mute(workspace.serverId, member.accountId, member.displayName)}>
+          <BellOff /> {pokesMuted ? $_("member.unmutePokes") : $_("member.mutePokes")}
+        </ContextMenu.Item>
       {/if}
       {#if ownAccount}
-        <ContextMenu.Item onSelect={() => { nameDraft = member.displayName; nameError = ""; nameDialogOpen = true; }}>Change display name…</ContextMenu.Item>
+        <ContextMenu.Item onSelect={() => { nameDraft = member.displayName; nameError = ""; nameDialogOpen = true; }}>{$_("member.changeName")}</ContextMenu.Item>
       {/if}
       {#if canAdjustVolume}
         <ContextMenu.Item closeOnSelect={false} aria-labelledby={volumeLabelId} class="min-w-44 flex-col items-stretch gap-0"
           onSelect={() => volumeSlider?.querySelector<HTMLElement>('[role="slider"]')?.focus()}>
           <div class="flex items-center gap-1.5">
             <Volume2 aria-hidden="true" />
-            <span id={volumeLabelId}>Volume</span>
+            <span id={volumeLabelId}>{$_("member.volume")}</span>
             <span class="ml-auto tabular-nums">{volume}%</span>
           </div>
           <Slider type="single" min={0} max={maxMemberVolume} class="min-h-6" thumbLabelledBy={volumeLabelId}
             bind:ref={volumeSlider} value={volume} onValueChange={previewVolume} onValueCommit={commitVolume} />
         </ContextMenu.Item>
       {/if}
-      <ContextMenu.Item onSelect={() => workspace.showConnectionInfo(member.connectionId)}><Activity /> Connection info</ContextMenu.Item>
+      <ContextMenu.Item onSelect={() => workspace.showConnectionInfo(member.connectionId)}><Activity /> {$_("member.connectionInfo")}</ContextMenu.Item>
       {#if roles.length}
         <ContextMenu.Separator />
         <ContextMenu.Sub>
-          <ContextMenu.SubTrigger><Shield /> Roles</ContextMenu.SubTrigger>
+          <ContextMenu.SubTrigger><Shield /> {$_("member.roles")}</ContextMenu.SubTrigger>
           <ContextMenu.SubContent class="max-h-(--bits-context-menu-content-available-height) overflow-y-auto">
             {#each roles as role (role)}
               {@const held = heldRoles.includes(role)}
@@ -157,20 +174,20 @@
       {#if canMute || canKick || canBan}
         <ContextMenu.Separator />
         <ContextMenu.Group>
-          <ContextMenu.GroupHeading>Moderation</ContextMenu.GroupHeading>
+          <ContextMenu.GroupHeading>{$_("member.moderation")}</ContextMenu.GroupHeading>
           {#if canMute}
             <ContextMenu.Item onSelect={() => act({ kind: "moderation.mute", payload: { connectionId: member.connectionId, muted: !member.adminMuted } })}>
-              <MicOff /> {member.adminMuted ? "Server unmute" : "Server mute"}
+              <MicOff /> {member.adminMuted ? $_("member.serverUnmute") : $_("member.serverMute")}
             </ContextMenu.Item>
             <ContextMenu.Item onSelect={() => act({ kind: "moderation.deafen", payload: { connectionId: member.connectionId, deafened: !member.adminDeafened } })}>
-              <HeadphoneOff /> {member.adminDeafened ? "Server undeafen" : "Server deafen"}
+              <HeadphoneOff /> {member.adminDeafened ? $_("member.serverUndeafen") : $_("member.serverDeafen")}
             </ContextMenu.Item>
           {/if}
           {#if canKick}
-            <ContextMenu.Item onSelect={() => showDialog("kick")}><LogOut /> Kick from server…</ContextMenu.Item>
+            <ContextMenu.Item onSelect={() => showDialog("kick")}><LogOut /> {$_("member.kickFromServer")}</ContextMenu.Item>
           {/if}
           {#if canBan}
-            <ContextMenu.Item variant="destructive" onSelect={() => showDialog("ban")}><Ban /> Ban from server…</ContextMenu.Item>
+            <ContextMenu.Item variant="destructive" onSelect={() => showDialog("ban")}><Ban /> {$_("member.banFromServer")}</ContextMenu.Item>
           {/if}
         </ContextMenu.Group>
       {/if}
@@ -199,9 +216,9 @@
             <span class="inline-flex min-w-0 items-center gap-1.5">
               <span class="truncate" title={member.displayName}>{member.displayName}</span>
               {#if sharingScreen}
-                <span class="shrink-0 text-(--destructive)" title="Sharing their screen">
+                <span class="shrink-0 text-(--destructive)" title={$_("member.sharingScreen")}>
                   <MonitorUp size={16} aria-hidden="true" />
-                  <span class="sr-only">Sharing their screen</span>
+                  <span class="sr-only">{$_("member.sharingScreen")}</span>
                 </span>
               {/if}
             </span>
@@ -210,7 +227,7 @@
           </span>
           {#if member.afk}
             <span class="member-afk">
-              <span class="afk-label">AFK</span>
+              <span class="afk-label">{$_("voice.afk")}</span>
               {#if member.afkMessage}<span class="afk-message" title={member.afkMessage}>{member.afkMessage}</span>{/if}
             </span>
           {/if}
@@ -219,13 +236,13 @@
           <span class="member-states">
             {#if member.adminDeafened || member.deafened}
               <HeadphoneOff size={16} strokeWidth={2.25} class={member.adminDeafened ? "member-state member-state-server" : "member-state"}
-                role="img" aria-label={member.adminDeafened ? "Server deafened" : "Deafened"}
-                title={member.adminDeafened ? "Server deafened" : "Deafened"} />
+                role="img" aria-label={member.adminDeafened ? $_("member.serverDeafened") : $_("common.deafened")}
+                title={member.adminDeafened ? $_("member.serverDeafened") : $_("common.deafened")} />
             {/if}
             {#if member.adminMuted || member.muted}
               <MicOff size={16} strokeWidth={2.25} class={member.adminMuted ? "member-state member-state-server" : "member-state"}
-                role="img" aria-label={member.adminMuted ? "Server muted" : "Muted"}
-                title={member.adminMuted ? "Server muted" : "Muted"} />
+                role="img" aria-label={member.adminMuted ? $_("member.serverMuted") : $_("common.muted")}
+                title={member.adminMuted ? $_("member.serverMuted") : $_("common.muted")} />
             {/if}
           </span>
         {/if}
@@ -235,13 +252,13 @@
 </li>
 
 {#if nameDialogOpen}
-  <Modal bind:open={nameDialogOpen} title="Change display name" description="Choose the name other members see on this server.">
+  <Modal bind:open={nameDialogOpen} title={$_("member.nameTitle")} description={$_("member.nameDescription")}>
     <form class="dialog-form" onsubmit={saveName}>
-      <label>Display name<Input required maxlength={80} bind:value={nameDraft} /></label>
+      <label>{$_("member.displayName")}<Input required maxlength={80} bind:value={nameDraft} /></label>
       {#if nameError}<p class="form-error" role="alert">{nameError}</p>{/if}
       <div class="dialog-actions">
-        <Button variant="outline" type="button" onclick={() => { nameDialogOpen = false; }}>Cancel</Button>
-        <Button type="submit" disabled={savingName}>{savingName ? "Saving…" : "Save name"}</Button>
+        <Button variant="outline" type="button" onclick={() => { nameDialogOpen = false; }}>{$_("common.cancel")}</Button>
+        <Button type="submit" disabled={savingName}>{savingName ? $_("common.saving") : $_("member.saveName")}</Button>
       </div>
     </form>
   </Modal>
@@ -249,18 +266,18 @@
 
 {#if dialogOpen}
   <Modal bind:open={dialogOpen}
-    title={`${dialog === "kick" ? "Kick" : "Ban"} ${member.displayName}?`}
-    description={dialog === "kick" ? "Their devices will be disconnected from the server."
-      : "Their devices will be disconnected and their account will be blocked from rejoining."}>
+    title={$_(dialog === "kick" ? "member.kickTitle" : "member.banTitle", { name: member.displayName })}
+    description={dialog === "kick" ? $_("member.kickDescription") : $_("member.banDescription")}>
     <form class="dialog-form" onsubmit={confirm}>
       {#if dialog === "ban"}
-        <SelectField label="Expires after" options={banDurationOptions} bind:value={banDuration} />
+        <SelectField label={$_("member.expiresAfter")} options={banDurationOptions.map((option) => ({ ...option, label: $_(option.label) }))}
+          bind:value={banDuration} />
       {/if}
       {#if workspace.actionError}<p class="form-error" role="alert">{workspace.actionError}</p>{/if}
       <div class="dialog-actions">
-        <Button variant="outline" type="button" onclick={() => { dialogOpen = false; }}>Cancel</Button>
+        <Button variant="outline" type="button" onclick={() => { dialogOpen = false; }}>{$_("common.cancel")}</Button>
         <Button type="submit" variant="default" disabled={Boolean(workspace.pending)}>
-          {dialog === "kick" ? "Kick" : "Ban"}
+          {dialog === "kick" ? $_("member.kick") : $_("member.ban")}
         </Button>
       </div>
     </form>

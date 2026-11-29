@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { ChevronRight, CircleAlert, Download, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
@@ -32,6 +33,7 @@
   const pending = $derived(workspace.pending);
   const actionError = $derived(workspace.actionError);
   let messageList: HTMLDivElement | undefined;
+  let followingLatest = true;
   let lastChatChannel: string | null | undefined;
   let lastLatestMessage: string | undefined;
   let knownMessageIds = new Set<string>();
@@ -83,9 +85,9 @@
   const editDraft = $derived(editingMessage && editingMessage.channelId === currentChannel?.id ? editingMessage : undefined);
   const myRoles = $derived(me?.roles ?? (me?.role ? [me.role] : []));
   const canReact = $derived(canChat && currentChannel?.messageReactions === true);
-  let unavailableHint = $derived(!outsideChat ? "Join a channel to read and send messages."
-    : currentChannel?.passwordRequired && !isInRoom ? "Join this password-protected channel to read and send messages."
-    : "Your role cannot read or send messages in this channel.");
+  let unavailableHint = $derived(!outsideChat ? $_("chat.view.joinToRead")
+    : currentChannel?.passwordRequired && !isInRoom ? $_("chat.view.joinProtected")
+    : $_("chat.view.noAccess"));
 
   $effect(() => {
     const connectionId = snapshot?.connectionId;
@@ -114,7 +116,7 @@
     knownMessageIds = new Set(messages.map(({ id }) => id));
     initializedMessages = true;
     if (!showingHistory && messages.length && messageList &&
-      (channelChanged || (latestChanged && messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 90))) {
+      (channelChanged || (latestChanged && (messageList.clientHeight ? distanceFromLatest(messageList) < 90 : followingLatest)))) {
       void scrollMessages();
     }
   });
@@ -132,13 +134,33 @@
 
   function attachMessageList(element: HTMLDivElement) {
     messageList = element;
+    let viewportHeight = element.clientHeight;
+    function recordScrollPosition() {
+      // A resize can change the distance to the bottom before the observer runs.
+      if (viewportHeight && element.clientHeight === viewportHeight) {
+        followingLatest = distanceFromLatest(element) < 2;
+      }
+    }
+    const observer = new ResizeObserver(() => {
+      viewportHeight = element.clientHeight;
+      if (viewportHeight && followingLatest && !showingHistory) element.scrollTop = element.scrollHeight;
+    });
+    element.addEventListener("scroll", recordScrollPosition);
+    observer.observe(element);
     void scrollMessages();
     return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", recordScrollPosition);
       if (messageList === element) messageList = undefined;
     };
   }
 
+  function distanceFromLatest(element: HTMLDivElement) {
+    return element.scrollHeight - element.scrollTop - element.clientHeight;
+  }
+
   async function scrollMessages() {
+    followingLatest = true;
     await tick();
     if (messageList) messageList.scrollTop = messageList.scrollHeight;
   }
@@ -284,7 +306,7 @@
 
   async function changeMessage(action: string, command: string, args: Record<string, unknown>) {
     workspace.actionError = "";
-    if (!(await workspace.run(action, command, args))) throw new Error(workspace.actionError || "The request could not be completed.");
+    if (!(await workspace.run(action, command, args))) throw new Error(workspace.actionError || $_("chat.view.requestFailed"));
   }
 
   function mentionLabel(kind: MentionKind, target: string) {
@@ -319,48 +341,48 @@
   function authorName({ senderId, senderName }: Pick<Message, "senderId" | "senderName">) {
     if (senderId === me?.id) return me.displayName;
     return snapshot?.presence.find((person) => person.accountId === senderId)?.displayName
-      ?? snapshot?.members.find((person) => person.accountId === senderId)?.displayName ?? senderName ?? "Channel member";
+      ?? snapshot?.members.find((person) => person.accountId === senderId)?.displayName ?? senderName ?? $_("screen.share.member");
   }
 </script>
 
 <header class="workspace-header">
   <div class="heading-icon"><MessageCircle size={19} /></div>
   <div class="flex-content">
-    <div class="breadcrumb">Channel chat</div>
-    <h2 class="truncate">{currentChannel?.name ?? "Chats"}</h2>
+    <div class="breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
+    <h2 class="truncate">{currentChannel?.name ?? $_("chat.view.chats")}</h2>
     {#if currentChannel?.description?.trim()}
       <p class="channel-description" title={currentChannel.description}>{currentChannel.description}</p>
     {/if}
   </div>
   {#if chatScope && supportsSearch}
     <Popover.Root bind:open={() => searchOpen, setSearchOpen}>
-      <Popover.Trigger aria-label="Search messages" title="Search messages" aria-pressed={searchOpen}
+      <Popover.Trigger aria-label={$_("chat.view.search")} title={$_("chat.view.search")} aria-pressed={searchOpen}
         class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
         <Search size={18} aria-hidden="true" />
       </Popover.Trigger>
-      <Popover.Content side="bottom" align="end" class="pins-popover" aria-label="Search messages">
+      <Popover.Content side="bottom" align="end" class="pins-popover" aria-label={$_("chat.view.search")}>
         {@render searchResults()}
       </Popover.Content>
     </Popover.Root>
   {/if}
   {#if chatScope && supportsPins}
     <Popover.Root bind:open={() => pinsOpen, setPinsOpen}>
-      <Popover.Trigger aria-label="Pinned messages" title="Pinned messages" aria-pressed={pinsOpen}
+      <Popover.Trigger aria-label={$_("chat.view.pinned")} title={$_("chat.view.pinned")} aria-pressed={pinsOpen}
         class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
         <Pin size={18} aria-hidden="true" />
       </Popover.Trigger>
-      <Popover.Content side="bottom" align="end" class="pins-popover" aria-label="Pinned messages">
+      <Popover.Content side="bottom" align="end" class="pins-popover" aria-label={$_("chat.view.pinned")}>
         {@render pinnedMessages()}
       </Popover.Content>
     </Popover.Root>
   {/if}
   {#if currentChannel?.canEdit}
-    <IconButton label="Edit channel" disabled={!online || Boolean(pending)} onclick={() => onedit(currentChannel)}><Pencil size={19} aria-hidden="true" /></IconButton>
+    <IconButton label={$_("channelPane.edit")} disabled={!online || Boolean(pending)} onclick={() => onedit(currentChannel)}><Pencil size={19} aria-hidden="true" /></IconButton>
   {/if}
   {#if currentChannel}
     <Button variant="outline" onclick={() => isInRoom ? leaveChannel() : onjoin(currentChannel)} disabled={!online || Boolean(pending)}>
-      {#if isInRoom}<PhoneOff size={16} /> {voiceAvailable ? "Leave voice" : "Leave channel"}
-      {:else}<Headphones size={16} /> {voiceAvailable ? "Join voice" : "Join channel"}{/if}
+      {#if isInRoom}<PhoneOff size={16} /> {voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel")}
+      {:else}<Headphones size={16} /> {voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}{/if}
     </Button>
   {/if}
 </header>
@@ -370,7 +392,7 @@
     <details class="server-motd" open>
       <summary>
         <Megaphone class="motd-icon" size={15} aria-hidden="true" />
-        <span class="motd-label">Message of the day</span>
+        <span class="motd-label">{$_("server.motd.label")}</span>
         <ChevronRight class="motd-chevron" size={16} aria-hidden="true" />
       </summary>
       <div class="motd-body"><RichMessage text={snapshot.motd} html={snapshot.motdHtml} /></div>
@@ -385,14 +407,14 @@
     {/key}
   {/if}
   <div class="contents" bind:this={workspace.screenShareViewerTarget}></div>
-  <section class="chat-pane" aria-label="Channel chat">
+  <section class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}>
     {#if showingHistory}
       <div class="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
-        <span>Earlier messages</span>
-        <Button variant="outline" size="sm" onclick={returnToLatest}>Back to latest</Button>
+        <span>{$_("chat.view.earlier")}</span>
+        <Button variant="outline" size="sm" onclick={returnToLatest}>{$_("chat.view.latest")}</Button>
       </div>
     {/if}
-    <div class="chat-log" {@attach attachMessageList} role="log" aria-label="Channel messages">
+    <div class="chat-log" {@attach attachMessageList} role="log" aria-label={$_("chat.view.messages")}>
       {#if canRead && displayedMessages.length}
         {#each displayedMessages as entry, index (entry.id)}
           {@const own = entry.senderId === me?.id}
@@ -430,17 +452,17 @@
         <div class="chat-empty">
           <MessageCircle size={23} strokeWidth={1.5} />
           {#if view.phase === "offline" && !workspace.serverOrigin}
-            <div><strong>No server connected</strong><p>Connect to a server to see its channels and messages.</p></div>
-            <Button variant="outline" onclick={() => workspace.showConnect()}>Connect to a server</Button>
+            <div><strong>{$_("chat.view.noServer")}</strong><p>{$_("chat.view.noServerHint")}</p></div>
+            <Button variant="outline" onclick={() => workspace.showConnect()}>{$_("connect.title")}</Button>
           {:else}
-            <div><strong>{canRead ? "No messages yet" : "Channel messages appear here"}</strong><p>{canRead ? "Send a message to start the conversation." : unavailableHint}</p></div>
+            <div><strong>{canRead ? $_("chat.view.empty") : $_("chat.view.appearHere")}</strong><p>{canRead ? $_("chat.view.emptyHint") : unavailableHint}</p></div>
           {/if}
         </div>
       {/if}
     </div>
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
-        disabledHint={outsideChat ? "You can't send messages here" : undefined}
+        disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}
         replyTo={replyDraft} oncancelreply={() => { replying = null; }}
         editing={editDraft} oncanceledit={() => { editingMessage = null; }}
         onsaveedit={(text, html, mentions) => editDraft ? saveEdit(editDraft.id, text, html, mentions) : Promise.resolve(false)} />
@@ -451,14 +473,14 @@
 {#snippet searchResults()}
   <header class="pins-header">
     <Search size={18} aria-hidden="true" />
-    <Input class="search-input" type="search" placeholder="Search {currentChannel?.name ?? 'this channel'}" aria-label="Search messages"
+    <Input class="search-input" type="search" placeholder={currentChannel ? $_("chat.view.searchNamed", { name: currentChannel.name }) : $_("chat.view.searchThis")} aria-label={$_("chat.view.search")}
       maxlength={100} spellcheck={false} autocomplete="off" bind:value={searchQuery} oninput={queueSearch}
       onkeydown={(event) => { if (event.key === "Enter" && chatScope && searchQuery.trim()) void runSearch(chatScope, searchQuery.trim()); }} />
   </header>
   <div class="pins-list">
     {#if searchError}<p class="form-error px-1" role="alert">{searchError}</p>{/if}
     {#if searchPage?.messages.length}
-      <ul class="grid gap-2" aria-label="Search results">
+      <ul class="grid gap-2" aria-label={$_("chat.view.results")}>
         {#each searchPage.messages as result (result.id)}
           {@const name = authorName(result)}
           <li class="pin-card">
@@ -466,8 +488,8 @@
             <div class="min-w-0">
               <div class="pin-meta">
                 <strong class="wrap-anywhere">{name}</strong>
-                <time datetime={new Date(result.createdAt).toISOString()} title={new Date(result.createdAt).toLocaleString()}>
-                  {new Date(result.createdAt).toLocaleDateString()}, {messageTime.format(result.createdAt)}
+                <time datetime={new Date(result.createdAt).toISOString()} title={new Date(result.createdAt).toLocaleString($locale)}>
+                  {new Date(result.createdAt).toLocaleDateString($locale)}, {messageTime.format(result.createdAt)}
                 </time>
               </div>
               <p class="pin-body search-body">
@@ -481,26 +503,26 @@
             </div>
             <div class="pin-actions">
               <Button size="sm" variant="secondary" disabled={jumpingTo !== null} onclick={() => jumpToMessage(result.id, "search")}>
-                {jumpingTo === result.id ? "Opening…" : "Jump"}
+                {jumpingTo === result.id ? $_("chat.view.opening") : $_("chat.view.jump")}
               </Button>
             </div>
           </li>
         {/each}
       </ul>
     {:else if searching}
-      <p class="pins-empty" role="status">Searching…</p>
+      <p class="pins-empty" role="status">{$_("chat.view.searching")}</p>
     {:else if searchPage}
       <div class="pins-empty" role="status">
         <Search size={32} strokeWidth={1.5} aria-hidden="true" />
-        <p>{searchPage.next ? "No matches in this batch." : `No stored messages match “${searchedQuery}”.`}</p>
+        <p>{searchPage.next ? $_("chat.view.noBatchMatches") : $_("chat.view.noMatches", { query: searchedQuery })}</p>
       </div>
     {:else}
-      <p class="pins-empty">Search this channel’s stored messages.</p>
+      <p class="pins-empty">{$_("chat.view.searchHint")}</p>
     {/if}
     {#if searchPage?.next && chatScope}
       <Button size="sm" variant="ghost" class="mt-2 w-full" disabled={searching} onclick={() => {
         if (chatScope && searchPage?.next) void runSearch(chatScope, searchedQuery, searchPage.next);
-      }}>{searching ? "Loading…" : "Search older messages"}</Button>
+      }}>{searching ? $_("chat.view.loading") : $_("chat.view.searchOlder")}</Button>
     {/if}
   </div>
 {/snippet}
@@ -508,7 +530,7 @@
 {#snippet pinnedMessages()}
   <header class="pins-header">
     <Pin size={18} aria-hidden="true" />
-    <h3>Pinned Messages</h3>
+    <h3>{$_("chat.view.pinnedTitle")}</h3>
   </header>
   <div class="pins-list">
     {#if pinError}<p class="form-error px-1" role="alert">{pinError}</p>{/if}
@@ -521,8 +543,8 @@
             <div class="min-w-0">
               <div class="pin-meta">
                 <strong class="wrap-anywhere">{name}</strong>
-                <time datetime={new Date(pin.createdAt).toISOString()} title={new Date(pin.createdAt).toLocaleString()}>
-                  {new Date(pin.createdAt).toLocaleDateString()}, {messageTime.format(pin.createdAt)}
+                <time datetime={new Date(pin.createdAt).toISOString()} title={new Date(pin.createdAt).toLocaleString($locale)}>
+                  {new Date(pin.createdAt).toLocaleDateString($locale)}, {messageTime.format(pin.createdAt)}
                 </time>
               </div>
               {#if pin.text}<div class="pin-body"><RichMessage text={pin.text} /></div>{/if}
@@ -532,10 +554,10 @@
             </div>
             <div class="pin-actions">
               <Button size="sm" variant="secondary" disabled={jumpingTo !== null} onclick={() => jumpToMessage(pin.id)}>
-                {jumpingTo === pin.id ? "Opening…" : "Jump"}
+                {jumpingTo === pin.id ? $_("chat.view.opening") : $_("chat.view.jump")}
               </Button>
               {#if currentChannel?.canPinMessages}
-                <Button size="icon-sm" variant="secondary" aria-label="Unpin message" title="Unpin message" disabled={Boolean(pending)}
+                <Button size="icon-sm" variant="secondary" aria-label={$_("chat.message.unpin")} title={$_("chat.message.unpin")} disabled={Boolean(pending)}
                   onclick={() => run("message-pin", "pin_message", { channelId: currentChannel.id, messageId: pin.id, pinned: false })}>
                   <X size={14} aria-hidden="true" />
                 </Button>
@@ -547,14 +569,14 @@
       {#if pinPage.next && chatScope}
         <Button size="sm" variant="ghost" class="mt-2 w-full" disabled={loadingPins} onclick={() => {
           if (chatScope && pinPage?.next) void loadPins(chatScope, revision, pinPage.next);
-        }}>{loadingPins ? "Loading…" : "Load more pins"}</Button>
+        }}>{loadingPins ? $_("chat.view.loading") : $_("chat.view.morePins")}</Button>
       {/if}
     {:else if loadingPins}
-      <p class="pins-empty" role="status">Loading pinned messages…</p>
+      <p class="pins-empty" role="status">{$_("chat.view.loadingPins")}</p>
     {:else if pinPage}
       <div class="pins-empty">
         <Pin size={32} strokeWidth={1.5} aria-hidden="true" />
-        <p>This channel doesn't have any pinned messages… yet.</p>
+        <p>{$_("chat.view.noPins")}</p>
       </div>
     {/if}
   </div>

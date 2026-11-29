@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { KoreroClient, serverOrigin, type DirectOperation, type SessionMediaAdapter, type VoiceState } from "korero-chat/source";
 import { MobileCallAudio } from "../media/mobile-call-audio";
 import { WebVoice } from "../media/web-voice";
@@ -59,13 +60,13 @@ class BrowserSessions {
 
   session(origin: string) {
     const session = this.sessions.get(origin);
-    if (!session) throw new Error("Connect to a server first.");
+    if (!session) throw new Error(t("errors.connectFirst"));
     return session;
   }
 
   private connection(connectionId: string) {
     for (const session of this.sessions.values()) if (session.connectionId === connectionId) return session;
-    throw new Error("The server connection changed.");
+    throw new Error(t("errors.connectionChanged"));
   }
 
   fetch(request: Request) {
@@ -76,7 +77,7 @@ class BrowserSessions {
     if (path === "/api/v1/server/info" || path === "/api/v1/server/capabilities") {
       return serverFetch(request, { timeout: 8000 });
     }
-    throw new Error("The selected server changed.");
+    throw new Error(t("errors.serverChanged"));
   }
 
   directRequest<T>(connectionId: string, kind: DirectOperation, payload: unknown) {

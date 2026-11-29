@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { BitsConfig } from "bits-ui";
   import { Smile, X } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -45,18 +46,17 @@
     ? editing.canSetAudioBitrate
     : snapshot?.serverPermissions.includes("manageSettings")));
   let canSetChannelAccess = $derived(editing?.canSetPassword !== false);
-  const topLevel = "Top level";
-  const topLevelValue = "top-level";
+    const topLevelValue = "top-level";
   const parentOptions = $derived.by(() => {
     const channelsByParent = groupChannelsByParent(snapshot?.channels ?? []);
-    const options = [{ id: "", label: topLevel, value: topLevelValue, depth: 0 }];
-    const labels = new Set([topLevel]);
+    const options = [{ id: "", label: $_("channelForm.topLevel"), value: topLevelValue, depth: 0 }];
+    const labels = new Set([options[0].label]);
 
     function appendChildren(parentId: string | null, depth: number) {
       for (const channel of channelsByParent.get(parentId) ?? []) {
         if (channel.temporary || channel.id === editing?.id) continue;
         let label = channel.name;
-        for (let number = 2; labels.has(label); number++) label = `${channel.name} (${number})`;
+        for (let number = 2; labels.has(label); number++) label = $_("audio.devices.duplicate", { label: channel.name, number });
         labels.add(label);
         options.push({ id: channel.id, label, value: `channel:${channel.id}`, depth });
         appendChildren(channel.id, depth + 1);
@@ -76,7 +76,7 @@
   async function saveChannel(event: SubmitEvent) {
     event.preventDefault();
     if (!online || channelFormOrigin !== workspace.serverOrigin) {
-      workspace.actionError = "Reconnect to this server to save the channel.";
+      workspace.actionError = $_("channelForm.reconnect");
       return;
     }
     const payload: Record<string, unknown> = { name: newChannelName.trim(), description: channelDescription };
@@ -99,65 +99,65 @@
 
 <form class="dialog-form" bind:this={channelForm} onsubmit={saveChannel}>
   {#if editing?.canManagePermissions}
-    <div class="admin-tabs" aria-label="Channel settings sections">
-      <Button type="button" variant="outline" aria-pressed={tab === "overview"} onclick={() => (tab = "overview")}>Overview</Button>
-      <Button type="button" variant="outline" aria-pressed={tab === "roles"} onclick={() => (tab = "roles")}>Roles</Button>
+    <div class="admin-tabs" aria-label={$_("channelForm.sections")}>
+      <Button type="button" variant="outline" aria-pressed={tab === "overview"} onclick={() => (tab = "overview")}>{$_("channelForm.overview")}</Button>
+      <Button type="button" variant="outline" aria-pressed={tab === "roles"} onclick={() => (tab = "roles")}>{$_("channelForm.roles")}</Button>
     </div>
   {/if}
   {#if actionError}<p class="form-error" role="alert">{actionError}</p>{/if}
   {#if tab === "overview"}
-    <label>Channel name<Input required maxlength={80} bind:value={newChannelName} /></label>
-    <label>Description<Textarea rows={2} maxlength={1000} bind:value={channelDescription} /></label>
+    <label>{$_("channelForm.name")}<Input required maxlength={80} bind:value={newChannelName} /></label>
+    <label>{$_("channelForm.description")}<Textarea rows={2} maxlength={1000} bind:value={channelDescription} /></label>
     {#if canSetChannelAccess}
       {#if channelForm}
         <BitsConfig defaultPortalTo={channelForm}>
-          <SelectField label="Parent channel" options={parentOptions} placeholder="Current parent unavailable"
+          <SelectField label={$_("channelForm.parent")} options={parentOptions} placeholder={$_("channelForm.parentUnavailable")}
             bind:value={() => selectedParent, selectParent} />
         </BitsConfig>
       {/if}
-      <label>Capacity<Input type="number" min="1" max="1024" placeholder="Server default" bind:value={channelCapacity} /></label>
-      <label>{editing?.passwordRequired ? "New password" : "Channel password"}
+      <label>{$_("channelForm.capacity")}<Input type="number" min="1" max="1024" placeholder={$_("channelForm.serverDefault")} bind:value={channelCapacity} /></label>
+      <label>{editing?.passwordRequired ? $_("channelForm.newPassword") : $_("channelForm.password")}
         <Input type="password" autocomplete="new-password" maxlength={128} disabled={removeChannelPassword} bind:value={newChannelPassword}
-          placeholder={editing?.passwordRequired ? "Leave blank to keep current password" : "Optional"} />
+          placeholder={editing?.passwordRequired ? $_("channelForm.keepPassword") : $_("common.optional")} />
       </label>
       {#if editing?.passwordRequired}
-        <Checkbox label="Remove channel password" bind:checked={removeChannelPassword} />
+        <Checkbox label={$_("channelForm.removePassword")} bind:checked={removeChannelPassword} />
       {/if}
     {/if}
     {#if canSetAudioBitrate && channelForm}
       <BitsConfig defaultPortalTo={channelForm}>
-        <VoiceBitrateField label="Voice bitrate" defaultLabel="Server default"
+        <VoiceBitrateField label={$_("channelForm.bitrate")} defaultLabel={$_("channelForm.serverDefault")}
           defaultBitrate={snapshot?.targetAudioBitrate} savedBitrate={editing?.audioBitrate} bind:value={channelAudioBitrate} />
       </BitsConfig>
     {/if}
     {#if workspace.channelIcons}
       <div class="grid min-w-0 gap-1">
-        <span class="text-sm font-medium">Channel emoji</span>
+        <span class="text-sm font-medium">{$_("channelForm.emoji")}</span>
         <div class="flex items-center gap-2">
           {#if channelForm}
             <BitsConfig defaultPortalTo={channelForm}>
               <EmojiPicker bind:open={iconPickerOpen} side="bottom" align="start"
-                label={channelIcon ? `Channel emoji: ${channelIcon}. Change emoji` : "Choose channel emoji"}
+                label={channelIcon ? $_("channelForm.emojiCurrent", { emoji: channelIcon }) : $_("channelForm.chooseEmoji")}
                 triggerClass={buttonVariants({ variant: "outline", class: "justify-start gap-2" })}
                 onpick={(emoji) => { channelIcon = emoji; iconPickerOpen = false; }}>
                 {#if channelIcon}
-                  <span class="text-lg leading-none">{channelIcon}</span><span>Change</span>
+                  <span class="text-lg leading-none">{channelIcon}</span><span>{$_("channelForm.change")}</span>
                 {:else}
-                  <Smile size={17} /><span>Choose emoji</span>
+                  <Smile size={17} /><span>{$_("emoji.choose")}</span>
                 {/if}
               </EmojiPicker>
             </BitsConfig>
           {/if}
           {#if channelIcon}
-            <Button type="button" variant="ghost" onclick={() => (channelIcon = "")}><X size={17} />Remove</Button>
+            <Button type="button" variant="ghost" onclick={() => (channelIcon = "")}><X size={17} />{$_("settings.appearance.remove")}</Button>
           {/if}
         </div>
       </div>
     {/if}
     {#if workspace.channelBackgrounds}
-      <label>Background image URL <Input type="url" pattern="https://.+" maxlength={512} placeholder="https://example.com/channel.jpg"
-        autocomplete="off" spellcheck="false" title="Use an HTTPS image URL" bind:value={backgroundImageUrl} /></label>
-      {#if editing}<p class="field-hint">Clear the URL to remove the background.</p>{/if}
+      <label>{$_("channelForm.background")} <Input type="url" pattern="https://.+" maxlength={512} placeholder="https://example.com/channel.jpg"
+        autocomplete="off" spellcheck="false" title={$_("channelForm.backgroundHttps")} bind:value={backgroundImageUrl} /></label>
+      {#if editing}<p class="field-hint">{$_("channelForm.backgroundClear")}</p>{/if}
     {/if}
   {/if}
   {#if editing?.canManagePermissions}
@@ -167,5 +167,5 @@
         bind:this={rolePermissions} />
     </div>
   {/if}
-  <Button variant="default" type="submit" disabled={Boolean(pending)}>{editing ? "Save changes" : "Create channel"}</Button>
+  <Button variant="default" type="submit" disabled={Boolean(pending)}>{editing ? $_("common.saveChanges") : $_("channelForm.create")}</Button>
 </form>

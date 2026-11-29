@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { webTransport, type ServerSocket } from "korero-chat/source";
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
@@ -78,7 +79,7 @@ class NativeSocket {
   }
 
   send(data: string) {
-    if (this.readyState !== WebSocket.OPEN) throw new Error("The server connection closed.");
+    if (this.readyState !== WebSocket.OPEN) throw new Error(t("errors.connectionClosed"));
     // Frames go out in order because the bridge handles calls in sequence.
     void this.id!.then((id) => androidTransport.send({ id, data })).catch(() => {});
   }

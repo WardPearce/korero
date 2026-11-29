@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { Check, Copy, LockKeyhole, Search, ShieldAlert, ShieldCheck, UserPlus } from "@lucide/svelte";
   import { onDestroy, onMount } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -47,7 +48,7 @@
       const contact = entries.get(accountId);
       if (!contact || contact.lastMessageAt < message.createdAt) {
         const senderName = message.senderId === accountId ? message.senderName : undefined;
-        entries.set(accountId, { accountId, displayName: contact?.displayName ?? senderName ?? "Unknown member", lastMessageAt: message.createdAt });
+        entries.set(accountId, { accountId, displayName: contact?.displayName ?? senderName ?? $_("dm.unknown"), lastMessageAt: message.createdAt });
       }
     }
     return [...entries.values()]
@@ -148,7 +149,7 @@
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => { copied = false; }, 1800);
     } catch {
-      copyError = "Could not copy your account ID. Try again.";
+      copyError = $_("dm.copyError");
     }
   }
 
@@ -169,7 +170,7 @@
     (button.closest("dialog") ?? document.body).append(field);
     field.select();
     try {
-      if (!document.execCommand("copy")) throw new Error("Clipboard unavailable.");
+      if (!document.execCommand("copy")) throw new Error($_("dm.noClipboard"));
     } finally {
       field.remove();
       button.focus();
@@ -180,7 +181,7 @@
     event.preventDefault();
     const accountId = address.trim().toLowerCase();
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(accountId) || accountId === snapshot.account.id) {
-      addressError = "Enter another member’s account ID on this server.";
+      addressError = $_("dm.addressError");
       return;
     }
     openConversation(accountId);
@@ -211,12 +212,12 @@
       <Avatar name={contact.displayName} accountId={contact.accountId} small />
       <span class="dm-person-details">
         <span class="dm-person-name truncate">{contact.displayName}</span>
-        <small>{contact.online ? "Online" : "Offline"}</small>
+        <small>{contact.online ? $_("dm.online") : $_("dm.offline")}</small>
       </span>
       <span class="dm-person-statuses">
-        {#if unread}<span class="dm-unread">{unread} unread</span>{/if}
-        {#if contact.verified}<span class="dm-trust" title="Verified on this device"><ShieldCheck size={13} aria-hidden="true" /> Verified</span>
-        {:else}<span class="dm-trust dm-trust-pending" title="Safety codes have not been compared"><ShieldAlert size={13} aria-hidden="true" /> Unverified</span>{/if}
+        {#if unread}<span class="dm-unread">{$_("dm.unread", { count: unread })}</span>{/if}
+        {#if contact.verified}<span class="dm-trust" title={$_("dm.verifiedHint")}><ShieldCheck size={13} aria-hidden="true" /> {$_("dm.verified")}</span>
+        {:else}<span class="dm-trust dm-trust-pending" title={$_("dm.unverifiedHint")}><ShieldAlert size={13} aria-hidden="true" /> {$_("dm.unverified")}</span>{/if}
       </span>
     </button>
   </li>
@@ -231,21 +232,21 @@
     <div class="heading-icon"><LockKeyhole size={18} /></div>
     <div class="flex-content">
       <div class="breadcrumb truncate">{workspace.serverTitle}</div>
-      <h2>Direct messages</h2>
+      <h2>{$_("channelPane.directMessages")}</h2>
     </div>
   </header>
   <div class="workspace">
     {#if inboxError}<p class="form-error dm-error" role="alert">{inboxError}</p>{/if}
-    <section class="dm-message-search" aria-label="Search direct messages">
+    <section class="dm-message-search" aria-label={$_("dm.searchLabel")}>
       <div class="dm-search-field">
         <Search size={15} aria-hidden="true" />
-        <Input class="dm-search-input" type="search" placeholder="Search your direct messages" aria-label="Search your direct messages"
+        <Input class="dm-search-input" type="search" placeholder={$_("dm.search")} aria-label={$_("dm.search")}
           maxlength={100} spellcheck={false} autocomplete="off" bind:value={messageQuery} oninput={queueSearch} />
       </div>
       {#if searchError}<p class="form-error" role="alert">{searchError}</p>{/if}
       {#if results}
         {#if results.length}
-          <ul class="dm-results" aria-label="Matching messages">
+          <ul class="dm-results" aria-label={$_("dm.matchingMessages")}>
             {#each results as result (result.key)}
               {@const sender = result.senderId === snapshot.account.id ? snapshot.account.displayName : contactName(result)}
               <li>
@@ -255,7 +256,7 @@
                     <span class="dm-result-meta">
                       <strong class="truncate">{contactName(result)}</strong>
                       <time datetime={new Date(result.createdAt).toISOString()}>
-                        {new Date(result.createdAt).toLocaleDateString()}, {messageTime.format(result.createdAt)}
+                        {new Date(result.createdAt).toLocaleDateString($locale)}, {messageTime.format(result.createdAt)}
                       </time>
                     </span>
                     <span class="dm-result-text">
@@ -270,27 +271,27 @@
             {/each}
           </ul>
         {:else}
-          <p class="dm-hint" role="status">No messages on this device match “{searchedQuery}”.</p>
+          <p class="dm-hint" role="status">{$_("dm.noResults", { query: searchedQuery })}</p>
         {/if}
       {:else}
-        <p class="dm-hint">Searches direct messages stored on this device.</p>
+        <p class="dm-hint">{$_("dm.searchHint")}</p>
       {/if}
     </section>
     <section class="dm-people" aria-labelledby="dm-people-title">
       <div class="dm-people-heading">
         <div>
           <div class="dm-people-title">
-            <h3 id="dm-people-title">People</h3>
-            <span class="dm-count">{contacts.length}<span class="sr-only">{contacts.length === 1 ? " person" : " people"}</span></span>
+            <h3 id="dm-people-title">{$_("dm.people")}</h3>
+            <span class="dm-count">{contacts.length}<span class="sr-only">{" " + $_("dm.peopleCount", { count: contacts.length })}</span></span>
           </div>
-          <p>Your conversations and online members</p>
+          <p>{$_("dm.peopleHint")}</p>
         </div>
         <Button aria-haspopup="dialog" onclick={() => { startOpen = true; }}>
-          <UserPlus size={16} aria-hidden="true" /> Start a conversation
+          <UserPlus size={16} aria-hidden="true" /> {$_("dm.start")}
         </Button>
       </div>
       {#if loading && !contacts.length}
-        <ul class="dm-list" aria-label="Loading people">
+        <ul class="dm-list" aria-label={$_("dm.loadingPeople")}>
           {#each [0, 1, 2, 3] as row (row)}<li class="dm-skeleton-row" aria-hidden="true"></li>{/each}
         </ul>
       {:else}
@@ -300,54 +301,54 @@
           {:else}
             <li class="dm-empty">
               <UserPlus size={20} aria-hidden="true" />
-              <p><strong>No people to show yet</strong></p>
-              <p>Start a conversation using someone’s account ID.</p>
+              <p><strong>{$_("dm.noPeople")}</strong></p>
+              <p>{$_("dm.noPeopleHint")}</p>
             </li>
           {/each}
         </ul>
       {/if}
-      <p class="dm-note"><LockKeyhole size={13} aria-hidden="true" /> Safety code comparison is optional and helps confirm a contact’s identity.</p>
+      <p class="dm-note"><LockKeyhole size={13} aria-hidden="true" /> {$_("dm.safetyNote")}</p>
     </section>
   </div>
 
-  <Modal bind:open={startOpen} title="Start a conversation" description="Account IDs are specific to this server.">
+  <Modal bind:open={startOpen} title={$_("dm.start")} description={$_("dm.startDescription")}>
     {#snippet icon()}<UserPlus size={20} aria-hidden="true" />{/snippet}
     <div class="dm-start">
       <div class="dm-search">
-        <label for="dm-search">Find someone on this server</label>
+        <label for="dm-search">{$_("dm.find")}</label>
         <div class="dm-search-field">
           <Search size={15} aria-hidden="true" />
-          <Input id="dm-search" class="dm-search-input" placeholder="Search name or account ID"
+          <Input id="dm-search" class="dm-search-input" placeholder={$_("dm.findPlaceholder")}
             bind:value={query} spellcheck={false} autocomplete="off" />
         </div>
         {#if normalizedQuery}
           {#if matches.length}
-            <ul class="dm-list dm-matches" aria-label="Matching people">
+            <ul class="dm-list dm-matches" aria-label={$_("dm.matchingPeople")}>
               {#each matches as contact (contact.accountId)}
                 {@render person(contact)}
               {/each}
             </ul>
           {:else}
-            <p class="dm-hint" role="status">{loading ? "Loading people…" : "No matching people."}</p>
+            <p class="dm-hint" role="status">{loading ? $_("dm.loadingPeopleEllipsis") : $_("dm.noMatches")}</p>
           {/if}
         {:else}
-          <p class="dm-hint">Search online members and your existing conversations.</p>
+          <p class="dm-hint">{$_("dm.findHint")}</p>
         {/if}
       </div>
       <form class="dm-form" onsubmit={openAccount}>
-        <label for="dm-account-id">Add by account ID</label>
+        <label for="dm-account-id">{$_("dm.addById")}</label>
         <div class="dm-inline-form">
           <Input id="dm-account-id" required maxlength={36} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
             bind:value={address} spellcheck={false} autocomplete="off" aria-invalid={Boolean(addressError)}
             aria-describedby={addressError ? "dm-address-error" : undefined} />
-          <Button type="submit">Open</Button>
+          <Button type="submit">{$_("dm.open")}</Button>
         </div>
         {#if addressError}<p id="dm-address-error" class="form-error" role="alert">{addressError}</p>{/if}
       </form>
       <div class="dm-share">
         <Button variant="outline" class="fit-action" onclick={copyOwnId}>
           {#if copied}<Check size={15} aria-hidden="true" />{:else}<Copy size={15} aria-hidden="true" />{/if}
-          <span aria-live="polite">{copied ? "Account ID copied" : "Copy my account ID"}</span>
+          <span aria-live="polite">{copied ? $_("dm.copied") : $_("dm.copyId")}</span>
         </Button>
         {#if copyError}<p class="form-error" role="alert">{copyError}</p>{/if}
       </div>

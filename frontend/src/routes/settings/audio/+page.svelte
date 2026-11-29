@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { resolve } from "$app/paths";
   import { Button } from "#lib/components/ui/button/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
@@ -16,10 +17,10 @@
   let inVoice = $derived(Boolean(workspace.view.snapshot?.channelId));
   let disabled = $derived(!audio.available || audio.applying);
   const inputModes = [
-    { mode: "open", value: "Open microphone", label: "Open microphone" },
-    { mode: "activity", value: "Voice activity", label: "Voice activity" },
-    { mode: "pushToTalk", value: "Push-to-talk", label: "Push-to-talk" },
-    { mode: "toggleToTalk", value: "Toggle-to-talk", label: "Toggle-to-talk" },
+    { mode: "open", value: "Open microphone", label: "settings.audio.modes.open" },
+    { mode: "activity", value: "Voice activity", label: "settings.audio.modes.activity" },
+    { mode: "pushToTalk", value: "Push-to-talk", label: "settings.audio.modes.pushToTalk" },
+    { mode: "toggleToTalk", value: "Toggle-to-talk", label: "settings.audio.modes.toggleToTalk" },
   ] as const;
   let inputMode = $derived(inputModes.find(({ mode }) => mode === audio.profile.transmitMode)?.value ?? inputModes[0].value);
   let monitorStream: MediaStream | undefined = $state();
@@ -39,9 +40,9 @@
   }
 
   const processing = [
-    { key: "noiseSuppression", label: "Noise suppression", description: "Reduce steady background noise in the microphone signal." },
-    { key: "automaticGain", label: "Automatic gain control", description: "Adjust the microphone signal when your voice gets louder or quieter." },
-    { key: "echoCancellation", label: "Echo cancellation", description: "Reduce playback audio picked up by your microphone." },
+    { key: "noiseSuppression", label: "settings.audio.noiseSuppression", description: "settings.audio.noiseSuppressionHint" },
+    { key: "automaticGain", label: "settings.audio.automaticGain", description: "settings.audio.automaticGainHint" },
+    { key: "echoCancellation", label: "settings.audio.echoCancellation", description: "settings.audio.echoCancellationHint" },
   ] as const;
 
   async function toggleMonitor() {
@@ -50,11 +51,11 @@
     try {
       if (inVoice) {
         const ownMember = workspace.view.snapshot?.members.find((member) => member.connectionId === workspace.view.snapshot?.connectionId);
-        if (!ownMember) throw new Error("Could not read your voice mute state.");
+        if (!ownMember) throw new Error($_("settings.audio.muteStateError"));
         mutedForPreview = !ownMember.muted && !ownMember.adminMuted;
         if (mutedForPreview && !await workspace.run("mute", "set_presence", { muted: true, deafened: null })) {
           mutedForPreview = false;
-          throw new Error(workspace.actionError || "Could not mute your voice channel microphone.");
+          throw new Error(workspace.actionError || $_("settings.audio.muteError"));
         }
       }
       // The monitor plays its own input, which echo cancellation would suppress.
@@ -99,7 +100,7 @@
       };
       updateMeter();
     } catch (error) {
-      monitorError = error instanceof Error ? error.message : "Could not access the microphone.";
+      monitorError = error instanceof Error ? error.message : $_("settings.audio.microphoneError");
       if (mutedForPreview) { mutedForPreview = false; void workspace.run("mute", "set_presence", { muted: false, deafened: null }); }
     }
   }
@@ -121,21 +122,21 @@
   onMount(() => { void audio.refreshDevices(); return stopMonitor; });
 </script>
 
-<svelte:head><title>Audio settings · Korero.chat</title></svelte:head>
+<svelte:head><title>{$_("settings.audio.pageTitle")}</title></svelte:head>
 
 <main class="room-pane settings-pane">
-  <header class="workspace-header"><div class="heading-icon"><Headphones size={19} aria-hidden="true" /></div><h1>Audio</h1></header>
+  <header class="workspace-header"><div class="heading-icon"><Headphones size={19} aria-hidden="true" /></div><h1>{$_("settings.audio.title")}</h1></header>
   <div class="workspace settings-content">
     {#if !audio.available}
-      <p class="notice" role="status">Audio device and processing settings are available in the Korero.chat desktop app.</p>
+      <p class="notice" role="status">{$_("settings.audio.desktopOnly")}</p>
     {:else if audio.error || audio.deviceError}
       <p class="notice" role="status">{audio.error || audio.deviceError}</p>
     {/if}
 
     <section class="settings-card" aria-labelledby="audio-devices">
       <div class="settings-row">
-        <h2 id="audio-devices"><Headphones size={16} aria-hidden="true" /> Devices</h2>
-        <Button variant="outline" disabled={!audio.available} onclick={() => audio.refreshDevices()}>Refresh devices</Button>
+        <h2 id="audio-devices"><Headphones size={16} aria-hidden="true" /> {$_("settings.audio.devices")}</h2>
+        <Button variant="outline" disabled={!audio.available} onclick={() => audio.refreshDevices()}>{$_("settings.audio.refreshDevices")}</Button>
       </div>
       <div class="audio-device-grid">
         <AudioDeviceFields direction="input" />
@@ -146,82 +147,82 @@
     <section class="settings-card" aria-labelledby="audio-transmission">
       <div class="settings-row">
         <div class="settings-heading">
-          <h2 id="audio-transmission"><Radio size={16} aria-hidden="true" /> Transmission</h2>
-          {#if inVoice}<p class="field-hint">Your voice channel microphone is muted during the preview.</p>{/if}
+          <h2 id="audio-transmission"><Radio size={16} aria-hidden="true" /> {$_("settings.audio.transmission")}</h2>
+          {#if inVoice}<p class="field-hint">{$_("settings.audio.previewMuted")}</p>{/if}
         </div>
         <Button variant="outline" disabled={disabled || typeof navigator === "undefined" || !navigator.mediaDevices} onclick={toggleMonitor}>
-          <AudioLines size={15} aria-hidden="true" /> {monitorStream ? "Stop listening" : "Listen to microphone"}
+          <AudioLines size={15} aria-hidden="true" /> {monitorStream ? $_("settings.audio.stopListening") : $_("settings.audio.listen")}
         </Button>
       </div>
       {#if monitorError}<p class="form-error" role="alert">{monitorError}</p>{/if}
-      <SelectField label="Input mode" options={[...inputModes]} {disabled}
+      <SelectField label={$_("settings.audio.inputMode")} options={inputModes.map((option) => ({ ...option, label: $_(option.label) }))} {disabled}
         bind:value={() => inputMode, selectInputMode} />
       {#if audio.profile.transmitMode === "pushToTalk" || audio.profile.transmitMode === "toggleToTalk"}
         <div class="settings-row">
-          <p class="field-hint">{audio.profile.transmitMode === "pushToTalk" ? "Hold the shortcut to transmit." : "Press once to transmit and again to stop."}</p>
-          <Button variant="outline" href={resolve("/settings/shortcuts")} data-desktop-only><Keyboard size={16} aria-hidden="true" /> Configure talk shortcut</Button>
+          <p class="field-hint">{audio.profile.transmitMode === "pushToTalk" ? $_("settings.audio.holdHint") : $_("settings.audio.toggleHint")}</p>
+          <Button variant="outline" href={resolve("/settings/shortcuts")} data-desktop-only><Keyboard size={16} aria-hidden="true" /> {$_("settings.audio.configureShortcut")}</Button>
         </div>
         {#if audio.talking}
-          <p class="field-hint" role="status">Transmitting microphone audio</p>
+          <p class="field-hint" role="status">{$_("settings.audio.transmitting")}</p>
         {/if}
       {:else if audio.profile.transmitMode === "activity"}
-        <AudioLevel setting="activityThreshold" label="Microphone activation level (%)" min={1} variant="threshold"
+        <AudioLevel setting="activityThreshold" label={$_("settings.audio.activationLevel")} min={1} variant="threshold"
           level={monitorStream ? liveLevel : undefined}
           onpreview={(value) => { thresholdPreview = value; }} />
         <div class="threshold-legend" aria-hidden="true">
-          <span><i data-tone="warning"></i>Cut off below {activityThreshold}%</span>
-          <span><i data-tone="success"></i>Transmitting above {activityThreshold}%</span>
+          <span><i data-tone="warning"></i>{$_("settings.audio.cutOffBelow", { value: activityThreshold })}</span>
+          <span><i data-tone="success"></i>{$_("settings.audio.transmittingAbove", { value: activityThreshold })}</span>
         </div>
         <div class="activity-preview">
           {#if monitorStream}
             <p class="peak-reading">
-              <span class="live-state"><i class={["live-dot", { open: liveTransmitting }]}></i>Live {liveLevel}%</span>
-              <span role="status">{liveTransmitting ? "Voice activity open" : "Voice activity closed"}</span>
+              <span class="live-state"><i class={["live-dot", { open: liveTransmitting }]}></i>{$_("settings.audio.live", { value: liveLevel })}</span>
+              <span role="status">{liveTransmitting ? $_("settings.audio.activityOpen") : $_("settings.audio.activityClosed")}</span>
             </p>
           {:else}
-            <p class="field-hint">Use “Listen to microphone” above to preview your live level on the bar.</p>
+            <p class="field-hint">{$_("settings.audio.previewHint")}</p>
           {/if}
         </div>
         <div class="audio-option">
-          <AudioLevel setting="activityHoldMs" label="Voice activity hold" max={1000} step={10} unit="ms" />
-          <p class="field-hint">Keep transmitting briefly after your level falls below the activation threshold.</p>
+          <AudioLevel setting="activityHoldMs" label={$_("settings.audio.activityHold")} max={1000} step={10} unit="ms" />
+          <p class="field-hint">{$_("settings.audio.activityHoldHint")}</p>
         </div>
       {/if}
       {#if monitorStream && audio.profile.transmitMode !== "activity"}
         <div class="activity-preview">
           <p class="peak-reading">
-            <span class="live-state"><i class={["live-dot", { open: liveTransmitting }]}></i>Live {liveLevel}%</span>
+            <span class="live-state"><i class={["live-dot", { open: liveTransmitting }]}></i>{$_("settings.audio.live", { value: liveLevel })}</span>
             <span role="status" aria-live="polite">{audio.profile.transmitMode === "open"
-              ? "Open microphone · transmitting"
-              : audio.talking ? "Talk control active · transmitting" : "Talk control inactive · cutoff"}</span>
+              ? $_("settings.audio.openTransmitting")
+              : audio.talking ? $_("settings.audio.talkActive") : $_("settings.audio.talkInactive")}</span>
           </p>
-          <AudioMeter level={liveLevel} active={liveTransmitting} label="Live microphone level" />
+          <AudioMeter level={liveLevel} active={liveTransmitting} label={$_("settings.audio.liveLevel")} />
         </div>
       {/if}
     </section>
 
     <section class="settings-card" aria-labelledby="audio-processing">
-      <h2 id="audio-processing"><SlidersHorizontal size={16} aria-hidden="true" /> Processing</h2>
+      <h2 id="audio-processing"><SlidersHorizontal size={16} aria-hidden="true" /> {$_("settings.audio.processing")}</h2>
       <div class="processing-options">
         <div class="processing-row">
           <div class="processing-option">
-            <Checkbox label="Noise gate" {disabled}
+            <Checkbox label={$_("settings.audio.noiseGate")} {disabled}
               bind:checked={() => audio.profile.noiseGate, (checked) => { void audio.update("noiseGate", checked); }} />
-            <p class="field-hint">Turn down quiet sounds between words, even when the microphone is open.</p>
+            <p class="field-hint">{$_("settings.audio.noiseGateHint")}</p>
           </div>
           {#if audio.profile.noiseGate}
             <div class="processing-details gate-fields">
               <div class="audio-option">
-                <AudioLevel setting="gateThresholdDb" label="Gate threshold" min={-80} max={-5} unit="dBFS" />
-                <p class="field-hint">Raise the threshold until background sounds stay below it and speech still opens the gate.</p>
+                <AudioLevel setting="gateThresholdDb" label={$_("settings.audio.gateThreshold")} min={-80} max={-5} unit="dBFS" />
+                <p class="field-hint">{$_("settings.audio.gateThresholdHint")}</p>
               </div>
               <div class="audio-option">
-                <AudioLevel setting="gateAttenuationDb" label="Closed attenuation" max={60} unit="dB" />
-                <p class="field-hint">Higher attenuation makes the background quieter when the gate closes.</p>
+                <AudioLevel setting="gateAttenuationDb" label={$_("settings.audio.attenuation")} max={60} unit="dB" />
+                <p class="field-hint">{$_("settings.audio.attenuationHint")}</p>
               </div>
               <div class="audio-option">
-                <AudioLevel setting="gateHoldMs" label="Gate hold" max={1000} step={10} unit="ms" />
-                <p class="field-hint">Keep the gate open through short pauses in speech.</p>
+                <AudioLevel setting="gateHoldMs" label={$_("settings.audio.gateHold")} max={1000} step={10} unit="ms" />
+                <p class="field-hint">{$_("settings.audio.gateHoldHint")}</p>
               </div>
             </div>
           {/if}
@@ -229,15 +230,15 @@
         {#each processing as item (item.key)}
           <div class="processing-row">
             <div class="processing-option">
-              <Checkbox label={item.label} {disabled}
+              <Checkbox label={$_(item.label)} {disabled}
                 bind:checked={() => audio.profile[item.key], (checked) => { void audio.update(item.key, checked); }} />
-              <p class="field-hint">{item.description}</p>
+              <p class="field-hint">{$_(item.description)}</p>
             </div>
             {#if item.key === "noiseSuppression" && audio.available && audio.profile.noiseSuppression}
               <div class="processing-details processing-option">
-                <Checkbox label="Enhanced (DeepFilterNet)" {disabled}
+                <Checkbox label={$_("settings.audio.deepFilter")} {disabled}
                   bind:checked={() => audio.profile.deepFilter, (checked) => { void audio.update("deepFilter", checked); }} />
-                <p class="field-hint">Reduce background noise such as fans and typing. Adds a short microphone delay.</p>
+                <p class="field-hint">{$_("settings.audio.deepFilterHint")}</p>
               </div>
             {/if}
           </div>

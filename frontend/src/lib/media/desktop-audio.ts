@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { call, desktopApp } from "../connection/platform";
 import type { AudioPreferences } from "../preferences";
 import deepFilterUrl from "./deep-filter-processor.js?url&no-inline";
@@ -60,8 +61,8 @@ export async function deepFilterProcessor(audio: AudioContext) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error("DeepFilterNet did not start.")), 5000);
-      node.onprocessorerror = () => reject(new Error("DeepFilterNet could not start."));
+      timeout = setTimeout(() => reject(new Error(t("errors.deepFilterTimeout"))), 5000);
+      node.onprocessorerror = () => reject(new Error(t("errors.deepFilterFailed")));
       node.port.onmessage = ({ data }: MessageEvent<{ type: "ready" } | { type: "error"; message: string }>) => {
         if (data.type === "ready") resolve();
         else reject(new Error(data.message));

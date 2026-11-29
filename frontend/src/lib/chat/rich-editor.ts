@@ -16,15 +16,15 @@ export function richEditorExtensions(placeholder: () => string) {
 }
 
 export const richFormatting = [
-  { label: "Bold", icon: Bold, mark: "bold", apply: (draft: RichEditor) => draft.chain().focus().toggleBold().run() },
-  { label: "Italic", icon: Italic, mark: "italic", apply: (draft: RichEditor) => draft.chain().focus().toggleItalic().run() },
-  { label: "Underline", icon: Underline, mark: "underline", apply: (draft: RichEditor) => draft.chain().focus().toggleUnderline().run() },
-  { label: "Strikethrough", icon: Strikethrough, mark: "strike", apply: (draft: RichEditor) => draft.chain().focus().toggleStrike().run() },
-  { label: "Inline code", icon: Code, mark: "code", apply: (draft: RichEditor) => draft.chain().focus().toggleCode().run() },
-  { label: "Code block", icon: SquareCode, mark: "codeBlock", apply: (draft: RichEditor) => draft.chain().focus().toggleCodeBlock().run() },
-  { label: "Quote", icon: Quote, mark: "blockquote", apply: (draft: RichEditor) => draft.chain().focus().toggleBlockquote().run() },
-  { label: "Bulleted list", icon: List, mark: "bulletList", apply: (draft: RichEditor) => draft.chain().focus().toggleBulletList().run() },
-  { label: "Numbered list", icon: ListOrdered, mark: "orderedList", apply: (draft: RichEditor) => draft.chain().focus().toggleOrderedList().run() },
+  { label: "chat.formatting.bold", icon: Bold, mark: "bold", apply: (draft: RichEditor) => draft.chain().focus().toggleBold().run() },
+  { label: "chat.formatting.italic", icon: Italic, mark: "italic", apply: (draft: RichEditor) => draft.chain().focus().toggleItalic().run() },
+  { label: "chat.formatting.underline", icon: Underline, mark: "underline", apply: (draft: RichEditor) => draft.chain().focus().toggleUnderline().run() },
+  { label: "chat.formatting.strikethrough", icon: Strikethrough, mark: "strike", apply: (draft: RichEditor) => draft.chain().focus().toggleStrike().run() },
+  { label: "chat.formatting.inlineCode", icon: Code, mark: "code", apply: (draft: RichEditor) => draft.chain().focus().toggleCode().run() },
+  { label: "chat.formatting.codeBlock", icon: SquareCode, mark: "codeBlock", apply: (draft: RichEditor) => draft.chain().focus().toggleCodeBlock().run() },
+  { label: "chat.formatting.quote", icon: Quote, mark: "blockquote", apply: (draft: RichEditor) => draft.chain().focus().toggleBlockquote().run() },
+  { label: "chat.formatting.bulletedList", icon: List, mark: "bulletList", apply: (draft: RichEditor) => draft.chain().focus().toggleBulletList().run() },
+  { label: "chat.formatting.numberedList", icon: ListOrdered, mark: "orderedList", apply: (draft: RichEditor) => draft.chain().focus().toggleOrderedList().run() },
 ];
 
 /** A document of plain paragraphs, one per line of `text`. */

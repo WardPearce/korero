@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import ProfilePictureSettings from "#lib/components/ProfilePictureSettings.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -26,7 +27,7 @@
     try {
       const result = await apiFor(workspace.serverOrigin).account.patch({ displayName: accountName.trim() });
       if (result.error) throw requestError(result.error);
-      status = "Display name updated.";
+      status = $_("settings.account.displayNameUpdated");
     } catch (error) {
       profileError = messageFrom(error);
     } finally {
@@ -47,24 +48,24 @@
 </script>
 
 <svelte:head>
-  <title>Account settings · Korero.chat</title>
+  <title>{$_("settings.account.pageTitle")}</title>
 </svelte:head>
 
 <main class="room-pane settings-pane">
   <header class="workspace-header">
     <div class="heading-icon"><UserRound size={19} aria-hidden="true" /></div>
-    <h1>Account</h1>
+    <h1>{$_("settings.account.title")}</h1>
   </header>
   <div class="workspace settings-content">
     {#if workspace.identity?.provider}
       <section class="settings-card" aria-labelledby="hosted-account-heading">
         <div class="settings-row">
           <div class="settings-heading">
-            <h2 id="hosted-account-heading">Hosted account</h2>
+            <h2 id="hosted-account-heading">{$_("settings.account.hostedAccount")}</h2>
             <p class="field-hint">{workspace.identity.username} · {new URL(workspace.identity.provider).host}</p>
           </div>
           <Button variant="outline" disabled={Boolean(workspace.pending)} onclick={signOut}>
-            <LogOut size={16} aria-hidden="true" /> Sign out
+            <LogOut size={16} aria-hidden="true" /> {$_("settings.account.signOut")}
           </Button>
         </div>
         {#if signOutError}<p class="form-error" role="alert">{signOutError}</p>{/if}
@@ -74,16 +75,16 @@
       <form class="dialog-form settings-card" aria-labelledby="server-profile-heading" onsubmit={save}>
         <div class="settings-row">
           <div class="settings-heading">
-            <h2 id="server-profile-heading">Server profile</h2>
+            <h2 id="server-profile-heading">{$_("settings.account.serverProfile")}</h2>
             <p class="field-hint">{workspace.serverTitle}</p>
           </div>
           <Button variant="outline" disabled={saving || Boolean(workspace.pending)} onclick={disconnect}>
-            <ArrowDownLeft size={15} aria-hidden="true" /> Disconnect
+            <ArrowDownLeft size={15} aria-hidden="true" /> {$_("settings.account.disconnect")}
           </Button>
         </div>
         <div class="settings-form-row">
-          <label>Display name<Input required maxlength={80} bind:value={accountName} /></label>
-          <Button type="submit" disabled={saving || Boolean(workspace.pending) || !accountName.trim()}>{saving ? "Saving…" : "Save name"}</Button>
+          <label>{$_("settings.account.displayName")}<Input required maxlength={80} bind:value={accountName} /></label>
+          <Button type="submit" disabled={saving || Boolean(workspace.pending) || !accountName.trim()}>{saving ? $_("common.saving") : $_("settings.account.saveName")}</Button>
         </div>
         {#if status}<p class="form-status" role="status">{status}</p>{/if}
         {#if profileError}<p class="form-error" role="alert">{profileError}</p>{/if}
@@ -92,7 +93,7 @@
         {#key workspace.view.snapshot?.connectionId}<ProfilePictureSettings {account} />{/key}
       {/if}
     {:else}
-      <p class="notice">Connect to a voice server to edit your profile there.</p>
+      <p class="notice">{$_("settings.account.connectFirst")}</p>
     {/if}
   </div>
 </main>

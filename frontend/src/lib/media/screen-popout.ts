@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 export interface ScreenPlayback {
   muted: boolean;
   volume: number;
@@ -80,7 +81,7 @@ export function openGridPopout(
     actions.className = "actions";
     const dock = doc.createElement("button");
     dock.type = "button";
-    dock.textContent = "Return to app";
+    dock.textContent = t("screenPopout.returnToApp");
     actions.append(dock);
     bar.append(heading, actions);
 
@@ -106,7 +107,7 @@ export function openGridPopout(
         const stop = doc.createElement("button");
         stop.type = "button";
         stop.className = "small";
-        stop.textContent = "Stop watching";
+        stop.textContent = t("screenPopout.stopWatching");
         stop.onclick = () => onStopTile(tile.id);
         tileHeader.append(stop);
       }
@@ -147,7 +148,7 @@ export function openGridPopout(
       if (!next.length && !grid.querySelector(".empty")) {
         const empty = doc.createElement("p");
         empty.className = "empty";
-        empty.textContent = "No screen shares right now.";
+        empty.textContent = t("screenPopout.empty");
         grid.append(empty);
       }
     };
@@ -233,7 +234,7 @@ export function openScreenPopout(
     actions.className = "actions";
     const dock = doc.createElement("button");
     dock.type = "button";
-    dock.textContent = "Return to app";
+    dock.textContent = t("screenPopout.returnToApp");
     actions.append(dock);
     header.append(heading, actions);
 
@@ -278,7 +279,7 @@ export function openScreenPopout(
     if (onStop) {
       const stop = doc.createElement("button");
       stop.type = "button";
-      stop.textContent = "Stop watching";
+      stop.textContent = t("screenPopout.stopWatching");
       stop.onclick = () => {
         close();
         onStop();

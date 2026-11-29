@@ -2,30 +2,30 @@ export type VoicePresence = "muted" | "deafened" | "afk";
 
 export const voiceShortcutGroups = [
   {
-    label: "Microphone",
+    label: "shortcuts.groups.microphone",
     field: "muted",
     actions: [
-      { id: "mute", label: "Mute microphone", value: true },
-      { id: "unmute", label: "Unmute microphone", value: false },
-      { id: "toggleMute", label: "Toggle microphone mute", value: undefined },
+      { id: "mute", label: "shortcuts.actions.mute", value: true },
+      { id: "unmute", label: "shortcuts.actions.unmute", value: false },
+      { id: "toggleMute", label: "shortcuts.actions.toggleMute", value: undefined },
     ],
   },
   {
-    label: "Playback",
+    label: "shortcuts.groups.playback",
     field: "deafened",
     actions: [
-      { id: "deafen", label: "Deafen", value: true },
-      { id: "undeafen", label: "Undeafen", value: false },
-      { id: "toggleDeafen", label: "Toggle deafen", value: undefined },
+      { id: "deafen", label: "shortcuts.actions.deafen", value: true },
+      { id: "undeafen", label: "shortcuts.actions.undeafen", value: false },
+      { id: "toggleDeafen", label: "shortcuts.actions.toggleDeafen", value: undefined },
     ],
   },
   {
-    label: "Away status",
+    label: "shortcuts.groups.away",
     field: "afk",
     actions: [
-      { id: "goAfk", label: "Go AFK", value: true },
-      { id: "returnFromAfk", label: "Return from AFK", value: false },
-      { id: "toggleAfk", label: "Toggle AFK", value: undefined },
+      { id: "goAfk", label: "shortcuts.actions.goAfk", value: true },
+      { id: "returnFromAfk", label: "shortcuts.actions.returnFromAfk", value: false },
+      { id: "toggleAfk", label: "shortcuts.actions.toggleAfk", value: undefined },
     ],
   },
 ] as const;

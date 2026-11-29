@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { createContext } from "svelte";
 import { watchDesktop } from "../connection/platform";
 import { call, messageFrom, desktopApp } from "../connection/client";
@@ -47,7 +48,7 @@ export class AudioSettings {
       await call("configure_talk_shortcut", { shortcut });
       this.#globalKey = shortcut;
       this.globalActive = Boolean(shortcut);
-      if (requested && !shortcut) this.shortcutError = "Choose a function key or a shortcut with Ctrl, Alt or Super for system-wide use.";
+      if (requested && !shortcut) this.shortcutError = t("errors.globalShortcut");
     } catch (error) {
       if (requested) this.shortcutError = messageFrom(error);
     }
@@ -74,8 +75,8 @@ export class AudioSettings {
       .then((devices) => {
         const list = (kind: MediaDeviceKind, label: string) => devices
           .filter(({ kind: type, deviceId }) => type === kind && deviceId && !["default", "communications"].includes(deviceId))
-          .map(({ deviceId, label: name }, index) => ({ id: deviceId, label: name || `${label} ${index + 1}` }));
-        this.devices = { input: list("audioinput", "Microphone"), output: list("audiooutput", "Playback device") };
+          .map(({ deviceId, label: name }, index) => ({ id: deviceId, label: name || t(label, { number: index + 1 }) }));
+        this.devices = { input: list("audioinput", "audio.devices.unnamedMicrophone"), output: list("audiooutput", "audio.devices.unnamedPlayback") };
         this.deviceError = "";
       })
       .catch((error) => { this.deviceError = messageFrom(error); })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { BitsConfig, Portal } from "bits-ui";
   import { Monitor, MonitorUp, Square, Video, VideoOff, X } from "@lucide/svelte";
   import { onDestroy, onMount, untrack } from "svelte";
@@ -75,19 +76,19 @@
   const camera = $derived(source === "camera");
   const canShareSourceAudio = supportsScreenSourceAudio();
   const sourceAudio = $derived(audioMode === "source");
-  const applicationAudioEnded = "Application audio capture ended. Edit the share to reconnect it.";
-  const audioModes: { value: AudioMode; label: string; disabled?: boolean }[] = [
-    { value: "none", label: "No audio" },
-    { value: "source", label: "Share source audio", disabled: !canShareSourceAudio },
-    { value: "applications", label: "Selected applications" },
-  ];
+  const applicationAudioEnded = $derived($_("screen.share.applicationAudioEnded"));
+  const audioModes: { value: AudioMode; label: string; disabled?: boolean }[] = $derived([
+    { value: "none", label: $_("screen.share.noAudio") },
+    { value: "source", label: $_("screen.share.sourceAudio"), disabled: !canShareSourceAudio },
+    { value: "applications", label: $_("screen.share.applications") },
+  ]);
   const CaptureIcon = $derived(camera ? Video : MonitorUp);
   const WatchIcon = $derived(camera ? Video : Monitor);
   const StopIcon = $derived(camera ? VideoOff : Square);
-  const title = $derived(camera ? "Camera" : editing ? `Edit ${editing.title.toLowerCase()}` : "Share screen");
+  const title = $derived(camera ? $_("screen.share.camera") : editing ? $_("admin.editNamed", { name: editing.title.toLocaleLowerCase($locale) }) : $_("screen.share.shareScreen"));
   const cameraResolutions = [360, 480, 720, 1080].map((height) => ({ value: String(height), label: `${height}p` }));
-  const screenResolutions = [{ value: "0", label: "Source" }, ...cameraResolutions, { value: "1440", label: "1440p" }];
-  const frameRates = [5, 15, 30, 60].map((fps) => ({ value: String(fps), label: `${fps} FPS` }));
+  const screenResolutions = $derived([{ value: "0", label: $_("screen.share.sourceResolution") }, ...cameraResolutions, { value: "1440", label: "1440p" }]);
+  const frameRates = $derived([5, 15, 30, 60].map((fps) => ({ value: String(fps), label: $_("screen.share.fps", { fps }) })));
   const audioBitrates = [64, 96, 128, 192, 256, 320].map((bitrate) => ({ value: String(bitrate), label: String(bitrate) }));
   const canCapture = $derived(typeof navigator !== "undefined" &&
     typeof navigator.mediaDevices?.[camera ? "getUserMedia" : "getDisplayMedia"] === "function");
@@ -104,8 +105,8 @@
     title: entry.title,
     stream: entry.preview,
     live: Boolean(entry.producerId && entry.channel === snapshot.channelId),
-    status: entry.failure || (!canShare ? "Sharing paused. Screen sharing is unavailable in this channel."
-      : !entry.producerId ? "Connecting screen share…" : ""),
+    status: entry.failure || (!canShare ? $_("screen.share.paused")
+      : !entry.producerId ? $_("screen.share.connecting") : ""),
     error: Boolean(entry.failure),
     edit: () => openSetup(entry),
     stop: () => stopPublication(entry),
@@ -114,7 +115,7 @@
   const screenEntries = $derived(shares.map((share) => {
     const number = share.screenNumber ?? 1;
     const name = presenter(share.connectionId);
-    const title = `${name}’s screen${number > 1 ? ` ${number}` : ""}`;
+    const title = number > 1 ? $_("screen.share.theirScreenNumbered", { name, number }) : $_("screen.share.theirScreen", { name });
     const watch = watched.get(share.producerId);
     return {
       id: share.producerId,
@@ -217,7 +218,7 @@
   function openSetup(entry?: Publication) {
     if (setupOpen || publishing || entry?.starting || entry?.closing) return;
     if (!supportsWebRtc()) {
-      error = "This browser does not support WebRTC. Open Korero.chat in a browser with WebRTC support.";
+      error = $_("errors.noWebRtc");
       return;
     }
     clearDraft();
@@ -328,7 +329,7 @@
         });
         if (destroyed || !setupOpen || draft !== stream || snapshot.channelId !== channel ||
             (entryBeingEdited ? !publications.includes(entryBeingEdited) : !canShare)) return;
-        if (mix.track.readyState !== "live") throw new Error("The selected applications are no longer available to share.");
+        if (mix.track.readyState !== "live") throw new Error($_("screen.share.applicationsGone"));
       }
       if (entryBeingEdited) {
         mixInUse = await editPublication(entryBeingEdited, stream, settings, mix);
@@ -336,7 +337,7 @@
         let number = 1;
         while (publications.some(({ id }) => id === `local-${number}`)) number++;
         publications.push({
-          id: `local-${number}`, title: number === 1 ? "Your screen" : `Your screen ${number}`,
+          id: `local-${number}`, title: number === 1 ? $_("screen.share.yourScreen") : $_("screen.share.yourScreenNumbered", { number }),
           channel, capture: stream, preview: new MediaStream(stream.getVideoTracks()), settings, requestedAudio,
           applicationAudio: mix,
           seen: false, starting: false, closing: false, editing: false, failure: "",
@@ -525,7 +526,7 @@
   }
 
   function presenter(connectionId: string) {
-    return snapshot.members.find((member) => member.connectionId === connectionId)?.displayName ?? "Channel member";
+    return snapshot.members.find((member) => member.connectionId === connectionId)?.displayName ?? $_("screen.share.member");
   }
 
   function showPreview(element: HTMLVideoElement, stream: MediaStream) {
@@ -536,7 +537,7 @@
 
 {#if camera}
   {#if visible && (shares.length || cameraPublication?.producerId || cameraWatch || error)}
-    <section class="camera-sharing" aria-label="Camera video">
+    <section class="camera-sharing" aria-label={$_("screen.share.cameraVideo")}>
       {#if shares.length}
         <div class="camera-actions">
           {#each shares as share (share.producerId)}
@@ -544,18 +545,18 @@
             <Button variant={watching ? "default" : "outline"}
               disabled={!canReceive || stoppingReceiving || switchingCamera || closing.size > 0}
               onclick={() => watching ? stopWatching(share.producerId) : watchShare(share)}>
-              {#if watching}<X size={15} /> Stop watching
-              {:else}<WatchIcon size={15} /> Watch {presenter(share.connectionId)}’s camera{/if}
+              {#if watching}<X size={15} /> {$_("screenPopout.stopWatching")}
+              {:else}<WatchIcon size={15} /> {$_("screen.share.watchCamera", { name: presenter(share.connectionId) })}{/if}
             </Button>
           {/each}
         </div>
       {/if}
       {#if cameraWatch?.stream || cameraPublication?.producerId}
         {@const stream = cameraWatch?.stream ?? cameraPublication!.capture}
-        <video autoplay muted playsinline aria-label={cameraWatch?.stream ? "Shared camera" : "Your camera preview"}
+        <video autoplay muted playsinline aria-label={cameraWatch?.stream ? $_("screen.share.sharedCamera") : $_("screen.share.cameraPreview")}
           {@attach (element) => showPreview(element, stream)}></video>
       {:else if cameraWatch}
-        <p role="status">Opening camera…</p>
+        <p role="status">{$_("screen.share.openingCamera")}</p>
       {/if}
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     </section>
@@ -568,63 +569,63 @@
   <Portal to={controlsTarget ?? "body"}>
     <div class={controlsTarget ? "contents" : "share-controls-fallback"}>
       <Button variant={cameraPublication ? "secondary" : "outline"} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
-        title={camera ? (cameraPublication ? "Turn off camera" : "Turn on camera") : "Share screen"}
+        title={camera ? (cameraPublication ? $_("screen.share.cameraOff") : $_("screen.share.cameraOn")) : $_("screen.share.shareScreen")}
         onclick={() => cameraPublication ? stopPublication(cameraPublication) : openSetup()}
         disabled={!cameraPublication && (!canShare || publishing)}>
         {#if cameraPublication}<StopIcon size={15} aria-hidden="true" />{:else}<CaptureIcon size={15} aria-hidden="true" />{/if}
-        {camera ? "Camera" : publications.length ? "Share another screen" : "Screenshare"}
+        {camera ? $_("screen.share.camera") : publications.length ? $_("screen.share.another") : $_("screen.share.screenshare")}
       </Button>
     </div>
   </Portal>
 {/if}
 
-<Modal bind:open={setupOpen} {title} description={camera ? "Preview your camera and choose the quality before sharing video with this channel."
-    : editing ? "Change the source or quality of this screen share." : "Choose a window, tab, or entire display to share with your current voice channel."}
+<Modal bind:open={setupOpen} {title} description={camera ? $_("screen.share.cameraDescription")
+    : editing ? $_("screen.share.editDescription") : $_("screen.share.description")}
     dismissible={!publishing}>
     <form class="dialog-form" bind:this={setupForm} onsubmit={submitShare}>
       {#if draft}
-        <video autoplay muted playsinline aria-label="Source preview" {@attach (element) => showPreview(element, draft!)}></video>
+        <video autoplay muted playsinline aria-label={$_("screen.share.sourcePreview")} {@attach (element) => showPreview(element, draft!)}></video>
       {/if}
       {#if !camera || !draft}
         <Button type="button" variant="outline" onclick={selectSource} disabled={choosing || publishing}>
-          <WatchIcon size={16} /> {camera ? (choosing ? "Opening camera…" : "Preview camera")
-            : (choosing ? "Opening source picker…" : draft ? "Change source" : "Choose source")}
+          <WatchIcon size={16} /> {camera ? (choosing ? $_("screen.share.openingCamera") : $_("screen.share.previewCamera"))
+            : (choosing ? $_("screen.share.openingPicker") : draft ? $_("screen.share.changeSource") : $_("screen.share.chooseSource"))}
         </Button>
       {/if}
       {#if setupForm}
         <BitsConfig defaultPortalTo={setupForm}>
           <div class="capture-fields">
-            <SelectField label="Resolution" options={camera ? cameraResolutions : screenResolutions} bind:value={resolution} disabled={publishing} />
-            <SelectField label="Frame rate" options={frameRates} bind:value={frameRate} disabled={publishing} />
-            <label>Video bitrate (kbps)
+            <SelectField label={$_("screen.share.resolution")} options={camera ? cameraResolutions : screenResolutions} bind:value={resolution} disabled={publishing} />
+            <SelectField label={$_("screen.share.frameRate")} options={frameRates} bind:value={frameRate} disabled={publishing} />
+            <label>{$_("screen.share.videoBitrate")}
               <Input type="number" required min={camera ? 200 : 500} max={camera ? 6000 : 12000} step={100} bind:value={videoKbps} disabled={publishing} />
             </label>
             {#if canMixApplications}
-              <SelectField label="Screen share audio" options={audioModes} bind:value={() => audioMode, changeAudioMode} disabled={choosing || publishing} />
+              <SelectField label={$_("screen.share.audio")} options={audioModes} bind:value={() => audioMode, changeAudioMode} disabled={choosing || publishing} />
             {/if}
             {#if audioMode !== "none"}
-              <SelectField label="Audio bitrate (kbps)" options={audioBitrates} bind:value={audioKbps} disabled={publishing} />
+              <SelectField label={$_("screen.share.audioBitrate")} options={audioBitrates} bind:value={audioKbps} disabled={publishing} />
             {/if}
           </div>
         </BitsConfig>
       {/if}
       {#if !camera && !canMixApplications && canShareSourceAudio}
-        <Checkbox label="Share source audio" bind:checked={() => sourceAudio, (checked) => changeAudioMode(checked ? "source" : "none")}
+        <Checkbox label={$_("screen.share.sourceAudio")} bind:checked={() => sourceAudio, (checked) => changeAudioMode(checked ? "source" : "none")}
           disabled={choosing || publishing} />
       {/if}
       {#if audioMode === "applications"}
         <fieldset class="application-audio" disabled={publishing}>
-          <legend>Application audio</legend>
+          <legend>{$_("screen.share.applicationAudio")}</legend>
           <div class="application-audio-header">
-            <p class="field-hint">Play audio in an app, then refresh to find it. Set the volume your viewers will hear.</p>
+            <p class="field-hint">{$_("screen.share.applicationHint")}</p>
             <Button type="button" size="sm" variant="outline" class="shrink-0" onclick={refreshApplications} disabled={loadingApplications || publishing}>
-              {loadingApplications ? "Refreshing…" : "Refresh apps"}
+              {loadingApplications ? $_("screen.share.refreshing") : $_("screen.share.refreshApps")}
             </Button>
           </div>
           {#if applicationError}
             <p class="form-error" role="alert">{applicationError}</p>
           {:else if !loadingApplications && !availableApplications.length}
-            <p class="field-hint" role="status">No applications with active audio streams found.</p>
+            <p class="field-hint" role="status">{$_("screen.share.noApplications")}</p>
           {/if}
           {#if availableApplications.length}
             <ul class="application-audio-list">
@@ -634,7 +635,7 @@
                   <Checkbox label={application.name} bind:checked={() => Boolean(selected), (checked) => selectApplication(application, checked)}
                     disabled={publishing} />
                   {#if selected}
-                    <SliderField label={`${application.name} volume`} unit="%" bind:value={selected.volume} disabled={publishing} />
+                    <SliderField label={$_("screen.share.appVolume", { name: application.name })} unit="%" bind:value={selected.volume} disabled={publishing} />
                   {/if}
                 </li>
               {/each}
@@ -642,20 +643,20 @@
           {/if}
         </fieldset>
       {:else if !camera && !canShareSourceAudio}
-        <p class="field-hint">Source audio is unavailable in the Linux desktop app.{#if canMixApplications} Choose “Selected applications” to share audio.{/if}</p>
+        <p class="field-hint">{$_("screen.share.linuxNoSource")}{#if canMixApplications} {$_("screen.share.chooseApplications")}{/if}</p>
       {:else if sourceAudio && !draft}
-        <p class="field-hint">Audio availability depends on the selected source and your browser or operating system.</p>
+        <p class="field-hint">{$_("screen.share.audioDepends")}</p>
       {:else if sourceAudio && draft && !requestedAudio}
-        <p class="field-hint">Choose the source again to request its audio.</p>
+        <p class="field-hint">{$_("screen.share.chooseAgain")}</p>
       {:else if sourceAudio && draft && !sourceHasAudio}
-        <p class="field-hint">This source supplied video only. Choose a different source to include audio.</p>
+        <p class="field-hint">{$_("screen.share.videoOnly")}</p>
       {/if}
       {#if setupError}<p class="form-error" role="alert">{setupError}</p>{/if}
       <div class="dialog-actions">
-        <Button type="button" variant="outline" onclick={() => { setupOpen = false; }} disabled={publishing}>Cancel</Button>
+        <Button type="button" variant="outline" onclick={() => { setupOpen = false; }} disabled={publishing}>{$_("common.cancel")}</Button>
         <Button type="submit" variant="default" disabled={!draft || choosing || publishing || (sourceAudio && !requestedAudio) ||
           (audioMode === "applications" && (!audioApplications.length || loadingApplications || Boolean(applicationError)))}>
-          {publishing ? (editing ? "Saving…" : "Starting…") : editing ? "Save changes" : camera ? "Start camera" : "Go live"}
+          {publishing ? (editing ? $_("common.saving") : $_("screen.share.starting")) : editing ? $_("common.saveChanges") : camera ? $_("screen.share.startCamera") : $_("screen.share.goLive")}
         </Button>
       </div>
     </form>

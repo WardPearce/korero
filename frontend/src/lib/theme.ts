@@ -3,10 +3,10 @@ import { applySystemBars } from "./system-bars";
 import logo from "../../static/korero-logo.svg?raw";
 
 export const colorFields = [
-  ["background", "Workspace"], ["panel", "Sidebars"], ["surface", "Cards and menus"],
-  ["text", "Text"], ["mutedText", "Secondary text"], ["border", "Borders"], ["input", "Field borders"],
-  ["primary", "Primary"], ["secondary", "Secondary"], ["accent", "Selection"], ["success", "Success"],
-  ["danger", "Danger"], ["warning", "Warning"], ["info", "Info"],
+  ["background", "appearance.colors.background"], ["panel", "appearance.colors.panel"], ["surface", "appearance.colors.surface"],
+  ["text", "appearance.colors.text"], ["mutedText", "appearance.colors.mutedText"], ["border", "appearance.colors.border"], ["input", "appearance.colors.input"],
+  ["primary", "appearance.colors.primary"], ["secondary", "appearance.colors.secondary"], ["accent", "appearance.colors.accent"], ["success", "appearance.colors.success"],
+  ["danger", "appearance.colors.danger"], ["warning", "appearance.colors.warning"], ["info", "appearance.colors.info"],
 ] as const;
 
 type Color = (typeof colorFields)[number][0];

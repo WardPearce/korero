@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { getLocalBookmarkPasswords, saveBookmarkPasswords, type SavedServer } from "../preferences";
 import { decodeBase64Url, encodeBase64Url, identityFromPrivateKey } from "./browser-identity";
 import { HostedAccount, isBookmarkPassword, isSavedServer, type BookmarkPassword, type HostedLink } from "./hosted-account";
@@ -35,7 +36,7 @@ export function generateLinkCode() {
 function normalizeLinkCode(code: string) {
   const normalized = code.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
   if (normalized.length !== 16 || [...normalized].some((character) => !alphabet.includes(character))) {
-    throw new Error("Enter the 16-character link code shown on the other device.");
+    throw new Error(t("errors.linkCodeLength"));
   }
   return normalized;
 }
@@ -53,7 +54,7 @@ async function sealLink(data: LinkData): Promise<DeviceLink> {
   const key = await linkKey(normalizeLinkCode(code), salt);
   const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, encoder.encode(JSON.stringify(data)));
   const payload = prefix + encodeBase64Url(Uint8Array.of(...salt, ...iv, ...new Uint8Array(sealed)));
-  if (payload.length > maxPayloadLength) throw new Error("This identity has too many saved servers or passwords to link by QR code.");
+  if (payload.length > maxPayloadLength) throw new Error(t("errors.linkTooLarge"));
   return { payload, code };
 }
 
@@ -68,19 +69,19 @@ export async function createHostedDeviceLink(account: HostedAccount) {
 
 export async function openDeviceLink(payload: string, code: string): Promise<LinkData> {
   const text = payload.trim();
-  if (!text.startsWith(prefix) || text.length > maxPayloadLength) throw new Error("Scan a Korero.chat device link.");
+  if (!text.startsWith(prefix) || text.length > maxPayloadLength) throw new Error(t("errors.notDeviceLink"));
   let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = decodeBase64Url(text.slice(prefix.length));
   } catch {
-    throw new Error("Scan a Korero.chat device link.");
+    throw new Error(t("errors.notDeviceLink"));
   }
-  if (bytes.length <= 16 + 12 + 16) throw new Error("Scan a Korero.chat device link.");
+  if (bytes.length <= 16 + 12 + 16) throw new Error(t("errors.notDeviceLink"));
   const key = await linkKey(normalizeLinkCode(code), bytes.slice(0, 16));
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(16, 28), additionalData }, key, bytes.slice(28))
-    .catch(() => { throw new Error("Incorrect link code or damaged device link."); });
+    .catch(() => { throw new Error(t("errors.wrongLinkCode")); });
   const data: unknown = JSON.parse(new TextDecoder().decode(plain));
-  if (!data || typeof data !== "object") throw new Error("The device link is damaged.");
+  if (!data || typeof data !== "object") throw new Error(t("errors.linkDamaged"));
   const fields = data as Record<string, unknown>;
   if (fields.v === 1 && fields.kind === "local" && typeof fields.username === "string" &&
       typeof fields.privateKey === "string" && Array.isArray(fields.servers) && fields.servers.every(isSavedServer) &&
@@ -91,7 +92,7 @@ export async function openDeviceLink(payload: string, code: string): Promise<Lin
       typeof fields.credential === "string" && typeof fields.key === "string") {
     return data as LinkData;
   }
-  throw new Error("The device link is damaged.");
+  throw new Error(t("errors.linkDamaged"));
 }
 
 export async function importDeviceLink(payload: string, code: string): Promise<LinkedIdentity> {

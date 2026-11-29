@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { call, desktopApp, requestError, type RelayResponse } from "../connection/client";
 import { exportBrowserIdentity } from "./browser-identity";
 import { browserSessions } from "../connection/browser-session";
@@ -14,7 +15,7 @@ export function setIdentity(identity?: DeviceIdentity) {
 
 function requireIdentity() {
   const identity = getIdentity();
-  if (!identity) throw new Error("Sign in to your Korero.chat account first.");
+  if (!identity) throw new Error(t("errors.signInFirst"));
   return identity;
 }
 

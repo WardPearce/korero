@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
   import { ExternalLink, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick } from "svelte";
@@ -195,20 +196,20 @@
       () => popouts.delete(tile.id),
       tile.share?.stop);
     if (popup) popouts.set(tile.id, { ...popup, stream: tile.stream });
-    else popoutError = "Couldn’t open the screen share window. Check your pop-up settings and try again.";
+    else popoutError = $_("screen.viewer.popoutError");
   }
 
   function popOutGrid() {
     if (gridPopout || !popoutTiles.length) return;
     popoutError = "";
-    const popup = openGridPopout("Screen shares", () => {
+    const popup = openGridPopout($_("screen.viewer.title"), () => {
       gridPopout = undefined;
     }, (id) => {
       const share = entries.find(({ id: shareId }) => shareId === id);
       if (share) void share.stop();
     });
     if (popup) gridPopout = popup;
-    else popoutError = "Couldn’t open the screen share window. Check your pop-up settings and try again.";
+    else popoutError = $_("screen.viewer.popoutError");
     // The streams now live in their own window, so leave any in-app fullscreen view.
     fullscreenGrid = false;
     focusedShare = undefined;
@@ -271,68 +272,68 @@
     <ContextMenu.Trigger class="block min-w-0">
       <article class="share-tile" aria-label={tile.title}>
         <header class="tile-header">
-          {#if tile.live}<span class="live-dot" aria-label="Live" role="img"></span>{/if}
+          {#if tile.live}<span class="live-dot" aria-label={$_("screen.viewer.live")} role="img"></span>{/if}
           <span class="tile-name truncate" title={tile.title}>{tile.title}</span>
           {#if tile.stream && !popup}
             {#if canFocus}
               <Button size="icon-sm" variant="ghost" data-fullscreen={tile.id}
-                aria-label={`Fullscreen ${tile.title}`} title="Fullscreen in app" onclick={() => focusShare(id)}>
+                aria-label={$_("screen.viewer.fullscreenNamed", { name: tile.title })} title={$_("screen.viewer.fullscreenInApp")} onclick={() => focusShare(id)}>
                 <Maximize aria-hidden="true" />
               </Button>
             {/if}
-            <Button size="icon-sm" variant="ghost" aria-label={`Pop out ${tile.title}`} title="Open in separate window"
+            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.popOutNamed", { name: tile.title })} title={$_("screen.viewer.separateWindow")}
               onclick={() => popOut(tile)}>
               <ExternalLink aria-hidden="true" />
             </Button>
           {/if}
           {#if tile.own}
-            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${tile.title}`} title="Edit screen share" onclick={tile.own.edit}>
+            <Button size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} title={$_("screen.viewer.edit")} onclick={tile.own.edit}>
               <Pencil aria-hidden="true" />
             </Button>
-            <Button size="icon-sm" variant="ghost" aria-label={`Stop sharing ${tile.title}`} title="Stop sharing" onclick={tile.own.stop}>
+            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.stopSharingNamed", { name: tile.title })} title={$_("screen.viewer.stopSharing")} onclick={tile.own.stop}>
               <Square aria-hidden="true" />
             </Button>
           {:else if tile.share && (tile.stream || tile.share.loading)}
-            <Button size="sm" variant="ghost" aria-label={`Stop watching ${tile.title}`}
+            <Button size="sm" variant="ghost" aria-label={$_("screen.viewer.stopWatchingNamed", { name: tile.title })}
               onclick={tile.share.stop}>
-              <X aria-hidden="true" /> Stop watching
+              <X aria-hidden="true" /> {$_("screenPopout.stopWatching")}
             </Button>
           {/if}
         </header>
 
         {#if popup}
           <div class="tile-placeholder">
-            <Button size="sm" variant="outline" onclick={popup.focus}>Show window</Button>
-            <Button size="sm" variant="ghost" onclick={popup.close}><PanelTop aria-hidden="true" /> Return to app</Button>
+            <Button size="sm" variant="outline" onclick={popup.focus}>{$_("screen.viewer.showWindow")}</Button>
+            <Button size="sm" variant="ghost" onclick={popup.close}><PanelTop aria-hidden="true" /> {$_("screenPopout.returnToApp")}</Button>
           </div>
         {:else if stream}
           <div class="tile-video">
             <video autoplay playsinline aria-label={tile.title}
               {@attach (node) => attachStream(node, id, stream)}></video>
             {#if canFocus}
-              <button type="button" class="focus-preview" aria-label={`Focus ${tile.title}`}
+              <button type="button" class="focus-preview" aria-label={$_("screen.viewer.focusNamed", { name: tile.title })}
                 onclick={() => focusShare(id)}></button>
             {:else if fullscreenGrid}
-              <button type="button" class="focus-preview leave" aria-label="Back to grid"
+              <button type="button" class="focus-preview leave" aria-label={$_("screen.viewer.backToGrid")}
                 onclick={backToGrid}></button>
             {/if}
           </div>
         {:else if tile.share?.loading}
-          <div class="tile-placeholder" role="status">Opening screen share…</div>
+          <div class="tile-placeholder" role="status">{$_("screen.viewer.opening")}</div>
         {:else if tile.share}
           <button type="button" class="join-share" disabled={tile.share.disabled}
-            aria-label={`Join screenshare from ${tile.title}`} onclick={tile.share.watch}>
+            aria-label={$_("screen.viewer.joinFrom", { name: tile.title })} onclick={tile.share.watch}>
             <span class="join-share-icon"><Play size={18} aria-hidden="true" /></span>
             <span class="join-share-copy">
-              <span class="join-share-title">Join screenshare</span>
-              <span class="join-share-hint">Watch {tile.title} live</span>
+              <span class="join-share-title">{$_("screen.viewer.join")}</span>
+              <span class="join-share-hint">{$_("screen.viewer.watchLive", { name: tile.title })}</span>
             </span>
           </button>
         {/if}
         {#if tile.own?.status}
           <div class="tile-status">
             <span class={tile.own.error ? "form-error" : undefined} role={tile.own.error ? "alert" : "status"}>{tile.own.status}</span>
-            {#if tile.own.resume}<Button size="sm" variant="outline" onclick={tile.own.resume}>Resume sharing</Button>{/if}
+            {#if tile.own.resume}<Button size="sm" variant="outline" onclick={tile.own.resume}>{$_("screen.viewer.resume")}</Button>{/if}
           </div>
         {/if}
       </article>
@@ -340,9 +341,9 @@
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]" portalProps={{ to: fullscreenDialog ?? "body" }}>
       <ContextMenu.Item closeOnSelect={false} onSelect={() => toggleMute(id)}>
         {#if playbackFor(id).muted}
-          <Volume2 aria-hidden="true" /> Unmute screen
+          <Volume2 aria-hidden="true" /> {$_("screen.viewer.unmute")}
         {:else}
-          <VolumeX aria-hidden="true" /> Mute screen
+          <VolumeX aria-hidden="true" /> {$_("screen.viewer.mute")}
         {/if}
       </ContextMenu.Item>
       <ContextMenu.Separator />
@@ -350,7 +351,7 @@
         onSelect={() => volumeSlider?.querySelector<HTMLElement>('[role="slider"]')?.focus()}>
         <div class="flex items-center gap-1.5">
           <Volume2 aria-hidden="true" />
-          <span id={volumeLabelId}>Volume</span>
+          <span id={volumeLabelId}>{$_("screen.viewer.volume")}</span>
           <span class="ml-auto tabular-nums">{Math.round(playbackFor(id).volume * 100)}%</span>
         </div>
         <Slider type="single" min={0} max={100} class="min-h-6" thumbLabelledBy={volumeLabelId}
@@ -361,7 +362,7 @@
       {#if tile.share && (stream || tile.share.loading || popup)}
         <ContextMenu.Separator />
         <ContextMenu.Item onSelect={() => tile.share?.stop()}>
-          <X aria-hidden="true" /> Stop watching
+          <X aria-hidden="true" /> {$_("screenPopout.stopWatching")}
         </ContextMenu.Item>
       {/if}
     </ContextMenu.Content>
@@ -374,26 +375,26 @@
 {/snippet}
 
 {#if (fullscreenGrid || focusedTile) && stage.length}
-  <dialog class="share-fullscreen" aria-label="Fullscreen screen shares" {@attach showFullscreen}
+  <dialog class="share-fullscreen" aria-label={$_("screen.viewer.fullscreenLabel")} {@attach showFullscreen}
     oncancel={(event) => { event.preventDefault(); void exitFullscreen(); }}>
     <header class="viewer-header">
-      <h2 class="truncate">{focusedTile?.title ?? "Screen shares"}</h2>
+      <h2 class="truncate">{focusedTile?.title ?? $_("screen.viewer.title")}</h2>
       {#if fullscreenGrid}
         {#if focusedTile}
           <Button size="sm" variant="outline" data-back-to-grid onclick={backToGrid}>
-            <LayoutGrid aria-hidden="true" /> Back to grid
+            <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
           </Button>
         {/if}
-        <Button size="sm" variant="outline" aria-label="Pop out screen shares" title="Open in separate window" onclick={popOutGrid}>
-          <ExternalLink aria-hidden="true" /> Pop out
+        <Button size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} title={$_("screen.viewer.separateWindow")} onclick={popOutGrid}>
+          <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
         </Button>
       {/if}
       <Button size="sm" variant="outline" data-exit-fullscreen onclick={exitFullscreen}>
-        <Minimize aria-hidden="true" /> Exit fullscreen
+        <Minimize aria-hidden="true" /> {$_("screen.viewer.exitFullscreen")}
       </Button>
       {#if !fullscreenGrid && playing.length > 1}
         <Button size="sm" variant="outline" onclick={openFullscreenGrid}>
-          <Maximize aria-hidden="true" /> Fullscreen grid
+          <Maximize aria-hidden="true" /> {$_("screen.viewer.fullscreenGrid")}
         </Button>
       {/if}
     </header>
@@ -406,21 +407,21 @@
   </dialog>
 {:else if (visible && (tiles.length || error || popoutError)) || floatingTiles.length}
   <Portal to={visible && inlineTarget ? inlineTarget : "body"} disabled={visible && !inlineTarget}>
-    <section class={["share-viewer", { floating: !visible }]} aria-label="Screen sharing" bind:this={inlineViewer}>
+    <section class={["share-viewer", { floating: !visible }]} aria-label={$_("screen.viewer.sharing")} bind:this={inlineViewer}>
       <header class="viewer-header">
-        <h2>Screen shares</h2>
+        <h2>{$_("screen.viewer.title")}</h2>
         {#if inlinePlaying.length > 1}
           <Button size="sm" variant="outline" data-fullscreen="true" onclick={openFullscreenGrid}>
-            <Maximize aria-hidden="true" /> Fullscreen grid
+            <Maximize aria-hidden="true" /> {$_("screen.viewer.fullscreenGrid")}
           </Button>
         {/if}
         {#if inlinePlaying.length && !gridPopout}
-          <Button size="sm" variant="outline" aria-label="Pop out screen shares" title="Open in separate window" onclick={popOutGrid}>
-            <ExternalLink aria-hidden="true" /> Pop out
+          <Button size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} title={$_("screen.viewer.separateWindow")} onclick={popOutGrid}>
+            <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
           </Button>
         {/if}
         {#if !visible}
-          <Button size="icon-sm" variant="ghost" aria-label="Close screen shares" title="Close"
+          <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.close")} title={$_("window.close")}
             onclick={() => floatingDismissed = true}>
             <X aria-hidden="true" />
           </Button>
@@ -428,9 +429,9 @@
       </header>
       {#if gridPopout}
         <div class="grid-popout-note">
-          <span>Screen shares are open in a separate window.</span>
-          <Button size="sm" variant="outline" onclick={() => gridPopout?.focus()}>Show window</Button>
-          <Button size="sm" variant="ghost" onclick={() => gridPopout?.close()}><PanelTop aria-hidden="true" /> Return to app</Button>
+          <span>{$_("screen.viewer.openElsewhere")}</span>
+          <Button size="sm" variant="outline" onclick={() => gridPopout?.focus()}>{$_("screen.viewer.showWindow")}</Button>
+          <Button size="sm" variant="ghost" onclick={() => gridPopout?.close()}><PanelTop aria-hidden="true" /> {$_("screenPopout.returnToApp")}</Button>
         </div>
       {:else}
         <div class="share-grid">

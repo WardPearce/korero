@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { ChevronDown, LockKeyhole, MessageCircle } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -29,7 +30,7 @@
   {#if channel}
     <div class="sheet-body">
       <header class="sheet-heading">
-        <button type="button" class="sheet-close" aria-label="Close" onclick={onclose}>
+        <button type="button" class="sheet-close" aria-label={$_("window.close")} onclick={onclose}>
           <ChevronDown size={20} aria-hidden="true" />
         </button>
         <h2 id={id + "-title"} class="truncate">
@@ -37,14 +38,14 @@
           {channel.name}
         </h2>
         {#if channel.passwordRequired}
-          <LockKeyhole size={16} class="text-muted-foreground" aria-label="Password protected" />
+          <LockKeyhole size={16} class="text-muted-foreground" aria-label={$_("channel.passwordProtected")} />
         {/if}
       </header>
 
       {#if channel.description}<p class="sheet-description">{channel.description}</p>{/if}
 
-      <section class="sheet-members" aria-label="People in voice">
-        <h3>{members.length ? `${members.length} ${members.length === 1 ? "person" : "people"} in voice` : "No one is in voice"}</h3>
+      <section class="sheet-members" aria-label={$_("channel.peopleInVoice")}>
+        <h3>{members.length ? $_("channel.inVoice", { count: members.length }) : $_("channel.noOneInVoice")}</h3>
         {#if members.length}
           <ul>
             {#each members as member (member.connectionId)}
@@ -58,8 +59,8 @@
       </section>
 
       <div class="sheet-actions">
-        <Button class="sheet-join" {disabled} onclick={() => onjoin(channel)}>Join voice</Button>
-        <Button variant="outline" class="sheet-chat" aria-label="Open chat" title="Open chat" onclick={() => onchat(channel)}>
+        <Button class="sheet-join" {disabled} onclick={() => onjoin(channel)}>{$_("channel.joinVoice")}</Button>
+        <Button variant="outline" class="sheet-chat" aria-label={$_("channel.openChat")} title={$_("channel.openChat")} onclick={() => onchat(channel)}>
           <MessageCircle size={20} aria-hidden="true" />
         </Button>
       </div>

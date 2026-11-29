@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { preferences, type DeviceIdentity, type SavedServer } from "../preferences";
 import { browserIdentity, importBrowserIdentity } from "./browser-identity";
 
@@ -21,7 +22,7 @@ export async function readLocalIdentity(): Promise<LocalProfile | undefined> {
 
 export async function preparePrivateKey(file?: File, passphrase = "") {
   if (!file) return (await browserIdentity()).privateKey;
-  if (file.size > 1024) throw new Error("Choose a valid Korero.chat identity backup.");
+  if (file.size > 1024) throw new Error(t("errors.invalidBackup"));
   return (await importBrowserIdentity(await file.text(), passphrase)).privateKey;
 }
 
@@ -30,12 +31,12 @@ export async function saveLocalIdentity(name: string, loadIdentity: () => Promis
   const username = name.trim();
   const length = Array.from(username).length;
   if (length < 4 || length > 32 || /[\u0000-\u001f\u007f]/.test(username)) {
-    throw new Error("Enter a username between 4 and 32 characters.");
+    throw new Error(t("errors.usernameLength"));
   }
   const candidate = await loadIdentity();
   const identity = await preferences.transaction("rw", preferences.identities, preferences.local, preferences.servers, async () => {
     const existing = await preferences.identities.get("default");
-    if (existing && existing.publicKey !== candidate.publicKey) throw new Error("This device already has a local identity.");
+    if (existing && existing.publicKey !== candidate.publicKey) throw new Error(t("errors.localIdentityExists"));
     await preferences.identities.put({ id: "default", ...candidate });
     await preferences.local.put({ key: "username", value: username });
     if (servers.length) await preferences.servers.bulkPut(servers);

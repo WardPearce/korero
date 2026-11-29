@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { CalendarClock } from "@lucide/svelte";
   import { getLocalTimeZone, today, type DateValue } from "@internationalized/date";
   import dayjs from "dayjs";
@@ -15,7 +16,7 @@
     oninsert: (token: string) => void;
   } = $props();
 
-  const label = "Insert timestamp";
+  const label = $derived($_("chat.timestamp.insert"));
   let open = $state(false);
   let date = $state<DateValue | undefined>(today(getLocalTimeZone()));
   let time = $state(dayjs().format("HH:mm"));
@@ -53,18 +54,18 @@
     <CalendarClock size={17} />
   </Popover.Trigger>
   <Popover.Content side="top" align="end" collisionPadding={8}
-    class="w-auto max-w-[calc(100vw-16px)] max-h-(--bits-popover-content-available-height) overflow-y-auto p-2" aria-label="Timestamp picker">
+    class="w-auto max-w-[calc(100vw-16px)] max-h-(--bits-popover-content-available-height) overflow-y-auto p-2" aria-label={$_("chat.timestamp.picker")}>
     <div class="picker-body">
       <div class="when">
-        <Calendar type="single" bind:value={date} captionLayout="dropdown" calendarLabel="Date" class="p-0" />
+        <Calendar type="single" bind:value={date} captionLayout="dropdown" calendarLabel={$_("chat.timestamp.date")} class="p-0" />
         <div class="time-row">
-          <Input type="time" step={60} bind:value={time} aria-label="Time" />
-          <Button variant="outline" onclick={setNow}>Now</Button>
+          <Input type="time" step={60} bind:value={time} aria-label={$_("chat.timestamp.time")} />
+          <Button variant="outline" onclick={setNow}>{$_("chat.timestamp.now")}</Button>
         </div>
       </div>
-      <div class="styles" role="group" aria-label="Insert timestamp">
+      <div class="styles" role="group" aria-label={label}>
         {#each timestampStyles as entry (entry.style)}
-          <button type="button" class="style-option" title={entry.label} aria-label={entry.label}
+          <button type="button" class="style-option" title={$_(entry.label)} aria-label={$_(entry.label)}
             disabled={seconds === undefined} onclick={() => insert(entry.style)}>
             {seconds === undefined ? "—" : formatTimestamp(seconds, entry.style, now)}
           </button>

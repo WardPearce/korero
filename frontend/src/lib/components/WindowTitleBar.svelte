@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Copy, Minus, Square, X } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { isWindowMaximized, watchWindowState, windowControl } from "#lib/connection/platform";
@@ -20,13 +21,13 @@
 <header class="title-bar">
   <div class="drag" aria-hidden="true"></div>
   <div class="controls">
-    <button type="button" class="button" aria-label="Minimize" title="Minimize" onclick={() => windowControl("minimize")}>
+    <button type="button" class="button" aria-label={$_("window.minimize")} title={$_("window.minimize")} onclick={() => windowControl("minimize")}>
       <Minus size={16} aria-hidden="true" />
     </button>
-    <button type="button" class="button" aria-label={maximized ? "Restore" : "Maximize"} title={maximized ? "Restore" : "Maximize"} onclick={() => windowControl("maximize")}>
+    <button type="button" class="button" aria-label={$_(maximized ? "window.restore" : "window.maximize")} title={$_(maximized ? "window.restore" : "window.maximize")} onclick={() => windowControl("maximize")}>
       {#if maximized}<Copy size={13} aria-hidden="true" />{:else}<Square size={13} aria-hidden="true" />{/if}
     </button>
-    <button type="button" class="button close" aria-label="Close" title="Close" onclick={() => windowControl("close")}>
+    <button type="button" class="button close" aria-label={$_("window.close")} title={$_("window.close")} onclick={() => windowControl("close")}>
       <X size={17} aria-hidden="true" />
     </button>
   </div>

@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import { call } from "../connection/platform";
 import processorUrl from "./application-audio-worklet.js?url&no-inline";
 
@@ -66,7 +67,7 @@ export async function mixApplicationAudio(settings: ApplicationAudioSetting[], d
       try {
         const chunks = await call<(ArrayBuffer | null)[] | undefined>("application_audio_read", { id: session.id });
         if (stopped) return;
-        if (!chunks || chunks.every((chunk) => chunk === null)) throw new Error("Application audio capture ended.");
+        if (!chunks || chunks.every((chunk) => chunk === null)) throw new Error(t("errors.applicationAudioEnded"));
         for (const [i, chunk] of chunks.entries()) {
           if (chunk?.byteLength) players[i].port.postMessage(chunk, [chunk]);
         }

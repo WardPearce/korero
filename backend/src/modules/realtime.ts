@@ -62,6 +62,7 @@ const compareChannels = (a: Channel, b: Channel) =>
   a.position - b.position || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 const replyWindow = 16;
 const probeIntervalSeconds = 10;
+const probeTimeoutMs = 20_000;
 const replayByteLimit = 262144;
 const liveAttachmentLimit = 32 * bytesPerMiB;
 const liveAttachmentLimitPerAccount = 8 * bytesPerMiB;
@@ -208,13 +209,9 @@ export class Realtime {
     peer.probe = undefined;
   }
   private probeConnection(peer: Peer) {
-    if (peer.probe) peer.latencyMs = null;
     const token = randomBytes(8);
     peer.probe = { token, sentAt: performance.now() };
-    if (peer.socket.ping(token) === 0) {
-      peer.probe = undefined;
-      peer.latencyMs = null;
-    }
+    if (peer.socket.ping(token) === 0) peer.latencyMs = null;
   }
   private releasePending(source: string) {
     this.pending--;
@@ -241,6 +238,7 @@ export class Realtime {
   }
   private sweep() {
     const now = Date.now();
+    const probeNow = performance.now();
     for (const peer of this.peers.values()) {
       if (peer.closed) continue;
       if (!peer.account && peer.deadline <= now) this.disconnect(peer, 4401, "Authentication timeout");
@@ -250,7 +248,14 @@ export class Realtime {
           if (!session) this.disconnect(peer, 4401, "Session expired");
           else peer.session = session;
         }
-        if (!peer.closed && this.tick % probeIntervalSeconds === 0) this.probeConnection(peer);
+        if (peer.closed) continue;
+        if (peer.probe && probeNow - peer.probe.sentAt >= probeTimeoutMs) {
+          this.disconnect(peer);
+          peer.socket.terminate();
+        } else if (this.tick % probeIntervalSeconds === 0) {
+          if (peer.probe) peer.latencyMs = null;
+          else this.probeConnection(peer);
+        }
       }
     }
     this.tick++;
@@ -1886,10 +1891,18 @@ export class Realtime {
         const { accountId, message } = request.payload;
         this.require(actor, "sendDirectMessages");
         if (actor.id === accountId) fail("INVALID_REQUEST");
-        this.pokeRate.take(actor.id);
         const recipients = this.activeDevices(accountId);
         if (!recipients.length || isBanned(this.db, accountId)) {
           throw new ProtocolError("CONFLICT", "The recipient is offline.");
+        }
+        // An undeliverable poke does not spend the sender's allowance.
+        try {
+          this.pokeRate.take(actor.id);
+        } catch (error) {
+          if (!(error instanceof ProtocolError) || error.code !== "RATE_LIMITED") throw error;
+          // Clients read the wait from this message to hold off sending until it passes.
+          const seconds = Math.max(1, Math.ceil(this.pokeRate.retryAfterMs(actor.id) / 1000));
+          throw new ProtocolError("RATE_LIMITED", `You're poking too fast. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
         }
         this.broadcast(recipients, "direct.poked", {
           id: randomUUID(), senderId: actor.id, senderName: actor.displayName, recipientId: accountId,

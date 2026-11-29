@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
   import { messageFrom } from "#lib/connection/client";
   import type { DeviceLink } from "#lib/identity/device-link";
@@ -13,21 +14,21 @@
   const link = untrack(() => create());
 </script>
 
-<Modal bind:open={() => open, (value) => { open = value; if (!value) onclose(); }} title="Link another device"
-  description="Scan the QR code on the other device, then enter the link code. Anyone with both can import your private key, so close this dialog once linking finishes.">
+<Modal bind:open={() => open, (value) => { open = value; if (!value) onclose(); }} title={$_("deviceLink.export.title")}
+  description={$_("deviceLink.export.description")}>
   {#await link}
-    <p class="form-status" role="status">Preparing link…</p>
+    <p class="form-status" role="status">{$_("deviceLink.export.preparing")}</p>
   {:then { payload, code }}
     <div class="link-frame">
       <!-- Low error correction keeps the code sparse enough to scan with many saved servers. -->
-      <SvgQR data={payload} correction="L" margin={2} role="img" aria-label="Device link QR code" />
+      <SvgQR data={payload} correction="L" margin={2} role="img" aria-label={$_("deviceLink.export.qr")} />
     </div>
-    <p class="link-code" aria-label="Link code">{code}</p>
+    <p class="link-code" aria-label={$_("deviceLink.code")}>{code}</p>
   {:catch cause}
     <p class="form-error" role="alert">{messageFrom(cause)}</p>
   {/await}
   <div class="dialog-actions">
-    <Button variant="default" type="button" onclick={onclose}>Done</Button>
+    <Button variant="default" type="button" onclick={onclose}>{$_("common.done")}</Button>
   </div>
 </Modal>
 

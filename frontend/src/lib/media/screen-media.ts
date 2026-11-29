@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
 import { call, desktopApp, type ScreenShare } from "../connection/client";
@@ -65,11 +66,11 @@ export class ScreenMedia {
   }
 
   private checkOpen() {
-    if (this.closed) throw new Error(this.source === "camera" ? "Camera sharing ended." : "Screen sharing ended.");
+    if (this.closed) throw new Error(this.source === "camera" ? t("errors.cameraEnded") : t("errors.screenEnded"));
   }
 
   private async connect(direction: "send" | "receive") {
-    if (!supportsWebRtc()) throw new Error("This browser does not support WebRTC. Open Korero.chat in a browser with WebRTC support.");
+    if (!supportsWebRtc()) throw new Error(t("errors.noWebRtc"));
     const { Device } = await import("mediasoup-client");
     this.checkOpen();
     const { iceServers, ...routerRtpCapabilities } = await this.request<ScreenCapabilities>("media.capabilities", { kind: "video" });
@@ -93,7 +94,7 @@ export class ScreenMedia {
           .then(() => accept(), (error) => reject(error));
       });
       transport.on("connectionstatechange", (state) => {
-        if (!this.closed && state === "failed") this.failed(`The ${this.source} sharing connection failed.`);
+        if (!this.closed && state === "failed") this.failed(t(this.source === "camera" ? "errors.cameraConnectionFailed" : "errors.screenConnectionFailed"));
       });
       return { device, transport };
     } catch (error) {
@@ -104,21 +105,21 @@ export class ScreenMedia {
 
   private async configureVideo(stream: MediaStream, settings: ScreenSettings) {
     const track = stream.getVideoTracks()[0];
-    if (!track || track.readyState === "ended") throw new Error("Video capture ended.");
+    if (!track || track.readyState === "ended") throw new Error(t("errors.videoEnded"));
     track.contentHint = this.source === "screen" && settings.frameRate < 30 ? "detail" : "motion";
     await track.applyConstraints({
       ...(settings.resolution ? { height: { max: settings.resolution } } : {}),
       frameRate: { max: settings.frameRate },
     });
     this.checkOpen();
-    if (track.readyState !== "live") throw new Error("Video capture ended.");
+    if (track.readyState !== "live") throw new Error(t("errors.videoEnded"));
     return track;
   }
 
   async share(stream: MediaStream, settings: ScreenSettings) {
     const track = await this.configureVideo(stream, settings);
     const { device, transport } = await this.connect("send");
-    if (!device.canProduce("video")) throw new Error("This browser cannot share VP8 video.");
+    if (!device.canProduce("video")) throw new Error(t("errors.noVp8"));
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);
@@ -135,7 +136,7 @@ export class ScreenMedia {
   async updateShare(stream: MediaStream, settings: ScreenSettings) {
     const video = this.videoProducer;
     const transport = this.transport;
-    if (!video || !transport) throw new Error("Screen sharing is still connecting.");
+    if (!video || !transport) throw new Error(t("errors.screenConnecting"));
     const track = await this.configureVideo(stream, settings);
     await video.setRtpEncodingParameters({ maxBitrate: settings.videoBitrate });
     if (video.track !== track) await video.replaceTrack({ track });

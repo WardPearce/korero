@@ -159,7 +159,7 @@ export async function fixture(options: {
 }
 
 export async function openSocket(origin: string, tls: ReturnType<typeof trusted>, headers?: Record<string, string>, path = "/api/v1/ws") {
-  const raw = new (WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket)(origin.replace("https:", "wss:") + path, { tls, headers: headers ?? {} });
+  const raw = new (WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => Bun.WebSocket)(origin.replace("https:", "wss:") + path, { tls, headers: headers ?? {} });
   const received: Event[] = [];
   const callbacks = new Map<number, (data: { success: boolean; payload?: unknown; error?: { code: string } }) => void>();
   let nextId = 0;

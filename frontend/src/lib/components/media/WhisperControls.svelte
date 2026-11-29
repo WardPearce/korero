@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Radio } from "@lucide/svelte";
   import { onDestroy, untrack } from "svelte";
   import { BitsConfig } from "bits-ui";
@@ -46,16 +47,16 @@
     !ownMember?.adminDeafened && !ownMember?.afk);
   const activeTarget = $derived(view.whisperChannelId);
   const channelOptions = $derived([
-    { value: "", label: "Choose a channel" },
+    { value: "", label: $_("whisper.chooseChannel") },
     ...channels.map((channel) => ({
       value: channel.id,
-      label: `${channel.name}${snapshot?.channelMembers?.[channel.id]?.length ? "" : " (empty)"}`
+      label: snapshot?.channelMembers?.[channel.id]?.length ? channel.name : $_("whisper.emptyChannel", { name: channel.name })
     }))
   ]);
-  const modeOptions = [
-    { value: "hold", label: "Push-to-talk" },
-    { value: "toggle", label: "Toggle-to-talk" }
-  ] as const;
+  const modeOptions = $derived([
+    { value: "hold" as const, label: $_("settings.audio.modes.pushToTalk") },
+    { value: "toggle" as const, label: $_("settings.audio.modes.toggleToTalk") }
+  ]);
   const canStart = $derived(canTalk && Boolean(target && snapshot?.channelMembers?.[target.id]?.length &&
     (!target.passwordRequired || password)));
   const incoming = $derived(snapshot?.whispers ?? []);
@@ -122,7 +123,7 @@
   function keyDown(event: KeyboardEvent) {
     if (event.repeat || event.defaultPrevented || !matchesTalkShortcut(event, shortcut) || isTypingTalkShortcut(event, shortcut)) return;
     if (["pushToTalk", "toggleToTalk"].includes(audio.profile.transmitMode) && matchesTalkShortcut(event, audio.profile.talkShortcut)) {
-      error = "Choose a whisper shortcut different from the microphone shortcut.";
+      error = $_("whisper.shortcutConflict");
       return;
     }
     if (!wanted && !canStart) return;
@@ -165,39 +166,39 @@
 
 <svelte:window onkeydown={keyDown} onkeyup={keyUp} onblur={stop} />
 
-<IconButton label={activeTarget ? `Whispering to ${target?.name ?? "channel"}` : "Whisper to another channel"}
+<IconButton label={activeTarget ? $_("whisper.whisperingTo", { name: target?.name ?? $_("whisper.channel") }) : $_("whisper.whisperAnother")}
   active={Boolean(activeTarget)} disabled={!canTalk && !activeTarget} onclick={() => { open = true; }}>
   <Radio size={18} aria-hidden="true" />
 </IconButton>
 
 {#if incoming.length}
-  <span class="whisper-status" role="status">Whisper from {incoming.map(({ from }) => from).join(", ")}</span>
+  <span class="whisper-status" role="status">{$_("whisper.from", { names: incoming.map(({ from }) => from).join(", ") })}</span>
 {/if}
 {#if activeTarget && target}
-  <span class="whisper-status" role="status">Whispering to {target.name}</span>
+  <span class="whisper-status" role="status">{$_("whisper.whisperingTo", { name: target.name })}</span>
 {/if}
 {#if error && !open}
   <span class="whisper-status" role="alert">{error}</span>
 {/if}
 
-<Modal bind:open title="Channel whisper" description="Speak to people in another channel while staying in your current channel.">
+<Modal bind:open title={$_("whisper.title")} description={$_("whisper.description")}>
   <div class="whisper-fields" bind:this={fields}>
     {#if fields}
       <BitsConfig defaultPortalTo={fields}>
-        <SelectField label="Target channel" options={channelOptions} placeholder="Choose a channel"
+        <SelectField label={$_("whisper.target")} options={channelOptions} placeholder={$_("whisper.chooseChannel")}
           disabled={busy || Boolean(wanted)} bind:value={() => targetId, setTarget} />
         {#if target?.passwordRequired}
-          <label>Channel password
+          <label>{$_("channelForm.password")}
             <Input type="password" bind:value={password} maxlength={128} disabled={busy || Boolean(wanted)} />
           </label>
         {/if}
-        <SelectField label="Activation" options={modeOptions}
+        <SelectField label={$_("whisper.activation")} options={modeOptions}
           disabled={!shortcuts.ready || shortcuts.saving || busy || Boolean(wanted)}
           bind:value={() => mode, (value) => { void shortcuts.setWhisper({ mode: value }); }} />
-        <ShortcutKey label="Whisper shortcut" {shortcut} disabled={!shortcuts.ready || shortcuts.saving || busy || Boolean(wanted)}
+        <ShortcutKey label={$_("shortcuts.whisperShortcut")} {shortcut} disabled={!shortcuts.ready || shortcuts.saving || busy || Boolean(wanted)}
           onchange={(value) => { void shortcuts.setWhisper({ shortcut: value }); }} />
         <p class="field-hint">
-          {mode === "hold" ? "Hold" : "Press"} <kbd>{talkShortcutLabel(shortcut)}</kbd> while Korero.chat is focused.
+          {mode === "hold" ? $_("whisper.hold") : $_("whisper.press")} <kbd>{talkShortcutLabel(shortcut)}</kbd> {$_("whisper.whileFocused")}
         </p>
         {#if error}<p class="notice" role="alert">{error}</p>{/if}
         {#if shortcuts.error}<p class="notice" role="alert">{shortcuts.error}</p>{/if}
@@ -206,8 +207,8 @@
             onpointerdown={pointerDown} onpointerup={endHold} onpointercancel={endHold} onlostpointercapture={endHold}
             onkeydown={(event) => buttonKey(event, true)} onkeyup={(event) => buttonKey(event, false)}
             onclick={() => { if (mode === "toggle") toggle(); }}>
-            {busy ? (wanted ? "Connecting…" : "Stopping…")
-              : mode === "toggle" ? (wanted ? "Stop whisper" : "Start whisper") : (wanted ? "Whispering…" : "Hold to whisper")}
+            {busy ? (wanted ? $_("connect.connecting") : $_("whisper.stopping"))
+              : mode === "toggle" ? (wanted ? $_("whisper.stop") : $_("whisper.start")) : (wanted ? $_("whisper.whispering") : $_("whisper.holdToWhisper"))}
           </Button>
         </div>
       </BitsConfig>

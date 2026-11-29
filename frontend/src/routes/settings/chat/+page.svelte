@@ -5,17 +5,18 @@
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { defaultChatDisplay, getChatDisplay, type ChatDisplay } from "#lib/chat/chat-display";
+  import { _ } from "#lib/i18n";
 
   const display = getChatDisplay();
-  const densities = [
-    { value: "comfortable", label: "Comfortable" },
-    { value: "compact", label: "Compact" },
-  ] as const;
-  const sample = [
-    { id: 1, senderId: "moana", name: "Moana", createdAt: new Date(2026, 0, 1, 10, 42).getTime(), text: "Anyone joining voice later?" },
-    { id: 2, senderId: "moana", name: "Moana", createdAt: new Date(2026, 0, 1, 10, 43).getTime(), text: "I’ll be in the Lounge." },
-    { id: 3, senderId: "ari", name: "Ari", createdAt: new Date(2026, 0, 1, 10, 44).getTime(), text: "See you there!" },
-  ];
+  const densities = $derived([
+    { value: "comfortable", label: $_("settings.chat.comfortable") },
+    { value: "compact", label: $_("settings.chat.compact") },
+  ] as const);
+  const sample = $derived([
+    { id: 1, senderId: "moana", name: "Moana", createdAt: new Date(2026, 0, 1, 10, 42).getTime(), text: $_("settings.chat.sampleOne") },
+    { id: 2, senderId: "moana", name: "Moana", createdAt: new Date(2026, 0, 1, 10, 43).getTime(), text: $_("settings.chat.sampleTwo") },
+    { id: 3, senderId: "ari", name: "Ari", createdAt: new Date(2026, 0, 1, 10, 44).getTime(), text: $_("settings.chat.sampleThree") },
+  ]);
   const isDefault = $derived(
     display.value.density === defaultChatDisplay.density &&
     display.value.showAvatars === defaultChatDisplay.showAvatars &&
@@ -29,35 +30,35 @@
   }
 </script>
 
-<svelte:head><title>Chat · Korero.chat</title></svelte:head>
+<svelte:head><title>{$_("settings.chat.pageTitle")}</title></svelte:head>
 
 <main class="room-pane settings-pane">
   <header class="workspace-header">
     <div class="heading-icon"><MessageCircle size={19} aria-hidden="true" /></div>
-    <h1>Chat</h1>
+    <h1>{$_("settings.chat.title")}</h1>
   </header>
   <div class="workspace settings-content">
     <section class="settings-card" aria-labelledby="display-heading">
       <div class="settings-row">
         <div class="settings-heading">
-          <h2 id="display-heading">Message display</h2>
-          <p class="field-hint">Applies to channel chats and direct messages on this device.</p>
+          <h2 id="display-heading">{$_("settings.chat.displayHeading")}</h2>
+          <p class="field-hint">{$_("settings.chat.displayHint")}</p>
         </div>
-        <Button variant="outline" disabled={isDefault && !saveFailed} onclick={() => update(defaultChatDisplay)}>Reset to defaults</Button>
+        <Button variant="outline" disabled={isDefault && !saveFailed} onclick={() => update(defaultChatDisplay)}>{$_("settings.chat.reset")}</Button>
       </div>
       <div class="display-layout">
         <div class="display-controls">
-          <SelectField label="Message density" options={densities}
+          <SelectField label={$_("settings.chat.density")} options={densities}
             bind:value={() => display.value.density, (density) => update({ density })} />
           <div>
-            <Checkbox label="Show avatars" bind:checked={() => display.value.showAvatars, (showAvatars) => update({ showAvatars })} />
-            <Checkbox label="Show timestamps" bind:checked={() => display.value.showTimestamps, (showTimestamps) => update({ showTimestamps })} />
-            <Checkbox label="Group consecutive messages" bind:checked={() => display.value.groupMessages, (groupMessages) => update({ groupMessages })} />
-            <p class="field-hint">Groups messages from the same person sent within five minutes of each other.</p>
+            <Checkbox label={$_("settings.chat.showAvatars")} bind:checked={() => display.value.showAvatars, (showAvatars) => update({ showAvatars })} />
+            <Checkbox label={$_("settings.chat.showTimestamps")} bind:checked={() => display.value.showTimestamps, (showTimestamps) => update({ showTimestamps })} />
+            <Checkbox label={$_("settings.chat.groupMessages")} bind:checked={() => display.value.groupMessages, (groupMessages) => update({ groupMessages })} />
+            <p class="field-hint">{$_("settings.chat.groupHint")}</p>
           </div>
         </div>
         <div class="display-preview">
-          <h3 id="chat-preview-heading">Live preview</h3>
+          <h3 id="chat-preview-heading">{$_("settings.chat.preview")}</h3>
           <div class="chat-preview" role="group" aria-labelledby="chat-preview-heading">
             {#each sample as message, index (message.id)}
               <ChatMessage {message} previous={sample[index - 1]} name={message.name} showProfilePicture={false}>
@@ -68,7 +69,7 @@
         </div>
       </div>
       {#if saveFailed}
-        <p class="form-error" role="alert">Chat settings could not be saved. Changes apply until you reload the app.</p>
+        <p class="form-error" role="alert">{$_("settings.chat.saveError")}</p>
       {/if}
     </section>
   </div>

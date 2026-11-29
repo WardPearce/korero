@@ -1,3 +1,4 @@
+import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import type { Snapshot, VoiceState } from "../connection/client";
 import type { AudioPreferences } from "../preferences";
@@ -107,7 +108,7 @@ export class WebVoice {
   }
 
   async setWhisper(route?: WhisperRoute) {
-    if (route && (!this.canSend || !this.publishing)) throw new Error("The microphone is unavailable.");
+    if (route && (!this.canSend || !this.publishing)) throw new Error(t("errors.microphoneUnavailable"));
     if (!route && !this.whisper) return;
     this.whisper = route;
     this.talking = false;
@@ -118,7 +119,7 @@ export class WebVoice {
       await this.setWhisper();
       throw new Error(error);
     }
-    if (route && route !== this.whisper) throw new Error("The whisper ended before it connected.");
+    if (route && route !== this.whisper) throw new Error(t("errors.whisperEnded"));
   }
 
   private updateTransmission() {
@@ -257,7 +258,7 @@ export class WebVoice {
     });
     transport.on("connectionstatechange", (state) => {
       if (!current() || state !== "failed") return;
-      const message = "The voice connection failed. Rejoin the channel to try again.";
+      const message = t("errors.voiceFailed");
       if (direction === "send") {
         if (route) void this.setWhisper();
         else void this.failSending(message);
@@ -301,7 +302,7 @@ export class WebVoice {
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         const microphone = stream.getAudioTracks()[0];
-        if (!microphone) throw new Error("No microphone is available.");
+        if (!microphone) throw new Error(t("errors.noMicrophone"));
         if (!current()) {
           microphone.stop();
           return;
@@ -309,13 +310,13 @@ export class WebVoice {
         this.microphone = microphone;
         speakerphone.reapply();
         microphone.addEventListener("ended", () => {
-          if (current()) void this.failSending("The microphone disconnected. Rejoin the channel to try again.");
+          if (current()) void this.failSending(t("errors.microphoneDisconnected"));
         }, { once: true });
         if (processor) {
           const source = this.audio.createMediaStreamSource(stream);
           const destination = new MediaStreamAudioDestinationNode(this.audio, { channelCount: 1 });
           const track = destination.stream.getAudioTracks()[0];
-          if (!track) throw new Error("Could not create the microphone track.");
+          if (!track) throw new Error(t("errors.microphoneTrack"));
           this.capture = { source, filter, processor, track };
           this.setCaptureProfile();
           this.updateTransmission();
@@ -374,7 +375,7 @@ export class WebVoice {
       const sender = this.producer.rtpSender;
       const parameters = sender?.getParameters();
       const encoding = parameters?.encodings[0];
-      if (!sender || !parameters || !encoding) throw new Error("The voice bitrate could not be updated.");
+      if (!sender || !parameters || !encoding) throw new Error(t("errors.bitrateUpdate"));
       if (encoding.maxBitrate !== this.bitrate) {
         encoding.maxBitrate = this.bitrate;
         await sender.setParameters(parameters);

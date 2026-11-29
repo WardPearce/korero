@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import Avatar from "#lib/components/Avatar.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Upload } from "@lucide/svelte";
@@ -36,7 +37,7 @@
       if (workspace.serverOrigin !== origin || workspace.view.snapshot?.connectionId !== connectionId) return;
       const avatarId = await updateProfilePicture(origin, data);
       workspace.cacheProfilePicture(origin, account.id, avatarId, data);
-      status = data ? "Profile picture updated." : "Profile picture removed.";
+      status = data ? $_("profilePicture.updated") : $_("profilePicture.removed");
     } catch (cause) {
       error = messageFrom(cause);
     } finally {
@@ -49,7 +50,7 @@
     event.currentTarget.value = "";
     if (!file) return;
     if (file.size > maxProfilePictureBytes) {
-      error = "Choose an image smaller than 10 MiB.";
+      error = $_("settings.appearance.imageTooLarge");
       return;
     }
     status = "";
@@ -93,7 +94,7 @@
   }
 
   function handleImageError() {
-    error = "Choose a readable PNG, JPEG, or WebP image.";
+    error = $_("settings.appearance.imageUnreadable");
     closeCropper();
   }
 
@@ -107,7 +108,7 @@
     });
     if (!canvas) {
       closeCropper();
-      error = "This device could not prepare the image.";
+      error = $_("errors.imagePrepare");
       return;
     }
     closeCropper();
@@ -126,34 +127,34 @@
     <div class="picture-heading">
       <Avatar name={account.displayName} accountId={account.id} />
       <div class="settings-heading">
-        <h2 id="profile-picture-heading">Profile picture</h2>
-        <p class="field-hint" id="profile-picture-hint">PNG, JPEG, or WebP up to 10 MiB. Drag and zoom to crop a square.</p>
+        <h2 id="profile-picture-heading">{$_("profilePicture.title")}</h2>
+        <p class="field-hint" id="profile-picture-hint">{$_("profilePicture.hint")}</p>
       </div>
     </div>
     <div class="picture-actions">
       <label class="file-control">
-        <Upload size={16} aria-hidden="true" /> {account.avatarId ? "Replace picture" : "Upload picture"}
+        <Upload size={16} aria-hidden="true" /> {account.avatarId ? $_("profilePicture.replace") : $_("profilePicture.upload")}
         <input type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="profile-picture-hint" {disabled} onchange={choosePicture} />
       </label>
       {#if account.avatarId}
-        <Button variant="outline" {disabled} onclick={() => save(null)}>Remove picture</Button>
+        <Button variant="outline" {disabled} onclick={() => save(null)}>{$_("profilePicture.remove")}</Button>
       {/if}
     </div>
   </div>
-  {#if saving || status}<p class="form-status" role="status">{saving ? "Saving profile picture…" : status}</p>{/if}
+  {#if saving || status}<p class="form-status" role="status">{saving ? $_("profilePicture.saving") : status}</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
 
 <Modal class="profile-crop" bind:open={() => source !== null, (open) => { if (!open) closeCropper(); }}
-  title="Crop profile picture" description="Drag to move, use the wheel or pinch to zoom, and resize the square to choose what appears.">
+  title={$_("profilePicture.cropTitle")} description={$_("profilePicture.cropDescription")}>
   <div class="crop-stage">
     {#if source}
       <img bind:this={imageElement} src={source} alt="" onload={initCropper} onerror={handleImageError} />
     {/if}
   </div>
   <div class="dialog-actions">
-    <Button type="button" variant="outline" onclick={closeCropper}>Cancel</Button>
-    <Button type="button" disabled={!cropReady} onclick={confirmCrop}>Save</Button>
+    <Button type="button" variant="outline" onclick={closeCropper}>{$_("common.cancel")}</Button>
+    <Button type="button" disabled={!cropReady} onclick={confirmCrop}>{$_("common.save")}</Button>
   </div>
 </Modal>
 

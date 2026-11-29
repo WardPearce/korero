@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import type { Snippet } from "svelte";
   import { onDestroy, untrack } from "svelte";
   import type { AnyExtension } from "@tiptap/core";
@@ -57,9 +58,9 @@
     bind:tipex={() => editor, (draft) => untrack(() => { editor = draft; })}
     oncreate={configure} onupdate={({ editor: draft }) => onupdate?.(draft)} />
   <div class="editor-footer">
-    <div class="formatting" role="group" aria-label="Formatting">
+    <div class="formatting" role="group" aria-label={$_("chat.formatting.label")}>
       {#each richFormatting as format (format.mark)}
-        <IconButton label={format.label} active={editor?.isActive(format.mark) ?? false} disabled={!editable || !editor}
+        <IconButton label={$_(format.label)} active={editor?.isActive(format.mark) ?? false} disabled={!editable || !editor}
           onclick={() => { if (editor) format.apply(editor); }}><format.icon size={15} /></IconButton>
       {/each}
     </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   let { level, threshold, active = false, label }: {
     level: number;
     /** Draws a cutoff marker when the meter is tied to a voice activity threshold. */
@@ -23,7 +24,7 @@
 >
   <div class="audio-meter-track"><div class="audio-meter-fill"></div></div>
   {#if clampedThreshold !== undefined}
-    <div class="audio-meter-cutoff" title={`Cutoff at ${clampedThreshold}%`}></div>
+    <div class="audio-meter-cutoff" title={$_("audio.meter.cutoff", { value: clampedThreshold })}></div>
   {/if}
 </div>
 

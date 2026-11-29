@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _, locale } from "#lib/i18n";
   import { ChevronDown, LockKeyhole, Mail, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ChannelMember from "#lib/components/server/ChannelMember.svelte";
@@ -131,21 +132,21 @@
 
   function channelActions(channel: Channel) {
     const actions = [];
-    if (channel.canEdit) actions.push({ label: "Edit channel", onSelect: () => onedit(channel) });
-    if (channel.canDelete) actions.push({ label: "Delete channel", onSelect: () => ondelete(channel) });
+    if (channel.canEdit) actions.push({ label: $_("channelPane.edit"), onSelect: () => onedit(channel) });
+    if (channel.canDelete) actions.push({ label: $_("channelPane.delete"), onSelect: () => ondelete(channel) });
     if (!channel.canEdit || !canReorder) return actions;
     const siblings = channelsByParent.get(channel.parentId) ?? [];
     const index = siblings.findIndex(({ id }) => id === channel.id);
     const previous = siblings[index - 1];
     const next = siblings[index + 1];
     const parent = channel.parentId ? channelsById.get(channel.parentId) : undefined;
-    if (previous?.canEdit) actions.push({ label: "Move up", onSelect: () => { void placeChannel(channel, previous, "before"); } });
-    if (next?.canEdit) actions.push({ label: "Move down", onSelect: () => { void placeChannel(channel, next, "after"); } });
+    if (previous?.canEdit) actions.push({ label: $_("channelPane.moveUp"), onSelect: () => { void placeChannel(channel, previous, "before"); } });
+    if (next?.canEdit) actions.push({ label: $_("channelPane.moveDown"), onSelect: () => { void placeChannel(channel, next, "after"); } });
     if (previous && canPlaceChannel(channel, previous, "inside")) {
-      actions.push({ label: "Move into previous channel", onSelect: () => { void placeChannel(channel, previous, "inside"); } });
+      actions.push({ label: $_("channelPane.moveInto"), onSelect: () => { void placeChannel(channel, previous, "inside"); } });
     }
     if (parent && canPlaceChannel(channel, parent, "after")) {
-      actions.push({ label: "Move out of parent", onSelect: () => { void placeChannel(channel, parent, "after"); } });
+      actions.push({ label: $_("channelPane.moveOut"), onSelect: () => { void placeChannel(channel, parent, "after"); } });
     }
     return actions;
   }
@@ -408,7 +409,7 @@
               {/key}
             {/if}
             {#if expandable}
-              <button type="button" class="tree-expander" onclick={() => toggleGroup(channel.id)} aria-label={collapsed.includes(channel.id) ? `Expand ${channel.name}` : `Collapse ${channel.name}`} aria-expanded={!collapsed.includes(channel.id)}>
+              <button type="button" class="tree-expander" onclick={() => toggleGroup(channel.id)} aria-label={collapsed.includes(channel.id) ? $_("channelPane.expand", { name: channel.name }) : $_("channelPane.collapse", { name: channel.name })} aria-expanded={!collapsed.includes(channel.id)}>
                 <ChevronDown size={13} class={collapsed.includes(channel.id) ? "collapsed-chevron" : ""} />
               </button>
             {/if}
@@ -419,8 +420,8 @@
               {#if channel.icon}<span class="channel-icon" aria-hidden="true">{channel.icon}</span>{/if}
               <span class="truncate" title={channel.name}>{channel.name}</span>
               {#if channel.passwordRequired}
-                <span class="channel-access access-lock" title="Password protected">
-                  <LockKeyhole size={14} aria-hidden="true" /><span class="sr-only">Password protected</span>
+                <span class="channel-access access-lock" title={$_("channel.passwordProtected")}>
+                  <LockKeyhole size={14} aria-hidden="true" /><span class="sr-only">{$_("channel.passwordProtected")}</span>
                 </span>
               {/if}
               {#if hiddenMembers.length}
@@ -433,7 +434,7 @@
                   {#if hiddenMembers.length > collapsedPreviewLimit}
                     <span class="channel-presence-more" aria-hidden="true">+{hiddenMembers.length - collapsedPreviewLimit}</span>
                   {/if}
-                  <span class="sr-only">{hiddenMembers.length === 1 ? "1 user" : `${hiddenMembers.length} users`}</span>
+                  <span class="sr-only">{$_("channelPane.users", { count: hiddenMembers.length })}</span>
                 </span>
               {/if}
             </button>
@@ -442,7 +443,7 @@
       </ContextActions>
     </div>
     {#if members.length && !collapsed.includes(channel.id)}
-      <ul class="member-list" aria-label={`Members in ${channel.name}`}>
+      <ul class="member-list" aria-label={$_("channelPane.membersIn", { name: channel.name })}>
         {#each members as member (member.connectionId)}
           {@const movable = movableMembers.get(member.connectionId) === channel.id}
           <ChannelMember {channel} {member} selected={selectedMembers.has(member.connectionId)}
@@ -462,7 +463,7 @@
   </li>
 {/snippet}
 
-<aside id="channel-pane" class="channel-pane" aria-label="Channels">
+<aside id="channel-pane" class="channel-pane" aria-label={$_("channelPane.channels")}>
   <div class="channel-top">
     {#if workspace.bannerImageUrl}
       {#key workspace.bannerImageUrl}
@@ -474,7 +475,7 @@
       <h1 class="truncate">{workspace.serverTitle}</h1>
     </div>
     {#if workspace.canAdminister}
-      <button type="button" class="server-settings-button" aria-label="Server settings" title="Server settings"
+      <button type="button" class="server-settings-button" aria-label={$_("channelPane.serverSettings")} title={$_("channelPane.serverSettings")}
         disabled={Boolean(pending)} onclick={workspace.showServerSettings}>
         <Settings2 size={18} aria-hidden="true" />
       </button>
@@ -482,8 +483,8 @@
   </div>
   {#if online && snapshot}
     <div class="server-counts">
-      {#if snapshot.totalUsers !== undefined}<span>{snapshot.totalUsers.toLocaleString()} total</span>{/if}
-      <span class="online-count">{snapshot.presence.length.toLocaleString()} online</span>
+      {#if snapshot.totalUsers !== undefined}<span>{$_("channelPane.total", { value: snapshot.totalUsers.toLocaleString($locale) })}</span>{/if}
+      <span class="online-count">{$_("channelPane.online", { value: snapshot.presence.length.toLocaleString($locale) })}</span>
     </div>
   {/if}
   {#if !workspace.mobileVoice}<VoiceToolbar />{/if}
@@ -491,10 +492,10 @@
     <div class="channel-direct border-b border-border px-3 py-2.5">
       <Button variant={workspace.roomView === "directMessages" ? "default" : "secondary"} class="w-full justify-start gap-2.5 font-semibold"
         aria-pressed={workspace.roomView === "directMessages"} onclick={() => workspace.showDirectMessages()}>
-        <Mail size={16} aria-hidden="true" /> Direct messages
+        <Mail size={16} aria-hidden="true" /> {$_("channelPane.directMessages")}
         {#if workspace.unreadDirectCount}
           <span class="ms-auto min-w-5 rounded-full bg-background px-1.5 text-center text-xs text-foreground">
-            {workspace.unreadDirectCount}<span class="sr-only">{workspace.unreadDirectCount === 1 ? " unread message" : " unread messages"}</span>
+            {workspace.unreadDirectCount}<span class="sr-only">{" " + $_("channelPane.unread", { count: workspace.unreadDirectCount })}</span>
           </span>
         {/if}
       </Button>
@@ -503,11 +504,11 @@
   <div class="channel-search flex items-center gap-2">
     {#if channelSearchOpen}
       <Search class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} aria-hidden="true" />
-      <Input class="ps-8" aria-label="Find a channel" placeholder="Find a channel" bind:value={search} disabled={!snapshot?.channels.length} />
-      <IconButton label="Close channel search" onclick={() => { channelSearchOpen = false; search = ""; }}><X size={16} aria-hidden="true" /></IconButton>
+      <Input class="ps-8" aria-label={$_("channelPane.find")} placeholder={$_("channelPane.find")} bind:value={search} disabled={!snapshot?.channels.length} />
+      <IconButton label={$_("channelPane.closeSearch")} onclick={() => { channelSearchOpen = false; search = ""; }}><X size={16} aria-hidden="true" /></IconButton>
     {:else}
       <Button variant="outline" class="w-full justify-start" disabled={!snapshot?.channels.length} onclick={() => { channelSearchOpen = true; }}>
-        <Search size={16} aria-hidden="true" /> Search channels
+        <Search size={16} aria-hidden="true" /> {$_("channelPane.search")}
       </Button>
     {/if}
   </div>
@@ -518,7 +519,7 @@
           {#each filteredChannels as channel (channel.id)}
             {@render channelRow(channel, 0, false)}
           {:else}
-            <li class="channel-empty">No matching channels.</li>
+            <li class="channel-empty">{$_("channelPane.noMatches")}</li>
           {/each}
         {:else}
           {#each channelsByParent.get(null) ?? [] as channel (channel.id)}
@@ -527,13 +528,13 @@
         {/if}
       </ul>
     {:else}
-      <div class="channel-empty"><p>{snapshot ? "No channels are available." : "Connect to view channels."}</p></div>
+      <div class="channel-empty"><p>{snapshot ? $_("channelPane.noChannels") : $_("channelPane.connectToView")}</p></div>
     {/if}
   </div>
   <div class="channel-footer" {@attach onfooter}>
     {#if canCreate}
-      <Button variant="outline" title="Create channel" disabled={!online || Boolean(pending)} onclick={oncreate}>
-        <Plus size={18} aria-hidden="true" /> Channel
+      <Button variant="outline" title={$_("channelForm.create")} disabled={!online || Boolean(pending)} onclick={oncreate}>
+        <Plus size={18} aria-hidden="true" /> {$_("channelPane.channel")}
       </Button>
     {/if}
     <div class="contents" bind:this={workspace.screenShareControlsTarget}></div>

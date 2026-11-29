@@ -1,8 +1,10 @@
+import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
 
 type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state";
 
-type WindowControl = "minimize" | "maximize" | "close";
+/** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
+type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
 
 interface DesktopBridge {
   applicationAudio?: boolean;
@@ -61,19 +63,19 @@ export function voiceApp() {
 export function call<T = void>(command: string, args: Record<string, unknown> = {}) {
   const bridge = desktop();
   if (bridge) return bridge.invoke<T>(command, args);
-  return Promise.reject(new Error("This operation requires the Korero.chat desktop app."));
+  return Promise.reject(new Error(t("errors.desktopRequired")));
 }
 
 export async function watchDesktop<T>(event: DesktopEvent, callback: (payload: T) => void) {
   const bridge = desktop();
-  if (!bridge) throw new Error("This operation requires the Korero.chat desktop app.");
+  if (!bridge) throw new Error(t("errors.desktopRequired"));
   return bridge.listen(event, callback);
 }
 
 export function chooseCapture(id: string, sourceId: string | null) {
   const bridge = desktop();
   if (bridge) return bridge.chooseCapture(id, sourceId);
-  return Promise.reject(new Error("This operation requires the Korero.chat desktop app."));
+  return Promise.reject(new Error(t("errors.desktopRequired")));
 }
 
 /** The Electron process platform (`win32`, `linux`, `darwin`), or undefined outside the desktop app. */
@@ -101,7 +103,7 @@ export function isWindowMaximized() {
 
 export function watchWindowState(callback: (state: { maximized: boolean }) => void) {
   const bridge = desktop();
-  if (!bridge) throw new Error("This operation requires the Korero.chat desktop app.");
+  if (!bridge) throw new Error(t("errors.desktopRequired"));
   return bridge.listen("korero:window-state", callback);
 }
 

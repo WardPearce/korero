@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { onMount } from "svelte";
   import { Check, Lock, RotateCcw, X } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -95,25 +96,25 @@
 </script>
 
 <fieldset class="channel-permissions">
-  <legend class="sr-only">Role permissions</legend>
+  <legend class="sr-only">{$_("channelPermissions.legend")}</legend>
   <p class="field-hint">
-    Choose what each role can do in this channel. Subchannels follow these choices unless they set their own.
+    {$_("channelPermissions.hint")}
   </p>
   {#if loadError}
     <p class="form-error" role="alert">{loadError}</p>
   {:else if !table}
-    <p class="field-hint">Loading role permissions…</p>
+    <p class="field-hint">{$_("channelPermissions.loading")}</p>
   {:else if !table.roles.length}
-    <p class="field-hint">There are no roles below yours to configure.</p>
+    <p class="field-hint">{$_("channelPermissions.noRoles")}</p>
   {:else}
-    <div class="role-picker" role="group" aria-label="Role">
+    <div class="role-picker" role="group" aria-label={$_("channelPermissions.role")}>
       {#each table.roles as entry (entry.name)}
         {@const count = overrideCount(entry.name)}
         <Button type="button" size="sm" variant="outline" aria-pressed={entry.name === selectedRole}
           onclick={() => { selectedRole = entry.name; }}>
           {entry.name}
-          {#if count}<span class="override-count" title="{count} changed from the role’s defaults">{count}</span>{/if}
-          {#if hasUnsaved(entry.name)}<span class="unsaved-dot" title="Unsaved changes"><span class="sr-only">Unsaved changes</span></span>{/if}
+          {#if count}<span class="override-count" title={$_("channelPermissions.changedCount", { count })}>{count}</span>{/if}
+          {#if hasUnsaved(entry.name)}<span class="unsaved-dot" title={$_("channelPermissions.unsaved")}><span class="sr-only">{$_("channelPermissions.unsaved")}</span></span>{/if}
         </Button>
       {/each}
     </div>
@@ -124,12 +125,12 @@
         <div class="panel-header">
           <span class="text-sm font-medium">{roleName}</span>
           <Button type="button" size="sm" variant="ghost" disabled={disabled || !resettable} onclick={resetRole}>
-            <RotateCcw size={14} aria-hidden="true" />Reset to defaults
+            <RotateCcw size={14} aria-hidden="true" />{$_("channelPermissions.reset")}
           </Button>
         </div>
         {#each channelPermissionGroups as group (group.label)}
-          <section class="permission-group" aria-label={group.label}>
-            <h3 class="group-label">{group.label}</h3>
+          <section class="permission-group" aria-label={$_(group.label)}>
+            <h3 class="group-label">{$_(group.label)}</h3>
             {#each group.permissions as permission (permission)}
               {@const inherited = role.permissions[permission].inherited}
               {@const enabled = choice(roleName, permission) ?? inherited}
@@ -137,17 +138,17 @@
               {@const name = `channel-permission-${roleName}-${permission}`}
               <div class={["permission-row", { changed: `${roleName}/${permission}` in drafts }]}>
                 <div class="min-w-0">
-                  <span id="{name}-label" class="block text-sm">{permissionLabels[permission]}</span>
+                  <span id="{name}-label" class="block text-sm">{$_(permissionLabels[permission])}</span>
                   {#if !editable.has(permission)}
-                    <span class="permission-note"><Lock size={12} aria-hidden="true" />You need this permission to change it</span>
+                    <span class="permission-note"><Lock size={12} aria-hidden="true" />{$_("channelPermissions.needPermission")}</span>
                   {/if}
                 </div>
                 <div class="segments" role="radiogroup" aria-labelledby="{name}-label">
-                  {#each [{ value: true, label: "Enabled", icon: Check }, { value: false, label: "Disabled", icon: X }] as option (option.label)}
+                  {#each [{ value: true, label: "common.enabled", icon: Check }, { value: false, label: "common.disabled", icon: X }] as option (option.label)}
                     <label class="segment" data-option={option.value ? "allow" : "deny"}>
                       <input class="sr-only" type="radio" {name} disabled={locked} checked={enabled === option.value}
                         onchange={() => setEnabled(roleName, permission, option.value, inherited)} />
-                      <option.icon size={14} aria-hidden="true" />{option.label}
+                      <option.icon size={14} aria-hidden="true" />{$_(option.label)}
                     </label>
                   {/each}
                 </div>

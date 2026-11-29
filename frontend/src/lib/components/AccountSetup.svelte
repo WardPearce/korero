@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import PasswordField from "#lib/components/fields/PasswordField.svelte";
@@ -44,7 +45,7 @@
   }
 
   async function createPrivateKey() {
-    if (importing && !file) throw new Error("Choose an identity backup.");
+    if (importing && !file) throw new Error($_("identity.local.chooseBackup"));
     return preparePrivateKey(importing ? file : undefined, passphrase);
   }
 
@@ -79,47 +80,47 @@
   }
 </script>
 
-<Modal {open} title={migration ? (migration.origin ? "Transfer to another provider" : "Convert to a hosted account")
-    : creating ? "Create your account" : "Sign in to Korero.chat"}
-  description={migration ? "Create an account with your chosen provider to carry over your identity, server bookmarks and themes."
-    : "Sign in on any device to restore your encrypted identity, server bookmarks, saved server passwords and themes."}
+<Modal {open} title={migration ? (migration.origin ? $_("account.titleTransfer") : $_("account.titleConvert"))
+    : creating ? $_("account.titleCreate") : $_("account.titleSignIn")}
+  description={migration ? $_("account.descriptionMigrate")
+    : $_("account.description")}
   dismissible={false}>
   {#snippet icon()}<Fingerprint size={22} />{/snippet}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <form class="dialog-form" onsubmit={submit}>
-    <label>{migration?.origin ? "New account provider" : "Account provider"}<Input required spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="url"
+    <label>{migration?.origin ? $_("account.newProvider") : $_("account.provider")}<Input required spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="url"
       bind:value={provider} disabled={busy} placeholder={defaultAccountProvider} /></label>
-    <label>Username<Input autocomplete="username" required spellcheck="false" autocapitalize="off" maxlength={32}
+    <label>{$_("identity.username")}<Input autocomplete="username" required spellcheck="false" autocapitalize="off" maxlength={32}
       bind:value={username} disabled={busy} /></label>
     {#key registering}
-      <PasswordField label="Password" required minlength={12} maxlength={256}
+      <PasswordField label={$_("account.password")} required minlength={12} maxlength={256}
         autocomplete={registering ? "new-password" : "current-password"} bind:value={password} disabled={busy} />
     {/key}
     {#if creating}
-      <Checkbox label="Use an identity backup" bind:checked={importing} disabled={busy} />
+      <Checkbox label={$_("identity.local.useBackup")} bind:checked={importing} disabled={busy} />
       {#if importing}
-        <label>Identity backup<input type="file" accept=".identity" required disabled={busy}
+        <label>{$_("identity.local.backup")}<input type="file" accept=".identity" required disabled={busy}
           onchange={(event) => { file = event.currentTarget.files?.[0]; }} /></label>
-        <label>Backup passphrase<Input type="password" required minlength={12} autocomplete="off" bind:value={passphrase} disabled={busy} /></label>
+        <label>{$_("identity.local.passphrase")}<Input type="password" required minlength={12} autocomplete="off" bind:value={passphrase} disabled={busy} /></label>
       {/if}
     {/if}
     <div class="dialog-actions">
       <Button variant="outline" type="button" disabled={busy} onclick={migration ? continueLocally : toggleMode}>
-        {migration ? "Cancel" : creating ? "Back to sign in" : "Create account"}
+        {migration ? $_("common.cancel") : creating ? $_("account.backToSignIn") : $_("account.createAccount")}
       </Button>
       <Button variant="default" type="submit" disabled={busy}>
-        {migration?.origin ? (busy ? "Transferring…" : "Transfer identity")
-          : registering ? (busy ? "Creating…" : "Create account") : (busy ? "Signing in…" : "Sign in")}
+        {migration?.origin ? (busy ? $_("account.transferring") : $_("account.transfer"))
+          : registering ? (busy ? $_("account.creating") : $_("account.createAccount")) : (busy ? $_("account.signingIn") : $_("account.signIn"))}
       </Button>
     </div>
   </form>
   {#if !migration}
     <div class="local-option">
       <Button variant="outline" class="w-full" type="button" disabled={busy} onclick={continueLocally}
-        aria-describedby="local-identity-hint">Continue without an account</Button>
-      <p id="local-identity-hint" class="field-hint">Your private key is stored on this device.</p>
+        aria-describedby="local-identity-hint">{$_("account.continueLocal")}</Button>
+      <p id="local-identity-hint" class="field-hint">{$_("account.localHint")}</p>
       {#if onlink}
-        <Button variant="outline" class="w-full" type="button" disabled={busy} onclick={onlink}>Link from another device</Button>
+        <Button variant="outline" class="w-full" type="button" disabled={busy} onclick={onlink}>{$_("deviceLink.import.title")}</Button>
       {/if}
     </div>
   {/if}

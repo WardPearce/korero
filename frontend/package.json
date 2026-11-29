@@ -40,6 +40,7 @@
     "electron-updater": "6.8.11",
     "emoji-picker-element": "1.29.1",
     "emoji-picker-element-data": "1.8.0",
+    "i18next": "^26.4.2",
     "jsqr": "1.4.0",
     "korero-chat": "workspace:*",
     "mediasoup-client": "3.26.0",

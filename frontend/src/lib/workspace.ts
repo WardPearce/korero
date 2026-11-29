@@ -54,7 +54,10 @@ interface Workspace {
   readonly unreadDirectCount: number;
   watchDirectChanges(connectionId: string, listener: (change: DirectMessageChange) => void): () => void;
   showDirectMessages(accountId?: string, focus?: { id: string; createdAt: number }): void;
+  /** Opens the poke dialog for writing a message. */
   showPoke(member: Pick<Member, "accountId" | "displayName">): void;
+  /** Pokes right away without a message. The outcome appears in the poke status toast. */
+  poke(member: Pick<Member, "accountId" | "displayName">): void;
   showConnectionInfo(connectionId: string): void;
   showConnect(address?: string): void;
   showServerSettings(): void;

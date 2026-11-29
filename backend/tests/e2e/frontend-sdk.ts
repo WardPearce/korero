@@ -162,6 +162,25 @@ try {
   await setPin("Second pinned message", true);
   await bob.reload();
   await channelLog(bob).getByText("Second pinned message", { exact: true }).waitFor();
+  const desktopViewport = bob.viewportSize()!;
+  await bob.setViewportSize({ width: 390, height: 700 });
+  const latestChannelMessage = channelLog(bob).getByRole("article").filter({ hasText: "Second pinned message" });
+  await channelLog(bob).evaluate((log) => { log.scrollTop = log.scrollHeight; });
+  await latestChannelMessage.click({ button: "right" });
+  await menuItem(bob, "Reply").click();
+  await bob.getByText("Replying to", { exact: false }).waitFor();
+  const visibleAboveComposer = await latestChannelMessage.evaluate(async (message) => {
+    // Allow the message log to respond to the taller composer.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const log = message.closest('[role="log"]')!.getBoundingClientRect();
+    const composer = document.querySelector('.chat-pane .composer')!.getBoundingClientRect();
+    const latest = message.getBoundingClientRect();
+    return latest.top >= log.top && latest.bottom <= Math.min(log.bottom, composer.top) + 1;
+  });
+  assert.ok(visibleAboveComposer, "The latest channel message should stay visible above the expanded mobile composer");
+  await exactButton(bob, "Cancel reply").click();
+  await bob.setViewportSize(desktopViewport);
+  console.log("PASS the latest channel message stays visible when the mobile composer grows");
   const offlineMessage = channelLog(bob).getByRole("article").filter({
     has: bob.getByText("History message 100", { exact: true }),
   });
