@@ -1,4 +1,4 @@
-import { offline, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference, type DirectOperation, type Member, type MemberRequest, type Message, type MessageMention, type MessageMentions, type MessageReaction, type PinCursor, type ReactionChange, type PinnedMessagePage, type MessageSearchPage, type SearchCursor, type Poke, type RelayResponse, type ScreenShare, type Snapshot, type VoiceState } from "./types.js";
+import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference, type DirectOperation, type Member, type MemberRequest, type Message, type MessageMention, type MessageMentions, type MessageReaction, type PinCursor, type ReactionChange, type PinnedMessagePage, type MessageSearchPage, type SearchCursor, type Poke, type RelayResponse, type ScreenShare, type Snapshot, type VoiceState } from "./types.js";
 import { messageFrom, requestError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
 import { createApi } from "./http.js";
@@ -48,6 +48,8 @@ export interface ClientEvents {
   directMessage: DirectMessage;
   directMessageChange: DirectMessageChange;
   poke: Poke;
+  /** Another account is typing in a followed channel or a direct conversation. */
+  typing: TypingEntry;
   raw: { type: string; payload: unknown };
 }
 
@@ -90,6 +92,7 @@ export class KoreroClient {
   private directMessages: DirectMessage[] = [];
   private lastPoke?: Poke;
   private lastMention?: MessageMention;
+  private typingEntries: TypingEntry[] = [];
   /** A channel whose chat is followed without joining it. */
   private viewedChannelId: string | null = null;
   private viewRequest?: { channelId: string | null };
@@ -443,7 +446,7 @@ export class KoreroClient {
 
   private show(directChange?: DirectMessageChange) {
     this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
-      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
+      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
   }
 
   private reviseMessages(channelId?: string) {
@@ -477,6 +480,7 @@ export class KoreroClient {
       const message = payload as Message;
       if (!message.channelId || !this.chatChannels().has(message.channelId) || this.messages.some(({ id }) => id === message.id)) return;
       this.messages = [...this.messages, message];
+      this.clearTyping(message.channelId, message.senderId);
       const inChannel = this.messages.filter(({ channelId }) => channelId === message.channelId);
       if (inChannel.length > channelMessageLimit) {
         const oldest = new Set(inChannel.slice(0, inChannel.length - channelMessageLimit));
@@ -487,10 +491,20 @@ export class KoreroClient {
     } else if (type === "direct.created") {
       const message = payload as DirectMessage;
       if (message.senderId !== snapshot.account.id && message.recipientId !== snapshot.account.id) return;
+      const typed = this.clearTyping(undefined, message.senderId);
       if (this.addDirectMessage(message)) {
         this.show();
         this.emit("directMessage", message);
-      }
+      } else if (typed) this.show();
+    } else if (type === "chat.typing") {
+      const ping = payload as Omit<TypingEntry, "at">;
+      if (ping.accountId === snapshot.account.id) return;
+      const now = Date.now();
+      const entry: TypingEntry = { ...ping, at: now };
+      this.typingEntries = [...this.typingEntries.filter((current) => now - current.at <= typingExpiryMs &&
+        !(current.accountId === entry.accountId && current.channelId === entry.channelId)), entry];
+      this.show();
+      this.emit("typing", entry);
     } else if (type === "message.edited") {
       const edit = payload as { channelId?: string; messageId: string; text: string; html?: string; editedAt: number; mentions?: MessageMentions };
       this.messages = this.messages.map((message) => message.id === edit.messageId
@@ -661,6 +675,19 @@ export class KoreroClient {
     return this.rpc("direct.delete", { accountId, id });
   }
 
+  /** Tells a channel's readers or a direct conversation partner that this account is typing. */
+  typing(target: { channelId: string } | { accountId: string }) {
+    return this.rpc("chat.typing", target);
+  }
+
+  /** Removes a typing entry once that account's message arrives; returns whether one was removed. */
+  private clearTyping(channelId: string | undefined, accountId: string) {
+    const remaining = this.typingEntries.filter((entry) => entry.accountId !== accountId || entry.channelId !== channelId);
+    if (remaining.length === this.typingEntries.length) return false;
+    this.typingEntries = remaining;
+    return true;
+  }
+
   poke(accountId: string, message?: string) {
     return this.rpc("direct.poke", { accountId, message });
   }
@@ -691,6 +718,7 @@ export class KoreroClient {
     this.directMessages = [];
     this.lastPoke = undefined;
     this.lastMention = undefined;
+    this.typingEntries = [];
     this.viewedChannelId = null;
     this.viewRequest = undefined;
     this.loadedHistory.clear();

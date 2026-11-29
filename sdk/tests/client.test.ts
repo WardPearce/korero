@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { Channel, ChannelMessage, KoreroClient, generateIdentity, type ServerSocket, type Snapshot, type Transport } from "../src/index.js";
+import { expect, spyOn, test } from "bun:test";
+import { Channel, ChannelMessage, KoreroClient, generateIdentity, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
 
 test("follows a channel, handles live messages, and uses channel and message actions", async () => {
   const origin = "https://korero.example";
@@ -87,4 +87,86 @@ test("follows a channel, handles live messages, and uses channel and message act
   }
   expect(authHeaders).toEqual(["Bearer access", "Bearer access"]);
   expect(client.state.phase).toBe("offline");
+});
+
+test("tracks typing pings and clears them when that member's message arrives", async () => {
+  const origin = "https://korero.example";
+  const account = { id: "account", displayName: "Bot", role: "Member" };
+  const snapshot: Snapshot = {
+    account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [],
+  };
+  const requests: { type: string; payload: unknown }[] = [];
+  const socket: ServerSocket = {
+    readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
+    close() { socket.onclose?.(); },
+    send(data) {
+      const { id, type, payload } = JSON.parse(String(data));
+      requests.push({ type, payload });
+      const response = type === "connection.authenticate" ? snapshot
+        : type === "message.history" || type === "direct.pending" ? [] : {};
+      queueMicrotask(() => receive({ type: "response", id, success: true, payload: response }));
+    },
+  };
+  function receive(frame: object) {
+    socket.onmessage?.({ data: JSON.stringify({ version: 1, ...frame }) });
+  }
+  const transport: Transport = {
+    async fetch(input, init) {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/v1/server/info") return Response.json({ serverId: "server" });
+      if (pathname === "/api/v1/auth/identity/challenge") {
+        return Response.json({ ...await request.json(), id: "challenge", serverId: "server", binding: "", expiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/identity/login") {
+        return Response.json({ account, accessToken: "access", refreshToken: "refresh", accessExpiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/connection-ticket") return Response.json({ ticket: "one-time-ticket" });
+      if (pathname === "/api/v1/auth/logout") return Response.json({});
+      throw new Error(`Unexpected HTTP request ${pathname}`);
+    },
+    openSocket() {
+      queueMicrotask(() => socket.onopen?.());
+      return socket;
+    },
+  };
+  const client = new KoreroClient(origin, { transport });
+  const pings: TypingEntry[] = [];
+  client.on("typing", (entry) => pings.push(entry));
+  const clock = spyOn(Date, "now");
+  try {
+    await client.connect({ identity: await generateIdentity(), deviceName: "Test bot" });
+    await new Channel("channel", client).follow();
+    const alice = { channelId: "channel", accountId: "alice", displayName: "Alice" };
+    clock.mockReturnValue(1000);
+    receive({ type: "chat.typing", payload: alice });
+    expect(client.state.typing).toEqual([{ ...alice, at: 1000 }]);
+    expect(pings).toEqual([{ ...alice, at: 1000 }]);
+    clock.mockReturnValue(2000);
+    receive({ type: "chat.typing", payload: alice });
+    expect(client.state.typing).toEqual([{ ...alice, at: 2000 }]);
+    receive({ type: "chat.typing", payload: { channelId: "channel", accountId: account.id, displayName: "Bot" } });
+    expect(client.state.typing).toHaveLength(1);
+    receive({ type: "chat.typing", payload: { accountId: "bob", displayName: "Bob" } });
+    expect(client.state.typing).toEqual([{ ...alice, at: 2000 }, { accountId: "bob", displayName: "Bob", at: 2000 }]);
+
+    receive({ type: "message.created", payload: { id: "m1", channelId: "channel", senderId: "alice", createdAt: 2000, text: "Hi" } });
+    expect(client.state.typing).toEqual([{ accountId: "bob", displayName: "Bob", at: 2000 }]);
+    receive({ type: "direct.created", payload: { id: "d1", senderId: "bob", recipientId: account.id, createdAt: 2000,
+      nonce: "x", ciphertext: "x", signature: "x" } });
+    expect(client.state.typing).toEqual([]);
+
+    receive({ type: "chat.typing", payload: alice });
+    clock.mockReturnValue(2000 + typingExpiryMs + 1);
+    receive({ type: "chat.typing", payload: { channelId: "channel", accountId: "carol", displayName: "Carol" } });
+    expect(client.state.typing).toEqual([{ channelId: "channel", accountId: "carol", displayName: "Carol", at: 2000 + typingExpiryMs + 1 }]);
+
+    clock.mockRestore();
+    expect(await client.typing({ channelId: "channel" })).toEqual({});
+    expect(requests).toContainEqual({ type: "chat.typing", payload: { channelId: "channel" } });
+  } finally {
+    clock.mockRestore();
+    await client.disconnect();
+  }
+  expect(client.state.typing ?? []).toEqual([]);
 });

@@ -79,6 +79,8 @@ export interface Snapshot {
   accountsRevision?: number;
   bannerImageUrl?: string | null;
   motd?: string;
+  /** Formatted MOTD in the chat markup allowlist, when the message has formatting. */
+  motdHtml?: string;
   targetAudioBitrate?: number;
   maxAttachmentBytes?: number;
   canReorderChannels?: boolean;
@@ -223,6 +225,11 @@ export interface Poke {
 
 export type DirectOperation = "direct.peer" | "direct.inbox" | "direct.history" | "direct.send" | "direct.edit" | "direct.delete" | "direct.poke";
 
+/** A received typing ping. `channelId` is absent for direct messages; `at` is the receiver's clock. */
+export interface TypingEntry { channelId?: string; accountId: string; displayName: string; at: number }
+/** How long a typing indicator lasts after its most recent ping. */
+export const typingExpiryMs = 6000;
+
 export interface VoiceState {
   /** Server origin of the desktop session that produced this state. */
   origin?: string;
@@ -237,6 +244,8 @@ export interface VoiceState {
   lastPoke?: Poke | null;
   /** The latest message that mentioned this account or one of its roles. */
   lastMention?: MessageMention | null;
+  /** Recent typing pings from other accounts; filter by `at` against `typingExpiryMs` when showing them. */
+  typing?: TypingEntry[];
   speaking: string[];
   voice: "idle" | "active" | "muted" | "deafened" | "error";
   voiceError: string | null;
@@ -254,6 +263,7 @@ export interface ServerInfo {
   profilePictures?: boolean;
   maxAttachmentBytes?: number;
   richChat?: boolean;
+  typingIndicators?: boolean;
   maxWebSocketBytes?: number;
   screenSharing?: boolean;
   channelAudioQuality?: boolean;

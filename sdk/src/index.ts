@@ -5,7 +5,7 @@ export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, Sessio
 export { createApi, serverApi } from "./http.js";
 export type {
   AccountPage, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
-  ConnectionDetails, Invitation, Permission, RoleDefinition, ServerCapabilities, ServerPreferences,
+  ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleDefinition, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,
 } from "./http.js";
 export { serverOrigin, webTransport } from "./transport.js";
 export type { ServerSocket, Transport } from "./transport.js";

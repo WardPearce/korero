@@ -65,6 +65,7 @@ export interface AuditPage {
 
 export interface ServerPreferences {
   motd: string;
+  motdHtml: string;
   defaultRole: string;
   canSetDefaultRole: boolean;
   defaultRoles: string[];
@@ -81,6 +82,34 @@ export interface Invitation {
   expiresAt: number | null;
   usesLeft: number | null;
   revokedAt: number | null;
+  /** Accounts that registered through this invitation. */
+  uses: number;
+}
+
+export interface InvitationAnalytics {
+  /** Everyone who created a visible invitation, most uses first. */
+  inviters: { accountId: string; displayName: string; invitations: number; uses: number }[];
+  /** The most recent registrations through an invitation, newest first. */
+  redemptions: {
+    invitationId: string; redeemedAt: number; accountId: string; displayName: string;
+    invitedBy: string; invitedByName: string;
+  }[];
+}
+
+export interface StorageBudget { used: number; limit: number }
+
+export interface ServerMetrics {
+  sampledAt: number;
+  connections: { users: number; connections: number; voiceChannels: number; maxUsers: number };
+  /** Live RTP bitrates in bits per second, summed over every open media transport. */
+  bandwidth: { inboundBitrate: number; outboundBitrate: number; transports: number; egressLimit: number };
+  /** Bytes used against each configured storage budget. */
+  storage: {
+    messages: StorageBudget;
+    attachments: StorageBudget & { enabled: boolean };
+    hostedAccounts: StorageBudget & { accounts: number; accountLimit: number; registration: "open" | "closed" };
+    database: { bytes: number };
+  };
 }
 
 export interface ConnectionDetails {
@@ -175,6 +204,7 @@ export function createApi(origin: string, send: Requester = (request) => webTran
     },
     {
       get: () => request<{ invitations: Invitation[] }>("GET", "admin/invitations"),
+      analytics: { get: () => request<InvitationAnalytics>("GET", "admin/invitations/analytics") },
       post: (body: { expiresAt?: number; expiresInSeconds?: number; uses?: number }) =>
         request<Pick<Invitation, "id" | "expiresAt" | "usesLeft"> & { token: string }>("POST", "admin/invitations", body),
     },
@@ -217,9 +247,10 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       },
       audit: { get: (options?: QueryOptions<{ before?: number; prefix?: string; actorId?: string }>) =>
         request<AuditPage>("GET", "admin/audit", undefined, options?.query) },
+      metrics: { get: () => request<ServerMetrics>("GET", "admin/metrics") },
       preferences: {
         get: () => request<ServerPreferences>("GET", "admin/preferences"),
-        patch: (body: Partial<Pick<ServerPreferences, "motd" | "defaultRole" | "defaultAudioBitrate" | "maxAttachmentMiB">>) =>
+        patch: (body: Partial<Pick<ServerPreferences, "motd" | "motdHtml" | "defaultRole" | "defaultAudioBitrate" | "maxAttachmentMiB">>) =>
           request<ServerPreferences>("PATCH", "admin/preferences", body),
       },
       banner: { patch: (body: { bannerImageUrl: string | null }) => request<typeof body>("PATCH", "admin/banner", body) },
