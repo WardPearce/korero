@@ -6,6 +6,7 @@ import { decodeBase64Url, encodeBase64Url, identityFromPrivateKey } from "./brow
 
 const encoder = new TextEncoder();
 const context = "korero-hosted-account-v1";
+const recoveryContext = "korero-hosted-account-recovery-v1";
 const maxEncryptedLength = 4 * 1024 * 1024;
 const sessionKey = "hosted-account";
 
@@ -28,14 +29,18 @@ function providerOrigin(provider: string) {
 async function accountKeys(password: string, origin: string, username: string) {
   const salt = encoder.encode(JSON.stringify([context, origin, username]));
   const master = await argon2idAsync(password, salt, { m: 65536, t: 3, p: 1, dkLen: 32 });
+  // A signed-in device can export this key for device links and recovery codes.
+  return deriveKeys(master, salt, true);
+}
+
+async function deriveKeys(master: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>, extractable: boolean) {
   const key = await crypto.subtle.importKey("raw", master, "HKDF", false, ["deriveBits", "deriveKey"])
     .finally(() => master.fill(0));
   const derivation = { name: "HKDF", hash: "SHA-256", salt };
   const [credential, encryption] = await Promise.all([
     crypto.subtle.deriveBits({ ...derivation, info: encoder.encode("authentication") }, key, 256),
-    // Extractable so a signed-in device can pass the account to a phone with a device link.
     crypto.subtle.deriveKey({ ...derivation, info: encoder.encode("encryption") }, key,
-      { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]),
+      { name: "AES-GCM", length: 256 }, extractable, ["encrypt", "decrypt"]),
   ]);
   return { credential: encodeBase64Url(credential), encryption };
 }
@@ -53,6 +58,7 @@ interface Profile extends AccountPreferences {
 }
 
 interface Envelope { encryptedData: string; revision: number }
+type RecoveryEnvelope = Envelope & { wrappedKey: string };
 
 export interface HostedLink { origin: string; username: string; credential: string; key: string }
 
@@ -104,6 +110,60 @@ class ProviderError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+function accountUsername(name: string) {
+  const username = name.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_.-]{3,31}$/.test(username)) throw new Error(t("errors.usernameFormat"));
+  return username;
+}
+
+function validatePassword(password: string) {
+  if (Array.from(password).length < 12 || password.length > 256) throw new Error(t("errors.passwordLength"));
+  if (!globalThis.crypto?.subtle) throw new Error(t("errors.httpsRequired"));
+}
+
+function recoveryBinding(origin: string, username: string) {
+  return encoder.encode(JSON.stringify([recoveryContext, origin, username]));
+}
+
+async function importEncryptionKey(encoded: string, errorKey: string) {
+  const raw = decodeBase64Url(encoded);
+  try {
+    if (raw.length !== 32) throw new Error(t(errorKey));
+    return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+  } finally {
+    raw.fill(0);
+  }
+}
+
+type ProviderAction = "register" | "login" | "update" | "recovery/setup" | "recovery/read" | "recovery/reset";
+
+async function providerRequest(origin: string, action: ProviderAction, data: Record<string, unknown>) {
+  const local = import.meta.env.DEV && origin === providerOrigin(defaultAccountProvider);
+  const url = (local ? "" : origin) + "/api/v1/hosted-account/" + action;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(data),
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => { throw new Error(t("errors.providerUnreachable")); });
+  const recovering = action === "recovery/read" || action === "recovery/reset";
+  if (response.status === 401) {
+    throw new ProviderError(401, t(recovering ? "errors.wrongRecoveryCode" : "errors.wrongCredentials"));
+  }
+  if (response.status === 404 && action.startsWith("recovery/")) {
+    throw new ProviderError(404, t("errors.recoveryUnsupported"));
+  }
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    const message = typeof failure?.error?.message === "string" ? failure.error.message : t("errors.providerRejected");
+    throw new ProviderError(response.status, message);
+  }
+  return response;
+}
+
 export class HostedAccount {
   private constructor(readonly origin: string, readonly username: string,
     private readonly credential: string, private readonly encryption: CryptoKey, private readonly sessionId: string) {}
@@ -111,12 +171,8 @@ export class HostedAccount {
   static async open(provider: string, name: string, password: string,
     registration?: AccountPreferences & { privateKey: () => Promise<string> }) {
     const origin = providerOrigin(provider);
-    const username = name.trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9_.-]{3,31}$/.test(username)) {
-      throw new Error(t("errors.usernameFormat"));
-    }
-    if (Array.from(password).length < 12 || password.length > 256) throw new Error(t("errors.passwordLength"));
-    if (!globalThis.crypto?.subtle) throw new Error(t("errors.httpsRequired"));
+    const username = accountUsername(name);
+    validatePassword(password);
 
     const { credential, encryption } = await accountKeys(password, origin, username);
     const account = new HostedAccount(origin, username, credential, encryption, crypto.randomUUID());
@@ -130,7 +186,7 @@ export class HostedAccount {
     } else {
       ({ profile, envelope } = await account.read());
     }
-    return account.persist(profile, envelope);
+    return account.persist(envelope, account.identityResult(profile));
   }
 
   // Sign in with the provider, username, credential, and encryption key from a device link.
@@ -141,17 +197,13 @@ export class HostedAccount {
         typeof link.credential !== "string" || typeof link.key !== "string") {
       throw new Error(t("errors.linkDamaged"));
     }
-    const raw = decodeBase64Url(link.key);
-    if (raw.length !== 32) throw new Error(t("errors.linkDamaged"));
-    const encryption = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"])
-      .finally(() => raw.fill(0));
+    const encryption = await importEncryptionKey(link.key, "errors.linkDamaged");
     const account = new HostedAccount(origin, username, link.credential, encryption, crypto.randomUUID());
     const { profile, envelope } = await account.read();
-    return account.persist(profile, envelope);
+    return account.persist(envelope, account.identityResult(profile));
   }
 
-  private async persist(profile: Profile, envelope: Envelope) {
-    const result = this.identityResult(profile);
+  private async persist(envelope: Envelope, result: ReturnType<HostedAccount["identityResult"]>) {
     const sealedCredential = await encrypt(this.encryption, encoder.encode(this.credential), this.additionalData(this.sessionId));
     const value: StoredSession = { id: this.sessionId, origin: this.origin, username: this.username,
       credential: sealedCredential, encryption: this.encryption, envelope };
@@ -160,14 +212,66 @@ export class HostedAccount {
   }
 
   async linkData(): Promise<HostedLink> {
-    if (!this.encryption.extractable) {
-      throw new Error(t("errors.signInAgainToLink"));
-    }
+    const key = await this.exportEncryptionKey("errors.signInAgainToLink");
+    return { origin: this.origin, username: this.username, credential: this.credential, key };
+  }
+
+  private async exportEncryptionKey(errorKey: string) {
+    if (!this.encryption.extractable) throw new Error(t(errorKey));
     const key = new Uint8Array(await crypto.subtle.exportKey("raw", this.encryption));
     try {
-      return { origin: this.origin, username: this.username, credential: this.credential, key: encodeBase64Url(key) };
+      return encodeBase64Url(key);
     } finally {
       key.fill(0);
+    }
+  }
+
+  async createRecoveryCode() {
+    const key = await this.exportEncryptionKey("errors.signInAgainToCreateRecoveryCode");
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    const code = encodeBase64Url(secret);
+    const binding = recoveryBinding(this.origin, this.username);
+    const recovery = await deriveKeys(secret, binding, false);
+    const wrappedKey = await encrypt(recovery.encryption, encoder.encode(key), binding);
+    await this.request("recovery/setup", { recoveryCredential: recovery.credential, wrappedKey });
+    return code;
+  }
+
+  static async resetPassword(provider: string, name: string, code: string, password: string) {
+    const origin = providerOrigin(provider);
+    const username = accountUsername(name);
+    validatePassword(password);
+    const normalized = code.trim();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) throw new Error(t("errors.recoveryCodeFormat"));
+    const binding = recoveryBinding(origin, username);
+    const recovery = await deriveKeys(decodeBase64Url(normalized), binding, false);
+    const recoveryCredentials = { username, recoveryCredential: recovery.credential };
+    const nextKeys = await accountKeys(password, origin, username);
+    const next = new HostedAccount(origin, username, nextKeys.credential, nextKeys.encryption, crypto.randomUUID());
+    for (let attempt = 0;; attempt++) {
+      const response = await providerRequest(origin, "recovery/read", recoveryCredentials);
+      const envelope: RecoveryEnvelope = await response.json().catch(() => null);
+      let encryption: CryptoKey;
+      try {
+        if (typeof envelope.wrappedKey !== "string" || !/^[A-Za-z0-9_-]{95}$/.test(envelope.wrappedKey)) throw new Error();
+        const key = await decrypt(recovery.encryption, envelope.wrappedKey, binding);
+        encryption = await importEncryptionKey(key, "errors.accountDataDamaged");
+      } catch {
+        throw new Error(t("errors.accountDataDamaged"));
+      }
+      const profile = await next.openEnvelope(envelope, encryption);
+      const result = next.identityResult(profile);
+      const { revision } = envelope;
+      const encryptedData = await next.seal(profile, revision + 1);
+      try {
+        await providerRequest(origin, "recovery/reset", {
+          ...recoveryCredentials, revision, newCredential: next.credential, encryptedData,
+        });
+      } catch (error) {
+        if (error instanceof ProviderError && error.status === 409 && attempt < 2) continue;
+        throw error;
+      }
+      return next.persist({ encryptedData, revision: revision + 1 }, result);
     }
   }
 
@@ -199,25 +303,8 @@ export class HostedAccount {
     });
   }
 
-  private async request(action: "register" | "login" | "update", data: Record<string, unknown> = {}) {
-    const local = import.meta.env.DEV && this.origin === providerOrigin(defaultAccountProvider);
-    const url = (local ? "" : this.origin) + "/api/v1/hosted-account/" + action;
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...data, username: this.username, credential: this.credential }),
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    }).catch(() => { throw new Error(t("errors.providerUnreachable")); });
-    if (response.status === 401) throw new ProviderError(401, t("errors.wrongCredentials"));
-    if (!response.ok) {
-      const failure = await response.json().catch(() => null);
-      const message = typeof failure?.error?.message === "string" ? failure.error.message : t("errors.providerRejected");
-      throw new ProviderError(response.status, message);
-    }
-    return response;
+  private request(action: "register" | "login" | "update" | "recovery/setup", data: Record<string, unknown> = {}) {
+    return providerRequest(this.origin, action, { ...data, username: this.username, credential: this.credential });
   }
 
   private additionalData(binding: number | string) {
@@ -238,12 +325,12 @@ export class HostedAccount {
     return { profile: await this.openEnvelope(envelope), envelope };
   }
 
-  private async openEnvelope(envelope: Envelope) {
+  private async openEnvelope(envelope: Envelope, encryption = this.encryption) {
     try {
       const { encryptedData, revision } = envelope;
       if (typeof encryptedData !== "string" || encryptedData.length > maxEncryptedLength ||
           typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) throw new Error();
-      const profile: Profile = JSON.parse(await decrypt(this.encryption, encryptedData, this.additionalData(revision)));
+      const profile: Profile = JSON.parse(await decrypt(encryption, encryptedData, this.additionalData(revision)));
       if (typeof profile.privateKey !== "string" || !Array.isArray(profile.servers) || !profile.servers.every(isSavedServer)) {
         throw new Error();
       }

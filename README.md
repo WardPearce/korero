@@ -205,7 +205,6 @@ Contributions are welcome. Start with these guides:
 
 - [Architecture](docs/architecture.md)
 - [Client architecture and build](docs/frontend-architecture.md)
-- [Security](docs/security.md)
 
 # License
 

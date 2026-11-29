@@ -140,7 +140,7 @@ ticket_seconds = 20
 # Window in which retrying an already-used refresh token yields the same new credential
 # pair instead of revoking the device session. Valid: 1-60 seconds.
 refresh_retry_seconds = 10
-# Maximum independently revocable device sessions per account. Valid: 1-1000.
+# Maximum active device sessions per account. A new sign-in revokes the oldest sessions as needed. Valid: 1-1000.
 max_sessions = 32
 
 # ---------------------------------------------------------------------------

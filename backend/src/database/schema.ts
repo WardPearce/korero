@@ -27,6 +27,8 @@ export const hostedAccounts = sqliteTable("hosted_accounts", {
   credentialDigest: text("credential_digest").notNull(),
   encryptedData: text("encrypted_data").notNull(),
   revision: integer().notNull(),
+  recoveryDigest: text("recovery_digest"),
+  wrappedKey: text("wrapped_key"),
 });
 export const hostedAccountUsage = sqliteTable("hosted_account_usage", {
   id: integer().primaryKey(), bytes: integer().notNull(),

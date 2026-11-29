@@ -223,7 +223,7 @@ export class Auth {
   async bootstrap(client: string, token: string, name: string, device: string, identity: IdentityChallenge, password?: string) {
     if (hasOwner(this.db)) fail("NOT_FOUND");
     const hash = await this.verifyPassword(client, password);
-    const { result, created } = this.db.transaction((tx) => {
+    const { result, created, revoked } = this.db.transaction((tx) => {
       if (hasOwner(tx)) fail("NOT_FOUND");
       if (this.passwordHash() !== hash) fail("CONFLICT");
       const row = tx.select().from(setup).where(eq(setup.id, 1)).get();
@@ -235,12 +235,14 @@ export class Auth {
         if (isBanned(tx, existing.accountId)) fail("FORBIDDEN");
         tx.insert(accountRoles).values({ accountId: existing.accountId, role: "Owner" }).onConflictDoNothing().run();
         audit(tx, existing.accountId, "setup.consumed", existing.accountId);
-        return { created: false, result: { account: getAccount(tx, existing.accountId), ...this.createSession(tx, existing.accountId, device) } };
+        const { credentials, revoked } = this.createSession(tx, existing.accountId, device);
+        return { created: false, result: { account: getAccount(tx, existing.accountId), ...credentials }, revoked };
       }
       const result = this.createAccount(tx, name, device, "Owner", identity);
       audit(tx, result.account.id, "setup.consumed", result.account.id);
-      return { created: true, result };
+      return { created: true, result, revoked: [] };
     }, { behavior: "immediate" });
+    this.notifyRevoked(revoked);
     if (created) this.onAccountCreated();
     else this.onAccountChanged(result.account.id);
     return result;
@@ -293,7 +295,8 @@ export class Auth {
     db.insert(accountRoles).values(assigned.map((name) => ({ accountId: id, role: name }))).run();
     db.insert(accountIdentities).values({ accountId: id, publicKey, origin, joinedViaInvitation }).run();
     audit(db, id, "identity.attached", id);
-    return { account: getAccount(db, id), ...this.createSession(db, id, device) };
+    const { credentials } = this.createSession(db, id, device);
+    return { account: getAccount(db, id), ...credentials };
   }
 
   challengeIdentity(source: string, serverId: string, operation: IdentityOperation, publicKey: string, deviceName: string, origin: string) {
@@ -340,19 +343,28 @@ export class Auth {
     // Check the enrolled origin only after proof of key ownership.
     if (identity.origin !== origin) fail("AUTH_FAILED");
     const hash = identity.joinedViaInvitation ? undefined : await this.verifyPassword(client, password);
-    return this.db.transaction((tx) => {
+    const { result, revoked } = this.db.transaction((tx) => {
       const row = tx.select().from(accountIdentities).where(eq(accountIdentities.publicKey, publicKey)).get();
       if (!row) fail("NOT_FOUND");
       if (!row.joinedViaInvitation && this.passwordHash() !== hash) fail("CONFLICT");
       if (isBanned(tx, row.accountId)) fail("FORBIDDEN");
-      return { account: getAccount(tx, row.accountId), ...this.createSession(tx, row.accountId, deviceName) };
+      const { credentials, revoked } = this.createSession(tx, row.accountId, deviceName);
+      return { result: { account: getAccount(tx, row.accountId), ...credentials }, revoked };
     }, { behavior: "immediate" });
+    this.notifyRevoked(revoked);
+    return result;
   }
 
   private createSession(db: Queries, accountId: string, deviceName: string) {
     const now = Date.now();
-    const active = db.select({ total: count() }).from(sessions).where(and(eq(sessions.accountId, accountId), activeAt(now))).get()!;
-    if (active.total >= this.config.authentication.max_sessions) fail("LIMIT");
+    const active = and(eq(sessions.accountId, accountId), activeAt(now));
+    const { total } = db.select({ total: count() }).from(sessions).where(active).get()!;
+    const overflow = total + 1 - this.config.authentication.max_sessions;
+    const revoked = overflow > 0 ? this.markRevoked(db, inArray(sessions.id,
+      db.select({ id: sessions.id }).from(sessions).where(active)
+        .orderBy(sessions.createdAt, sql`rowid`).limit(overflow))) : [];
+    for (const { id } of revoked) audit(db, accountId, "session.revoked", id, { reason: "session_limit" });
+
     const sessionId = randomUUID();
     const accessToken = randomToken();
     const refreshToken = randomToken();
@@ -363,7 +375,7 @@ export class Auth {
       accessDigest: this.credentials.digest("access", accessToken), accessExpires: accessExpiresAt,
       refreshDigest: this.credentials.digest("refresh", refreshToken),
     }).run();
-    return { sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt };
+    return { credentials: { sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt }, revoked };
   }
 
   getSession(id: string) { return findSession(this.db, eq(sessions.id, id)); }
@@ -457,10 +469,11 @@ export class Auth {
     this.notifyRevoked(revoked);
   }
 
-  listSessions(accountId: string) {
+  listSessions(session: Session) {
     const { id, deviceName, createdAt, lastActive, expiresAt } = sessions;
     return this.db.select({ id, deviceName, createdAt, lastActive, expiresAt }).from(sessions)
-      .where(and(eq(sessions.accountId, accountId), activeAt(Date.now()))).orderBy(createdAt).all();
+      .where(and(eq(sessions.accountId, session.accountId), activeAt(Date.now()))).orderBy(createdAt).all()
+      .map((entry) => ({ ...entry, current: entry.id === session.id }));
   }
 
   sweep(now: number, persistent: boolean) {

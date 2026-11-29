@@ -23,6 +23,9 @@
   let provider = $state(defaultAccountProvider);
   let username = $state("");
   let password = $state("");
+  let confirmation = $state("");
+  let recoveryCode = $state("");
+  let resetting = $state(false);
   let creating = $state(false);
   let importing = $state(false);
   let file = $state<File>();
@@ -41,6 +44,14 @@
   function toggleMode() {
     creating = !creating;
     password = "";
+    error = "";
+  }
+
+  function toggleReset() {
+    resetting = !resetting;
+    password = "";
+    confirmation = "";
+    recoveryCode = "";
     error = "";
   }
 
@@ -65,10 +76,14 @@
     busy = true;
     error = "";
     try {
-      const result = migration ? await migration.submit(provider, username, password)
-        : await HostedAccount.open(provider, username, password,
-          creating ? { privateKey: createPrivateKey, servers: [], appearance: readAppearance() } : undefined);
+      if (resetting && password !== confirmation) throw new Error($_("errors.passwordMismatch"));
+      const result = resetting ? await HostedAccount.resetPassword(provider, username, recoveryCode, password)
+        : migration ? await migration.submit(provider, username, password)
+          : await HostedAccount.open(provider, username, password,
+            creating ? { privateKey: createPrivateKey, servers: [], appearance: readAppearance() } : undefined);
       password = "";
+      confirmation = "";
+      recoveryCode = "";
       passphrase = "";
       file = undefined;
       oncomplete(result);
@@ -81,9 +96,9 @@
 </script>
 
 <Modal {open} title={migration ? (migration.origin ? $_("account.titleTransfer") : $_("account.titleConvert"))
-    : creating ? $_("account.titleCreate") : $_("account.titleSignIn")}
+    : resetting ? $_("account.resetPassword") : creating ? $_("account.titleCreate") : $_("account.titleSignIn")}
   description={migration ? $_("account.descriptionMigrate")
-    : $_("account.description")}
+    : resetting ? $_("account.resetDescription") : $_("account.description")}
   dismissible={false}>
   {#snippet icon()}<Fingerprint size={22} />{/snippet}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
@@ -92,10 +107,21 @@
       bind:value={provider} disabled={busy} placeholder={defaultAccountProvider} /></label>
     <label>{$_("identity.username")}<Input autocomplete="username" required spellcheck="false" autocapitalize="off" maxlength={32}
       bind:value={username} disabled={busy} /></label>
-    {#key registering}
-      <PasswordField label={$_("account.password")} required minlength={12} maxlength={256}
-        autocomplete={registering ? "new-password" : "current-password"} bind:value={password} disabled={busy} />
+    {#if resetting}
+      <PasswordField label={$_("account.recoveryCode")} required autocomplete="off" bind:value={recoveryCode} disabled={busy} />
+    {/if}
+    {#key registering || resetting}
+      <PasswordField label={$_(resetting ? "account.newPassword" : "account.password")} required minlength={12} maxlength={256}
+        autocomplete={registering || resetting ? "new-password" : "current-password"} bind:value={password} disabled={busy} />
     {/key}
+    {#if resetting}
+      <PasswordField label={$_("account.confirmNewPassword")} required minlength={12} maxlength={256}
+        autocomplete="new-password" bind:value={confirmation} disabled={busy} />
+    {:else if !registering}
+      <Button variant="link" class="justify-self-start px-0" type="button" disabled={busy} onclick={toggleReset}>
+        {$_("account.forgotPassword")}
+      </Button>
+    {/if}
     {#if creating}
       <Checkbox label={$_("identity.local.useBackup")} bind:checked={importing} disabled={busy} />
       {#if importing}
@@ -105,16 +131,17 @@
       {/if}
     {/if}
     <div class="dialog-actions">
-      <Button variant="outline" type="button" disabled={busy} onclick={migration ? continueLocally : toggleMode}>
-        {migration ? $_("common.cancel") : creating ? $_("account.backToSignIn") : $_("account.createAccount")}
+      <Button variant="outline" type="button" disabled={busy} onclick={migration ? continueLocally : resetting ? toggleReset : toggleMode}>
+        {migration ? $_("common.cancel") : creating || resetting ? $_("account.backToSignIn") : $_("account.createAccount")}
       </Button>
       <Button variant="default" type="submit" disabled={busy}>
         {migration?.origin ? (busy ? $_("account.transferring") : $_("account.transfer"))
+          : resetting ? $_(busy ? "account.resetting" : "account.resetPassword")
           : registering ? (busy ? $_("account.creating") : $_("account.createAccount")) : (busy ? $_("account.signingIn") : $_("account.signIn"))}
       </Button>
     </div>
   </form>
-  {#if !migration}
+  {#if !migration && !resetting}
     <div class="local-option">
       <Button variant="outline" class="w-full" type="button" disabled={busy} onclick={continueLocally}
         aria-describedby="local-identity-hint">{$_("account.continueLocal")}</Button>

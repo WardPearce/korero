@@ -1,6 +1,8 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import ProfilePictureSettings from "#lib/components/ProfilePictureSettings.svelte";
+  import ServerSessions from "#lib/components/ServerSessions.svelte";
+  import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { ArrowDownLeft, LogOut, UserRound } from "@lucide/svelte";
@@ -17,6 +19,11 @@
   let profileError = $state("");
   let signOutError = $state("");
   let saving = $state(false);
+  let recoveryOpen = $state(false);
+  let recoveryBusy = $state(false);
+  let recoveryCode = $state("");
+  let recoveryError = $state("");
+  let recoveryCopied = $state(false);
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -45,6 +52,38 @@
     signOutError = "";
     if (!await workspace.signOut()) signOutError = workspace.actionError;
   }
+
+  async function createRecoveryCode() {
+    if (recoveryBusy) return;
+    recoveryBusy = true;
+    recoveryError = "";
+    try {
+      recoveryCode = await workspace.createAccountRecoveryCode();
+    } catch (error) {
+      recoveryError = messageFrom(error);
+    } finally {
+      recoveryBusy = false;
+    }
+  }
+
+  function showRecovery(open: boolean) {
+    recoveryOpen = open;
+    recoveryCode = "";
+    recoveryError = "";
+    recoveryCopied = false;
+  }
+
+  async function copyRecoveryCode() {
+    try {
+      await navigator.clipboard.writeText(recoveryCode);
+      if (recoveryOpen) {
+        recoveryCopied = true;
+        recoveryError = "";
+      }
+    } catch {
+      if (recoveryOpen) recoveryError = $_("settings.account.recoveryCopyFailed");
+    }
+  }
 </script>
 
 <svelte:head>
@@ -70,6 +109,39 @@
         </div>
         {#if signOutError}<p class="form-error" role="alert">{signOutError}</p>{/if}
       </section>
+      <section class="settings-card" aria-labelledby="recovery-heading">
+        <div class="settings-row">
+          <div class="settings-heading">
+            <h2 id="recovery-heading">{$_("account.recoveryCode")}</h2>
+            <p class="field-hint">{$_("settings.account.recoveryHint")}</p>
+          </div>
+          <Button variant="outline" onclick={() => showRecovery(true)}>{$_("settings.account.createRecoveryCode")}</Button>
+        </div>
+      </section>
+      {#if recoveryOpen}
+        <Modal bind:open={() => recoveryOpen, showRecovery} dismissible={!recoveryBusy}
+          title={$_("account.recoveryCode")}
+          description={$_(recoveryCode ? "settings.account.recoverySave" : "settings.account.recoveryReplace")}>
+          {#if recoveryCode}
+            <Input aria-label={$_("account.recoveryCode")} readonly value={recoveryCode}
+              onclick={(event) => event.currentTarget.select()} class="font-mono" />
+          {/if}
+          {#if recoveryCopied}<p class="form-status" role="status">{$_("settings.account.recoveryCopied")}</p>{/if}
+          {#if recoveryError}<p class="form-error" role="alert">{recoveryError}</p>{/if}
+          <div class="dialog-actions">
+            <Button variant="outline" disabled={recoveryBusy} onclick={() => showRecovery(false)}>
+              {$_(recoveryCode ? "common.done" : "common.cancel")}
+            </Button>
+            {#if recoveryCode}
+              <Button onclick={copyRecoveryCode}>{$_("settings.account.copyRecoveryCode")}</Button>
+            {:else}
+              <Button disabled={recoveryBusy} onclick={createRecoveryCode}>
+                {$_(recoveryBusy ? "common.saving" : "settings.account.createRecoveryCode")}
+              </Button>
+            {/if}
+          </div>
+        </Modal>
+      {/if}
     {/if}
     {#if account}
       <form class="dialog-form settings-card" aria-labelledby="server-profile-heading" onsubmit={save}>
@@ -92,6 +164,9 @@
       {#if workspace.profilePictures}
         {#key workspace.view.snapshot?.connectionId}<ProfilePictureSettings {account} />{/key}
       {/if}
+      {#key workspace.view.snapshot?.connectionId}
+        <ServerSessions origin={workspace.serverOrigin} serverName={workspace.serverTitle} />
+      {/key}
     {:else}
       <p class="notice">{$_("settings.account.connectFirst")}</p>
     {/if}

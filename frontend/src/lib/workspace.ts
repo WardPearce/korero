@@ -12,6 +12,7 @@ interface Workspace {
   readonly identity: { provider?: string; username: string; publicKey: string } | undefined;
   showAccountSetup(): void;
   createDeviceLink(): Promise<DeviceLink>;
+  createAccountRecoveryCode(): Promise<string>;
   signOut(): Promise<boolean>;
   readonly appearance: Appearance;
   updateAppearance(edit: (appearance: Appearance) => Appearance): Promise<boolean>;

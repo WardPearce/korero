@@ -34,12 +34,18 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | POST `/api/v1/auth/logout` | Access token | — | `{}` |
 | POST `/api/v1/auth/logout-all` | Access token | — | `{}` |
 | POST `/api/v1/auth/connection-ticket` | Access token | — | `{ticket, expiresAt}` |
+| POST `/api/v1/hosted-account/register` | Hosted registration policy | `username, credential, encryptedData` | `{revision}` |
+| POST `/api/v1/hosted-account/login` | Hosted credential in body | `username, credential` | `{revision, encryptedData}` |
+| POST `/api/v1/hosted-account/update` | Hosted credential in body | `username, credential, revision, encryptedData` | `{revision}` |
+| POST `/api/v1/hosted-account/recovery/setup` | Hosted credential in body | `username, credential, recoveryCredential, wrappedKey` | `{}` |
+| POST `/api/v1/hosted-account/recovery/read` | Recovery credential in body | `username, recoveryCredential` | `{revision, encryptedData, wrappedKey}` |
+| POST `/api/v1/hosted-account/recovery/reset` | Recovery credential in body | `username, recoveryCredential, newCredential, revision, encryptedData` | `{revision}` |
 | GET `/api/v1/connections/:id` | Access token for the same session or a viewer with access to the member’s channel | — | `{displayName, channelName, connectedSeconds, latencyMs}` |
 | GET `/api/v1/account` | Access token | — | Account |
 | PATCH `/api/v1/account` | Access token | `displayName` | Account |
 | PATCH `/api/v1/account/picture` | Access token | `data`, a base64 PNG or `null` to remove the picture | `{avatarId}` |
 | GET `/api/v1/account/picture/:accountId` | Access token | — | `{avatarId, data}`, with both fields null when there is no picture |
-| GET `/api/v1/account/sessions` | Access token | — | Array of `id, deviceName, createdAt, lastActive, expiresAt` |
+| GET `/api/v1/account/sessions` | Access token | — | Array of active sessions for the caller’s account with `id, deviceName, createdAt, lastActive, expiresAt, current`. `current` is true for the session that authenticated the request. |
 | POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, name, data` | `{messageId}` |
 | GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId` | `{data}` |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |

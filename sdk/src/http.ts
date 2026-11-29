@@ -119,6 +119,16 @@ export interface ConnectionDetails {
   latencyMs: number | null;
 }
 
+export interface AccountSession {
+  id: string;
+  deviceName: string;
+  createdAt: number;
+  lastActive: number;
+  expiresAt: number;
+  /** Whether this session authenticated the request. Older servers may omit this field. */
+  current?: boolean;
+}
+
 export interface ServerCapabilities {
   protocolVersions: number[];
   websocketPath: string;
@@ -221,7 +231,7 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       picture: accountPicture,
       sessions: Object.assign(
         ({ id }: { id: string }) => ({ delete: () => request<Empty>("DELETE", "account/sessions/" + encodeURIComponent(id)) }),
-        { get: () => request<{ id: string; deviceName: string; createdAt: number; lastActive: number; expiresAt: number }[]>("GET", "account/sessions") },
+        { get: () => request<AccountSession[]>("GET", "account/sessions") },
       ),
     },
     connections: ({ id }: { id: string }) => ({

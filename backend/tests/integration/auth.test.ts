@@ -93,6 +93,75 @@ test("enrollment binds the key to the account and each sign-in requires a fresh 
   } finally { await server.cleanup(); }
 }, 10000);
 
+test("signing in at the device session cap replaces the oldest active session", async () => {
+  const server = await fixture({ environment: { VOICE_AUTHENTICATION_MAX_SESSIONS: "2" } });
+  try {
+    const identity = testIdentity();
+    const oldest = await server.register("Existing member", identity);
+    const login = async (deviceName: string) => server.call<Device>(base + "identity/login",
+      await server.proof("login", identity, deviceName));
+    const second = await login("Second device");
+    expect(second.response.status).toBe(200);
+    const socket = await server.ws(oldest);
+    const { payload: { ticket } } = await server.call<{ ticket: string }>(base + "connection-ticket", {}, oldest.accessToken);
+
+    const newest = await login("Third device");
+    expect(newest.response.status).toBe(200);
+    expect((await socket.closed).code).toBe(4401);
+    expect((await server.fail("/api/v1/account", undefined, oldest.accessToken)).status).toBe(401);
+    expect((await server.fail(base + "refresh", { refreshToken: oldest.refreshToken })).status).toBe(401);
+    const pending = await openSocket(server.origin, server.tls);
+    await expect(pending.rpc("connection.authenticate", { ticket, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    pending.close();
+
+    expect((await server.fail("/api/v1/account", undefined, second.payload.accessToken)).status).toBe(200);
+    const sessions = await server.call<{ id: string }[]>("/api/v1/account/sessions", undefined, newest.payload.accessToken);
+    expect(sessions.response.status).toBe(200);
+    expect(sessions.payload.map(({ id }) => id).sort()).toEqual([second.payload.sessionId, newest.payload.sessionId].sort());
+  } finally { await server.cleanup(); }
+});
+
+test("users can list and revoke only their own server sessions", async () => {
+  const server = await fixture();
+  try {
+    const path = "/api/v1/account/sessions";
+    const identity = testIdentity();
+    const current = await server.register("Existing member", identity);
+    const { payload: other } = await server.call<Device>(base + "identity/login",
+      await server.proof("login", identity, "Second device"));
+    const stranger = await server.register("Different account");
+    const list = async (access: string) => {
+      const { response, payload } = await server.call<{ id: string; deviceName: string; current: boolean }[]>(path, undefined, access);
+      expect(response.status).toBe(200);
+      return payload;
+    };
+    const revoke = (access: string, id: string) => server.call(`${path}/${id}`, undefined, access, "DELETE");
+    expect((await server.fail(path)).status).toBe(401);
+    expect(await list(current.accessToken)).toMatchObject([
+      { id: current.sessionId, current: true },
+      { id: other.sessionId, deviceName: "Second device", current: false },
+    ]);
+    expect(await list(other.accessToken)).toMatchObject([
+      { id: current.sessionId, current: false }, { id: other.sessionId, current: true },
+    ]);
+    await revoke(stranger.accessToken, other.sessionId);
+    expect(await list(other.accessToken)).toHaveLength(2);
+
+    const socket = await server.ws(other);
+    const { payload: { ticket } } = await server.call<{ ticket: string }>(base + "connection-ticket", {}, other.accessToken);
+    expect((await revoke(current.accessToken, other.sessionId)).response.status).toBe(200);
+    expect((await socket.closed).code).toBe(4401);
+    expect((await server.fail(path, undefined, other.accessToken)).status).toBe(401);
+    expect((await server.fail(base + "refresh", { refreshToken: other.refreshToken })).status).toBe(401);
+    const pending = await openSocket(server.origin, server.tls);
+    await expect(pending.rpc("connection.authenticate", { ticket, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    pending.close();
+    expect(await list(current.accessToken)).toMatchObject([{ id: current.sessionId, current: true }]);
+    expect((await revoke(current.accessToken, current.sessionId)).response.status).toBe(200);
+    expect((await server.fail(path, undefined, current.accessToken)).status).toBe(401);
+  } finally { await server.cleanup(); }
+});
+
 test("owner bootstrap is atomic and replay revokes a live session after concurrent refreshes", async () => {
   const server = await fixture({ environment: { VOICE_AUTHENTICATION_REFRESH_RETRY_SECONDS: "1" } });
   try {
@@ -212,11 +281,13 @@ test("accounts carry every role they hold, ordered by rank", async () => {
 });
 
 test("bootstrapping an existing account adds Owner without dropping its roles", async () => {
-  const server = await fixture();
+  const server = await fixture({ environment: { VOICE_AUTHENTICATION_MAX_SESSIONS: "1" } });
   try {
     const identity = testIdentity();
-    await server.register("Promoted", identity);
+    const member = await server.register("Promoted", identity);
+    const socket = await server.ws(member);
     const owner = await server.owner(identity);
     expect(owner.account).toMatchObject({ role: "Owner", roles: ["Owner", "Member"] });
+    expect((await socket.closed).code).toBe(4401);
   } finally { await server.cleanup(); }
 });

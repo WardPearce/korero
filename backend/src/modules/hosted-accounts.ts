@@ -5,11 +5,14 @@ import { hostedAccounts, hostedAccountUsage } from "../database/schema";
 import { equalDigest, type Credentials } from "../security/credentials";
 import { fail, ProtocolError } from "../security/errors";
 
+type CredentialDomain = "hosted-account" | "hosted-recovery";
+type HostedAccountRow = typeof hostedAccounts.$inferInsert;
+
 export class HostedAccounts {
   constructor(private readonly db: Store, private readonly credentials: Credentials, private readonly config: Config) {}
 
-  private digest(username: string, credential: string) {
-    return this.credentials.digest("hosted-account", `${username}\0${credential}`);
+  private digest(username: string, credential: string, domain: CredentialDomain = "hosted-account") {
+    return this.credentials.digest(domain, `${username}\0${credential}`);
   }
 
   requireOpenRegistration() {
@@ -45,11 +48,13 @@ export class HostedAccounts {
     return { revision };
   }
 
-  private authenticate(db: Queries, username: string, credential: string) {
-    const account = db.select({ credentialDigest: hostedAccounts.credentialDigest })
+  private authenticate(db: Queries, username: string, credential: string, domain: CredentialDomain = "hosted-account") {
+    const account = db.select({ credentialDigest: hostedAccounts.credentialDigest, recoveryDigest: hostedAccounts.recoveryDigest })
       .from(hostedAccounts).where(eq(hostedAccounts.username, username)).get();
-    const valid = equalDigest(account?.credentialDigest ?? "0".repeat(64), this.digest(username, credential));
-    if (!account || !valid) fail("AUTH_FAILED");
+    const digest = domain === "hosted-recovery" ? account?.recoveryDigest : account?.credentialDigest;
+    const valid = equalDigest(digest ?? "0".repeat(64), this.digest(username, credential, domain));
+    if (!account || !digest || !valid) fail("AUTH_FAILED");
+    return account;
   }
 
   read(username: string, credential: string) {
@@ -61,11 +66,45 @@ export class HostedAccounts {
   update(username: string, credential: string, revision: number, encryptedData: string) {
     return this.write((tx) => {
       this.authenticate(tx, username, credential);
-      const updated = tx.update(hostedAccounts).set({ encryptedData, revision: revision + 1 })
-        .where(and(eq(hostedAccounts.username, username), eq(hostedAccounts.revision, revision)))
-        .returning({ revision: hostedAccounts.revision }).get();
-      if (!updated) fail("CONFLICT");
-      return updated;
+      return this.replaceEnvelope(tx, username, revision, { encryptedData });
     });
+  }
+
+  setRecovery(username: string, credential: string, recoveryCredential: string, wrappedKey: string) {
+    return this.write((tx) => {
+      this.authenticate(tx, username, credential);
+      tx.update(hostedAccounts).set({ recoveryDigest: this.digest(username, recoveryCredential, "hosted-recovery"), wrappedKey })
+        .where(eq(hostedAccounts.username, username)).run();
+      return {};
+    });
+  }
+
+  readRecovery(username: string, recoveryCredential: string) {
+    this.authenticate(this.db, username, recoveryCredential, "hosted-recovery");
+    return this.db.select({
+      encryptedData: hostedAccounts.encryptedData, revision: hostedAccounts.revision, wrappedKey: hostedAccounts.wrappedKey,
+    }).from(hostedAccounts).where(eq(hostedAccounts.username, username)).get()!;
+  }
+
+  resetPassword(username: string, recoveryCredential: string, newCredential: string, revision: number, encryptedData: string) {
+    return this.write((tx) => {
+      const account = this.authenticate(tx, username, recoveryCredential, "hosted-recovery");
+      const credentialDigest = this.digest(username, newCredential);
+      if (equalDigest(account.credentialDigest, credentialDigest)) {
+        throw new ProtocolError("INVALID_REQUEST", "Choose a password different from your previous password.");
+      }
+      return this.replaceEnvelope(tx, username, revision, {
+        encryptedData, credentialDigest, recoveryDigest: null, wrappedKey: null,
+      });
+    });
+  }
+
+  private replaceEnvelope(db: Queries, username: string, revision: number,
+    values: Pick<HostedAccountRow, "encryptedData"> & Partial<Pick<HostedAccountRow, "credentialDigest" | "recoveryDigest" | "wrappedKey">>) {
+    const updated = db.update(hostedAccounts).set({ ...values, revision: revision + 1 })
+      .where(and(eq(hostedAccounts.username, username), eq(hostedAccounts.revision, revision)))
+      .returning({ revision: hostedAccounts.revision }).get();
+    if (!updated) fail("CONFLICT");
+    return updated;
   }
 }

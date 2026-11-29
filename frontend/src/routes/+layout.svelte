@@ -69,7 +69,7 @@
   });
 
   type Target = { origin: string; info: ServerInfo };
-  const deviceName = "Korero.chat";
+  const deviceName = desktopApp() ? "Korero.chat Desktop" : mobileApp() ? "Korero.chat Mobile" : "Korero.chat Web";
 
   let viewport = $state(1200);
   const mobileVoice = $derived(mobileApp() || viewport <= 760);
@@ -241,6 +241,10 @@
       const profile = await readLocalIdentity();
       if (!profile) throw new Error(t("app.noIdentityToLink"));
       return createLocalDeviceLink(profile);
+    },
+    async createAccountRecoveryCode() {
+      if (!hostedAccount) throw new Error(t("errors.recoveryUnsupported"));
+      return hostedAccount.createRecoveryCode();
     },
     signOut,
     get appearance() { return appearance; },

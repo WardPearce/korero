@@ -193,7 +193,8 @@ export class DesktopSession {
   #retry(error) {
     this.#clearWire();
     if (this.#abort.signal.aborted) return;
-    if (error.message.startsWith("AUTH_FAILED:") || error.message.includes("(4403)")) {
+    if (error.message.startsWith("AUTH_FAILED:") || error.message.includes("(4403)") ||
+        error.message === "Server closed signaling (4401): Session revoked") {
       this.started = false;
       this.#show({ ...offlineView(this.server.origin), phase: "error", error: error.message });
       return;

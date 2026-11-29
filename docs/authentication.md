@@ -30,6 +30,38 @@ saved sign-in on that device.
 With local setup, the device stores the private key and saved servers. Voice
 server sign-in continues to use Ed25519 challenges in both modes.
 
+### Resetting a hosted account password
+
+While signed in, open **Account** settings and choose **Create recovery code**.
+Save the code with the provider address and username in a safe place. The app
+shows the code once. Generating another code replaces the previous one.
+
+Choose **Forgot password?** on the sign-in screen, enter the saved code, and
+choose a new password. The client decrypts the existing profile and encrypts it
+with the new password. The provider updates the profile and sign-in credential
+together and consumes the recovery code. Sign in again on your other devices to
+resume syncing, and create a fresh recovery code after resetting. Previously saved
+device copies and existing voice server sessions remain usable.
+
+The code contains 256 random bits. The client derives a separate recovery
+credential and encryption key with HKDF-SHA-256. The provider stores a verifier
+for that credential and an encrypted copy of the profile encryption key. Anyone
+with the code can decrypt the profile and reset the password. Recovery requires
+a saved code or a signed-in device that can create one, and a provider running
+a server version that supports recovery. Devices signed in before device links
+were introduced may need to sign in again before they can create a code.
+
+For interoperability, decode the unpadded base64url code and use the resulting
+32 bytes as the HKDF input. The salt is the UTF-8 JSON array
+`["korero-hosted-account-recovery-v1", origin, username]`. The HKDF info
+strings `authentication` and `encryption` each yield 32 bytes. Encode the
+authentication output as unpadded base64url for `recoveryCredential`. Use the
+encryption output as an AES-256-GCM key and the salt as additional authenticated data.
+The plaintext is the UTF-8, unpadded base64url encoding of the account encryption key.
+The `wrappedKey` is unpadded base64url of the 12-byte nonce followed by ciphertext
+and its 16-byte tag. To reset, encrypt the profile with the new password's key
+at the next revision and submit the current revision as the write precondition.
+
 ## Device links
 
 You can sign another device, such as a phone, in to your identity by QR code.
@@ -85,7 +117,13 @@ verifiers. Checks against a specific stored verifier use constant-time compariso
 
 ## Devices and refresh
 
-An account can have multiple independently revocable sessions. The access token lasts
+Under **Settings → Account → Server sessions**, users can see active sessions for the
+selected voice server and revoke them individually. Revocation disconnects the session
+and invalidates its access token, refresh token, and unused connection tickets.
+
+An account can have multiple independently revocable sessions. At the configured session
+cap, a new sign-in revokes the oldest active session. If the cap was lowered, it revokes
+enough of the oldest sessions to fit within the new cap. The access token lasts
 15 minutes by default. The refresh token expires after 90 days without refresh. Only a
 successful refresh extends this lifetime. Last activity in the session list is updated
 at most once per minute per device from authenticated activity, plus on each refresh.

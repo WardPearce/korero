@@ -66,16 +66,20 @@ const hostedAccountPath = "/api/v1/hosted-account/";
 const hostedRegisterPath = hostedAccountPath + "register";
 const hostedLoginPath = hostedAccountPath + "login";
 const hostedUpdatePath = hostedAccountPath + "update";
+const hostedRecoverySetupPath = hostedAccountPath + "recovery/setup";
+const hostedRecoveryReadPath = hostedAccountPath + "recovery/read";
+const hostedResetPath = hostedAccountPath + "recovery/reset";
 const hostedWrite = (path: string, method: string) =>
-  method === "POST" && (path === hostedRegisterPath || path === hostedUpdatePath);
+  method === "POST" && (path === hostedRegisterPath || path === hostedUpdatePath || path === hostedResetPath);
 const maxEncryptedAccountLength = 4 * 1024 * 1024;
 const jsonBodyLimit = (path: string, method: string) =>
   hostedWrite(path, method)
     ? maxEncryptedAccountLength + 256 : requestBodyLimit;
-const hostedCredentials = {
-  username: t.String({ pattern: "^[a-z0-9][a-z0-9_.-]{3,31}$" }),
-  credential: t.String({ pattern: "^[A-Za-z0-9_-]{43}$" }),
-};
+const hostedUsername = t.String({ pattern: "^[a-z0-9][a-z0-9_.-]{3,31}$" });
+const hostedCredential = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
+const hostedCredentials = { username: hostedUsername, credential: hostedCredential };
+const hostedRecoveryCredentials = { username: hostedUsername, recoveryCredential: hostedCredential };
+const hostedRevision = t.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
 const encryptedData = t.String({ pattern: "^[A-Za-z0-9_-]+$", minLength: 40, maxLength: maxEncryptedAccountLength });
 
 export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAccounts, media: Media, realtime: Realtime,
@@ -166,7 +170,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
           return new Response(null, { status: 204, headers: set.headers as HeadersInit });
         }
       }
-      if (hostedWrite(path, request.method) || (path === hostedLoginPath && request.method === "POST")) {
+      if (hostedWrite(path, request.method) || (request.method === "POST" &&
+          (path === hostedLoginPath || path === hostedRecoverySetupPath || path === hostedRecoveryReadPath))) {
         if (path === hostedRegisterPath) hostedAccounts.requireOpenRegistration();
         limit(request, path === hostedRegisterPath);
       }
@@ -231,8 +236,15 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
     .post(hostedLoginPath, ({ body }) => hostedAccounts.read(body.username, body.credential),
       { body: t.Object(hostedCredentials, { additionalProperties: false }) })
     .post(hostedUpdatePath, ({ body }) => hostedAccounts.update(body.username, body.credential, body.revision, body.encryptedData),
-      { body: t.Object({ ...hostedCredentials, encryptedData,
-      revision: t.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 }) }, { additionalProperties: false }) })
+      { body: t.Object({ ...hostedCredentials, encryptedData, revision: hostedRevision }, { additionalProperties: false }) })
+    .post(hostedRecoverySetupPath, ({ body }) => hostedAccounts.setRecovery(body.username, body.credential, body.recoveryCredential, body.wrappedKey),
+      { body: t.Object({ ...hostedCredentials, recoveryCredential: hostedCredential,
+        wrappedKey: t.String({ pattern: "^[A-Za-z0-9_-]{95}$" }) }, { additionalProperties: false }) })
+    .post(hostedRecoveryReadPath, ({ body }) => hostedAccounts.readRecovery(body.username, body.recoveryCredential),
+      { body: t.Object(hostedRecoveryCredentials, { additionalProperties: false }) })
+    .post(hostedResetPath, ({ body }) => hostedAccounts.resetPassword(body.username, body.recoveryCredential, body.newCredential, body.revision, body.encryptedData),
+      { body: t.Object({ ...hostedRecoveryCredentials, newCredential: hostedCredential, encryptedData, revision: hostedRevision },
+        { additionalProperties: false }) })
     .post("/api/v1/auth/identity/challenge", ({ request, body }) => {
       const client = limit(request);
       return auth.challengeIdentity(client, info.serverId, body.operation, body.publicKey, body.deviceName, body.origin);
@@ -302,7 +314,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       profilePictureDownloads.take(bearer(request).accountId);
       return auth.profilePicture(params.accountId);
     }, { params: t.Object({ accountId: id }) })
-    .get("/api/v1/account/sessions", ({ request }) => auth.listSessions(bearer(request).accountId))
+    .get("/api/v1/account/sessions", ({ request }) => auth.listSessions(bearer(request)))
     .delete("/api/v1/account/sessions/:id", ({ request, params }) => {
       auth.revoke(bearer(request).accountId, params.id);
       return {};

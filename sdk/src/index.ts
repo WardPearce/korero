@@ -4,7 +4,7 @@ export { KoreroClient } from "./session.js";
 export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
 export { createApi, serverApi } from "./http.js";
 export type {
-  AccountPage, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
+  AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
   ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleDefinition, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,
 } from "./http.js";
 export { serverOrigin, webTransport } from "./transport.js";
