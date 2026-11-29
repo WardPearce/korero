@@ -348,7 +348,7 @@
     {:else if !online}
       <p class="px-3 text-sm text-muted-foreground">This contact is offline. The server delivers your messages when they next connect.</p>
     {/if}
-    <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }}
+    <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }} autofocus={!focus}
       editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html } : undefined}
       oncanceledit={() => { editing = null; }}
       onsaveedit={(text, html) => editing ? edit(editing.message, text, html) : Promise.resolve(false)} />

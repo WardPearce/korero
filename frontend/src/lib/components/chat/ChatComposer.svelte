@@ -20,7 +20,7 @@
   /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
   type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
   let { channelId, channelName, direct, enabled, disabledHint = "Join a channel to send a message", replyTo, oncancelreply,
-    editing, oncanceledit, onsaveedit }: {
+    editing, oncanceledit, onsaveedit, autofocus = true }: {
     enabled: boolean;
     /** Placeholder shown while sending is unavailable. */
     disabledHint?: string;
@@ -32,6 +32,8 @@
     oncanceledit?: () => void;
     /** Saves the edit; resolves true when it was saved. */
     onsaveedit?: (text: string, html?: string, mentions?: MessageMentions) => Promise<boolean>;
+    /** Whether the composer takes focus when it first becomes usable; false when the view opens at another element. */
+    autofocus?: boolean;
   } & (
     { channelId: string; channelName: string; direct?: never } |
     { channelId?: never; channelName?: never; direct: DirectComposer }
@@ -68,6 +70,11 @@
   /** The unsent draft set aside while a message is being edited, restored afterwards. */
   let setAside: { content: JSONContent | string; mentions: MentionCandidate[]; file?: File } | undefined;
   let loadedEdit: string | undefined;
+  let form = $state<HTMLFormElement | null>(null);
+  /** True once the composer has taken focus by itself, so tabbing away is not undone. */
+  let autoFocused = false;
+  /** Set while a send disables the composer, so focus is restored when it is usable again. */
+  let refocus = false;
 
   $effect(() => {
     const target = editing;
@@ -90,6 +97,26 @@
       mention = null;
       formattingError = "";
       void tick().then(focusComposer);
+    });
+  });
+
+  $effect(() => {
+    // Take focus when the composer first becomes usable, and give it back after a send disabled it.
+    const ready = enabled && !busy && Boolean(editor ?? field);
+    if (!ready) return;
+    if (!autoFocused) {
+      autoFocused = true;
+      if (autofocus) void tick().then(() => { if (enabled && !busy && autofocus) focusComposer(); });
+      return;
+    }
+    if (!refocus) return;
+    refocus = false;
+    void tick().then(() => {
+      if (!enabled || busy) return;
+      // Do not take focus away from something the person moved on to while sending.
+      const active = document.activeElement;
+      if (active && active !== document.body && !form?.contains(active)) return;
+      focusComposer();
     });
   });
 
@@ -289,6 +316,7 @@
     if (html === null) return;
     if (direct) {
       formattingError = "";
+      refocus = true;
       if (await direct.send(text, html)) {
         editor?.commands.clearContent();
         message = "";
@@ -315,6 +343,7 @@
       }
     }
     const origin = workspace.serverOrigin;
+    refocus = true;
     const sent = attachment
       ? await workspace.runAction("message", () => uploadAttachment(origin, snapshot.connectionId, channelId, text, attachment, html,
         { replyTo: reply, mentions }))
@@ -350,7 +379,7 @@
   </Button>
 {/snippet}
 
-<form class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile}>
+<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile}>
   {#if editing}
     <div class="reply-draft" role="status">
       <Pencil size={14} aria-hidden="true" />

@@ -3,6 +3,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ApplicationAudio } from "./application-audio.mjs";
+import { getOpenAtLogin, setOpenAtLogin } from "./autostart.mjs";
 import { Desktop } from "./desktop.mjs";
 import { startUpdater } from "./updater.mjs";
 
@@ -192,7 +193,7 @@ function openWindow(bounds) {
     if (!isAppPage(url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url === "about:blank" && /^korero-screen-share-[\da-f-]{36}$/.test(frameName)) {
+    if (url === "about:blank" && /^korero-screen-(?:share|grid)-[\da-f-]{36}$/.test(frameName)) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: { autoHideMenuBar: true, minWidth: 320, minHeight: 240 },
@@ -268,6 +269,18 @@ else {
         throw new Error("Invalid desktop request.");
       }
       await applyNativeTitleBar(enabled);
+    });
+    ipcMain.handle("korero:open-at-login", (event) => {
+      if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) {
+        throw new Error("Invalid desktop request.");
+      }
+      return getOpenAtLogin();
+    });
+    ipcMain.handle("korero:set-open-at-login", async (event, enabled) => {
+      if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) || typeof enabled !== "boolean") {
+        throw new Error("Invalid desktop request.");
+      }
+      await setOpenAtLogin(enabled);
     });
     ipcMain.handle("korero:capture-choice", (event, id, sourceId) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||

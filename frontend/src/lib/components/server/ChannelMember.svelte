@@ -200,7 +200,7 @@
               <span class="truncate" title={member.displayName}>{member.displayName}</span>
               {#if sharingScreen}
                 <span class="shrink-0 text-(--destructive)" title="Sharing their screen">
-                  <MonitorUp size={14} aria-hidden="true" />
+                  <MonitorUp size={16} aria-hidden="true" />
                   <span class="sr-only">Sharing their screen</span>
                 </span>
               {/if}

@@ -48,6 +48,10 @@
   --shadow-hover: 0 1px 3px rgb(0 0 0 / 12%);
   --shadow-floating: 0 10px 20px rgb(0 0 0 / 15%);
   --shadow-inset: inset 0 0 0 1px var(--border);
+  /* Derived from the active theme's text colour, so scrollbars follow every
+     built-in and custom theme (including light schemes). */
+  --scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 42%, transparent);
+  --scrollbar-track: transparent;
 }
 
 :root, .theme-sample {
@@ -88,6 +92,11 @@
 }
 
 @layer base {
+  /* scrollbar-* inherit, so setting them on the root styles every scroll pane. */
+  :root {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
   :where(h1, h2, h3) { font-weight: 600; }
   :where(button:not(:disabled)) { cursor: pointer; }
   :where(button, a, input, select, textarea, summary):focus-visible {
@@ -921,7 +930,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   [data-slot="button"].rail-connect { max-width: 16rem; }
   .settings-shell { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .settings-shell .room-pane { grid-row: 2; }
-  .settings-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 4px; border: 0; border-bottom: 1px solid var(--border); }
+  .settings-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 4px; border: 0; border-bottom: 1px solid var(--border); }
   .settings-nav .settings-back { display: none; }
   .settings-nav a { flex-direction: column; justify-content: center; gap: 2px; padding: 4px 2px; font-size: var(--type-caption); text-align: center; overflow-wrap: anywhere; }
   .mobile-voice { padding-bottom: 0; }

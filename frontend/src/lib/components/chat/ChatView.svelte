@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleAlert, Download, Headphones, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
+  import { ChevronRight, CircleAlert, Download, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
@@ -368,7 +368,11 @@
 <div class="workspace chat-workspace">
   {#if online && snapshot?.motd}
     <details class="server-motd" open>
-      <summary>Message of the day</summary>
+      <summary>
+        <Megaphone class="motd-icon" size={15} aria-hidden="true" />
+        <span class="motd-label">Message of the day</span>
+        <ChevronRight class="motd-chevron" size={16} aria-hidden="true" />
+      </summary>
       <div class="motd-body"><RichMessage text={snapshot.motd} html={snapshot.motdHtml} /></div>
     </details>
   {/if}
@@ -567,13 +571,36 @@
   }
   .server-motd {
     margin: .5rem .5rem 0;
-    padding: .5rem .75rem;
     border: 1px solid var(--border);
+    border-inline-start: 3px solid var(--primary);
     border-radius: var(--radius-md);
     background: var(--card);
   }
-  .server-motd summary { width: fit-content; font-weight: 600; cursor: pointer; }
-  .motd-body { margin: .25rem 0 0; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; }
+  .server-motd summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: .55rem .75rem;
+    list-style: none;
+    color: var(--muted-foreground);
+    font-size: var(--type-small);
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+  .server-motd summary::-webkit-details-marker { display: none; }
+  .server-motd :global(.motd-icon) { flex: none; color: var(--primary); }
+  .server-motd .motd-label { flex: 1; min-width: 0; }
+  .server-motd :global(.motd-chevron) { flex: none; transition: transform 120ms; }
+  .server-motd[open] :global(.motd-chevron) { transform: rotate(90deg); }
+  .motd-body {
+    margin: 0;
+    padding: .5rem .75rem .75rem;
+    border-top: 1px solid var(--border);
+    max-height: 9rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
   .motd-body :global(p) { margin: 0; white-space: pre-wrap; }
   :global(.pins-popover) {
     width: min(26rem, calc(100vw - 1rem));

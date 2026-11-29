@@ -68,8 +68,11 @@ async function enroll(page: Page, name: string, address: string, setupToken?: st
 
 async function send(page: Page, text: string, direct = false) {
   const composer = page.getByRole("textbox", { name: direct ? "Encrypted message" : "Channel message" });
-  await composer.and(page.locator('textarea, input, [contenteditable="true"]')).fill(text);
+  const box = composer.and(page.locator('textarea, input, [contenteditable="true"]'));
+  await box.fill(text);
   await exactButton(page, direct ? "Send direct message" : "Send message").click();
+  // Sending disables the box; focus returns to it once the message is on its way.
+  await until(() => box.evaluate((element) => element === document.activeElement), Boolean);
 }
 
 async function edit(page: Page, text: string, next: string, direct = false) {
@@ -280,25 +283,31 @@ try {
   await until(() => profileFile.isEnabled(), Boolean);
   const png = await returnedBob.evaluate(() => {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 32;
+    canvas.width = 64;
+    canvas.height = 32;
     const context = canvas.getContext("2d")!;
     context.fillStyle = "#117575";
-    context.fillRect(0, 0, 32, 32);
+    context.fillRect(0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
   });
   await profileFile.setInputFiles({
     name: "sdk-profile.png", mimeType: "image/png",
     buffer: Buffer.from(png, "base64"),
   });
+  const crop = returnedBob.getByRole("dialog", { name: "Crop profile picture" });
+  await crop.getByRole("button", { name: "Save", exact: true }).click();
   const pictureUpdate = profile.getByText("Profile picture updated.").or(profile.getByRole("alert"));
   assert.equal(await pictureUpdate.textContent(), "Profile picture updated.");
   const picture = returnedBob.waitForResponse((res) => res.ok() && /\/api\/v1\/account\/picture\//.test(res.url()));
   await returnedBob.reload();
   const { avatarId, data } = await (await picture).json();
   assert.ok(avatarId && data);
+  const savedPng = Buffer.from(data, "base64");
+  assert.equal(savedPng.readUInt32BE(16), 192);
+  assert.equal(savedPng.readUInt32BE(20), 192);
   await exactButton(returnedBob, "Remove picture").click();
   await returnedBob.getByText("Profile picture removed.").waitFor();
-  console.log("PASS profile picture upload, reload and download, and removal");
+  console.log("PASS profile picture crop, upload, reload and download, and removal");
   await alice.getByRole("button", { name: "Server settings", exact: true }).click();
   await alice.getByLabel("Message of the day").fill("SDK administration verified");
   await exactButton(alice, "Save settings").click();
@@ -339,9 +348,11 @@ try {
   console.log("PASS browser reload and session recovery, profile PATCH, settings PATCH, users and audit GET");
 
   if (process.argv.includes("--desktop")) {
+    const desktopConfig = resolve(server.directory, "desktop-config");
     desktop = await electron.launch({
       executablePath: require(resolve(frontend, "node_modules/electron")),
       args: [frontend, "--user-data-dir=" + resolve(server.directory, "electron")],
+      env: { ...process.env, XDG_CONFIG_HOME: desktopConfig },
     });
     const page = await desktop.firstWindow();
     await enroll(page, "Electron SDK", server.origin, undefined, true);
@@ -355,6 +366,21 @@ try {
     await exactButton(page, "Save name").click();
     await page.getByText("Display name updated.").waitFor();
     console.log("PASS Electron certificate approval, desktop chat, and SDK HTTP through IPC");
+
+    if (process.platform === "linux") {
+      await page.getByRole("link", { name: "General", exact: true }).click();
+      const startup = page.getByRole("checkbox", { name: "Start Korero.chat on boot" });
+      const entry = Bun.file(resolve(desktopConfig, "autostart/korero-chat.desktop"));
+      await startup.check();
+      await page.getByText("Korero.chat will start when you sign in.").waitFor();
+      assert.match(await entry.text(), /^Exec=.+$/m);
+      await page.reload();
+      await until(() => startup.isChecked(), Boolean);
+      await startup.uncheck();
+      await page.getByText("Korero.chat will no longer start when you sign in.").waitFor();
+      assert.equal(await entry.exists(), false);
+      console.log("PASS Linux startup preference creates, reloads, and removes its autostart entry");
+    }
   }
 
   assert.deepEqual(pageErrors, []);

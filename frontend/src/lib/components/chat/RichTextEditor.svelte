@@ -52,7 +52,9 @@
 </script>
 
 <div class="rich-editor">
-  <Tipex extensions={allExtensions} autofocus={false} focal={false} controlComponent={null} bind:tipex={editor}
+  <!-- TipTap can emit a blur transaction while Svelte is removing a focused editor. -->
+  <Tipex extensions={allExtensions} autofocus={false} focal={false} controlComponent={null}
+    bind:tipex={() => editor, (draft) => untrack(() => { editor = draft; })}
     oncreate={configure} onupdate={({ editor: draft }) => onupdate?.(draft)} />
   <div class="editor-footer">
     <div class="formatting" role="group" aria-label="Formatting">

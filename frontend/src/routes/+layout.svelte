@@ -102,6 +102,9 @@
     : [...connections.values()].find((entry) => entry.view.phase === "online" && entry.view.snapshot?.channelId));
   const voiceSnapshot = $derived(voiceConnection?.view.snapshot);
   const ownVoiceMember = $derived(voiceSnapshot?.members.find(({ connectionId }) => connectionId === voiceSnapshot?.connectionId));
+  // A screen share belongs to the voice server, so it stays running while another server is
+  // being viewed and renders inline only when the voice server itself is focused.
+  const viewingVoice = $derived(Boolean(voiceConnection) && focused?.origin === voiceConnection?.origin);
   // Android shrinks the app into a picture-in-picture window while in a voice channel.
   let pictureInPicture = $state(false);
   const serverInfo = $derived(focused?.info ?? null);
@@ -1322,10 +1325,10 @@
 
   {@render children()}
   {#if desktopApp()}<CapturePicker />{/if}
-  {#if online && view.snapshot?.channelId}
-    {#key view.snapshot.connectionId + "/" + view.snapshot.channelId}
-      <ScreenSharing snapshot={view.snapshot} controlsTarget={screenShareControlsTarget}
-        inlineTarget={screenShareViewerTarget} visible={Boolean(screenShareViewerTarget)} />
+  {#if voiceSnapshot}
+    {#key voiceSnapshot.connectionId + "/" + voiceSnapshot.channelId}
+      <ScreenSharing snapshot={voiceSnapshot} controlsTarget={screenShareControlsTarget}
+        inlineTarget={screenShareViewerTarget} visible={Boolean(screenShareViewerTarget) && viewingVoice} />
     {/key}
   {/if}
 

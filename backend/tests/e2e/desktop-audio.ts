@@ -35,10 +35,11 @@ try {
       args: [frontend, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
         "--user-data-dir=" + resolve(server.directory, "electron")],
     });
+    const pageErrors: Error[] = [];
     try {
       const page = await app.firstWindow();
       page.setDefaultTimeout(8000);
-      page.on("pageerror", (error) => console.error(error.message));
+      page.on("pageerror", (error) => pageErrors.push(error));
       page.on("console", (message) => {
         if (message.type() === "warning" && message.text().includes("DeepFilterNet")) console.warn(message.text());
       });
@@ -226,6 +227,10 @@ try {
         if (!result.includes("The active channel changed")) throw new Error(`Unexpected desktop screen transport result across channels: ${result}`);
       }
       await peer.evaluate((id) => window.harness.join(id), channelId);
+      await peer.evaluate(() => window.harness.publish(false));
+      await page.waitForFunction(() => window.voiceConnections.some((connection) => connection.getReceivers()
+        .some(({ track }) => track.kind === "audio" && track.readyState === "live" &&
+          (window.playbackLevels.get(track.id)?.() ?? 0) > 0.01)));
       const peerScreen = await peer.evaluate(() => window.harness.publishVideo(false, "screen"));
       const watch = page.getByRole("button", { name: "Join screenshare from Chromium voice peer’s screen" });
       await watch.click();
@@ -244,6 +249,14 @@ try {
           const stream = canvas.captureStream(10);
           const track = stream.getVideoTracks()[0]!;
           window.screenCaptures.push(track);
+          // Simulate a picker returning unfiltered loopback with the call's incoming audio.
+          const voice = window.voiceConnections.flatMap((connection) => connection.getReceivers())
+            .map(({ track }) => track).find((track) => track.kind === "audio" && track.readyState === "live");
+          if (voice) {
+            const loopback = voice.clone();
+            window.screenCaptures.push(loopback);
+            stream.addTrack(loopback);
+          }
           const timer = setInterval(() => {
             if (track.readyState === "ended") clearInterval(timer);
             else context.fillRect(0, 0, canvas.width, canvas.height);
@@ -274,11 +287,42 @@ try {
         await setup.getByRole("button", { name: "Go live" }).click();
         await setup.waitFor({ state: "hidden" });
       }
-      const activeScreens = () => owner.rpc<{ screens: { connectionId: string }[] }>("state.get")
-        .then(({ screens }) => screens.filter((entry) => entry.connectionId === connectionId).length);
+      const ownScreens = () => owner.rpc<{ screens: { connectionId: string; audioProducerId?: string }[] }>("state.get")
+        .then(({ screens }) => screens.filter((entry) => entry.connectionId === connectionId));
+      const activeScreens = () => ownScreens().then((screens) => screens.length);
       await shareScreen("Screenshare");
+      const [screen] = await until(ownScreens, (screens) => screens.length === 1);
+      if (screen?.audioProducerId) throw new Error("The screen share retransmitted incoming voice as capture audio");
+      if (!(await page.evaluate(() => window.screenCaptures.some(
+        (track) => track.kind === "audio" && track.readyState === "ended")))) {
+        throw new Error("The screen share did not discard the unfiltered audio track");
+      }
+      const [screenGrid] = await Promise.all([
+        page.waitForEvent("popup"),
+        page.getByRole("button", { name: "Pop out screen shares" }).click(),
+      ]);
+      await screenGrid.waitForFunction(() => {
+        return ["Your screen", "Chromium voice peer’s screen"].every((label) => {
+          const video = document.querySelector<HTMLVideoElement>(`video[aria-label="${label}"]`);
+          return video && video.videoWidth > 0 && !video.paused;
+        });
+      });
+      await screenGrid.getByRole("button", { name: "Return to app" }).click();
+      await page.locator('video[aria-label="Your screen"]').waitFor();
       await shareScreen("Share another screen");
       await until(activeScreens, (count) => count === 2);
+
+      await page.getByRole("link", { name: "Account settings" }).click();
+      const closeFloating = page.getByRole("button", { name: "Close screen shares" });
+      await closeFloating.waitFor();
+      await stopWatching.waitFor();
+      await page.locator('video[aria-label="Your screen"]').waitFor({ state: "hidden" });
+      await closeFloating.click();
+      await stopWatching.waitFor({ state: "hidden" });
+      await page.getByRole("link", { name: "Back", exact: true }).click();
+      await stopWatching.waitFor();
+      await page.locator('video[aria-label="Your screen"]').waitFor();
+      if (await activeScreens() !== 2) throw new Error("Navigating away stopped a live screen share");
 
       await page.getByRole("button", { name: "Leave voice", exact: true }).first().click();
       await stopWatching.waitFor({ state: "hidden" });
@@ -313,7 +357,8 @@ try {
       const foreignScreen = await owner.rpc("media.consumer.create", { transportId, producerId: peerScreen, rtpCapabilities: { codecs } })
         .then(() => "allowed", (error: Error) => error.message);
       if (!foreignScreen.includes("NOT_FOUND")) throw new Error(`Unexpected screen subscription result across channels: ${foreignScreen}`);
-      console.log("Desktop voice and screen sharing passed, including cleanup on leave and channel switch and channel-scoped access.");
     } finally { await app.close(); }
+    if (pageErrors.length) throw new AggregateError(pageErrors, "Desktop media triggered renderer errors");
+    console.log("Desktop voice and screen sharing passed, including cleanup on leave and channel switch and channel-scoped access.");
   } finally { await browser.close(); owner.close(); }
 } finally { await server.cleanup(); }

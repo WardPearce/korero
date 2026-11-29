@@ -22,11 +22,24 @@ export interface ScreenSubscription {
 }
 
 export async function chooseScreen(audio: boolean) {
-  return navigator.mediaDevices.getDisplayMedia({
+  const desktop = desktopApp();
+  const shareAudio = audio && supportsScreenSourceAudio();
+  const options = {
     video: true,
-    audio: audio && supportsScreenSourceAudio()
-      ? { echoCancellation: false, autoGainControl: false, noiseSuppression: false } : false,
-  });
+    audio: shareAudio
+      ? { echoCancellation: false, autoGainControl: false, noiseSuppression: false, restrictOwnAudio: true } : false,
+    ...(!desktop && shareAudio && { selfBrowserSurface: "exclude", systemAudio: "exclude", windowAudio: "exclude" }),
+  };
+  const stream = await navigator.mediaDevices.getDisplayMedia(options);
+  const tabAudio = !desktop && stream.getVideoTracks()[0]?.getSettings().displaySurface === "browser";
+  for (const track of stream.getAudioTracks()) {
+    const settings: MediaTrackSettings & { restrictOwnAudio?: boolean } = track.getSettings();
+    // Older capture implementations can ignore the picker hints or the audio constraint.
+    if (shareAudio && (tabAudio || (desktop && settings.restrictOwnAudio === true))) continue;
+    stream.removeTrack(track);
+    track.stop();
+  }
+  return stream;
 }
 
 export class ScreenMedia {

@@ -6,7 +6,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
   import { Root as Slider } from "#lib/components/ui/slider/index.js";
-  import { openScreenPopout, type ScreenPlayback } from "#lib/media/screen-popout";
+  import { openGridPopout, openScreenPopout, type ScreenPlayback } from "#lib/media/screen-popout";
   import { defaultScreenPlayback, getScreenPlayback, saveScreenPlayback } from "#lib/preferences";
 
   interface Share {
@@ -53,19 +53,38 @@
   let fullscreenDialog = $state<HTMLDialogElement>();
   let inlineViewer = $state<HTMLElement>();
   let popoutError = $state("");
+  let floatingDismissed = $state(false);
+  let gridPopout = $state<ReturnType<typeof openGridPopout>>();
   let volumeSlider = $state<HTMLElement | null>(null);
   const popouts = new SvelteMap<string, NonNullable<ReturnType<typeof openScreenPopout>> & { stream: MediaStream }>();
   const playback = new SvelteMap<string, ScreenPlayback>();
   const videos = new Map<string, HTMLVideoElement>();
   let defaultPlayback = $state<ScreenPlayback>({ ...defaultScreenPlayback });
+  // Your own shares are only shown inline on the channel page. The floating
+  // picture-in-picture on other pages shows other members' shares only.
   const tiles: Tile[] = $derived([
-    ...own.map((entry) => ({ id: entry.id, title: entry.title, live: entry.live, stream: entry.stream, own: entry })),
+    ...(visible ? own.map((entry) => ({ id: entry.id, title: entry.title, live: entry.live, stream: entry.stream, own: entry })) : []),
     ...entries.map((share) => ({ id: share.id, title: share.title, live: true, stream: share.stream, share })),
   ]);
   const playing = $derived(tiles.filter(({ id, stream }) => stream && !popouts.has(id)));
-  const active = $derived(tiles.filter((tile) => tile.stream || tile.share?.loading));
-  const focusedTile = $derived(playing.find(({ id }) => id === focusedShare));
-  const stage = $derived(focusedTile ? [focusedTile] : playing);
+  // When the whole grid is popped out to its own window, those streams render there
+  // instead of inline (or in the floating picture-in-picture).
+  const gridPoppedOut = $derived(Boolean(gridPopout));
+  const inlinePlaying = $derived(gridPoppedOut ? [] : playing);
+  // The floating in-app viewer omits streams that were popped out to their own window:
+  // they live only there until they are returned to the app.
+  const active = $derived(tiles.filter((tile) => (tile.stream || tile.share?.loading) && !popouts.has(tile.id) && !gridPoppedOut));
+  // Shares the user dismissed from the floating PiP. They keep streaming in the background and
+  // reappear when the viewer returns inline.
+  const floatingTiles = $derived(floatingDismissed ? [] : active);
+  const focusedTile = $derived(inlinePlaying.find(({ id }) => id === focusedShare));
+  const stage = $derived(focusedTile ? [focusedTile] : inlinePlaying);
+  // The grid pop-up shows every stream, including your own share, even on pages
+  // where the inline or floating viewer hides it.
+  const popoutTiles = $derived([
+    ...own.map((entry) => ({ id: entry.id, title: entry.title, stream: entry.stream, stoppable: false })),
+    ...entries.map((share) => ({ id: share.id, title: share.title, stream: share.stream, stoppable: true })),
+  ].filter((tile) => tile.stream && !popouts.has(tile.id)));
 
   $effect(() => {
     for (const [id, popup] of popouts) {
@@ -76,6 +95,20 @@
     }
     if (focusedShare && !focusedTile) focusedShare = undefined;
     if (fullscreenGrid && !playing.length) fullscreenGrid = false;
+    if (gridPopout && !popoutTiles.length) gridPopout.close();
+  });
+
+  // Keep the grid pop-up window in sync: streams appear and disappear there as they
+  // start and stop, and mute/volume changes in the app follow.
+  $effect(() => {
+    const popup = gridPopout;
+    if (!popup) return;
+    popup.setTiles(popoutTiles.map(({ id, title, stream, stoppable }) => ({ id, title, stream: stream!, stoppable, ...playbackFor(id) })));
+  });
+
+  // Dismissing the floating PiP only hides it; returning to the channel shows the stream again.
+  $effect(() => {
+    if (visible && floatingDismissed) floatingDismissed = false;
   });
 
   onMount(() => {
@@ -90,6 +123,7 @@
 
   onDestroy(() => {
     for (const popup of popouts.values()) popup.close();
+    gridPopout?.close();
   });
 
   function playbackFor(id: string): ScreenPlayback {
@@ -164,6 +198,22 @@
     else popoutError = "Couldn’t open the screen share window. Check your pop-up settings and try again.";
   }
 
+  function popOutGrid() {
+    if (gridPopout || !popoutTiles.length) return;
+    popoutError = "";
+    const popup = openGridPopout("Screen shares", () => {
+      gridPopout = undefined;
+    }, (id) => {
+      const share = entries.find(({ id: shareId }) => shareId === id);
+      if (share) void share.stop();
+    });
+    if (popup) gridPopout = popup;
+    else popoutError = "Couldn’t open the screen share window. Check your pop-up settings and try again.";
+    // The streams now live in their own window, so leave any in-app fullscreen view.
+    fullscreenGrid = false;
+    focusedShare = undefined;
+  }
+
   function showFullscreen(dialog: HTMLDialogElement) {
     fullscreenDialog = dialog;
     dialog.showModal();
@@ -181,14 +231,12 @@
   async function focusShare(id: string) {
     focusedShare = id;
     await tick();
-    fullscreenDialog?.querySelector<HTMLButtonElement>("[data-back-to-grid]")?.focus();
+    fullscreenDialog
+      ?.querySelector<HTMLButtonElement>(fullscreenGrid ? "[data-back-to-grid]" : "[data-exit-fullscreen]")
+      ?.focus();
   }
 
   async function backToGrid() {
-    if (!fullscreenGrid) {
-      await exitFullscreen();
-      return;
-    }
     const trigger = focusedShare;
     focusedShare = undefined;
     await tick();
@@ -264,6 +312,9 @@
             {#if canFocus}
               <button type="button" class="focus-preview" aria-label={`Focus ${tile.title}`}
                 onclick={() => focusShare(id)}></button>
+            {:else if fullscreenGrid}
+              <button type="button" class="focus-preview leave" aria-label="Back to grid"
+                onclick={backToGrid}></button>
             {/if}
           </div>
         {:else if tile.share?.loading}
@@ -327,19 +378,22 @@
     oncancel={(event) => { event.preventDefault(); void exitFullscreen(); }}>
     <header class="viewer-header">
       <h2 class="truncate">{focusedTile?.title ?? "Screen shares"}</h2>
-      {#if focusedTile}
-        <Button size="sm" variant="outline" data-back-to-grid onclick={backToGrid}>
-          <LayoutGrid aria-hidden="true" /> Back to grid
-        </Button>
-        {#if !fullscreenGrid && playing.length > 1}
-          <Button size="sm" variant="outline" onclick={openFullscreenGrid}>
-            <Maximize aria-hidden="true" /> Fullscreen grid
+      {#if fullscreenGrid}
+        {#if focusedTile}
+          <Button size="sm" variant="outline" data-back-to-grid onclick={backToGrid}>
+            <LayoutGrid aria-hidden="true" /> Back to grid
           </Button>
         {/if}
+        <Button size="sm" variant="outline" aria-label="Pop out screen shares" title="Open in separate window" onclick={popOutGrid}>
+          <ExternalLink aria-hidden="true" /> Pop out
+        </Button>
       {/if}
-      {#if fullscreenGrid}
-        <Button size="sm" variant="outline" onclick={exitFullscreen}>
-          <Minimize aria-hidden="true" /> Exit fullscreen
+      <Button size="sm" variant="outline" data-exit-fullscreen onclick={exitFullscreen}>
+        <Minimize aria-hidden="true" /> Exit fullscreen
+      </Button>
+      {#if !fullscreenGrid && playing.length > 1}
+        <Button size="sm" variant="outline" onclick={openFullscreenGrid}>
+          <Maximize aria-hidden="true" /> Fullscreen grid
         </Button>
       {/if}
     </header>
@@ -350,22 +404,41 @@
       {/each}
     </div>
   </dialog>
-{:else if (visible && (tiles.length || error || popoutError)) || active.length}
+{:else if (visible && (tiles.length || error || popoutError)) || floatingTiles.length}
   <Portal to={visible && inlineTarget ? inlineTarget : "body"} disabled={visible && !inlineTarget}>
     <section class={["share-viewer", { floating: !visible }]} aria-label="Screen sharing" bind:this={inlineViewer}>
       <header class="viewer-header">
         <h2>Screen shares</h2>
-        {#if playing.length > 1}
+        {#if inlinePlaying.length > 1}
           <Button size="sm" variant="outline" data-fullscreen="true" onclick={openFullscreenGrid}>
             <Maximize aria-hidden="true" /> Fullscreen grid
           </Button>
         {/if}
+        {#if inlinePlaying.length && !gridPopout}
+          <Button size="sm" variant="outline" aria-label="Pop out screen shares" title="Open in separate window" onclick={popOutGrid}>
+            <ExternalLink aria-hidden="true" /> Pop out
+          </Button>
+        {/if}
+        {#if !visible}
+          <Button size="icon-sm" variant="ghost" aria-label="Close screen shares" title="Close"
+            onclick={() => floatingDismissed = true}>
+            <X aria-hidden="true" />
+          </Button>
+        {/if}
       </header>
-      <div class="share-grid">
-        {#each (visible ? tiles : active) as tile (tile.id)}
-          {@render tileContent(tile, true)}
-        {/each}
-      </div>
+      {#if gridPopout}
+        <div class="grid-popout-note">
+          <span>Screen shares are open in a separate window.</span>
+          <Button size="sm" variant="outline" onclick={() => gridPopout?.focus()}>Show window</Button>
+          <Button size="sm" variant="ghost" onclick={() => gridPopout?.close()}><PanelTop aria-hidden="true" /> Return to app</Button>
+        </div>
+      {:else}
+        <div class="share-grid">
+          {#each (visible ? tiles : floatingTiles) as tile (tile.id)}
+            {@render tileContent(tile, true)}
+          {/each}
+        </div>
+      {/if}
       {@render errors()}
     </section>
   </Portal>
@@ -403,6 +476,15 @@
     overflow: auto;
     min-height: 0;
   }
+  .grid-popout-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px var(--ui-gap);
+    font-size: var(--type-small);
+  }
+  .grid-popout-note span { flex: 1; min-width: 12rem; color: var(--muted-foreground); }
   .share-tile {
     display: flex;
     flex-direction: column;
@@ -463,6 +545,7 @@
   .tile-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; font-size: var(--type-small); }
   .tile-video { position: relative; display: flex; flex-direction: column; }
   .focus-preview { position: absolute; inset: 0; cursor: zoom-in; }
+  .focus-preview.leave { cursor: zoom-out; }
   .focus-preview:focus-visible { outline: var(--focus-ring); outline-offset: -4px; }
   video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 32dvh; background: #111; object-fit: contain; }
   .share-viewer p, .share-fullscreen p { padding: 6px var(--ui-gap); }

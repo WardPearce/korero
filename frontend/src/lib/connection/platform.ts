@@ -13,6 +13,8 @@ interface DesktopBridge {
   windowControl(action: WindowControl): void;
   isWindowMaximized(): Promise<boolean>;
   setNativeTitleBar(enabled: boolean): Promise<void>;
+  getOpenAtLogin(): Promise<boolean>;
+  setOpenAtLogin(enabled: boolean): Promise<void>;
 }
 
 export interface CaptureSource {
@@ -105,4 +107,12 @@ export function watchWindowState(callback: (state: { maximized: boolean }) => vo
 
 export function setNativeTitleBar(enabled: boolean) {
   return desktop()?.setNativeTitleBar(enabled) ?? Promise.resolve();
+}
+
+export function getOpenAtLogin() {
+  return desktop()?.getOpenAtLogin() ?? Promise.resolve(false);
+}
+
+export function setOpenAtLogin(enabled: boolean) {
+  return desktop()?.setOpenAtLogin(enabled) ?? Promise.resolve();
 }
