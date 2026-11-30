@@ -17,19 +17,21 @@ export type Permission = ChannelPermission | "createChannels" | "editChannels" |
 
 export interface ChannelPermissionTable {
   editable: ChannelPermission[];
-  roles: { name: string; permissions: Record<ChannelPermission, { allow: boolean | null; inherited: boolean }> }[];
+  roles: { id: string; name: string; permissions: Record<ChannelPermission, { allow: boolean | null; inherited: boolean }> }[];
 }
 
 export interface AccountPage {
   accounts: (Account & { editable: boolean; bannable: boolean; banned: boolean; bannedUntil?: number | null })[];
   next: string | null;
+  /** IDs of the roles the caller can assign. */
   roles: string[];
-  /** Every role on the server, including those the caller cannot assign. */
+  /** IDs of every role on the server, including those the caller cannot assign. */
   allRoles: string[];
   builtInRoles: (RoleDefinition & { editable: boolean; defaultPermissions: Permission[] })[];
   customRoles: RoleDefinition[];
   assignablePermissions: Permission[];
   canDefineRoles: boolean;
+  /** The ID of the role new accounts get. */
   defaultRole: string;
   registrationPermissions: Permission[];
 }
@@ -38,14 +40,31 @@ export type AccountQuery = {
   after?: string;
   /** Matches part of the display name or the start of the account ID. */
   search?: string;
+  /** A role ID. */
   role?: string;
   status?: "banned" | "active";
 };
 
 export interface RoleDefinition {
+  id: string;
   name: string;
   permissions: Permission[];
-  /** Messages may @mention the role. Omit when saving to keep the current setting. */
+  mentionable: boolean;
+  /** The caller may rename the role. Present in account listings. */
+  renamable?: boolean;
+}
+
+export interface RoleCreation {
+  name: string;
+  permissions: Permission[];
+  mentionable?: boolean;
+}
+
+/** Omitted fields keep their current value. */
+export interface RoleEdit {
+  id: string;
+  name?: string;
+  permissions?: Permission[];
   mentionable?: boolean;
 }
 
@@ -66,6 +85,7 @@ export interface AuditPage {
 export interface ServerPreferences {
   motd: string;
   motdHtml: string;
+  /** Role IDs. */
   defaultRole: string;
   canSetDefaultRole: boolean;
   defaultRoles: string[];
@@ -264,10 +284,10 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       },
       badges: { patch: (body: { accountId: string; badge: string | null }) => request<{ badge: string | null }>("PATCH", "admin/badges", body) },
       roles: {
-        post: (body: RoleDefinition) => request<RoleDefinition>("POST", "admin/roles", body),
+        post: (body: RoleCreation) => request<RoleDefinition>("POST", "admin/roles", body),
         definition: {
-          patch: (body: RoleDefinition) => request<RoleDefinition>("PATCH", "admin/roles/definition", body),
-          delete: (body: { name: string }) => request<Empty>("DELETE", "admin/roles/definition", body),
+          patch: (body: RoleEdit) => request<RoleDefinition>("PATCH", "admin/roles/definition", body),
+          delete: (body: { id: string }) => request<Empty>("DELETE", "admin/roles/definition", body),
         },
       },
       audit: { get: (options?: QueryOptions<{ before?: number; prefix?: string; actorId?: string }>) =>

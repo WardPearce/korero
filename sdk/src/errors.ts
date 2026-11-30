@@ -7,11 +7,26 @@ export function messageFrom(error: unknown): string {
   return "The request could not be completed.";
 }
 
-export function requestError(error: unknown): Error {
+/** The protocol version this SDK speaks. Version 2 references roles by ID. */
+export const PROTOCOL_VERSION = 2;
+
+/** The server does not speak {@link PROTOCOL_VERSION}; it needs updating before this client can connect. */
+export class ServerOutdatedError extends Error {
+  constructor() {
+    super("This server runs an older version of Korero. Ask its admin to update it.");
+    this.name = "ServerOutdatedError";
+  }
+}
+
+/** An error from the server, with its protocol error code when it sent one. */
+export function requestError(error: unknown): Error & { code?: string } {
   if (error && typeof error === "object" && "value" in error) {
     const value = error.value;
     if (value && typeof value === "object" && "error" in value) {
-      return new Error(messageFrom(value.error));
+      const result: Error & { code?: string } = new Error(messageFrom(value.error));
+      const detail = value.error;
+      if (detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string") result.code = detail.code;
+      return result;
     }
     return new Error(messageFrom(value));
   }

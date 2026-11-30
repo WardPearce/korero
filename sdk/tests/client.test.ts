@@ -1,11 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
-import { Channel, ChannelMessage, KoreroClient, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
+import { Channel, ChannelMessage, KoreroClient, PROTOCOL_VERSION, ServerOutdatedError, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
 
 test("follows a channel, handles live messages, and uses channel and message actions", async () => {
   const origin = "https://korero.example";
   const account = { id: "account", displayName: "Bot", role: "Member" };
   const snapshot: Snapshot = {
-    account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [],
+    account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [], roles: [],
     customEmojiCatalog: true,
   };
   const emoji: CustomEmoji = {
@@ -112,7 +112,7 @@ test("tracks typing pings and clears them when that member's message arrives", a
   const origin = "https://korero.example";
   const account = { id: "account", displayName: "Bot", role: "Member" };
   const snapshot: Snapshot = {
-    account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [],
+    account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [], roles: [],
   };
   const requests: { type: string; payload: unknown }[] = [];
   const socket: ServerSocket = {
@@ -188,4 +188,48 @@ test("tracks typing pings and clears them when that member's message arrives", a
     await client.disconnect();
   }
   expect(client.state.typing ?? []).toEqual([]);
+});
+
+test("connecting to a server without protocol 2 fails with ServerOutdatedError", async () => {
+  const account = { id: "account", displayName: "Bot", role: "00000000-0000-4000-8000-000000000101" };
+  const offered: unknown[] = [];
+  const socket: ServerSocket = {
+    readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
+    close() { socket.onclose?.(); },
+    send(data) {
+      const { id, type, payload } = JSON.parse(String(data));
+      if (type !== "connection.authenticate") throw new Error(`Unexpected request ${type}`);
+      offered.push(payload.versions);
+      // A protocol 1 server rejects every other version.
+      queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "response", id, success: false,
+        error: { code: "VERSION_UNSUPPORTED", message: "Unsupported protocol version." } }) }));
+    },
+  };
+  const transport: Transport = {
+    async fetch(input, init) {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/v1/server/info") return Response.json({ serverId: "server" });
+      if (pathname === "/api/v1/auth/identity/challenge") {
+        return Response.json({ ...await request.json(), id: "challenge", serverId: "server", binding: "", expiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/identity/login") {
+        return Response.json({ account, accessToken: "access", refreshToken: "refresh", accessExpiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/connection-ticket") return Response.json({ ticket: "one-time-ticket" });
+      if (pathname === "/api/v1/auth/logout") return Response.json({});
+      throw new Error(`Unexpected HTTP request ${pathname}`);
+    },
+    openSocket() {
+      queueMicrotask(() => socket.onopen?.());
+      return socket;
+    },
+  };
+  const client = new KoreroClient("https://old.example", { transport });
+  const attempt = client.connect({ identity: await generateIdentity(), deviceName: "Test bot" });
+  await expect(attempt).rejects.toBeInstanceOf(ServerOutdatedError);
+  await expect(attempt).rejects.toThrow("This server runs an older version of Korero. Ask its admin to update it.");
+  expect(offered).toEqual([[PROTOCOL_VERSION]]);
+  expect(PROTOCOL_VERSION).toBe(2);
+  expect(client.state).toMatchObject({ phase: "error", error: "This server runs an older version of Korero. Ask its admin to update it." });
 });

@@ -5,11 +5,11 @@ export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, Sessio
 export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
 export type {
   AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
-  ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleDefinition, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,
+  ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleCreation, RoleDefinition, RoleEdit, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,
 } from "./http.js";
 export { serverOrigin, webTransport } from "./transport.js";
 export type { ServerSocket, Transport } from "./transport.js";
-export { messageFrom, requestError } from "./errors.js";
+export { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 export { generateIdentity, importIdentity, exportIdentity, identityFromPrivateKey, encodeBase64Url, decodeBase64Url } from "./identity.js";
 export type { DeviceIdentity } from "./identity.js";
 export type { IdentityAction, IdentityAuthentication } from "./auth.js";

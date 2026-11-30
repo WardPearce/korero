@@ -1,9 +1,18 @@
+/** A role's ID and current name. Roles can be renamed, so clients look names up by ID. */
+export interface RoleSummary {
+  id: string;
+  name: string;
+  mentionable: boolean;
+  /** One of the five roles every server has. Built-in roles can be renamed but never deleted. */
+  builtIn: boolean;
+}
+
 export interface Account {
   id: string;
   displayName: string;
-  /** The highest-ranked held role, used for display. */
+  /** The ID of the highest-ranked held role, used for display. Look its name up in {@link Snapshot.roles}. */
   role: string;
-  /** Every held role, highest rank first. Servers without multiple roles omit it. */
+  /** The IDs of every held role, highest rank first. */
   roles?: string[];
   badge?: string | null;
   avatarId?: string | null;
@@ -73,7 +82,11 @@ export interface Snapshot {
   members: Member[];
   channelMembers?: Record<string, Member[]>;
   serverPermissions: string[];
+  /** Every role on the server, highest rank first. Every other role field holds IDs from this list. */
+  roles: RoleSummary[];
+  /** IDs of the roles ranked below the account. */
   lowerRoles?: string[];
+  /** IDs of the roles the account may give or take away. */
   assignableRoles?: string[];
   /** Sent to role managers. Changes whenever any account's roles change. */
   accountsRevision?: number;
@@ -84,7 +97,7 @@ export interface Snapshot {
   targetAudioBitrate?: number;
   maxAttachmentBytes?: number;
   canReorderChannels?: boolean;
-  /** Roles that messages may mention. */
+  /** IDs of the roles that messages may mention. */
   mentionableRoles?: string[];
   /** Set by servers that support the custom emoji and sticker catalog. */
   customEmojiCatalog?: true;
