@@ -26,7 +26,11 @@ Direct messages follow the same rules for their sender. The client shows the
 `editedAt` marker after an edit is accepted.
 
 Image and video attachments, direct image and video links, YouTube links and other
-web links show previews below the message. Click an image to open it full screen. You
+web links show previews below the message. Several images and videos sent in one message
+form a gallery grid, and the viewer steps through them with its arrows or the `←` and `→`
+keys. The composer takes up to 10 files from the file picker, drag and drop or the
+clipboard, and shows them as thumbnails you can open in the same viewer before sending.
+Click an image to open it full screen. You
 can zoom with the wheel, a pinch, a double-click, the toolbar or the `+`, `-` and `0` keys.
 Videos play in a [Video.js](https://videojs.org) player themed with the app colours and
 never start on their own. A YouTube link shows a thumbnail. The `youtube-nocookie.com`

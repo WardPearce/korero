@@ -1,4 +1,4 @@
-import { eq, inArray, isNotNull, lt } from "drizzle-orm";
+import { eq, inArray, isNotNull, lt, sum } from "drizzle-orm";
 import type { Config } from "../config";
 import type { Queries, Store } from "../database";
 import { attachments, directMessages, messages, storedMessageUsage } from "../database/schema";
@@ -32,9 +32,9 @@ export class MessageStorage {
   }
 
   prune(now: number) {
-    const expired = this.db.select({ id: messages.id, size: attachments.size }).from(messages)
+    const expired = this.db.select({ id: messages.id, size: sum(attachments.size).mapWith(Number) }).from(messages)
       .leftJoin(attachments, eq(attachments.messageId, messages.id))
-      .where(lt(messages.createdAt, this.channelCutoff(now))).orderBy(messages.createdAt).limit(rowsPerSweep).all();
+      .where(lt(messages.createdAt, this.channelCutoff(now))).groupBy(messages.id).orderBy(messages.createdAt).limit(rowsPerSweep).all();
     const ids: string[] = [];
     let attachmentBytes = 0;
     for (const { id, size } of expired) {

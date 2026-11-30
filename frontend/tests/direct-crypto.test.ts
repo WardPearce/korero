@@ -38,3 +38,15 @@ test("both identities can read direct messages and detect altered content or rou
   await expect(differentServer.decrypt(message)).rejects.toThrow();
   await expect(replacement.decrypt(message)).rejects.toThrow();
 });
+
+test("direct content round-trips a sticker UUID", () => {
+  const stickerId = "1e5aa447-c509-4090-8faa-63f277acbcae";
+  expect(decodeDirectContent(encodeDirectContent("", undefined, stickerId))).toEqual({ text: "", stickerId });
+});
+
+test("an invalid sticker reference leaves the rest of the rich message readable", () => {
+  const text = "Private kōrero";
+  const html = "<p>Private kōrero</p>";
+  const encoded = '\0korero-rich-message-v1\n' + JSON.stringify({ text, html, stickerId: "unknown" });
+  expect(decodeDirectContent(encoded)).toEqual({ text, html });
+});

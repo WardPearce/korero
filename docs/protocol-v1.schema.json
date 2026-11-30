@@ -1799,7 +1799,7 @@
                   "type": "string"
                 },
                 "text": {
-                  "minLength": 1,
+                  "minLength": 0,
                   "maxLength": 8192,
                   "type": "string"
                 },
@@ -1837,6 +1837,10 @@
                       }
                     }
                   }
+                },
+                "stickerId": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
                 }
               }
             }
@@ -2124,6 +2128,150 @@
               ]
             },
             "type": {
+              "const": "emoji.list"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "properties": {
+                "after": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "emoji.rename"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                },
+                "name": {
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "emoji.delete"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
               "const": "message.react"
             },
             "payload": {
@@ -2145,9 +2293,17 @@
                   "type": "string"
                 },
                 "emoji": {
-                  "minLength": 1,
-                  "maxLength": 32,
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "maxLength": 32,
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^custom:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "reacted": {
                   "type": "boolean"
@@ -4618,7 +4774,7 @@
         },
         "permissions": {
           "minItems": 0,
-          "maxItems": 21,
+          "maxItems": 22,
           "type": "array",
           "items": {
             "default": "join",
@@ -4644,7 +4800,8 @@
               "useCamera",
               "whisper",
               "removeChannels",
-              "pinMessages"
+              "pinMessages",
+              "manageEmojis"
             ]
           }
         },
@@ -4872,6 +5029,36 @@
         }
       }
     },
+    "customEmojiUpload": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "name",
+        "data"
+      ],
+      "properties": {
+        "kind": {
+          "default": "emoji",
+          "type": "string",
+          "enum": [
+            "emoji",
+            "sticker"
+          ]
+        },
+        "name": {
+          "minLength": 1,
+          "maxLength": 32,
+          "type": "string"
+        },
+        "data": {
+          "minLength": 4,
+          "maxLength": 5592408,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "type": "string"
+        }
+      }
+    },
     "attachmentUpload": {
       "additionalProperties": false,
       "type": "object",
@@ -4879,8 +5066,7 @@
         "connectionId",
         "channelId",
         "text",
-        "name",
-        "data"
+        "files"
       ],
       "properties": {
         "connectionId": {
@@ -4931,17 +5117,32 @@
             }
           }
         },
-        "name": {
-          "minLength": 1,
-          "maxLength": 255,
-          "pattern": "^[^\\u0000-\\u001f\\u007f/:\\\\]+$",
-          "type": "string"
-        },
-        "data": {
-          "minLength": 4,
-          "maxLength": 44739244,
-          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
-          "type": "string"
+        "files": {
+          "minItems": 1,
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "name",
+              "data"
+            ],
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": "^[^\\u0000-\\u001f\\u007f/:\\\\]+$",
+                "type": "string"
+              },
+              "data": {
+                "minLength": 4,
+                "maxLength": 44739244,
+                "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

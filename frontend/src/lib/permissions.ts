@@ -4,7 +4,7 @@ export const permissionLabels = {
   editChannels: "permissions.editChannels", removeChannels: "permissions.removeChannels", deleteChannels: "permissions.deleteChannels",
   move: "permissions.move", mute: "permissions.mute",
   kick: "permissions.kick", ban: "permissions.ban", manageRoles: "permissions.manageRoles", manageInvitations: "permissions.manageInvitations",
-  manageSettings: "permissions.manageSettings", viewAdmin: "permissions.viewAdmin",
+  manageSettings: "permissions.manageSettings", manageEmojis: "permissions.manageEmojis", viewAdmin: "permissions.viewAdmin",
   attachFiles: "permissions.attachFiles", sendDirectMessages: "permissions.sendDirectMessages", shareScreen: "permissions.shareScreen",
   pinMessages: "permissions.pinMessages",
   useCamera: "permissions.useCamera", whisper: "permissions.whisper",

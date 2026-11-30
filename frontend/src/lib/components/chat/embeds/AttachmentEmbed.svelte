@@ -2,39 +2,38 @@
   import { _ } from "#lib/i18n";
   import { Image } from "@lucide/svelte";
   import { untrack } from "svelte";
-  import { attachmentPreview } from "#lib/chat/chat-attachments";
+  import { attachmentPreview, type AttachmentRef } from "#lib/chat/chat-attachments";
   import { getChatDisplay } from "#lib/chat/chat-display";
   import { mediaKind } from "#lib/chat/embeds";
   import { announceEmbedSize } from "#lib/chat/follow-embeds";
-  import type { Message } from "#lib/connection/client";
   import ImageEmbed from "./ImageEmbed.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
 
-  let { origin, connectionId, message }: {
+  let { origin, connectionId, file }: {
     origin: string;
     connectionId: string;
-    message: Pick<Message, "id" | "attachment">;
+    file: AttachmentRef;
   } = $props();
 
   const display = getChatDisplay();
-  const name = $derived(message.attachment?.name ?? "");
+  const name = $derived(file.name);
   const kind = $derived(mediaKind(name));
   let requested = $state(false);
   let url = $state<string>();
   let failed = $state(false);
   const showing = $derived(Boolean(kind) && (display.value.previewMedia || requested));
 
-  const messageId = $derived(message.id);
+  const messageId = $derived(file.messageId);
+  const index = $derived(file.index);
 
-  // Keyed on the message ID: edits and reactions replace the message object without changing the file.
+  // Keyed on the message ID and index: edits and reactions replace the message object without changing the file.
   $effect(() => {
     if (!showing) return;
-    const id = messageId;
-    const attachment = untrack(() => message.attachment);
+    const ref = { messageId, index, name: untrack(() => file.name) };
     let current = true;
     let objectUrl: string | undefined;
     failed = false;
-    attachmentPreview(origin, untrack(() => connectionId), { id, attachment }).then((blob) => {
+    attachmentPreview(origin, untrack(() => connectionId), ref).then((blob) => {
       if (!current) return;
       objectUrl = URL.createObjectURL(blob);
       url = objectUrl;

@@ -3,6 +3,8 @@
   import { chatLinkUrl, sanitizeChatMarkup } from "#lib/chat/rich-chat";
   import { hasTimestamps, refreshRelativeTimestamps, renderTimestamps } from "#lib/chat/chat-timestamps";
   import { parseMention, type MentionKind } from "#lib/chat/mentions";
+  import { isCustomEmojiId } from "#lib/chat/custom-emojis";
+  import { getWorkspace } from "#lib/workspace";
 
   let { text, html, edited, onlink, mention }: {
     text: string;
@@ -16,6 +18,7 @@
   const formatted = $derived(html ? sanitizeChatMarkup(html) : undefined);
   const timestamps = $derived(hasTimestamps(text));
   const links = $derived(/\b(?:https?:\/\/|www\.)/i.test(text));
+  const workspace = getWorkspace();
   const editedTitle = $derived(edited ? $_("chat.edited", { date: new Date(edited).toLocaleString($locale) }) : "");
 
   /** Puts the label in the last paragraph or list item so it flows after the text; after a code block it sits below. */
@@ -67,10 +70,41 @@
     }
   }
 
+  /** Swaps each custom emoji span for its image once it loads; unknown or deleted emojis keep their `:name:` text. */
+  function renderCustomEmojis(fragment: DocumentFragment) {
+    const spans = [...fragment.querySelectorAll<HTMLElement>("span[data-emoji]")];
+    for (const span of spans) {
+      const id = span.dataset.emoji;
+      if (!isCustomEmojiId(id)) continue;
+      span.classList.add("custom-emoji-text");
+      void workspace.customEmojiImage(id).then((source) => {
+        if (!source || !span.isConnected) return;
+        const image = document.createElement("img");
+        image.className = "custom-emoji";
+        image.src = source;
+        image.alt = span.textContent ?? "";
+        image.title = image.alt;
+        image.draggable = false;
+        span.replaceChildren(image);
+      });
+    }
+    return spans.length > 0;
+  }
+
+  /** True when the message is only emojis, custom or Unicode, so they can be shown larger. */
+  function emojiOnly(fragment: DocumentFragment) {
+    const copy = fragment.cloneNode(true) as DocumentFragment;
+    for (const span of copy.querySelectorAll("span[data-emoji]")) span.remove();
+    const rest = copy.textContent ?? "";
+    return !rest.trim() || /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f|\s)+$/u.test(rest) && !/\d|#|\*/.test(rest);
+  }
+
   function renderMessage(element: HTMLElement) {
     const fragment = formatted ? formatted.cloneNode(true) as DocumentFragment : document.createDocumentFragment();
     if (!formatted) fragment.append(text);
     renderTimestamps(fragment);
+    const hasCustomEmojis = renderCustomEmojis(fragment);
+    element.classList.toggle("emoji-only", hasCustomEmojis && emojiOnly(fragment));
     appendEditedLabel(fragment, !formatted);
     for (const pill of fragment.querySelectorAll<HTMLElement>("span[data-mention]")) {
       const parsed = parseMention(pill.dataset.mention);
@@ -114,6 +148,9 @@
   /* Generated text keeps the label out of the message's copied and searchable text. */
   :global(.chat-edited)::after { content: "(edited)"; }
   .rich-message { overflow-wrap: anywhere; }
+  .rich-message :global(img.custom-emoji) { display: inline-block; width: auto; height: 1.375em; max-width: 4em; vertical-align: -.3em; object-fit: contain; }
+  .rich-message:global(.emoji-only) { font-size: 1.6em; line-height: 1.2; }
+  .rich-message:global(.emoji-only) :global(img.custom-emoji) { height: 1.75em; }
   .rich-message > :global(* + *) { margin-block-start: .35em; }
   .rich-message :global(a), .rich-message :global(button[role="link"]) { color: var(--primary); text-decoration: underline; }
   .rich-message :global(button[role="link"]) { display: inline; text-align: inherit; overflow-wrap: anywhere; }

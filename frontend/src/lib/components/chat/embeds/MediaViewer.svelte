@@ -1,14 +1,21 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
-  import { ExternalLink, RotateCcw, X, ZoomIn, ZoomOut } from "@lucide/svelte";
+  import { ChevronLeft, ChevronRight, ExternalLink, RotateCcw, X, ZoomIn, ZoomOut } from "@lucide/svelte";
   import IconButton from "#lib/components/IconButton.svelte";
 
-  let { open = $bindable(false), src, alt, onopenoriginal }: {
+  let { open = $bindable(false), src, alt, kind = "image", onopenoriginal, onprevious, onnext, position }: {
     open: boolean;
     src: string;
     alt: string;
+    /** Videos play with native controls and cannot be zoomed. */
+    kind?: "image" | "video";
     /** Opens the image's source page or file outside the app; the button is hidden without it. */
     onopenoriginal?: () => void;
+    /** Show the previous or next item of a gallery; the buttons and arrow keys are absent without them. */
+    onprevious?: () => void;
+    onnext?: () => void;
+    /** The item's place in its gallery, such as "2 of 5". */
+    position?: string;
   } = $props();
 
   const minScale = 1;
@@ -105,8 +112,19 @@
     if (!moved && scale === 1 && event.target === event.currentTarget) open = false;
   }
 
+  function step(go: (() => void) | undefined) {
+    if (!go) return;
+    reset();
+    go();
+  }
+
   function keydown(event: KeyboardEvent) {
-    if (event.key === "+" || event.key === "=") zoomTo(scale * 1.25);
+    // Arrow keys stay with a focused video's own controls, which use them to seek.
+    const inVideo = event.target instanceof HTMLMediaElement;
+    if (event.key === "ArrowLeft" && onprevious && !inVideo) step(onprevious);
+    else if (event.key === "ArrowRight" && onnext && !inVideo) step(onnext);
+    else if (kind === "video") return;
+    else if (event.key === "+" || event.key === "=") zoomTo(scale * 1.25);
     else if (event.key === "-") zoomTo(scale / 1.25);
     else if (event.key === "0") reset();
     else return;
@@ -118,21 +136,38 @@
   {#if open}
     <div class="media-viewer-toolbar">
       <span class="media-viewer-name truncate">{alt}</span>
-      <IconButton label={$_("chat.embed.zoomOut")} disabled={scale <= minScale} onclick={() => zoomTo(scale / 1.25)}><ZoomOut size={18} aria-hidden="true" /></IconButton>
-      <output class="media-viewer-zoom" aria-label={$_("chat.embed.zoomLevel")}>{Math.round(scale * 100)}%</output>
-      <IconButton label={$_("chat.embed.zoomIn")} disabled={scale >= maxScale} onclick={() => zoomTo(scale * 1.25)}><ZoomIn size={18} aria-hidden="true" /></IconButton>
-      <IconButton label={$_("chat.embed.resetZoom")} disabled={scale === 1} onclick={reset}><RotateCcw size={17} aria-hidden="true" /></IconButton>
+      {#if position}<span class="media-viewer-position">{position}</span>{/if}
+      {#if kind === "image"}
+        <IconButton label={$_("chat.embed.zoomOut")} disabled={scale <= minScale} onclick={() => zoomTo(scale / 1.25)}><ZoomOut size={18} aria-hidden="true" /></IconButton>
+        <output class="media-viewer-zoom" aria-label={$_("chat.embed.zoomLevel")}>{Math.round(scale * 100)}%</output>
+        <IconButton label={$_("chat.embed.zoomIn")} disabled={scale >= maxScale} onclick={() => zoomTo(scale * 1.25)}><ZoomIn size={18} aria-hidden="true" /></IconButton>
+        <IconButton label={$_("chat.embed.resetZoom")} disabled={scale === 1} onclick={reset}><RotateCcw size={17} aria-hidden="true" /></IconButton>
+      {/if}
       {#if onopenoriginal}
         <IconButton label={$_("chat.embed.openOriginal")} onclick={onopenoriginal}><ExternalLink size={17} aria-hidden="true" /></IconButton>
       {/if}
       <IconButton label={$_("common.closeDialog")} onclick={() => { open = false; }}><X size={18} aria-hidden="true" /></IconButton>
     </div>
-    <!-- Pointer and wheel gestures are shortcuts; the toolbar and +, - and 0 keys offer the same zoom. -->
-    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-    <div class={["media-viewer-stage", { zoomed: scale > 1 }]} {@attach wheelZoom} onclick={stageClick}
-      onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
-      <img {src} {alt} draggable="false" referrerpolicy="no-referrer" style:transform="translate({x}px, {y}px) scale({scale})" />
-    </div>
+    {#if kind === "video"}
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <div class="media-viewer-stage video" onclick={stageClick}>
+        <!-- svelte-ignore a11y_media_has_caption -->
+        {#key src}<video {src} controls preload="metadata" playsinline aria-label={alt}></video>{/key}
+      </div>
+    {:else}
+      <!-- Pointer and wheel gestures are shortcuts; the toolbar and +, - and 0 keys offer the same zoom. -->
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <div class={["media-viewer-stage", { zoomed: scale > 1 }]} {@attach wheelZoom} onclick={stageClick}
+        onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
+        <img {src} {alt} draggable="false" referrerpolicy="no-referrer" style:transform="translate({x}px, {y}px) scale({scale})" />
+      </div>
+    {/if}
+    {#if onprevious}
+      <IconButton class="media-viewer-step previous" label={$_("chat.embed.previous")} onclick={() => step(onprevious)}><ChevronLeft size={22} aria-hidden="true" /></IconButton>
+    {/if}
+    {#if onnext}
+      <IconButton class="media-viewer-step next" label={$_("chat.embed.next")} onclick={() => step(onnext)}><ChevronRight size={22} aria-hidden="true" /></IconButton>
+    {/if}
   {/if}
 </dialog>
 
@@ -149,7 +184,18 @@
     color: var(--foreground);
     overflow: hidden;
   }
-  .media-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .media-viewer[open] { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .media-viewer :global(.media-viewer-step) {
+    position: absolute;
+    top: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--background) 75%, transparent);
+    translate: 0 -50%;
+  }
+  .media-viewer :global(.media-viewer-step.previous) { left: calc(12px + var(--safe-area-inset-left)); }
+  .media-viewer :global(.media-viewer-step.next) { right: calc(12px + var(--safe-area-inset-right)); }
   .media-viewer::backdrop { background: color-mix(in srgb, var(--background) 92%, black); }
   .media-viewer-toolbar {
     display: flex;
@@ -159,6 +205,7 @@
     background: color-mix(in srgb, var(--background) 70%, transparent);
   }
   .media-viewer-name { flex: 1; min-width: 0; font-weight: 600; }
+  .media-viewer-position { color: var(--muted-foreground); font-size: var(--type-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .media-viewer-zoom { min-width: 3.4em; color: var(--muted-foreground); font-size: var(--type-small); font-variant-numeric: tabular-nums; text-align: center; }
   .media-viewer-stage {
     display: grid;
@@ -169,6 +216,8 @@
     touch-action: none;
     cursor: zoom-in;
   }
+  .media-viewer-stage.video { touch-action: auto; cursor: default; }
+  .media-viewer-stage video { max-width: 100%; max-height: 100%; border-radius: var(--radius-sm); background: black; }
   .media-viewer-stage.zoomed { cursor: grab; }
   .media-viewer-stage.zoomed:active { cursor: grabbing; }
   .media-viewer-stage img {

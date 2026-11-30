@@ -11,8 +11,9 @@ const endpoints = new Set([
   "PATCH /api/v1/admin/roles/definition", "DELETE /api/v1/admin/roles/definition", "PATCH /api/v1/admin/banner",
   "PATCH /api/v1/admin/password", "PATCH /api/v1/admin/preferences", "PATCH /api/v1/admin/badges",
   "PATCH /api/v1/channels/order", "POST /api/v1/admin/invitations", "POST /api/v1/admin/roles", "POST /api/v1/chat/attachments",
+  "GET /api/v1/emojis", "POST /api/v1/emojis",
 ]);
-const accountResource = /^\/api\/v1\/(?:account\/picture|connections|chat\/attachments)\/[\da-f-]{36}$/i;
+const accountResource = /^\/api\/v1\/(?:account\/picture|connections|chat\/attachments|emojis)\/[\da-f-]{36}$/i;
 const accountSession = /^\/api\/v1\/account\/sessions\/[\da-f-]{36}$/i;
 const invitation = /^\/api\/v1\/admin\/invitations\/[\da-f-]{36}$/i;
 const channelPermissions = /^\/api\/v1\/channels\/[\da-f-]{36}\/permissions$/i;
@@ -184,7 +185,8 @@ export class Desktop {
       case "send_message": {
         if (typeof channelId !== "string") throw new Error("Choose a channel first.");
         return this.#session(origin).run((wire) => wire.rpc("message.send", { channelId, text, html: html ?? undefined,
-          replyTo: typeof args.replyTo === "string" ? args.replyTo : undefined, mentions: args.mentions ?? undefined }));
+          replyTo: typeof args.replyTo === "string" ? args.replyTo : undefined, mentions: args.mentions ?? undefined,
+          stickerId: typeof args.stickerId === "string" ? args.stickerId : undefined }));
       }
       case "send_typing": {
         const target = typeof channelId === "string" ? { channelId }
@@ -202,6 +204,8 @@ export class Desktop {
       case "delete_message": return this.#session(origin).run((wire) => wire.rpc("message.delete", { messageId }));
       case "react_message": return this.#session(origin).run((wire) => wire.rpc("message.react",
         { channelId, messageId, emoji: args.emoji, reacted: args.reacted === true }));
+      case "rename_emoji": return this.#session(origin).run((wire) => wire.rpc("emoji.rename", { id: args.id, name: args.name }));
+      case "delete_emoji": return this.#session(origin).run((wire) => wire.rpc("emoji.delete", { id: args.id }));
       case "pin_message": return this.#session(origin).run((wire) => wire.rpc("message.pin", { channelId, messageId, pinned: args.pinned }));
       case "load_older_messages": return this.#session(origin).loadOlderMessages(connectionId, channelId);
       case "message_pins":

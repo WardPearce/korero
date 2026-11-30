@@ -9,7 +9,7 @@ export interface MessageBody {
 }
 export type MessageContent = string | MessageBody;
 /** `replyTo` is the ID of a message in the same channel. */
-export type SendContent = string | (MessageBody & { replyTo?: string });
+export type SendContent = string | (MessageBody & { replyTo?: string; stickerId?: string });
 const body = <T extends MessageBody>(value: string | T): T | MessageBody => typeof value === "string" ? { text: value } : value;
 
 export interface ChannelOptions {
@@ -33,8 +33,8 @@ export class Channel {
   }
 
   send(value: SendContent) {
-    const { text, html, mentions, replyTo } = body(value) as MessageBody & { replyTo?: string };
-    return this.client.sendMessage(this.id, text, html, { mentions, replyTo });
+    const { text, html, mentions, replyTo, stickerId } = typeof value === "string" ? { text: value } : value;
+    return this.client.sendMessage(this.id, text, html, { mentions, replyTo, stickerId });
   }
 
   history(before?: number) {

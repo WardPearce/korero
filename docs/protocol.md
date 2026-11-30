@@ -24,7 +24,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | --- | --- | --- | --- |
 | GET `/health` | Public | — | `{status:"ok"}` |
 | GET `/ready` | Public | — | `{status:"ready"}`, or 503 with `{status:"unavailable"}` |
-| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?` |
+| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, fingerprint?` |
 | GET `/api/v1/server/capabilities` | Optional | — | `protocolVersions, websocketPath, audio, targetAudioBitrate, heartbeatSeconds, maxWebSocketBytes, udp, tcp, textPersistence, iceServers?` |
 | POST `/api/v1/auth/identity/challenge` | Public | `operation, publicKey, deviceName, origin` | Single-use challenge |
 | POST `/api/v1/auth/identity/login` | Signed login challenge and configured server password for accounts created without an invitation | `id, signature, password?` | Account and new session |
@@ -45,9 +45,12 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | PATCH `/api/v1/account` | Access token | `displayName` | Account |
 | PATCH `/api/v1/account/picture` | Access token | `data`, a base64 PNG or `null` to remove the picture | `{avatarId}` |
 | GET `/api/v1/account/picture/:accountId` | Access token | — | `{avatarId, data}`, with both fields null when there is no picture |
+| POST `/api/v1/emojis` | `manageEmojis` | `kind` (`emoji` or `sticker`), `name`, `data` as base64 PNG, GIF or WebP | Custom emoji |
+| GET `/api/v1/emojis` | Access token | — | `{customEmojis}`, the whole catalog |
+| GET `/api/v1/emojis/:id` | Access token | — | `{mime, data}` |
 | GET `/api/v1/account/sessions` | Access token | — | Array of active sessions for the caller’s account with `id, deviceName, createdAt, lastActive, expiresAt, current`. `current` is true for the session that authenticated the request. |
-| POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, name, data` | `{messageId}` |
-| GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId` | `{data}` |
+| POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, replyTo?, mentions?, files` with 1–10 `{name, data}` | `{messageId}` |
+| GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId`, `index?` (the file's position in the message, default 0) | `{data}` |
 | GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image` or `video`), `title, description, siteName, image, themeColor`, each nullable, or `null` when the page has nothing to show |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
 | GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?`, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
@@ -58,7 +61,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `name, permissions, mentionable?` | `{name, permissions, mentionable}` |
 | DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `name` | `{}` |
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
-| GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment and hosted-account storage budgets plus the database file size |
+| GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment, hosted-account and custom emoji (with `count` and `countLimit`) storage budgets plus the database file size |
 | GET `/api/v1/admin/preferences` | `manageSettings` | — | Server preferences and allowed default roles |
 | PATCH `/api/v1/admin/preferences` | `manageSettings` | `motd?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?` | Updated server preferences |
 | POST `/api/v1/admin/invitations` | `manageInvitations` | `expiresAt?, expiresInSeconds?, uses?` | `id, token, expiresAt, usesLeft` |
@@ -228,6 +231,10 @@ and presence entries include a nullable `avatarId` revision. Profile pictures ar
 limited to 192 KiB and 192 pixels per side. Updating a picture refreshes the
 account's presence and invalidates its active sessions' snapshots.
 
+Servers with `customEmojis` in server info also set `customEmojiCatalog: true` in
+snapshots, and include the catalog as `customEmojis` when it holds 500 items or fewer.
+Otherwise, load it with GET `/api/v1/emojis` or page through `emoji.list`.
+
 Badges are cosmetic text labels of up to 32
 characters. The badge endpoint accepts `null` to clear a badge. It only allows edits
 to other accounts that rank below the caller, and records changes in the audit log.
@@ -271,9 +278,12 @@ password or permission-override fields.
 | `invitation.update` | `invitationId, expiresAt?, usesLeft?` | Updated invitation record |
 | `invitation.revoke` | `invitationId` | `{}` |
 | `server.settings` | `name?` | `{}` |
+| `emoji.list` | `after?` custom emoji ID | `{customEmojis, next?}` with up to 500 items ordered by ID. Pass `next` as `after` for the next page |
+| `emoji.rename` | `id, name` | Custom emoji (needs `manageEmojis`) |
+| `emoji.delete` | `id` | `{}` (needs `manageEmojis`) |
 | `admin.diagnostics` | — | Counts, process CPU and memory, worker PID and native resource usage where available |
 | `admin.audit` | `before?` audit ID | Latest 100 matching audit records |
-| `message.send` | `channelId, text, html?, replyTo?, mentions?: {accounts?, roles?}` | `{messageId}` |
+| `message.send` | `channelId, text, html?, replyTo?, mentions?: {accounts?, roles?}, stickerId?` | `{messageId}` |
 | `message.history` | `channelId, before?, beforeId?` | Up to 100 channel messages, ordered by descending timestamp and ID, within a 240 KiB page budget |
 | `message.context` | `channelId, messageId` | Target message and up to 20 stored messages on either side, oldest first |
 | `message.pins` | `channelId, before?: {pinnedAt, id}` | `{messages, next}` with up to 50 pinned-message previews, newest pin first |
@@ -387,13 +397,18 @@ do not send it. In `html`, render a mention as `<span data-mention="account:ID">
 or `<span data-mention="role:Name">@Name</span>`, and keep `@Name` in `text`.
 When `messageReactions` is true on a channel in the snapshot, anyone who can read its chat
 can toggle a reaction with `message.react`. `emoji` must be a single Unicode emoji
-(including ZWJ sequences, flags and skin tones). A message holds at most 20 distinct
+(including ZWJ sequences, flags and skin tones), or `custom:<id>` naming an existing custom
+emoji of kind `emoji`. A stored `custom:` reaction keeps its string after the emoji is deleted. A message holds at most 20 distinct
 emoji; adding another fails with `LIMIT`. Repeating a change has no effect. Without
 persistence the request fails with `CONFLICT`. Stored message objects include
 `reactions: [{emoji, count, me}]` in first-reacted order, where `me` reports whether the
 reading account reacted. Each change broadcasts `message.reactionsChanged`.
 Message objects contain `id, channelId, recipientId, senderId, senderName, createdAt, editedAt, text`
-and may include `html` and attachment metadata as `attachment: {name, size}`.
+and may include `html` and attachment metadata as `attachments: [{name, size}]`, in upload order.
+A sticker message has `stickerId`, empty `text`, and no `html`, mentions or attachments.
+It needs the `text` permission and cannot be edited. The ID keeps pointing at the sticker
+after it is deleted, so show a placeholder when it is missing from the catalog. Reply, pin and
+search previews also carry `stickerId`.
 `senderName` is the account's display name and is available for offline senders in stored chat and pin previews. Older servers may omit it.
 `editedAt` is null until the sender replaces the message text. Editing keeps the
 original ID, `createdAt` and attachment, and broadcasts `message.edited` to members
@@ -406,7 +421,9 @@ When server info advertises `richChat`, clients may send an optional `html`
 representation of the same content, up to 32,768 characters. The server strips
 markup outside the formatting allowlist (`p, br, strong, b, em, i, u, s, del, code,
 pre, blockquote, ul, ol, li, a, span`, with `href` on links to `http(s)` URLs, `start` on
-ordered lists, and `data-mention` on `span`) before storing or relaying it. Keep `text` as the
+ordered lists, and `data-mention` and `data-emoji` on `span`) before storing or relaying it.
+Write a custom emoji as `<span data-emoji="ID">:name:</span>`, and keep `:name:` in `text`.
+`data-emoji` must be a lowercase UUID. Show `:name:` when the ID is not in the catalog. Keep `text` as the
 plain-text representation. `maxWebSocketBytes` caps the UTF-8 request envelope.
 Treat received markup as untrusted and render it only
 after sanitizing it against a strict formatting allowlist, or display `text`.
@@ -415,8 +432,9 @@ When the snapshot advertises `messageHistoryCursor: true`, pass the last returne
 message's `createdAt` as `before` and its `id` as `beforeId` to fetch the next
 older page. A request with just `before` returns messages with strictly older
 timestamps. History ends when the server returns an empty array.
-An attachment is sent as one channel message with an optional caption. Use standard
-padded base64 for `data`. Server info and connection snapshots advertise the current
+Up to 10 files are sent together as one channel message with an optional caption. Use standard
+padded base64 for each file's `data`. Download each file by its `index` in `attachments`.
+Reply, pin and search previews name the first file as `attachmentName`. Server info and connection snapshots advertise the current
 decoded file limit as `maxAttachmentBytes`. Administrators can set `maxAttachmentMiB`
 from 1 to 32 in `PATCH /api/v1/admin/preferences`. The default is 4 MiB.
 Upload and download both require chat access to the message's channel, as described
@@ -425,7 +443,7 @@ above. Uploads also require `attachFiles` permission, reflected by the channel's
 Persistent attachments expire and are deleted with their message. In-memory
 attachments are available for up to one hour. The in-memory quotas are 8 MiB per
 sender and 32 MiB per server by default. A higher file limit raises those caps to
-at least one file per sender and four files per server. Persistent storage is
+at least one file per sender and four files per server. The quotas count every file in a message. Persistent storage is
 limited to 256 MiB per sender and 2 GiB per server by default (hosts can change
 `limits.stored_attachment_bytes_per_account` and `limits.stored_attachment_bytes`). By default each account has a
 download budget of 240 requests and 128 MiB of decoded file data, refilled over one
@@ -530,6 +548,26 @@ with Ed25519 and encode that signature as unpadded base64url. Clients verify the
 signature against the pinned sender identity and authenticate the ciphertext
 before displaying text.
 
+The encrypted text may be a rich envelope: the line `\0korero-rich-message-v1`, a newline,
+and compact JSON `{text, html, stickerId?}`. `html` follows the channel markup rules, so it
+can carry custom emoji spans, and `stickerId` sends a sticker with empty `text`. Clients load
+these images from GET `/api/v1/emojis/:id`, so the server can tell which custom emojis
+and stickers a client displays, even though it can't read the message.
+
+## Custom emojis and stickers
+
+A server keeps one catalog of custom emojis and stickers. Any signed-in account can read
+the catalog and its images. Only roles with `manageEmojis` can upload, rename or delete
+entries. Each entry has `id, kind, name, mime, size, width, height, animated, createdBy,
+createdAt`. Names match `^[a-z0-9_]{2,32}$` and are unique within a kind. Images must be PNG,
+GIF or WebP, and may be animated. The server works out `mime` from the bytes. Emojis are at most
+`customEmojiLimits.emojiBytes` and 128 pixels per side. Stickers are at most `stickerBytes` and
+320 pixels per side. Uploads that break these rules fail with `INVALID_REQUEST`. A duplicate
+name fails with `CONFLICT`. When the catalog's total size or item count would go over its
+budget, the upload fails with `LIMIT`. An ID always refers to the same image bytes, so
+clients may cache images by ID indefinitely. Uploads, renames and deletes are audit-logged
+as `emoji.created`, `emoji.renamed` and `emoji.deleted`.
+
 ## WebRTC negotiation
 
 Use the object field names and types from the [mediasoup v3 RTP reference](https://mediasoup.org/documentation/v3/mediasoup/rtp-parameters-and-capabilities/)
@@ -613,6 +651,8 @@ in `cameras` or through `media.cameraAvailable`.
 | `channel.viewEnded` | `channelId` when the server ends a chat subscription |
 | `state.invalidated` | `{}`, re-fetch snapshot |
 | `server.changed` | `name, registration` |
+| `emoji.updated` | Custom emoji, after an upload or rename |
+| `emoji.deleted` | `id` |
 | `message.created` | Message |
 | `message.edited` | `messageId, text, html?, editedAt, channelId?, mentions?` (channel ID for stored messages) |
 | `message.deleted` | `messageId, channelId?` (channel ID for stored channel messages) |

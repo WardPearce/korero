@@ -7,7 +7,7 @@ import { audit, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editab
 import { accountRoleNames } from "./auth";
 import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions,
   hostedAccounts, hostedAccountUsage, storedMessageUsage } from "../database/schema";
-import { attachmentDataLength, bytesPerMiB, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request } from "../protocol";
+import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request } from "../protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "../security/errors";
 import { sanitizeChatHtml } from "../security/html";
 import { PasswordWork } from "../security/work";
@@ -39,13 +39,17 @@ type AttachmentData = { name: string; size: number; data: Buffer };
 type MessageReference = Pick<typeof messages.$inferSelect, "id" | "channelId" | "senderId" | "recipientId"> & {
   /** What a reply to this live message shows when channel history is not stored. */
   preview?: ReplyPreview;
+  stickerId?: string;
 };
-type ReplyPreview = { id: string; senderId: string; senderName: string; text: string; attachmentName?: string };
+type ReplyPreview = { id: string; senderId: string; senderName: string; text: string; attachmentName?: string; stickerId?: string };
 type ReplyReference = ReplyPreview | { id: string; missing: true };
 type Mentions = { accounts: string[]; roles: Role[] };
 type Reaction = { emoji: string; count: number; me: boolean };
-type StoredMessageRow = { message: typeof messages.$inferSelect; senderName: string; attachment: { name: string; size: number } | null };
+type AttachmentInfo = { name: string; size: number };
+type StoredMessageRow = { message: typeof messages.$inferSelect; senderName: string };
 const replyPreviewLength = 120;
+/** Catalog items per `emoji.list` page, and the largest catalog sent inside a snapshot. */
+const customEmojiPage = 500;
 const maxReactionEmoji = 20;
 const emojiCharacters = /^[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}\u200D\uFE0F\u20E3]+$/u;
 const emojiBase = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u;
@@ -56,7 +60,8 @@ function isEmoji(value: string) {
   const iterator = graphemes.segment(value)[Symbol.iterator]();
   return !iterator.next().done && iterator.next().done === true;
 }
-type LiveAttachment = { message: MessageReference; file: AttachmentData; expiresAt: number };
+/** A live message's files, in order, with their total size. */
+type LiveAttachment = { message: MessageReference; files: AttachmentData[]; size: number; expiresAt: number };
 type ChannelChange = Extract<Request, { type: "channel.edit" | "channel.create" }>["payload"];
 export type AccountFilter = { after?: string; search?: string; role?: string; status?: "banned" | "active" };
 const compareChannels = (a: Channel, b: Channel) =>
@@ -890,7 +895,8 @@ export class Realtime {
       maxAttachmentBytes: this.maxAttachmentBytes,
       canReorderChannels: visible.some((channel) => this.allowed(account, "editChannels", channel)),
       mentionableRoles: [...this.mentionableRoles],
-      customEmojis: this.customEmojis.list(),
+      customEmojiCatalog: true,
+      ...this.customEmojis.usage().count <= customEmojiPage ? { customEmojis: this.customEmojis.list() } : {},
     };
   }
   private leave(peer: Peer) {
@@ -1286,8 +1292,8 @@ export class Realtime {
     if (notify) this.event(peer, "channel.viewEnded", { channelId });
   }
   private storedChannelMessages() {
-    return this.db.select({ message: messages, senderName: accounts.displayName, attachment: { name: attachments.name, size: attachments.size } })
-      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, eq(attachments.messageId, messages.id));
+    return this.db.select({ message: messages, senderName: accounts.displayName })
+      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId));
   }
   private history(peer: Peer, { channelId, before, beforeId }: { channelId: string; before?: number; beforeId?: string }) {
     const channel = this.textChannel(peer, channelId);
@@ -1311,12 +1317,12 @@ export class Realtime {
     const channel = this.textChannel(peer, channelId);
     if (!this.config.messaging.persistence) return { messages: [], next: null };
     const rows = this.db.select({ id: messages.id, senderId: messages.senderId, senderName: accounts.displayName, createdAt: messages.createdAt, pinnedAt: messages.pinnedAt,
-      text: sql<string>`substr(${messages.text}, 1, 240)`, attachmentName: attachments.name })
-      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, eq(attachments.messageId, messages.id))
+      text: sql<string>`substr(${messages.text}, 1, 240)`, attachmentName: attachments.name, stickerId: messages.stickerId })
+      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, and(eq(attachments.messageId, messages.id), eq(attachments.position, 0)))
       .where(and(eq(messages.channelId, channel.id), gte(messages.createdAt, this.messageStorage.channelCutoff()), isNotNull(messages.pinnedAt),
         before && sql`(${messages.pinnedAt}, ${messages.id}) < (${before.pinnedAt}, ${before.id})`))
       .orderBy(desc(messages.pinnedAt), desc(messages.id)).limit(51).all();
-    const page = rows.slice(0, 50);
+    const page = rows.slice(0, 50).map(({ stickerId, ...message }) => ({ ...message, ...(stickerId ? { stickerId } : {}) }));
     const last = page.at(-1);
     return { messages: page, next: rows.length > page.length && last ? { id: last.id, pinnedAt: last.pinnedAt } : null };
   }
@@ -1374,14 +1380,14 @@ export class Realtime {
     if (pinnedAt !== undefined) this.broadcast(this.chatAudience(channel), "message.pinChanged", { channelId, messageId, pinnedAt });
     return {};
   }
-  private messagePayload({ html, pinnedAt, replyToId, ...message }: typeof messages.$inferSelect, senderName: string,
-    attachment?: { name: string; size: number } | null,
+  private messagePayload({ html, pinnedAt, replyToId, stickerId, ...message }: typeof messages.$inferSelect, senderName: string,
+    files: AttachmentInfo[] = [],
     extra: { replyTo?: ReplyReference; mentions?: Mentions; reactions?: Reaction[] } = {}) {
     const { replyTo, mentions, reactions } = extra;
-    return { ...message, senderName, ...(html ? { html } : {}), ...(attachment ? { attachment } : {}), ...(pinnedAt ? { pinnedAt } : {}),
+    return { ...message, senderName, ...(html ? { html } : {}), ...(files.length ? { attachments: files } : {}), ...(pinnedAt ? { pinnedAt } : {}),
       ...(replyTo ? { replyTo } : replyToId ? { replyTo: { id: replyToId, missing: true as const } } : {}),
       ...(mentions && (mentions.accounts.length || mentions.roles.length) ? { mentions } : {}),
-      ...(reactions?.length ? { reactions } : {}) };
+      ...(stickerId ? { stickerId } : {}), ...(reactions?.length ? { reactions } : {}) };
   }
   /** Stored messages with their reply previews, mentions and reactions, as `readerId` sees them. */
   private messagePayloads(rows: StoredMessageRow[], readerId: string) {
@@ -1389,11 +1395,19 @@ export class Realtime {
     const replyIds = [...new Set(rows.flatMap(({ message }) => message.replyToId ? [message.replyToId] : []))];
     const previews = new Map<string, { channelId: string | null; preview: ReplyPreview }>();
     for (const row of replyIds.length ? this.db.select({ id: messages.id, channelId: messages.channelId, senderId: messages.senderId,
-      senderName: accounts.displayName, text: sql<string>`substr(${messages.text}, 1, ${replyPreviewLength})`, attachmentName: attachments.name })
-      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, eq(attachments.messageId, messages.id))
+      senderName: accounts.displayName, text: sql<string>`substr(${messages.text}, 1, ${replyPreviewLength})`,
+      attachmentName: attachments.name, stickerId: messages.stickerId })
+      .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, and(eq(attachments.messageId, messages.id), eq(attachments.position, 0)))
       .where(and(inArray(messages.id, replyIds), gte(messages.createdAt, this.messageStorage.channelCutoff()))).all() : []) {
-      const { channelId, attachmentName, ...preview } = row;
-      previews.set(row.id, { channelId, preview: { ...preview, ...(attachmentName ? { attachmentName } : {}) } });
+      const { channelId, attachmentName, stickerId, ...preview } = row;
+      previews.set(row.id, { channelId, preview: { ...preview, ...(attachmentName ? { attachmentName } : {}), ...(stickerId ? { stickerId } : {}) } });
+    }
+    const files = new Map<string, AttachmentInfo[]>();
+    for (const { messageId, name, size } of ids.length ? this.db.select({ messageId: attachments.messageId, name: attachments.name, size: attachments.size })
+      .from(attachments).where(inArray(attachments.messageId, ids)).orderBy(attachments.messageId, attachments.position).all() : []) {
+      const list = files.get(messageId) ?? [];
+      list.push({ name, size });
+      files.set(messageId, list);
     }
     const mentions = new Map<string, Mentions>();
     for (const { messageId, kind, target } of ids.length
@@ -1412,10 +1426,10 @@ export class Realtime {
       list.push({ emoji, count: total, me: Boolean(me) });
       reactions.set(messageId, list);
     }
-    return rows.map(({ message, senderName, attachment }) => {
+    return rows.map(({ message, senderName }) => {
       const reply = message.replyToId ? previews.get(message.replyToId) : undefined;
       const replyTo = reply?.channelId === message.channelId ? reply.preview : undefined;
-      return this.messagePayload(message, senderName, attachment,
+      return this.messagePayload(message, senderName, files.get(message.id),
         { replyTo, mentions: mentions.get(message.id), reactions: reactions.get(message.id) });
     });
   }
@@ -1423,12 +1437,13 @@ export class Realtime {
   private replyTarget(channel: Channel, messageId: string): ReplyPreview {
     if (this.config.messaging.persistence) {
       const row = this.db.select({ id: messages.id, senderId: messages.senderId, senderName: accounts.displayName,
-        text: sql<string>`substr(${messages.text}, 1, ${replyPreviewLength})`, attachmentName: attachments.name })
-        .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, eq(attachments.messageId, messages.id))
+        text: sql<string>`substr(${messages.text}, 1, ${replyPreviewLength})`,
+        attachmentName: attachments.name, stickerId: messages.stickerId })
+        .from(messages).innerJoin(accounts, eq(accounts.id, messages.senderId)).leftJoin(attachments, and(eq(attachments.messageId, messages.id), eq(attachments.position, 0)))
         .where(and(eq(messages.id, messageId), eq(messages.channelId, channel.id), gte(messages.createdAt, this.messageStorage.channelCutoff()))).get();
       if (!row) fail("INVALID_REQUEST");
-      const { attachmentName, ...preview } = row;
-      return { ...preview, ...(attachmentName ? { attachmentName } : {}) };
+      const { attachmentName, stickerId, ...preview } = row;
+      return { ...preview, ...(attachmentName ? { attachmentName } : {}), ...(stickerId ? { stickerId } : {}) };
     }
     const live = this.liveAttachment(messageId)?.message ?? this.liveText.get(messageId);
     if (!live?.preview || live.channelId !== channel.id) fail("INVALID_REQUEST");
@@ -1467,7 +1482,8 @@ export class Realtime {
     const accountId = peer.account!.id;
     this.messageRate.take(accountId);
     if (!this.config.messaging.persistence) fail("CONFLICT");
-    if (!isEmoji(emoji)) fail("INVALID_REQUEST");
+    const custom = customReaction.test(emoji);
+    if (!custom && !isEmoji(emoji)) fail("INVALID_REQUEST");
     const total = this.db.transaction((tx) => {
       const message = tx.select({ id: messages.id }).from(messages).where(and(eq(messages.id, messageId),
         eq(messages.channelId, channel.id), gte(messages.createdAt, this.messageStorage.channelCutoff()))).get();
@@ -1477,6 +1493,7 @@ export class Realtime {
         .where(and(forEmoji, eq(messageReactions.accountId, accountId))).get();
       if (Boolean(mine) === reacted) return undefined;
       if (reacted) {
+        if (custom && this.customEmojis.get(emoji.slice("custom:".length))?.kind !== "emoji") fail("INVALID_REQUEST");
         const existing = tx.select({ emoji: messageReactions.emoji }).from(messageReactions).where(forEmoji).limit(1).get();
         if (!existing) {
           const { distinct } = tx.select({ distinct: sql<number>`count(distinct ${messageReactions.emoji})` }).from(messageReactions)
@@ -1497,45 +1514,49 @@ export class Realtime {
     return {};
   }
   private sendMessage(peer: Peer, payload: { channelId: string; text: string; html?: string; replyTo?: string;
-    mentions?: { accounts?: string[]; roles?: string[] } }, file?: AttachmentData) {
+    mentions?: { accounts?: string[]; roles?: string[] }; stickerId?: string }, files: AttachmentData[] = []) {
     const { id: senderId, displayName: senderName } = peer.account!;
     this.messageRate.take(senderId);
-    if (payload.text.length > this.config.messaging.max_length || (!file && !payload.text.trim())) fail("INVALID_REQUEST");
     const channel = this.textChannel(peer, payload.channelId);
+    const { stickerId } = payload;
+    if (payload.text.length > this.config.messaging.max_length || (!stickerId && !files.length && !payload.text.trim())) fail("INVALID_REQUEST");
+    if (stickerId && (files.length || payload.text.trim() || payload.html || payload.mentions?.accounts?.length ||
+        payload.mentions?.roles?.length || this.customEmojis.get(stickerId)?.kind !== "sticker")) fail("INVALID_REQUEST");
     const replyTo = payload.replyTo ? this.replyTarget(channel, payload.replyTo) : undefined;
     const mentions = this.validMentions(payload.mentions);
-    const message = { id: randomUUID(), channelId: channel.id, recipientId: null, senderId, createdAt: Date.now(), editedAt: null, text: payload.text,
-      html: payload.text.trim() && payload.html ? sanitizeChatHtml(payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null, stickerId: null };
-    const preview: ReplyPreview = { id: message.id, senderId, senderName, text: payload.text.slice(0, replyPreviewLength),
-      ...(file ? { attachmentName: file.name } : {}) };
+    const message = { id: randomUUID(), channelId: channel.id, recipientId: null, senderId, createdAt: Date.now(), editedAt: null, text: stickerId ? "" : payload.text,
+      html: payload.text.trim() && payload.html ? sanitizeChatHtml(payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null, stickerId: stickerId ?? null };
+    const preview: ReplyPreview = { id: message.id, senderId, senderName, text: message.text.slice(0, replyPreviewLength), ...(stickerId ? { stickerId } : {}),
+      ...(files[0] ? { attachmentName: files[0].name } : {}) };
+    const fileBytes = files.reduce((total, { size }) => total + size, 0);
     if (this.config.messaging.persistence) {
       this.messageStorage.write((tx) => {
-        if (file) {
+        if (files.length) {
           const used = Number(tx.select({ size: sum(attachments.size) }).from(attachments).get()?.size ?? 0);
-          if (used + file.size > this.config.limits.stored_attachment_bytes) fail("LIMIT");
+          if (used + fileBytes > this.config.limits.stored_attachment_bytes) fail("LIMIT");
           const usedByAccount = Number(tx.select({ size: sum(attachments.size) }).from(messages)
             .innerJoin(attachments, eq(attachments.messageId, messages.id)).where(eq(messages.senderId, senderId)).get()?.size ?? 0);
-          if (usedByAccount + file.size > this.config.limits.stored_attachment_bytes_per_account) fail("LIMIT");
+          if (usedByAccount + fileBytes > this.config.limits.stored_attachment_bytes_per_account) fail("LIMIT");
         }
         tx.insert(messages).values(message).run();
-        if (file) tx.insert(attachments).values({ messageId: message.id, ...file }).run();
+        if (files.length) tx.insert(attachments).values(files.map((file, position) => ({ messageId: message.id, position, ...file }))).run();
         const mentionRows = this.mentionRows(message.id, mentions);
         if (mentionRows.length) tx.insert(messageMentions).values(mentionRows).run();
       });
     } else {
-      const reference = { id: message.id, channelId: channel.id, senderId, recipientId: null, preview };
-      if (file) {
+      const reference = { id: message.id, channelId: channel.id, senderId, recipientId: null, preview, stickerId };
+      if (files.length) {
         const usedByAccount = this.liveAttachmentBytesByAccount.get(senderId) ?? 0;
-        if (this.liveAttachmentBytes + file.size > Math.max(liveAttachmentLimit, this.maxAttachmentBytes * 4) ||
-            usedByAccount + file.size > Math.max(liveAttachmentLimitPerAccount, this.maxAttachmentBytes)) {
+        if (this.liveAttachmentBytes + fileBytes > Math.max(liveAttachmentLimit, this.maxAttachmentBytes * 4) ||
+            usedByAccount + fileBytes > Math.max(liveAttachmentLimitPerAccount, this.maxAttachmentBytes)) {
           fail("LIMIT");
         }
-        this.liveAttachments.set(message.id, { message: reference, file, expiresAt: message.createdAt + liveMessageLifetime });
-        this.liveAttachmentBytes += file.size;
-        this.liveAttachmentBytesByAccount.set(senderId, usedByAccount + file.size);
+        this.liveAttachments.set(message.id, { message: reference, files, size: fileBytes, expiresAt: message.createdAt + liveMessageLifetime });
+        this.liveAttachmentBytes += fileBytes;
+        this.liveAttachmentBytesByAccount.set(senderId, usedByAccount + fileBytes);
       } else this.liveText.add(reference);
     }
-    const event = this.messagePayload(message, senderName, file && { name: file.name, size: file.size }, { replyTo, mentions });
+    const event = this.messagePayload(message, senderName, files.map(({ name, size }) => ({ name, size })), { replyTo, mentions });
     this.broadcast(this.chatAudience(channel), "message.created", event);
     this.notifyMentions(channel, message, senderName, mentions);
     return { messageId: message.id };
@@ -1553,18 +1574,21 @@ export class Realtime {
     const channel = this.textChannel(peer, payload.channelId);
     this.require(peer.account!, "attachFiles", channel);
     const maxBytes = this.maxAttachmentBytes;
-    if (payload.data.length > attachmentDataLength(maxBytes)) this.attachmentTooLarge();
-    const data = Buffer.from(payload.data, "base64");
-    if (data.length > maxBytes) this.attachmentTooLarge();
-    if (!data.length || data.toString("base64") !== payload.data || !payload.name.trim()) fail("INVALID_REQUEST");
-    return this.sendMessage(peer, payload, { name: payload.name, size: data.length, data });
+    const { files, ...message } = payload;
+    if (files.some(({ data }) => data.length > attachmentDataLength(maxBytes))) this.attachmentTooLarge();
+    return this.sendMessage(peer, message, files.map(({ name, data: encoded }) => {
+      const data = Buffer.from(encoded, "base64");
+      if (data.length > maxBytes) this.attachmentTooLarge();
+      if (!data.length || data.toString("base64") !== encoded || !name.trim()) fail("INVALID_REQUEST");
+      return { name, size: data.length, data };
+    }));
   }
 
   attachmentTooLarge(): never {
     throw new ProtocolError("LIMIT", `Attachments are limited to ${this.maxAttachmentMiB} MiB per file.`);
   }
 
-  downloadAttachment(session: Session, connectionId: string, messageId: string) {
+  downloadAttachment(session: Session, connectionId: string, messageId: string, index = 0) {
     const peer = this.attachmentPeer(session, connectionId);
     const readable = (channelId: string | null) => {
       const channel = channelId ? this.catalog.get(channelId) : undefined;
@@ -1572,17 +1596,20 @@ export class Realtime {
     };
     const live = this.liveAttachment(messageId);
     if (live && readable(live.message.channelId)) {
-      this.attachmentDownloadRate.take(session.accountId, live.file.size);
-      return { data: live.file.data.toString("base64") };
+      const file = live.files[index];
+      if (!file) fail("NOT_FOUND");
+      this.attachmentDownloadRate.take(session.accountId, file.size);
+      return { data: file.data.toString("base64") };
     }
     if (!this.config.messaging.persistence) fail("NOT_FOUND");
     const stored = this.db.select({ size: attachments.size, channelId: messages.channelId }).from(attachments)
       .innerJoin(messages, eq(messages.id, attachments.messageId))
-      .where(and(eq(messages.id, messageId), gte(messages.createdAt, this.messageStorage.channelCutoff())))
+      .where(and(eq(messages.id, messageId), eq(attachments.position, index), gte(messages.createdAt, this.messageStorage.channelCutoff())))
       .get();
     if (!stored || !readable(stored.channelId)) fail("NOT_FOUND");
     this.attachmentDownloadRate.take(session.accountId, stored.size);
-    const { data } = this.db.select({ data: attachments.data }).from(attachments).where(eq(attachments.messageId, messageId)).get()!;
+    const { data } = this.db.select({ data: attachments.data }).from(attachments)
+      .where(and(eq(attachments.messageId, messageId), eq(attachments.position, index))).get()!;
     return { data: data.toString("base64") };
   }
 
@@ -1595,6 +1622,11 @@ export class Realtime {
     }, { behavior: "immediate" });
     this.broadcastAll("emoji.updated", emoji);
     return emoji;
+  }
+
+  /** Every emoji and sticker, for clients whose snapshot left the catalog out. */
+  customEmojiCatalog() {
+    return this.customEmojis.list();
   }
 
   customEmojiImage(id: string) {
@@ -1612,9 +1644,9 @@ export class Realtime {
   private removeLiveAttachment(id: string) {
     const entry = this.liveAttachments.get(id);
     if (!entry) return;
-    this.liveAttachmentBytes -= entry.file.size;
+    this.liveAttachmentBytes -= entry.size;
     const { senderId } = entry.message;
-    const remaining = this.liveAttachmentBytesByAccount.get(senderId)! - entry.file.size;
+    const remaining = this.liveAttachmentBytesByAccount.get(senderId)! - entry.size;
     if (remaining) this.liveAttachmentBytesByAccount.set(senderId, remaining);
     else this.liveAttachmentBytesByAccount.delete(senderId);
     this.liveAttachments.delete(id);
@@ -1870,7 +1902,7 @@ export class Realtime {
       case "message.history": return this.history(peer, request.payload);
       case "message.context": return this.messageContext(peer, request.payload);
       case "message.pins": return this.pinnedMessages(peer, request.payload);
-      case "emoji.list": return { customEmojis: this.customEmojis.list() };
+      case "emoji.list": return this.customEmojis.page(request.payload.after, customEmojiPage);
       case "emoji.rename": {
         this.require(actor, "manageEmojis");
         const { id, name } = request.payload;
@@ -1980,6 +2012,7 @@ export class Realtime {
         const message = live ?? stored ?? fail("NOT_FOUND");
         if (!message.channelId || message.senderId !== actor.id) fail("NOT_FOUND");
         const channel = this.textChannel(peer, message.channelId);
+        if (message.stickerId) fail("INVALID_REQUEST");
         const hasFile = Boolean(attachment) || Boolean(stored &&
           this.db.select({ id: attachments.messageId }).from(attachments).where(eq(attachments.messageId, messageId)).get());
         if (text.length > this.config.messaging.max_length || (!hasFile && !text.trim())) fail("INVALID_REQUEST");

@@ -207,11 +207,13 @@ test("attachments follow session ownership, channel permissions, history and del
     const name = "shared.txt";
     const bytes = Buffer.alloc(5 * 1024 * 1024, 65);
     const data = bytes.toString("base64");
-    const upload = { connectionId, channelId, name, data, text: "Shared file", html: "<p><em>Shared file</em></p>" };
+    const upload = { connectionId, channelId, files: [{ name, data }], text: "Shared file", html: "<p><em>Shared file</em></p>" };
     const path = "/api/v1/chat/attachments";
     expect((await server.fail(path + "/", { data: "invalid" })).status).toBe(401);
-    expect((await server.fail(path, { ...upload, data: "YQ==" }, member.accessToken)).status).toBe(403);
-    expect((await server.fail(path, { ...upload, data: "YQ=" }, owner.accessToken)).status).toBe(400);
+    expect((await server.fail(path, { ...upload, files: [{ name, data: "YQ==" }] }, member.accessToken)).status).toBe(403);
+    expect((await server.fail(path, { ...upload, files: [{ name, data: "YQ=" }] }, owner.accessToken)).status).toBe(400);
+    expect((await server.fail(path, { ...upload, files: [] }, owner.accessToken)).status).toBe(400);
+    expect((await server.fail(path, { ...upload, files: Array.from({ length: 11 }, () => ({ name, data: "YQ==" })) }, owner.accessToken)).status).toBe(400);
     expect(await server.fail(path, upload, owner.accessToken)).toMatchObject({ status: 429, payload: { error: { code: "LIMIT" } } });
     const preferences = "/api/v1/admin/preferences";
     expect((await server.call(preferences, { maxAttachmentMiB: 6 }, owner.accessToken, "PATCH")).response.status).toBe(200);
@@ -224,8 +226,18 @@ test("attachments follow session ownership, channel permissions, history and del
     await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: null });
     await memberWs.rpc("channel.join", { channelId });
     expect(await memberWs.rpc("message.history", { channelId })).toMatchObject([
-      { id: payload.messageId, text: upload.text, html: upload.html, attachment: { name, size: bytes.length } },
+      { id: payload.messageId, text: upload.text, html: upload.html, attachments: [{ name, size: bytes.length }] },
     ]);
+    const files = [{ name: "first.png", data: "YQ==" }, { name: "second.png", data: "YmI=" }];
+    const gallery = await server.call<{ messageId: string }>(path, { connectionId, channelId, text: "", files }, owner.accessToken);
+    expect(gallery.response.status).toBe(200);
+    const [latest] = await memberWs.rpc<{ id: string }[]>("message.history", { channelId });
+    expect(latest).toMatchObject({ id: gallery.payload.messageId, attachments: [{ name: "first.png", size: 1 }, { name: "second.png", size: 2 }] });
+    const galleryDownload = path + "/" + gallery.payload.messageId + "?connectionId=" + memberWs.state.connectionId;
+    expect((await server.call<{ data: string }>(galleryDownload, undefined, member.accessToken)).payload.data).toBe("YQ==");
+    expect((await server.call<{ data: string }>(galleryDownload + "&index=1", undefined, member.accessToken)).payload.data).toBe("YmI=");
+    expect((await server.fail(galleryDownload + "&index=2", undefined, member.accessToken)).status).toBe(404);
+    await ownerWs.rpc("message.delete", gallery.payload);
     const downloaded = await server.call<{ data: string }>(download, undefined, member.accessToken);
     expect(downloaded.payload.data === data).toBe(true);
     for (let index = 0; index < 5; index++) {
@@ -306,7 +318,7 @@ test("live attachment quotas apply per sender and release capacity on deletion",
     await bobWs.rpc("channel.join", { channelId: LOBBY });
     const data = Buffer.alloc(3 * 1024 * 1024).toString("base64");
     const upload = (connectionId: string, accessToken: string) => server.call<{ messageId: string }>("/api/v1/chat/attachments",
-      { connectionId, channelId: LOBBY, name: "file.bin", data, text: "" }, accessToken);
+      { connectionId, channelId: LOBBY, files: [{ name: "file.bin", data }], text: "" }, accessToken);
     const aliceUpload = () => upload(aliceWs.state.connectionId, alice.accessToken);
     const first = await aliceUpload();
     expect(first.response.status).toBe(200);
@@ -315,6 +327,11 @@ test("live attachment quotas apply per sender and release capacity on deletion",
     expect((await upload(bobWs.state.connectionId, bob.accessToken)).response.status).toBe(200);
     await aliceWs.rpc("message.delete", first.payload);
     expect((await aliceUpload()).response.status).toBe(200);
+    const pair = await server.call<{ messageId: string }>("/api/v1/chat/attachments", { connectionId: bobWs.state.connectionId, channelId: LOBBY,
+      files: [{ name: "a.png", data: "YQ==" }, { name: "b.png", data: "YmI=" }], text: "" }, bob.accessToken);
+    const live = "/api/v1/chat/attachments/" + pair.payload.messageId + "?connectionId=" + aliceWs.state.connectionId;
+    expect((await server.call<{ data: string }>(live + "&index=1", undefined, alice.accessToken)).payload.data).toBe("YmI=");
+    expect((await server.fail(live + "&index=2", undefined, alice.accessToken)).status).toBe(404);
   } finally { await server.cleanup(); }
 });
 

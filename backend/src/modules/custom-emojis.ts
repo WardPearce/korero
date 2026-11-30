@@ -1,4 +1,4 @@
-import { and, asc, count, eq, sum } from "drizzle-orm";
+import { and, asc, count, eq, gt, sum } from "drizzle-orm";
 import type { Config } from "../config";
 import type { Store } from "../database";
 import { customEmojis } from "../database/schema";
@@ -24,6 +24,14 @@ export class CustomEmojis {
 
   list(): CustomEmoji[] {
     return this.db.select(summary).from(customEmojis).orderBy(asc(customEmojis.kind), asc(customEmojis.name)).all();
+  }
+
+  /** Up to `limit` items ordered by ID, after the ID `after`. `next` is set when more remain. */
+  page(after: string | undefined, limit: number): { customEmojis: CustomEmoji[]; next?: string } {
+    const rows = this.db.select(summary).from(customEmojis).where(after ? gt(customEmojis.id, after) : undefined)
+      .orderBy(asc(customEmojis.id)).limit(limit + 1).all();
+    const page = rows.slice(0, limit);
+    return { customEmojis: page, ...rows.length > limit ? { next: page.at(-1)!.id } : {} };
   }
 
   get(id: string): CustomEmoji | undefined {

@@ -6,7 +6,7 @@ import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
 import { LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
 import type { Realtime } from "./modules/realtime";
-import { attachmentDataLength, auditQuery, bytesPerMiB, customEmojiMaxSide, customStickerMaxSide, httpBodies, id, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
+import { attachmentDataLength, auditQuery, bytesPerMiB, customEmojiMaxSide, customStickerMaxSide, httpBodies, id, maxAttachmentsPerMessage, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "./security/errors";
 import { version as serverVersion } from "../package.json";
 
@@ -35,8 +35,11 @@ export function clientKey(address: string) {
 const requestBodyLimit = 393728;
 
 // Allow worst-case JSON escaping of the caption, formatting and filename.
-const attachmentBodyLimit = (bytes: number) => attachmentDataLength(bytes) + 262144;
-const emojiBodyLimit = (stickerBytes: number) => attachmentDataLength(stickerBytes) + 256;
+/** One upload carries up to `maxAttachmentsPerMessage` files of `bytes` each, plus the caption and file names. */
+const attachmentBodyLimit = (bytes: number) => attachmentDataLength(bytes) * maxAttachmentsPerMessage + 262144;
+/** The largest upload either kind allows, plus the JSON around it. */
+const emojiBodyLimit = (limits: Config["limits"]) =>
+  attachmentDataLength(Math.max(limits.custom_emoji_bytes, limits.custom_sticker_bytes)) + 256;
 const pictureBodyLimit = attachmentDataLength(maxProfilePictureBytes) + 256;
 
 async function readBoundedJson(request: Request, limit: number, tooLarge: () => never, allowEmpty = false) {
@@ -107,6 +110,10 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const attachmentPath = "/api/v1/chat/attachments";
   const picturePath = "/api/v1/account/picture";
   const emojiPath = "/api/v1/emojis";
+  const customEmojiInfo = { customEmojis: true, customEmojiLimits: {
+    emojiBytes: config.limits.custom_emoji_bytes, stickerBytes: config.limits.custom_sticker_bytes,
+    emojiSide: customEmojiMaxSide, stickerSide: customStickerMaxSide,
+    storageBytes: config.limits.stored_custom_emoji_bytes, count: config.limits.custom_emoji_count } } as const;
   const proxyIps = new Set(config.server.trusted_proxies.map(normalizeIp));
   const origins = new Set(config.server.origins);
   // The client is the rightmost forwarded address that is not a trusted proxy. Entries to its
@@ -226,15 +233,14 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       passwordRequired: auth.passwordRequired(),
       invitationPasswordBypass: true, bannerImageUrl: realtime.bannerImageUrl,
       screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true, typingIndicators: true,
-      maxWebSocketBytes: config.limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes }))
+      maxWebSocketBytes: config.limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes, ...customEmojiInfo }))
     .get("/api/v1/server/capabilities", ({ request }) => {
       const access = request.headers.get("authorization");
       if (access) bearer(request);
       return { protocolVersions: [version], websocketPath: "/api/v1/ws", audio: "opus", targetAudioBitrate: realtime.targetAudioBitrate,
         heartbeatSeconds: 25, maxWebSocketBytes: config.limits.websocket_bytes,
         udp: config.media.enable_udp, tcp: config.media.enable_tcp, textPersistence: config.messaging.persistence,
-        customEmojis: true, customEmojiLimits: { emojiBytes: config.limits.custom_emoji_bytes, stickerBytes: config.limits.custom_sticker_bytes,
-          emojiSide: customEmojiMaxSide, stickerSide: customStickerMaxSide },
+        ...customEmojiInfo,
         ...(access ? { iceServers: config.media.ice_servers } : {}) };
     })
     .post(hostedRegisterPath, ({ body, set }) => {
@@ -311,8 +317,12 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       body: httpBodies.customEmojiUpload,
       parse: ({ request }) => {
         customEmojiUploads.take(bearer(request).accountId);
-        return readBoundedJson(request, emojiBodyLimit(config.limits.custom_sticker_bytes), () => fail("LIMIT"));
+        return readBoundedJson(request, emojiBodyLimit(config.limits), () => fail("LIMIT"));
       },
+    })
+    .get(emojiPath, ({ request }) => {
+      customEmojiDownloads.take(bearer(request).accountId);
+      return { customEmojis: realtime.customEmojiCatalog() };
     })
     .get(emojiPath + "/:id", ({ request, set, params }) => {
       customEmojiDownloads.take(bearer(request).accountId);
@@ -322,8 +332,9 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
     .get("/api/v1/chat/attachments/:messageId", ({ request, params, query }) => {
       const session = bearer(request);
       attachmentDownloads.take(session.accountId);
-      return realtime.downloadAttachment(session, query.connectionId, params.messageId);
-    }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id }) })
+      return realtime.downloadAttachment(session, query.connectionId, params.messageId, query.index ?? 0);
+    }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id,
+      index: t.Optional(t.Numeric({ minimum: 0, maximum: maxAttachmentsPerMessage - 1, multipleOf: 1 })) }) })
     .get("/api/v1/chat/link-preview", async ({ request, query }) => {
       linkPreviewRequests.take(bearer(request).accountId);
       return { preview: await linkPreviews.preview(query.url) };

@@ -99,11 +99,13 @@ export const messages = sqliteTable("messages", {
   index("messages_retention").on(table.createdAt),
 ]);
 export const attachments = sqliteTable("attachments", {
-  messageId: text("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+  messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  /** The file's place in its message, from 0. */
+  position: integer().notNull().default(0),
   name: text().notNull(),
   size: integer().notNull(),
   data: blob({ mode: "buffer" }).notNull(),
-});
+}, (table) => [primaryKey({ columns: [table.messageId, table.position] })]);
 export const messageReactions = sqliteTable("message_reactions", {
   messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
   emoji: text().notNull(),

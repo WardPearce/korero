@@ -2,6 +2,8 @@
   import { _ } from "#lib/i18n";
   import type { Snippet } from "svelte";
   import type { Picker } from "emoji-picker-element";
+  import type { CustomEmoji } from "korero-chat/source";
+  import CustomEmojiGrid from "#lib/components/chat/CustomEmojiGrid.svelte";
   import emojiData from "emoji-picker-element-data/en/github/data.json?url";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { pushRecentEmoji, readRecentEmoji, saveRecentEmoji } from "#lib/recent-emoji";
@@ -14,6 +16,8 @@
     side = "top",
     align = "end",
     onpick,
+    customEmojis = [],
+    oncustom,
     children,
   }: {
     open?: boolean;
@@ -23,10 +27,16 @@
     side?: "top" | "bottom" | "left" | "right";
     align?: "start" | "center" | "end";
     onpick: (emoji: string) => void;
+    /** The server's catalog. Its emojis get their own tab when `oncustom` is set. */
+    customEmojis?: readonly CustomEmoji[];
+    oncustom?: (emoji: CustomEmoji) => void;
     children: Snippet;
   } = $props();
 
   let recent = $state<string[]>([]);
+  let tab = $state<"unicode" | "server">("unicode");
+  const serverEmojis = $derived(oncustom ? customEmojis.filter(({ kind }) => kind === "emoji")
+    .toSorted((first, second) => first.name.localeCompare(second.name)) : []);
 
   $effect(() => {
     if (open) recent = readRecentEmoji();
@@ -36,6 +46,11 @@
     recent = pushRecentEmoji(recent, emoji);
     saveRecentEmoji(recent);
     onpick(emoji);
+  }
+
+  function pickCustom(emoji: CustomEmoji) {
+    open = false;
+    oncustom?.(emoji);
   }
 
   function mountPicker(container: HTMLDivElement) {
@@ -67,7 +82,17 @@
     {@render children()}
   </Popover.Trigger>
   <Popover.Content {side} {align} class="w-auto p-0" aria-label={$_("emoji.picker")}>
-    {#if open}
+    {#if open && serverEmojis.length > 0}
+      <div class="tabs" role="group" aria-label={$_("emoji.picker")}>
+        <button type="button" aria-pressed={tab === "unicode"} onclick={() => { tab = "unicode"; }}>{$_("emoji.unicodeCategory")}</button>
+        <button type="button" aria-pressed={tab === "server"} onclick={() => { tab = "server"; }}>{$_("emoji.serverCategory")}</button>
+      </div>
+    {/if}
+    {#if open && tab === "server" && serverEmojis.length > 0}
+      <div class="server-emojis">
+        <CustomEmojiGrid items={serverEmojis} label={({ name }) => `:${name}:`} onpick={pickCustom} />
+      </div>
+    {:else if open}
       <div class="picker" {@attach mountPicker}></div>
       {#if recent.length > 0}
         <div class="recent" role="group" aria-label={$_("emoji.recent")} title={$_("emoji.recent")}>
@@ -81,6 +106,30 @@
 </Popover.Root>
 
 <style>
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-bottom: 1px solid var(--border);
+    background: var(--popover);
+  }
+  .tabs button {
+    flex: 1;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    color: var(--muted-foreground);
+    font-size: var(--type-small);
+  }
+  .tabs button:hover { background: var(--control-hover); }
+  .tabs button[aria-pressed="true"] { background: var(--control-hover); color: var(--foreground); font-weight: 600; }
+  .server-emojis {
+    display: flex;
+    flex-direction: column;
+    width: min(315px, calc(100vw - 24px));
+    height: min(360px, 54dvh);
+    background: var(--popover);
+  }
+
   .recent {
     display: grid;
     grid-template-columns: repeat(8, 2.375rem);

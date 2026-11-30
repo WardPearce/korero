@@ -86,6 +86,10 @@ export interface Snapshot {
   canReorderChannels?: boolean;
   /** Roles that messages may mention. */
   mentionableRoles?: string[];
+  /** Set by servers that support the custom emoji and sticker catalog. */
+  customEmojiCatalog?: true;
+  /** The server catalog. Large catalogs are fetched separately after connecting. */
+  customEmojis?: CustomEmoji[];
   canSendText?: boolean;
   canAttachFiles?: boolean;
   directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; canSend?: boolean };
@@ -123,9 +127,12 @@ export interface Message {
   createdAt: number;
   text: string;
   html?: string;
+  /** UUID of a custom sticker sent as a standalone message. */
+  stickerId?: string;
   editedAt?: number | null;
   pinnedAt?: number | null;
-  attachment?: { name: string; size: number };
+  /** Attached files in upload order. Download one with its index. */
+  attachments?: { name: string; size: number }[];
   /** The message this one answers. `missing` once the original is deleted or expires. */
   replyTo?: ReplyPreview | { id: string; missing: true };
   mentions?: MessageMentions;
@@ -152,7 +159,34 @@ export interface ReplyPreview {
   /** Up to 120 characters of the original text. */
   text: string;
   attachmentName?: string;
+  stickerId?: string;
 }
+
+export type CustomEmojiKind = "emoji" | "sticker";
+
+export interface CustomEmoji {
+  id: string;
+  kind: CustomEmojiKind;
+  name: string;
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+  animated: boolean;
+  createdBy: string | null;
+  createdAt: number;
+}
+
+export interface CustomEmojiLimits {
+  emojiBytes: number;
+  stickerBytes: number;
+  emojiSide: number;
+  stickerSide: number;
+  storageBytes: number;
+  count: number;
+}
+
+export type CustomEmojiOperation = "emoji.rename" | "emoji.delete";
 
 export interface MessageMentions {
   accounts: string[];
@@ -160,6 +194,7 @@ export interface MessageMentions {
 }
 
 export interface MessageReaction {
+  /** A Unicode emoji grapheme or `custom:<uuid>`. */
   emoji: string;
   count: number;
   me: boolean;
@@ -189,7 +224,7 @@ export interface PinCursor {
 }
 
 export interface PinnedMessagePage {
-  messages: (PinCursor & Pick<Message, "senderId" | "senderName" | "createdAt" | "text"> & { attachmentName: string | null })[];
+  messages: (PinCursor & Pick<Message, "senderId" | "senderName" | "createdAt" | "text" | "stickerId"> & { attachmentName: string | null })[];
   next: PinCursor | null;
 }
 
@@ -277,6 +312,8 @@ export interface ServerInfo {
   channelBackgrounds?: boolean;
   channelIcons?: boolean;
   profilePictures?: boolean;
+  customEmojis?: boolean;
+  customEmojiLimits?: CustomEmojiLimits;
   maxAttachmentBytes?: number;
   richChat?: boolean;
   typingIndicators?: boolean;

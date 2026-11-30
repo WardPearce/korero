@@ -19,10 +19,37 @@
     loadElements().then(() => { if (current) ready = true; }, () => { if (current) failed = true; });
     return () => { current = false; };
   });
+
+  /**
+   * Pauses any playback the viewer did not ask for. There is no autoplay attribute, but a player script or browser
+   * setting could still start a video, so play is only allowed once someone has pressed or keyed into this player.
+   * Page-wide user activation is not enough: a click that switched channels would otherwise let a new embed play.
+   */
+  function playOnlyOnRequest(element: HTMLElement) {
+    let requested = false;
+    const request = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key === "Tab") return;
+      requested = true;
+    };
+    // `play` does not bubble, so it is caught on the way down to the video.
+    const guard = (event: Event) => {
+      if (!(event.target instanceof HTMLMediaElement)) return;
+      event.target.autoplay = false;
+      if (!requested) event.target.pause();
+    };
+    element.addEventListener("pointerdown", request, true);
+    element.addEventListener("keydown", request, true);
+    element.addEventListener("play", guard, true);
+    return () => {
+      element.removeEventListener("pointerdown", request, true);
+      element.removeEventListener("keydown", request, true);
+      element.removeEventListener("play", guard, true);
+    };
+  }
 </script>
 
-<!-- Video never plays on its own: no autoplay, and only metadata loads until someone presses play. -->
-<div class="chat-video" role="group" aria-label={title}>
+<!-- Video never plays on its own: no autoplay, only metadata loads, and playback nobody asked for is paused. -->
+<div class="chat-video" role="group" aria-label={title} {@attach playOnlyOnRequest}>
   {#if failed}
     <!-- svelte-ignore a11y_media_has_caption -->
     <video {src} {poster} controls preload="metadata" playsinline></video>

@@ -29,7 +29,7 @@ function openSearch(databasePath: string) {
     SELECT sender_id AS senderId, attachments.name AS attachmentName,
       (CASE WHEN $start > 1 THEN '…' ELSE '' END) || substr(messages.text, $start, 240) ||
       (CASE WHEN length(messages.text) >= $start + 240 THEN '…' ELSE '' END) AS text
-    FROM messages LEFT JOIN attachments ON attachments.message_id = messages.id
+    FROM messages LEFT JOIN attachments ON attachments.message_id = messages.id AND attachments.position = 0
     WHERE messages.id = $id
   `);
 

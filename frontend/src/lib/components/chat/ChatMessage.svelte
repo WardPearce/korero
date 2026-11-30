@@ -10,6 +10,9 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
   import { messageFrom, messageTime, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
+  import { parseCustomReaction } from "#lib/chat/custom-emojis";
+  import { getWorkspace } from "#lib/workspace";
+  import CustomEmojiImage from "./CustomEmojiImage.svelte";
 
   type MessageHeader = { senderId: string; createdAt: number; editedAt?: number | null };
 
@@ -90,6 +93,18 @@
     }
   }
 
+  const workspace = getWorkspace();
+  /** A custom reaction's `:name:`, or `:deleted:` once the emoji is gone; Unicode reactions are their own label. */
+  function reactionLabel(emoji: string) {
+    const id = parseCustomReaction(emoji);
+    if (!id) return emoji;
+    const custom = workspace.customEmojis.find((item) => item.id === id && item.kind === "emoji");
+    return custom ? `:${custom.name}:` : ":deleted:";
+  }
+  function replySummary(preview: ReplyPreview) {
+    return preview.text || preview.attachmentName || (preview.stickerId ? $_("chat.sticker") : "");
+  }
+
   const display = getChatDisplay();
   const compact = $derived(display.value.density === "compact");
   const elapsed = $derived(message.createdAt - (previous?.createdAt ?? message.createdAt));
@@ -115,12 +130,12 @@
         {/if}
         {#if reply}
           <button type="button" class="chat-reply-target" disabled={!onopenreply} onclick={onopenreply}
-            aria-label={$_("chat.message.replyLabel", { name: replyName ?? reply.senderName, text: reply.text || reply.attachmentName || $_("chat.message.attachmentLower") })}>
+            aria-label={$_("chat.message.replyLabel", { name: replyName ?? reply.senderName, text: replySummary(reply) || $_("chat.message.attachmentLower") })}>
             {#if display.value.showAvatars}
               <span class="chat-reply-avatar"><Avatar name={replyName ?? reply.senderName} accountId={reply.senderId} small /></span>
             {/if}
             <strong>{replyName ?? reply.senderName}</strong>
-            <span class="chat-reply-text truncate">{reply.text || reply.attachmentName || $_("chat.message.attachment")}</span>
+            <span class="chat-reply-text truncate">{replySummary(reply) || $_("chat.message.attachment")}</span>
           </button>
         {:else if missingReply}
           <span class="chat-reply-missing">{$_("chat.message.replyMissing")}</span>
@@ -146,15 +161,27 @@
       {#if reactions.length || reactionPickerOpen}
         <div class="chat-reactions" role="group" aria-label={$_("chat.message.reactions")}>
           {#each reactions as reaction (reaction.emoji)}
+            {@const customId = parseCustomReaction(reaction.emoji)}
+            {@const label = reactionLabel(reaction.emoji)}
             <button type="button" class="chat-reaction" aria-pressed={reaction.me} disabled={!onreact}
-              aria-label={$_(reaction.me ? "chat.message.reactionMine" : "chat.message.reaction", { emoji: reaction.emoji, count: reaction.count })}
+              aria-label={$_(reaction.me ? "chat.message.reactionMine" : "chat.message.reaction", { emoji: label, count: reaction.count })}
               onclick={() => toggleReaction(reaction.emoji)}>
-              <span aria-hidden="true">{reaction.emoji}</span><span aria-hidden="true">{reaction.count}</span>
+              {#if customId}
+                <span aria-hidden="true" class="custom-reaction">
+                  <CustomEmojiImage id={customId} alt={label}>
+                    {#snippet fallback()}<span class="custom-reaction-missing">{label}</span>{/snippet}
+                  </CustomEmojiImage>
+                </span>
+              {:else}
+                <span aria-hidden="true">{reaction.emoji}</span>
+              {/if}
+              <span aria-hidden="true">{reaction.count}</span>
             </button>
           {/each}
           {#if onreact}
             <EmojiPicker bind:open={reactionPickerOpen} label={$_("chat.message.addReaction")} side="top" align="start" triggerClass="chat-reaction add-reaction"
-              onpick={(emoji) => toggleReaction(emoji)}>
+              onpick={(emoji) => toggleReaction(emoji)}
+              customEmojis={workspace.customEmojis} oncustom={({ id }) => toggleReaction(`custom:${id}`)}>
               <SmilePlus size={14} aria-hidden="true" />
             </EmojiPicker>
           {/if}
@@ -268,6 +295,9 @@
     color: var(--primary);
   }
   .chat-reactions :global(.add-reaction) { color: var(--muted-foreground); }
+  .custom-reaction { display: inline-flex; align-items: center; }
+  .custom-reaction :global(img) { width: auto; height: 1.15rem; max-width: 2.5rem; object-fit: contain; }
+  .custom-reaction-missing { color: var(--muted-foreground); opacity: .7; }
   /* Swipe left to reply: the message slides with the finger and reveals a reply icon at the right edge. */
   .chat-message.swipe-reply {
     --reply-swipe-offset: clamp(calc(-1 * var(--reply-swipe-distance)), var(--swipe-distance-x, 0px), 0px);

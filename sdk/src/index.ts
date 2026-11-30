@@ -2,7 +2,7 @@ export { Channel, ChannelMessage } from "./channel.js";
 export type { ChannelOptions, MessageBody, MessageContent, SendContent } from "./channel.js";
 export { KoreroClient } from "./session.js";
 export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
-export { createApi, serverApi } from "./http.js";
+export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
 export type {
   AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
   ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleDefinition, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,

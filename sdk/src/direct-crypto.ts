@@ -12,17 +12,21 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const transcript = (fields: unknown[]) => encoder.encode(JSON.stringify(fields));
 const richMessagePrefix = "\0korero-rich-message-v1\n";
+const stickerUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
-export function encodeDirectContent(text: string, html?: string) {
-  return html ? richMessagePrefix + JSON.stringify({ text, html }) : text;
+export function encodeDirectContent(text: string, html?: string, stickerId?: string) {
+  if (stickerId !== undefined && !stickerUuid.test(stickerId)) throw new Error("Invalid sticker ID.");
+  return html || stickerId ? richMessagePrefix + JSON.stringify({ text, html: html ?? "", stickerId }) : text;
 }
 
-export function decodeDirectContent(value: string): { text: string; html?: string } {
+export function decodeDirectContent(value: string): { text: string; html?: string; stickerId?: string } {
   if (value.startsWith(richMessagePrefix)) {
     try {
       const content = JSON.parse(value.slice(richMessagePrefix.length));
-      if (typeof content?.text === "string" && typeof content.html === "string") {
-        return { text: content.text, html: content.html };
+      if (typeof content?.text === "string") {
+        const stickerId = typeof content.stickerId === "string" && stickerUuid.test(content.stickerId) ? content.stickerId : undefined;
+        if (stickerId) return { text: content.text, ...(content.html && typeof content.html === "string" ? { html: content.html } : {}), stickerId };
+        if (typeof content.html === "string") return { text: content.text, html: content.html };
       }
     } catch {
       // An unrecognized payload can still be displayed as plain text.

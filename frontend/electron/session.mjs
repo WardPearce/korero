@@ -49,6 +49,8 @@ export class DesktopSession {
   #abort = new AbortController();
   #presence = {};
   #room;
+  /** The server's custom emoji catalog by ID, kept for snapshots that leave a large catalog out. */
+  #customEmojis;
   #audioSources = new Map();
   #speaking = new Set();
   /** A channel whose chat is followed without joining it. */
@@ -69,6 +71,10 @@ export class DesktopSession {
 
   #show(patch, directChange) {
     if (this.#abort.signal.aborted) return;
+    if (patch.snapshot?.customEmojis) this.#customEmojis = new Map(patch.snapshot.customEmojis.map((emoji) => [emoji.id, emoji]));
+    else if (patch.snapshot?.customEmojiCatalog && this.#customEmojis) {
+      patch = { ...patch, snapshot: { ...patch.snapshot, customEmojis: [...this.#customEmojis.values()] } };
+    }
     this.view = { ...this.view, ...patch };
     this.emit("korero:state", directChange ? { ...this.view, directChange } : this.view);
   }
@@ -143,6 +149,7 @@ export class DesktopSession {
           });
         this.#wire = wire;
         const snapshot = await wire.rpc("connection.authenticate", { ticket: credentials.ticket, versions: [1] });
+        this.#customEmojis = snapshot.customEmojiCatalog && !snapshot.customEmojis ? await this.#loadCustomEmojis(wire) : undefined;
         let error = null;
         if (Object.keys(this.#presence).length) {
           try { await wire.rpc("presence.set", this.#presence); }
@@ -227,6 +234,25 @@ export class DesktopSession {
       }
       await this.server.http("POST", "/api/v1/auth/logout", undefined, credentials.accessToken, signal);
     } catch {}
+  }
+
+  /** Pages through `emoji.list` for servers whose catalog is too large for the snapshot. */
+  async #loadCustomEmojis(wire) {
+    const catalog = new Map();
+    let after;
+    do {
+      const page = await wire.rpc("emoji.list", after ? { after } : {});
+      for (const emoji of page.customEmojis) catalog.set(emoji.id, emoji);
+      after = page.next;
+    } while (after);
+    return catalog;
+  }
+
+  #changeCustomEmoji(id, emoji) {
+    if (!this.#customEmojis) return;
+    if (emoji) this.#customEmojis.set(id, emoji);
+    else this.#customEmojis.delete(id);
+    this.#show({ snapshot: { ...this.view.snapshot, customEmojis: [...this.#customEmojis.values()] } });
   }
 
   #replaceSnapshot(snapshot) {
@@ -433,6 +459,10 @@ export class DesktopSession {
     } else if (type === "message.pinChanged") {
       this.#show({ messages: messages.map((message) => message.id === payload.messageId ? { ...message, pinnedAt: payload.pinnedAt } : message),
         messageRevisions: this.#reviseMessages(payload.channelId) });
+    } else if (type === "emoji.updated") {
+      this.#changeCustomEmoji(payload.id, payload);
+    } else if (type === "emoji.deleted") {
+      this.#changeCustomEmoji(payload.id, null);
     } else if (type === "message.reactionsChanged") {
       const mine = payload.accountId === snapshot.account.id;
       this.#show({ messages: messages.map((message) => message.id === payload.messageId

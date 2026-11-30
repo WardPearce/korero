@@ -539,7 +539,12 @@
       "openOriginal": "Open original",
       "youtube": "YouTube video",
       "youtubeHint": "YouTube video. Loads from YouTube when you press play.",
-      "playVideo": "Play {{name}}"
+      "playVideo": "Play {{name}}",
+      "showGallery": "Show {{count}} images and videos",
+      "gallery": "Gallery of {{count}} files",
+      "position": "{{index}} of {{count}}",
+      "previous": "Previous",
+      "next": "Next"
     },
     "message": {
       "attachmentLower": "attachment",
@@ -572,7 +577,6 @@
       "placeholder": "Message #{{name}}",
       "joinChannel": "Join a channel to send a message",
       "fileSize": "Choose a non-empty file up to {{size}} MiB.",
-      "oneFile": "Attach one file per message.",
       "tooMuchFormatting": "This message has too much formatting.",
       "tooLarge": "This message exceeds the server’s size limit. Shorten it or remove some formatting.",
       "noUpload": "Remove the attachment to send this message. Your role cannot upload files in this channel.",
@@ -585,7 +589,16 @@
       "cancelReply": "Cancel reply",
       "cancelReplyEsc": "Cancel reply (Esc)",
       "mentions": "Mention suggestions",
-      "removeAttachment": "Remove attachment"
+      "removeAttachment": "Remove attachment",
+      "tooManyFiles": "Attach up to {{count}} files per message.",
+      "removeNamedAttachment": "Remove {{name}}",
+      "attachments_one": "{{count}} file to send",
+      "attachments_other": "{{count}} files to send",
+      "previewFile": "Preview {{name}}",
+      "bytes_one": "{{count}} byte",
+      "bytes_other": "{{count}} bytes",
+      "kibibytes": "{{size}} KiB",
+      "mebibytes": "{{size}} MiB"
     },
     "view": {
       "joinToRead": "Join a channel to read and send messages.",
@@ -620,7 +633,13 @@
       "morePins": "Load more pins",
       "loadingPins": "Loading pinned messages…",
       "noPins": "This channel doesn't have any pinned messages… yet."
-    }
+    },
+    "sticker": "Sticker",
+    "stickers": "Stickers",
+    "stickerDeleted": "Sticker deleted",
+    "noStickers": "This server has no stickers yet.",
+    "chooseSticker": "Choose a sticker",
+    "viewSticker": "View sticker {{name}}"
   },
   "ban": {
     "duration": {
@@ -647,6 +666,7 @@
     "manageRoles": "Assign roles",
     "manageInvitations": "Manage invitations",
     "manageSettings": "Manage server settings",
+    "manageEmojis": "Manage custom emojis and stickers",
     "viewAdmin": "View diagnostics and audit log",
     "attachFiles": "Upload attachments",
     "sendDirectMessages": "Send direct messages",
@@ -793,7 +813,9 @@
     "choose": "Choose emoji",
     "loadError": "Could not load the emoji picker.",
     "picker": "Emoji picker",
-    "recent": "Recently used"
+    "recent": "Recently used",
+    "serverCategory": "Server",
+    "unicodeCategory": "Emoji"
   },
   "capture": {
     "screens": "Screens",
@@ -926,7 +948,9 @@
     "storageHint": "Usage against the storage budgets in the server configuration.",
     "databaseHint": "Size of the server database file",
     "database": "Database {{size}}",
-    "attachmentsOff": "Attachments are not stored because message persistence is off."
+    "attachmentsOff": "Attachments are not stored because message persistence is off.",
+    "customEmojis": "Custom emojis and stickers",
+    "customEmojisOf": "{{used}} of {{limit}} items"
   },
   "channelForm": {
     "topLevel": "Top level",
@@ -1038,7 +1062,8 @@
   "admin": {
     "tabs": {
       "users": "Users",
-      "metrics": "Metrics"
+      "metrics": "Metrics",
+      "emojis": "Emojis & stickers"
     },
     "groups": {
       "access": "Channel access and voice",
@@ -1203,7 +1228,41 @@
       "months3": "3 months"
     },
     "invitationCount_one": "{{count}} invitation",
-    "invitationCount_other": "{{count}} invitations"
+    "invitationCount_other": "{{count}} invitations",
+    "emojis": {
+      "hint": "Upload PNG, GIF or WebP images, animated or not, for everyone on this server. Emojis can be up to {{emojiSide}} pixels per side and stickers up to {{stickerSide}}.",
+      "usage": "Library usage",
+      "storage": "{{used}} of {{limit}} used",
+      "count": "{{used}} of {{limit}} items",
+      "kind": "Kind",
+      "kindEmoji": "Emoji",
+      "kindSticker": "Sticker",
+      "name": "Name",
+      "image": "Image",
+      "limits": "Up to {{size}} and {{side}} pixels per side.",
+      "addNew": "Add an emoji or sticker",
+      "dropHint": "Drop an image or click to choose",
+      "dropActive": "Drop to add",
+      "removeImage": "Remove image",
+      "tooWide": "This image is {{width}}×{{height}}. Resize it to {{side}} pixels or less per side.",
+      "library": "Library",
+      "upload": "Upload",
+      "uploading": "Uploading…",
+      "nameInvalid": "Use 2 to 32 lowercase letters, numbers or underscores.",
+      "typeInvalid": "Choose a PNG, GIF or WebP image.",
+      "tooLarge": "This image is over the {{size}} limit.",
+      "emojis": "Emojis",
+      "noEmojis": "No custom emojis yet.",
+      "noStickers": "No stickers yet.",
+      "animated": "Animated",
+      "uploadedBy": "Uploaded by {{name}}",
+      "rename": "Rename {{name}}",
+      "renameShort": "Rename",
+      "newName": "New name for {{name}}",
+      "delete": "Delete {{name}}",
+      "deleteTitle": "Delete {{name}}?",
+      "deleteDescription": "Messages that already use it will show a placeholder instead."
+    }
   },
   "dm": {
     "unknown": "Unknown member",

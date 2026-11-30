@@ -1,4 +1,5 @@
 import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference, type DirectOperation, type Member, type MemberRequest, type Message, type MessageMention, type MessageMentions, type MessageReaction, type PinCursor, type ReactionChange, type PinnedMessagePage, type MessageSearchPage, type SearchCursor, type Poke, type RelayResponse, type ScreenShare, type Snapshot, type VoiceState } from "./types.js";
+import type { CustomEmoji } from "./types.js";
 import { messageFrom, requestError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
 import { createApi } from "./http.js";
@@ -45,6 +46,8 @@ export interface ClientEvents {
   /** Another member mentioned this account or one of its roles. */
   mention: MessageMention;
   reaction: ReactionChange;
+  emojiUpdated: CustomEmoji;
+  emojiDeleted: { id: string };
   directMessage: DirectMessage;
   directMessageChange: DirectMessageChange;
   poke: Poke;
@@ -95,6 +98,7 @@ export class KoreroClient {
   private volumes: Record<string, number> = {};
   private pending = new Map<number, (reply: Frame | null) => void>();
   private snapshot: Snapshot | null = null;
+  private emojiListChanges?: Map<string, CustomEmoji | null>;
   private messages: Message[] = [];
   private messageRevisions: Record<string, number> = {};
   private directMessages: DirectMessage[] = [];
@@ -378,9 +382,42 @@ export class KoreroClient {
   }
 
   private showSnapshot(snapshot: Snapshot) {
+    if (snapshot.customEmojis) this.emojiListChanges = undefined;
+    else if (snapshot.customEmojiCatalog && this.snapshot?.customEmojis) {
+      snapshot = { ...snapshot, customEmojis: this.snapshot.customEmojis };
+    }
     this.snapshot = snapshot;
+    if (snapshot.customEmojiCatalog && !snapshot.customEmojis && !this.emojiListChanges) void this.loadCustomEmojis();
     if (this.media) this.updateVoice(snapshot, this.media);
     this.syncChat();
+    this.show();
+  }
+
+  private async loadCustomEmojis() {
+    const changes = this.emojiListChanges = new Map<string, CustomEmoji | null>();
+    try {
+      const { data } = await this.api.emojis.list();
+      if (!data || changes !== this.emojiListChanges || !this.snapshot) return;
+      const emojis = new Map(data.customEmojis.map((emoji) => [emoji.id, emoji]));
+      for (const [id, emoji] of changes) {
+        if (emoji) emojis.set(id, emoji);
+        else emojis.delete(id);
+      }
+      this.snapshot = { ...this.snapshot, customEmojis: [...emojis.values()] };
+      this.show();
+    } catch {
+      // If the request fails, the next snapshot can retry.
+    } finally {
+      if (changes === this.emojiListChanges) this.emojiListChanges = undefined;
+    }
+  }
+
+  private changeCustomEmoji(id: string, emoji: CustomEmoji | null) {
+    this.emojiListChanges?.set(id, emoji);
+    if (!this.snapshot?.customEmojis) return;
+    const catalog = this.snapshot.customEmojis.filter((item) => item.id !== id);
+    if (emoji) catalog.push(emoji);
+    this.snapshot = { ...this.snapshot, customEmojis: catalog };
     this.show();
   }
 
@@ -504,6 +541,14 @@ export class KoreroClient {
       void this.rpc<Snapshot>("state.get").then((state) => {
         if (socket === this.socket) this.showSnapshot(state);
       }).catch(() => {});
+    } else if (type === "emoji.updated") {
+      const emoji = payload as CustomEmoji;
+      this.changeCustomEmoji(emoji.id, emoji);
+      this.emit("emojiUpdated", emoji);
+    } else if (type === "emoji.deleted") {
+      const deleted = payload as { id: string };
+      this.changeCustomEmoji(deleted.id, null);
+      this.emit("emojiDeleted", deleted);
     } else if (type === "channel.viewEnded") {
       const { channelId } = payload as { channelId: string };
       if (this.viewedChannelId !== channelId) return;
@@ -643,8 +688,20 @@ export class KoreroClient {
   }
 
   async sendMessage(channelId: string, text: string, html?: string,
-    options: { replyTo?: string; mentions?: Partial<MessageMentions> } = {}) {
+    options: { replyTo?: string; mentions?: Partial<MessageMentions>; stickerId?: string } = {}) {
     return this.rpc<{ messageId: string }>("message.send", { channelId, text, html, ...options });
+  }
+
+  listCustomEmojis(after?: string) {
+    return this.rpc<{ customEmojis: CustomEmoji[]; next?: string }>("emoji.list", { after });
+  }
+
+  renameCustomEmoji(id: string, name: string) {
+    return this.rpc<CustomEmoji>("emoji.rename", { id, name });
+  }
+
+  async deleteCustomEmoji(id: string) {
+    await this.rpc("emoji.delete", { id });
   }
 
   async editMessage(messageId: string, text: string, html?: string, mentions?: Partial<MessageMentions>) {
@@ -750,6 +807,7 @@ export class KoreroClient {
     this.voice = undefined;
     this.media?.stop();
     this.snapshot = null;
+    this.emojiListChanges = undefined;
     this.messages = [];
     this.messageRevisions = {};
     this.directMessages = [];

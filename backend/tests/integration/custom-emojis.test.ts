@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import { fixture, until, type Device } from "../server";
 
 type Server = Awaited<ReturnType<typeof fixture>>;
@@ -66,6 +68,8 @@ test("owner uploads an emoji; everyone sees it and can download it", () => sessi
   expect((fresh.state as unknown as { customEmojis: Emoji[] }).customEmojis.map(({ id }) => id)).toEqual([emoji.id]);
   expect((await server.call<{ customEmojiLimits: unknown }>("/api/v1/server/capabilities")).payload).toMatchObject({
     customEmojis: true, customEmojiLimits: { emojiBytes: 262144, stickerBytes: 524288, emojiSide: 128, stickerSide: 320 } });
+  expect((await server.call("/api/v1/server/info")).payload).toMatchObject({ customEmojis: true,
+    customEmojiLimits: { emojiBytes: 262144, stickerBytes: 524288, storageBytes: 67108864, count: 500 } });
 }));
 
 test("members without manageEmojis cannot upload, rename or delete", () => session(async (server, owner, connect) => {
@@ -139,3 +143,83 @@ test("losing manageEmojis mid-session revokes it", () => session(async (server, 
   await ownerSocket.rpc("role.remove", { accountId: member.account.id, role: "Administrator" });
   await expect(memberSocket.rpc("emoji.delete", { id })).rejects.toThrow("FORBIDDEN");
 }));
+
+test("members send stickers and custom reactions, and history retains deleted references", () => session(async (server, owner, connect) => {
+  const member = await server.register("Member");
+  const reader = await connect(member);
+  const manager = await connect(owner);
+  const { channelId } = await manager.rpc<{ channelId: string }>("channel.create", { name: "Custom emoji" });
+  await reader.rpc("channel.view", { channelId });
+  const emoji = (await upload(server, owner, "emoji", "party", png(16, 16))).payload as unknown as Emoji;
+  const sticker = (await upload(server, owner, "sticker", "party", png(160, 200))).payload as unknown as Emoji;
+
+  const html = `<span data-emoji="${emoji.id}">:party:</span>`;
+  const { messageId: textId } = await reader.rpc<{ messageId: string }>("message.send", { channelId, text: ":party:", html });
+  const { messageId: stickerId } = await reader.rpc<{ messageId: string }>("message.send", { channelId, text: "", stickerId: sticker.id });
+  const sent = await until(() => reader.received.find(({ type, payload }) => type === "message.created" && payload.id === stickerId), Boolean);
+  expect(sent?.payload).toMatchObject({ stickerId: sticker.id, text: "" });
+  await expect(reader.rpc("message.send", { channelId, text: "With text", stickerId: sticker.id })).rejects.toThrow("INVALID_REQUEST");
+  await expect(reader.rpc("message.send", { channelId, text: "", stickerId: emoji.id })).rejects.toThrow("INVALID_REQUEST");
+  await expect(reader.rpc("message.edit", { messageId: stickerId, text: "Changed sticker" })).rejects.toThrow("INVALID_REQUEST");
+
+  const reaction = (id: string) => ({ channelId, messageId: textId, emoji: `custom:${id}`, reacted: true });
+  await reader.rpc("message.react", reaction(emoji.id));
+  await expect(reader.rpc("message.react", reaction(sticker.id))).rejects.toThrow("INVALID_REQUEST");
+  await expect(reader.rpc("message.react", reaction(crypto.randomUUID()))).rejects.toThrow("INVALID_REQUEST");
+  await manager.rpc("emoji.delete", { id: emoji.id });
+  await manager.rpc("emoji.delete", { id: sticker.id });
+  const history = () => reader.rpc<Record<string, unknown>[]>("message.history", { channelId });
+  expect(await history()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: textId, html, reactions: [{ emoji: `custom:${emoji.id}`, count: 1, me: true }] }),
+    expect.objectContaining({ id: stickerId, stickerId: sticker.id }),
+  ]));
+  await reader.rpc("message.react", { ...reaction(emoji.id), reacted: false });
+  expect((await history()).find(({ id }) => id === textId)).not.toHaveProperty("reactions");
+}));
+
+test("stickers work in live chat and can be replied to without stored history", () => session(async (server, owner, connect) => {
+  const reader = await connect(await server.register("Member"));
+  const manager = await connect(owner);
+  const { channelId } = await manager.rpc<{ channelId: string }>("channel.create", { name: "Live stickers" });
+  await reader.rpc("channel.view", { channelId });
+  const sticker = (await upload(server, owner, "sticker", "party", png(160, 200))).payload as unknown as Emoji;
+  const { messageId } = await reader.rpc<{ messageId: string }>("message.send", { channelId, text: "", stickerId: sticker.id });
+  await reader.rpc("message.send", { channelId, text: "Nice!", replyTo: messageId });
+  const reply = await until(() => reader.received.find(({ type, payload }) => type === "message.created" && payload.text === "Nice!"), Boolean);
+  expect(reply?.payload.replyTo).toMatchObject({ id: messageId, stickerId: sticker.id });
+  expect(await reader.rpc<unknown[]>("message.history", { channelId })).toEqual([]);
+  expect(await reader.rpc("emoji.list")).toMatchObject({ customEmojis: [{ id: sticker.id }] });
+}, { VOICE_MESSAGING_PERSISTENCE: "false" }));
+
+test("larger emoji upload caps work independently of the sticker cap", () => session(async (server, owner) => {
+  const largeEmoji = png(16, 16, 65536);
+  expect(await upload(server, owner, "emoji", "larger", largeEmoji)).toMatchObject({ status: 200 });
+  expect(await upload(server, owner, "sticker", "smaller", largeEmoji))
+    .toMatchObject({ status: 400, payload: { error: { code: "INVALID_REQUEST" } } });
+}, { VOICE_LIMITS_CUSTOM_EMOJI_BYTES: "65536", VOICE_LIMITS_CUSTOM_STICKER_BYTES: "16384" }));
+
+test("large catalogs stay out of snapshots and can be loaded or paged by any member", () => session(async (server, owner, connect) => {
+  const member = await server.register("Member");
+  const first = await upload(server, owner, "emoji", "first", png(16, 16));
+  expect(first.status).toBe(200);
+  using sqlite = new Database(join(server.directory, "server.db"));
+  const insert = sqlite.prepare("INSERT INTO custom_emojis SELECT ?, kind, ?, mime, size, width, height, animated, data, created_by, created_at FROM custom_emojis WHERE name = 'first'");
+  sqlite.transaction(() => {
+    for (let index = 0; index < 500; index++) insert.run(crypto.randomUUID(), `test_${index}`);
+  })();
+  const reader = await connect(member);
+  expect(reader.state).toHaveProperty("customEmojiCatalog", true);
+  expect(reader.state).not.toHaveProperty("customEmojis");
+  const path = "/api/v1/emojis";
+  expect((await server.fail(path)).status).toBe(401);
+  const list = await server.call<{ customEmojis: Emoji[] }>(path, undefined, member.accessToken);
+  expect(list.payload.customEmojis).toHaveLength(501);
+  const firstPage = await reader.rpc<{ customEmojis: Emoji[]; next?: string }>("emoji.list");
+  const remaining = await reader.rpc<{ customEmojis: Emoji[]; next?: string }>("emoji.list", { after: firstPage.next });
+  expect(firstPage.customEmojis).toHaveLength(500);
+  expect(firstPage.next).toBe(firstPage.customEmojis.at(-1)?.id);
+  expect(remaining.customEmojis).toHaveLength(1);
+  expect(remaining.next).toBeUndefined();
+  expect([...firstPage.customEmojis, ...remaining.customEmojis].map(({ id }) => id))
+    .toEqual(list.payload.customEmojis.map(({ id }) => id).sort());
+}, { VOICE_LIMITS_CUSTOM_EMOJI_COUNT: "501" }));
