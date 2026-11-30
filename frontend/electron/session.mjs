@@ -148,7 +148,8 @@ export class DesktopSession {
             void this.#enqueue(() => { if (this.#wire === source) this.#retry(error); });
           });
         this.#wire = wire;
-        const snapshot = await wire.rpc("connection.authenticate", { ticket: credentials.ticket, versions: [1] });
+        // Protocol version 2 references roles by ID; older servers are rejected by the SDK.
+        const snapshot = await wire.rpc("connection.authenticate", { ticket: credentials.ticket, versions: [2] });
         this.#customEmojis = snapshot.customEmojiCatalog && !snapshot.customEmojis ? await this.#loadCustomEmojis(wire) : undefined;
         let error = null;
         if (Object.keys(this.#presence).length) {
