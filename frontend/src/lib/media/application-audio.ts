@@ -14,6 +14,8 @@ export interface ApplicationAudioSetting extends ApplicationAudioSource {
 export interface ApplicationAudioMix {
   settings: ApplicationAudioSetting[];
   track: MediaStreamTrack;
+  /** Changes one application's level live. Callers keep `settings` in sync. */
+  setVolume(id: string, volume: number): void;
   stop(): void;
 }
 
@@ -80,7 +82,10 @@ export async function mixApplicationAudio(settings: ApplicationAudioSetting[], d
     }
 
     void read();
-    return { settings, track, stop };
+    const setVolume = (id: string, volume: number) => {
+      gains.get(id)?.gain.setTargetAtTime(volume / 100, context.currentTime, 0.015);
+    };
+    return { settings, track, setVolume, stop };
   } catch (error) {
     stop();
     throw error;

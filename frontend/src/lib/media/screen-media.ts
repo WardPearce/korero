@@ -2,7 +2,7 @@ import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
 import { call, desktopApp, type ScreenShare } from "../connection/client";
-import { supportsScreenSourceAudio } from "../connection/platform";
+import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
 export type VideoSource = "screen" | "camera";
@@ -25,18 +25,22 @@ export interface ScreenSubscription {
 export async function chooseScreen(audio: boolean) {
   const desktop = desktopApp();
   const shareAudio = audio && supportsScreenSourceAudio();
+  // Windows 10 loopback cannot exclude Korero's playback, so cancel it against the call audio instead.
+  const echoCancellation = desktop && shareAudio && screenAudioNeedsEchoCancellation();
   const options = {
     video: true,
     audio: shareAudio
-      ? { echoCancellation: false, autoGainControl: false, noiseSuppression: false, restrictOwnAudio: true } : false,
+      ? { echoCancellation, autoGainControl: false, noiseSuppression: false, restrictOwnAudio: true } : false,
     ...(!desktop && shareAudio && { selfBrowserSurface: "exclude", systemAudio: "exclude", windowAudio: "exclude" }),
   };
   const stream = await navigator.mediaDevices.getDisplayMedia(options);
   const tabAudio = !desktop && stream.getVideoTracks()[0]?.getSettings().displaySurface === "browser";
   for (const track of stream.getAudioTracks()) {
     const settings: MediaTrackSettings & { restrictOwnAudio?: boolean } = track.getSettings();
-    // Older capture implementations can ignore the picker hints or the audio constraint.
-    if (shareAudio && (tabAudio || (desktop && settings.restrictOwnAudio === true))) continue;
+    // Older capture implementations can ignore the picker hints or the audio constraints.
+    // Keep desktop loopback only when Chromium confirms it removes the call audio.
+    const filtered = settings.restrictOwnAudio === true || (echoCancellation && settings.echoCancellation === true);
+    if (shareAudio && (tabAudio || (desktop && filtered))) continue;
     stream.removeTrack(track);
     track.stop();
   }

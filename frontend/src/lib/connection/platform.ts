@@ -9,6 +9,8 @@ type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
 interface DesktopBridge {
   applicationAudio?: boolean;
   platform?: string;
+  /** Screen audio must be echo cancelled because the OS cannot exclude Korero's playback from loopback capture. */
+  screenAudioEchoCancellation?: boolean;
   invoke<T>(command: string, args: Record<string, unknown>): Promise<T>;
   listen<T>(event: DesktopEvent, callback: (payload: T) => void): () => void;
   chooseCapture(id: string, sourceId: string | null): Promise<void>;
@@ -110,6 +112,10 @@ export function desktopPlatform() {
 
 export function supportsScreenSourceAudio() {
   return desktopPlatform() !== "linux";
+}
+
+export function screenAudioNeedsEchoCancellation() {
+  return desktop()?.screenAudioEchoCancellation === true;
 }
 
 /** Whether the desktop window uses a custom frameless title bar (Windows and Linux only). */

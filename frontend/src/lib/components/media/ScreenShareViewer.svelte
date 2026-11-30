@@ -30,6 +30,13 @@
     edit: () => void;
     stop: () => Promise<void>;
     resume?: () => void;
+    /** Live controls for the audio viewers hear; absent when the share sends none. */
+    audio?: {
+      muted: boolean;
+      volume: number;
+      toggleMute: () => void;
+      setVolume: (volume: number, persist?: boolean) => void;
+    };
   }
 
   interface Tile {
@@ -346,6 +353,14 @@
             </Button>
           {/if}
           {#if tile.own}
+            {#if tile.own.audio}
+              {@const audio = tile.own.audio}
+              <Button size="icon-sm" variant="ghost" aria-pressed={audio.muted}
+                aria-label={audio.muted ? $_("screen.viewer.unmuteShareAudioNamed", { name: tile.title }) : $_("screen.viewer.muteShareAudioNamed", { name: tile.title })}
+                title={audio.muted ? $_("screen.viewer.unmuteShareAudio") : $_("screen.viewer.muteShareAudio")} onclick={audio.toggleMute}>
+                {#if audio.muted}<VolumeX aria-hidden="true" />{:else}<Volume2 aria-hidden="true" />{/if}
+              </Button>
+            {/if}
             <Button size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} title={$_("screen.viewer.edit")} onclick={tile.own.edit}>
               <Pencil aria-hidden="true" />
             </Button>
@@ -398,26 +413,51 @@
       </article>
     </ContextMenu.Trigger>
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]" portalProps={{ to: fullscreenDialog ?? "body" }}>
-      <ContextMenu.Item closeOnSelect={false} onSelect={() => toggleMute(id)}>
-        {#if playbackFor(id).muted}
-          <Volume2 aria-hidden="true" /> {$_("screen.viewer.unmute")}
-        {:else}
-          <VolumeX aria-hidden="true" /> {$_("screen.viewer.mute")}
-        {/if}
-      </ContextMenu.Item>
-      <ContextMenu.Separator />
-      <ContextMenu.Item closeOnSelect={false} aria-labelledby={volumeLabelId} class="min-w-44 flex-col items-stretch gap-0"
-        onSelect={() => volumeSlider?.querySelector<HTMLElement>('[role="slider"]')?.focus()}>
-        <div class="flex items-center gap-1.5">
-          <Volume2 aria-hidden="true" />
-          <span id={volumeLabelId}>{$_("screen.viewer.volume")}</span>
-          <span class="ml-auto tabular-nums">{Math.round(playbackFor(id).volume * 100)}%</span>
-        </div>
-        <Slider type="single" min={0} max={100} class="min-h-6" thumbLabelledBy={volumeLabelId}
-          bind:ref={volumeSlider} value={Math.round(playbackFor(id).volume * 100)}
-          onValueChange={(level) => changeVolume(id, level, false)}
-          onValueCommit={(level) => changeVolume(id, level)} />
-      </ContextMenu.Item>
+      {#if tile.own?.audio}
+        {@const audio = tile.own.audio}
+        <!-- Your own preview never plays locally, so these control what viewers hear instead. -->
+        <ContextMenu.Item closeOnSelect={false} onSelect={audio.toggleMute}>
+          {#if audio.muted}
+            <Volume2 aria-hidden="true" /> {$_("screen.viewer.unmuteShareAudio")}
+          {:else}
+            <VolumeX aria-hidden="true" /> {$_("screen.viewer.muteShareAudio")}
+          {/if}
+        </ContextMenu.Item>
+        <ContextMenu.Separator />
+        <ContextMenu.Item closeOnSelect={false} aria-labelledby={volumeLabelId} class="min-w-44 flex-col items-stretch gap-0"
+          onSelect={() => volumeSlider?.querySelector<HTMLElement>('[role="slider"]')?.focus()}>
+          <div class="flex items-center gap-1.5">
+            <Volume2 aria-hidden="true" />
+            <span id={volumeLabelId}>{$_("screen.viewer.shareAudioVolume")}</span>
+            <span class="ml-auto tabular-nums">{audio.muted ? 0 : audio.volume}%</span>
+          </div>
+          <Slider type="single" min={0} max={100} class="min-h-6" thumbLabelledBy={volumeLabelId}
+            bind:ref={volumeSlider} value={audio.muted ? 0 : audio.volume}
+            onValueChange={(level) => audio.setVolume(level, false)}
+            onValueCommit={(level) => audio.setVolume(level)} />
+        </ContextMenu.Item>
+      {:else}
+        <ContextMenu.Item closeOnSelect={false} onSelect={() => toggleMute(id)}>
+          {#if playbackFor(id).muted}
+            <Volume2 aria-hidden="true" /> {$_("screen.viewer.unmute")}
+          {:else}
+            <VolumeX aria-hidden="true" /> {$_("screen.viewer.mute")}
+          {/if}
+        </ContextMenu.Item>
+        <ContextMenu.Separator />
+        <ContextMenu.Item closeOnSelect={false} aria-labelledby={volumeLabelId} class="min-w-44 flex-col items-stretch gap-0"
+          onSelect={() => volumeSlider?.querySelector<HTMLElement>('[role="slider"]')?.focus()}>
+          <div class="flex items-center gap-1.5">
+            <Volume2 aria-hidden="true" />
+            <span id={volumeLabelId}>{$_("screen.viewer.volume")}</span>
+            <span class="ml-auto tabular-nums">{Math.round(playbackFor(id).volume * 100)}%</span>
+          </div>
+          <Slider type="single" min={0} max={100} class="min-h-6" thumbLabelledBy={volumeLabelId}
+            bind:ref={volumeSlider} value={Math.round(playbackFor(id).volume * 100)}
+            onValueChange={(level) => changeVolume(id, level, false)}
+            onValueCommit={(level) => changeVolume(id, level)} />
+        </ContextMenu.Item>
+      {/if}
       {#if tile.share && (stream || tile.share.loading || popup)}
         <ContextMenu.Separator />
         <ContextMenu.Item onSelect={() => tile.share?.stop()}>
