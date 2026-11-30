@@ -17,12 +17,17 @@ const rewriter = new HTMLRewriter()
       const tag = element.tagName.toLowerCase();
       if (droppedTags.has(tag)) { element.remove(); return; }
       if (!allowedTags.has(tag)) { element.removeAndKeepContent(); return; }
-      for (const [name, value] of [...element.attributes]) {
-        const keep = (tag === "a" && name === "href" && /^https?:\/\//i.test(value.trim())) ||
+      const attributes = [...element.attributes].map(([name, value]) => [name.toLowerCase(), value] as const);
+      const counts = new Map<string, number>();
+      for (const [name] of attributes) counts.set(name, (counts.get(name) ?? 0) + 1);
+      for (const [name, value] of attributes) {
+        // A repeated name is dropped entirely: `removeAttribute` deletes the first copy, which could
+        // leave a later, unchecked copy behind.
+        const keep = counts.get(name) === 1 && ((tag === "a" && name === "href" && /^https?:\/\//i.test(value.trim())) ||
           (tag === "ol" && name === "start" && /^\d{1,6}$/.test(value.trim())) ||
           (tag === "span" && ((name === "data-mention" && mentionAttribute.test(value)) ||
-            (name === "data-emoji" && uuid.test(value))));
-        if (!keep) element.removeAttribute(name);
+            (name === "data-emoji" && uuid.test(value)))));
+        if (!keep) while (element.hasAttribute(name)) element.removeAttribute(name);
       }
     },
     comments(comment) { comment.remove(); },

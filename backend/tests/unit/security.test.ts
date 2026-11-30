@@ -181,6 +181,16 @@ test("server-side chat markup keeps only the client allowlist", async () => {
   expect(sanitizeChatHtml('<span data-mention="channel:x" style="x">@B</span>')).toBe("<span>@B</span>");
 });
 
+test("server-side chat markup drops every copy of a repeated attribute", async () => {
+  const { sanitizeChatHtml } = await import("../../src/security/html");
+  // Removing the invalid copy by name must not delete the valid one and leave the invalid one behind.
+  expect(sanitizeChatHtml('<a href="https://example.com" href="javascript:alert(1)">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<a href="https://example.com" HREF="data:text/html,x">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<a href="javascript:alert(1)" href="https://example.com">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<ol start="3" start="x"><li>x</li></ol>')).toBe("<ol><li>x</li></ol>");
+  expect(sanitizeChatHtml('<span data-mention="account:abc" data-mention="channel:x">@A</span>')).toBe("<span>@A</span>");
+});
+
 test("password work queues fairly and limits each client", async () => {
   const { PasswordWork } = await import("../../src/security/work");
   const work = new PasswordWork(1, 1, 1);
