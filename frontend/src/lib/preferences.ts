@@ -86,6 +86,8 @@ export interface CapturePreferences {
   frameRate: number;
   videoBitrate: number;
   audioMode: CaptureAudioMode;
+  /** Level, in percent, applied to the audio viewers hear. */
+  audioVolume?: number;
   /** Camera only: the chosen video input, or undefined for the system default. */
   deviceId?: string;
 }
@@ -109,7 +111,12 @@ export async function getCapturePreferences(source: "screen" | "camera"): Promis
   const audioModes: CaptureAudioMode[] = source === "camera" ? ["none"] : ["none", "source", "applications"];
   const audioMode = audioModes.includes(saved.audioMode as CaptureAudioMode) ? saved.audioMode! : fallback.audioMode;
   const deviceId = source === "camera" && typeof saved.deviceId === "string" && saved.deviceId ? saved.deviceId : undefined;
-  return { resolution, frameRate, videoBitrate, audioMode, ...(deviceId ? { deviceId } : {}) };
+  const audioVolume = typeof saved.audioVolume === "number" && Number.isInteger(saved.audioVolume) &&
+    saved.audioVolume >= 0 && saved.audioVolume <= 100 ? saved.audioVolume : undefined;
+  return {
+    resolution, frameRate, videoBitrate, audioMode,
+    ...(audioVolume === undefined ? {} : { audioVolume }), ...(deviceId ? { deviceId } : {}),
+  };
 }
 
 export function saveCapturePreferences(source: "screen" | "camera", value: CapturePreferences) {

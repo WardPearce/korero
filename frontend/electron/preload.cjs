@@ -1,11 +1,13 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-const windowsApplicationAudio = process.platform === "win32" &&
-  (process.arch === "x64" || process.arch === "arm64") && Number(process.getSystemVersion().split(".")[2]) >= 20348;
+// Process loopback, which per-application capture and Chromium's restrictOwnAudio rely on, needs Windows build 20348.
+const windowsProcessLoopback = process.platform === "win32" && Number(process.getSystemVersion().split(".")[2]) >= 20348;
+const windowsApplicationAudio = windowsProcessLoopback && (process.arch === "x64" || process.arch === "arm64");
 
 contextBridge.exposeInMainWorld("koreroDesktop", {
   applicationAudio: process.platform === "linux" || windowsApplicationAudio,
   platform: process.platform,
+  screenAudioEchoCancellation: process.platform === "win32" && !windowsProcessLoopback,
   invoke: (command, args) => ipcRenderer.invoke("korero:command", command, args),
   chooseCapture: (id, sourceId) => ipcRenderer.invoke("korero:capture-choice", id, sourceId),
   windowControl: (action) => ipcRenderer.send("korero:window-control", action),

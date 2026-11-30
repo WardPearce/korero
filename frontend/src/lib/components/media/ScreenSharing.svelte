@@ -11,9 +11,10 @@
   import SliderField from "#lib/components/fields/SliderField.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import ScreenShareViewer from "./ScreenShareViewer.svelte";
-  import { messageFrom, type ScreenShare, type Snapshot } from "#lib/connection/client";
+  import { desktopApp, messageFrom, type ScreenShare, type Snapshot } from "#lib/connection/client";
   import { supportsApplicationAudio, supportsScreenSourceAudio } from "#lib/connection/platform";
   import { listApplicationAudio, mixApplicationAudio, type ApplicationAudioMix, type ApplicationAudioSetting, type ApplicationAudioSource } from "#lib/media/application-audio";
+  import { ShareAudioOutput } from "#lib/media/share-audio";
   import { chooseScreen, ScreenMedia, supportsWebRtc, type ScreenSettings, type ScreenSubscription, type VideoSource } from "#lib/media/screen-media";
   import {
     defaultCameraCapture, defaultScreenCapture, getCapturePreferences, saveCapturePreferences, type CapturePreferences,
@@ -31,6 +32,10 @@
     settings: ScreenSettings;
     requestedAudio: boolean;
     applicationAudio?: ApplicationAudioMix;
+    /** The gain stage viewers hear; absent when the share sends no audio. */
+    output?: ShareAudioOutput;
+    audioVolume: number;
+    audioMuted: boolean;
     session?: ScreenMedia;
     readonly channel: string;
     producerId?: string;
@@ -69,6 +74,7 @@
   let loadingApplications = $state(false);
   let applicationError = $state("");
   let audioKbps = $state("128");
+  let audioVolume = $state(100);
   let sourceHasAudio = $state(false);
   let requestedAudio = $state(false);
   let cameraDevice = $state("");
@@ -77,6 +83,8 @@
 
   const camera = $derived(source === "camera");
   const canShareSourceAudio = supportsScreenSourceAudio();
+  // Browsers only hand over a tab's audio; the desktop app captures the whole system minus Korero.
+  const tabAudioOnly = !desktopApp();
   const sourceAudio = $derived(audioMode === "source");
   const applicationAudioEnded = $derived($_("screen.share.applicationAudioEnded"));
   const audioModes: { value: AudioMode; label: string; disabled?: boolean }[] = $derived([
@@ -113,6 +121,15 @@
     edit: () => openSetup(entry),
     stop: () => stopPublication(entry),
     resume: canShare && entry.failure ? () => { entry.failure = ""; } : undefined,
+    audio: entry.output ? {
+      muted: entry.audioMuted,
+      volume: entry.audioVolume,
+      toggleMute: () => entry.audioMuted ? setShareAudio(entry, entry.audioVolume || 100, false) : setShareAudio(entry, entry.audioVolume, true),
+      setVolume: (volume: number, persist = true) => {
+        setShareAudio(entry, volume, volume === 0);
+        if (persist) rememberAudioVolume(volume);
+      },
+    } : undefined,
   })));
   const screenEntries = $derived(shares.map((share) => {
     const number = share.screenNumber ?? 1;
@@ -197,6 +214,7 @@
     clearDraft();
     for (const entry of publications) {
       stopCapture(entry.capture);
+      entry.output?.stop();
       entry.applicationAudio?.stop();
       void entry.session?.close();
     }
@@ -240,6 +258,7 @@
     audioApplications = entry?.applicationAudio?.settings.map((application) => ({ ...application })) ?? [];
     availableApplications = audioApplications;
     audioKbps = String((entry?.settings.audioBitrate ?? 128000) / 1000);
+    audioVolume = entry?.audioVolume ?? captureDefaults.audioVolume ?? 100;
     requestedAudio = entry?.requestedAudio ?? false;
     sourceHasAudio = Boolean(draft?.getAudioTracks().some((track) => track.readyState === "live"));
     cameraDevice = (draft && trackDevice(draft)) || captureDefaults.deviceId || "";
@@ -281,6 +300,33 @@
     else if (!audioApplications.some(({ id }) => id === application.id)) audioApplications.push({ ...application, volume: 100 });
   }
 
+  // Levels apply to a live share as they change, without saving or restarting it.
+  function changeAudioVolume(volume: number) {
+    audioVolume = volume;
+    if (editing?.output) setShareAudio(editing, volume, false);
+  }
+
+  function changeApplicationVolume(id: string, volume: number) {
+    const selected = audioApplications.find((application) => application.id === id);
+    if (selected) selected.volume = volume;
+    const current = editing?.applicationAudio?.settings.find((setting) => setting.id === id);
+    if (!current) return;
+    current.volume = volume;
+    editing!.applicationAudio!.setVolume(id, volume);
+  }
+
+  function setShareAudio(entry: Publication, volume: number, muted: boolean) {
+    entry.audioVolume = volume;
+    entry.audioMuted = muted;
+    entry.output?.set(volume, muted);
+    if (editing === entry) audioVolume = volume;
+  }
+
+  function rememberAudioVolume(volume: number) {
+    captureDefaults = { ...captureDefaults, audioVolume: volume };
+    void saveCapturePreferences(source, captureDefaults).catch(() => {});
+  }
+
   function trackDevice(stream: MediaStream) {
     return stream.getVideoTracks()[0]?.getSettings().deviceId ?? "";
   }
@@ -311,7 +357,8 @@
     if (choosing || publishing || (!canShare && !editing)) return;
     choosing = true;
     setupError = "";
-    const audio = sourceAudio;
+    // Always ask for audio so switching audio modes later never means choosing the source again.
+    const audio = !camera && canShareSourceAudio;
     const version = setupVersion;
     try {
       const device = cameraDevice;
@@ -358,7 +405,9 @@
       audio: audioMode !== "none", audioBitrate: Number(audioKbps) * 1000,
     };
     const entryBeingEdited = editing;
+    const volume = audioVolume;
     let mix: ApplicationAudioMix | undefined;
+    let output: ShareAudioOutput | undefined;
     let mixInUse = false;
     publishing = true;
     setupError = "";
@@ -372,15 +421,19 @@
             (entryBeingEdited ? !publications.includes(entryBeingEdited) : !canShare)) return;
         if (mix.track.readyState !== "live") throw new Error($_("screen.share.applicationsGone"));
       }
+      const input = !settings.audio ? undefined
+        : mix?.track ?? stream.getAudioTracks().find((track) => track.readyState === "live");
+      const muted = Boolean(entryBeingEdited?.audioMuted);
+      if (input) output = new ShareAudioOutput(input, volume, muted);
       if (entryBeingEdited) {
-        mixInUse = await editPublication(entryBeingEdited, stream, settings, mix);
+        mixInUse = await editPublication(entryBeingEdited, stream, settings, mix, output, volume, muted);
       } else {
         let number = 1;
         while (publications.some(({ id }) => id === `local-${number}`)) number++;
         publications.push({
           id: `local-${number}`, title: number === 1 ? $_("screen.share.yourScreen") : $_("screen.share.yourScreenNumbered", { number }),
           channel, capture: stream, preview: new MediaStream(stream.getVideoTracks()), settings, requestedAudio,
-          applicationAudio: mix,
+          applicationAudio: mix, output, audioVolume: volume, audioMuted: false,
           seen: false, starting: false, closing: false, editing: false, failure: "",
         });
         const entry = publications[publications.length - 1];
@@ -398,14 +451,17 @@
       else if (error === applicationAudioEnded) error = "";
       captureDefaults = {
         resolution: settings.resolution, frameRate: settings.frameRate, videoBitrate: settings.videoBitrate, audioMode,
-        ...(camera && cameraDevice ? { deviceId: cameraDevice } : {}),
+        ...(camera ? {} : { audioVolume: volume }), ...(camera && cameraDevice ? { deviceId: cameraDevice } : {}),
       };
       void saveCapturePreferences(source, captureDefaults).catch(() => {});
       setupOpen = false;
     } catch (failure) {
       setupError = messageFrom(failure);
     } finally {
-      if (!mixInUse) mix?.stop();
+      if (!mixInUse) {
+        output?.stop();
+        mix?.stop();
+      }
       publishing = false;
     }
   }
@@ -416,22 +472,23 @@
     }, { once: true });
   }
 
-  function outgoingCapture(stream: MediaStream, mix?: ApplicationAudioMix) {
-    return mix ? new MediaStream([...stream.getVideoTracks(), mix.track]) : stream;
+  function outgoingCapture(stream: MediaStream, output?: ShareAudioOutput) {
+    return new MediaStream([...stream.getVideoTracks(), ...(output ? [output.track] : [])]);
   }
 
-  async function editPublication(entry: Publication, stream: MediaStream, settings: ScreenSettings, mix?: ApplicationAudioMix) {
+  async function editPublication(entry: Publication, stream: MediaStream, settings: ScreenSettings,
+    mix: ApplicationAudioMix | undefined, output: ShareAudioOutput | undefined, volume: number, muted: boolean) {
     const previous = entry.capture;
     const session = entry.session;
     entry.editing = true;
     try {
       if (session && entry.producerId) {
         try {
-          await session.updateShare(outgoingCapture(stream, mix), settings);
+          await session.updateShare(outgoingCapture(stream, output), settings);
         } catch (failure) {
           if (entry.session === session) {
             try {
-              await session.updateShare(outgoingCapture(previous, entry.applicationAudio), entry.settings);
+              await session.updateShare(outgoingCapture(previous, entry.output), entry.settings);
             } catch {
               await closePublication(entry);
             }
@@ -440,6 +497,11 @@
         }
       }
       if (destroyed || !publications.includes(entry)) return false;
+      // The old output is off the producer now; stop it before its input so its end is not announced.
+      entry.output?.stop();
+      entry.output = output;
+      entry.audioVolume = volume;
+      entry.audioMuted = muted;
       if (stream !== previous) {
         for (const track of entry.preview.getTracks()) entry.preview.removeTrack(track);
         for (const track of stream.getVideoTracks()) entry.preview.addTrack(track);
@@ -474,7 +536,7 @@
     });
     entry.session = session;
     try {
-      const id = await session.share(outgoingCapture(entry.capture, entry.applicationAudio), entry.settings);
+      const id = await session.share(outgoingCapture(entry.capture, entry.output), entry.settings);
       if (entry.session === session && snapshot.channelId === channel) entry.producerId = id;
     } catch (failure) {
       if (entry.session !== session) return;
@@ -489,6 +551,7 @@
     publications = publications.filter(({ id }) => id !== entry.id);
     if (editing === entry) setupOpen = false;
     stopCapture(entry.capture);
+    entry.output?.stop();
     entry.applicationAudio?.stop();
     await closePublication(entry);
   }
@@ -658,8 +721,11 @@
         </BitsConfig>
       {/if}
       {#if !camera && !canMixApplications && canShareSourceAudio}
-        <Checkbox label={$_("screen.share.sourceAudio")} bind:checked={() => sourceAudio, (checked) => changeAudioMode(checked ? "source" : "none")}
+        <Checkbox label={tabAudioOnly ? $_("screen.share.shareTabAudio") : $_("screen.share.shareAllAudio")} bind:checked={() => sourceAudio, (checked) => changeAudioMode(checked ? "source" : "none")}
           disabled={choosing || publishing} />
+      {/if}
+      {#if !camera && audioMode !== "none"}
+        <SliderField label={$_("screen.share.audioVolume")} unit="%" bind:value={() => audioVolume, changeAudioVolume} disabled={publishing} />
       {/if}
       {#if audioMode === "applications"}
         <fieldset class="application-audio" disabled={publishing}>
@@ -683,7 +749,7 @@
                   <Checkbox label={application.name} bind:checked={() => Boolean(selected), (checked) => selectApplication(application, checked)}
                     disabled={publishing} />
                   {#if selected}
-                    <SliderField label={$_("screen.share.appVolume", { name: application.name })} unit="%" bind:value={selected.volume} disabled={publishing} />
+                    <SliderField label={$_("screen.share.appVolume", { name: application.name })} unit="%" bind:value={() => selected.volume, (volume) => changeApplicationVolume(application.id, volume)} disabled={publishing} />
                   {/if}
                 </li>
               {/each}
@@ -698,6 +764,8 @@
         <p class="field-hint">{$_("screen.share.chooseAgain")}</p>
       {:else if sourceAudio && draft && !sourceHasAudio}
         <p class="field-hint">{$_("screen.share.videoOnly")}</p>
+      {:else if sourceAudio}
+        <p class="field-hint">{tabAudioOnly ? $_("screen.share.tabAudioHint") : $_("screen.share.allAudioHint")}</p>
       {/if}
       {#if setupError}<p class="form-error" role="alert">{setupError}</p>{/if}
       <div class="dialog-actions">

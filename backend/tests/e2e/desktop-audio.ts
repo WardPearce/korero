@@ -278,7 +278,7 @@ try {
             throw new Error("Expected the saved source audio preference to fall back to No audio on Linux");
           }
           await audioMode.click();
-          if (await setup.getByRole("option", { name: "Share source audio" }).getAttribute("data-disabled") === null ||
+          if (await setup.getByRole("option", { name: "All audio" }).getAttribute("data-disabled") === null ||
               await setup.getByRole("option", { name: "Selected applications" }).getAttribute("data-disabled") !== null) {
             throw new Error("Expected Linux screen sharing to offer application audio and disable source audio");
           }
