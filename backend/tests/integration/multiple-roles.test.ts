@@ -493,3 +493,47 @@ test("a rename is audited and invalidates state", () => withServer(async (server
   const event = audit.events.find(({ action }) => action === "role.renamed");
   expect(event).toMatchObject({ targetId: id, targetName: "Speaker", details: { previousName: "Talker", name: "Speaker" } });
 }));
+
+const setBadgeHidden = (server: Server, actor: Device, id: string, badgeHidden: boolean) =>
+  server.fail(definitionPath, { id, badgeHidden }, actor.accessToken, "PATCH");
+const catalogBadgeHidden = (state: Catalog, id: string) =>
+  (state.roles.find((role) => role.id === id) as { badgeHidden?: boolean } | undefined)?.badgeHidden;
+
+test("roles start displayed, and hiding one updates the catalog and is audited", () => withServer(async (server, owner, ownerWs) => {
+  const created = await server.fail("/api/v1/admin/roles", { name: "Talker", permissions: ["join"] }, owner.accessToken);
+  expect(created.payload).toMatchObject({ name: "Talker", badgeHidden: false });
+  const id = (created.payload as unknown as { id: string }).id;
+  expect(catalogBadgeHidden(await ownerWs.rpc<Catalog>("state.get"), id)).toBe(false);
+  const seen = ownerWs.received.filter(({ type }) => type === "state.invalidated").length;
+  const hidden = await setBadgeHidden(server, owner, id, true);
+  expect(hidden.status).toBe(200);
+  expect(hidden.payload).toMatchObject({ id, name: "Talker", badgeHidden: true });
+  await until(() => ownerWs.received.filter(({ type }) => type === "state.invalidated").length, (count) => count > seen);
+  expect(catalogBadgeHidden(await ownerWs.rpc<Catalog>("state.get"), id)).toBe(true);
+  const listing = (await server.call<{ customRoles: { id: string; badgeHidden: boolean }[] }>("/api/v1/admin/accounts", undefined, owner.accessToken)).payload;
+  expect(listing.customRoles.find((role) => role.id === id)?.badgeHidden).toBe(true);
+  const audit = (await server.call<{ events: { action: string; targetId: string; details?: unknown }[] }>(
+    "/api/v1/admin/audit", undefined, owner.accessToken)).payload;
+  expect(audit.events.find(({ action }) => action === "role.display_changed"))
+    .toMatchObject({ targetId: id, details: { name: "Talker", previousBadgeHidden: false, badgeHidden: true } });
+}));
+
+test("roles can be created hidden, and owners may hide any built-in role", () => withServer(async (server, owner, ownerWs) => {
+  const created = await server.fail("/api/v1/admin/roles", { name: "Quiet", permissions: [], badgeHidden: true }, owner.accessToken);
+  expect(created.payload).toMatchObject({ badgeHidden: true });
+  expect((await setBadgeHidden(server, owner, roleIds.Owner, true)).status).toBe(200);
+  expect((await setBadgeHidden(server, owner, roleIds.Administrator, true)).status).toBe(200);
+  const state = await ownerWs.rpc<Catalog>("state.get");
+  expect(catalogBadgeHidden(state, roleIds.Owner)).toBe(true);
+  expect(catalogBadgeHidden(state, roleIds.Moderator)).toBe(false);
+}));
+
+test("administrators may only hide roles they manage", () => withServer(async (server, owner) => {
+  const admin = await server.register("Admin");
+  expect((await server.fail(accountRoles, { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST")).status).toBe(200);
+  expect((await setBadgeHidden(server, admin, roleIds.Administrator, true)).status).toBe(403);
+  expect((await setBadgeHidden(server, admin, roleIds.Owner, true)).status).toBe(403);
+  expect((await setBadgeHidden(server, admin, roleIds.Moderator, true)).status).toBe(200);
+  const member = await server.register("Member");
+  expect((await setBadgeHidden(server, member, roleIds.Guest, true)).status).toBe(403);
+}));

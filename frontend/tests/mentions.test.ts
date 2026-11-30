@@ -17,7 +17,7 @@ test("candidates list the reader, online people, recent authors and mentionable 
     account: { id: "me", displayName: "Me", role: "Member" },
     presence: [{ accountId: "me", displayName: "Me", connections: 1 }, { accountId: "a", displayName: "Alice", connections: 1 }],
     mentionableRoles: ["mod-id"],
-    roles: [{ id: "mod-id", name: "Helpers", mentionable: true, builtIn: true }],
+    roles: [{ id: "mod-id", name: "Helpers", mentionable: true, badgeHidden: false, builtIn: true }],
   } as unknown as Snapshot;
   const messages = [{ id: "1", senderId: "b", senderName: "Albert", channelId: "c", createdAt: 1, text: "" }] as Message[];
   expect(mentionCandidates(snapshot, messages, "al").map(({ label }) => label)).toEqual(["Albert", "Alice"]);

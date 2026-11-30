@@ -903,9 +903,7 @@
                   "type": "string"
                 },
                 "role": {
-                  "minLength": 1,
-                  "maxLength": 80,
-                  "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                   "type": "string"
                 }
               }
@@ -957,9 +955,7 @@
                   "type": "string"
                 },
                 "role": {
-                  "minLength": 1,
-                  "maxLength": 80,
-                  "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                   "type": "string"
                 }
               }
@@ -1013,9 +1009,7 @@
                   "type": "string"
                 },
                 "role": {
-                  "minLength": 1,
-                  "maxLength": 80,
-                  "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                   "type": "string"
                 },
                 "permission": {
@@ -1830,9 +1824,7 @@
                       "maxItems": 5,
                       "type": "array",
                       "items": {
-                        "minLength": 1,
-                        "maxLength": 80,
-                        "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                        "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                         "type": "string"
                       }
                     }
@@ -2751,9 +2743,7 @@
                       "maxItems": 5,
                       "type": "array",
                       "items": {
-                        "minLength": 1,
-                        "maxLength": 80,
-                        "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                        "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                         "type": "string"
                       }
                     }
@@ -4758,7 +4748,7 @@
         }
       }
     },
-    "roleDefinition": {
+    "roleCreate": {
       "additionalProperties": false,
       "type": "object",
       "required": [
@@ -4807,6 +4797,67 @@
         },
         "mentionable": {
           "type": "boolean"
+        },
+        "badgeHidden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "roleEdit": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+          "type": "string"
+        },
+        "permissions": {
+          "minItems": 0,
+          "maxItems": 22,
+          "type": "array",
+          "items": {
+            "default": "join",
+            "type": "string",
+            "enum": [
+              "join",
+              "speak",
+              "text",
+              "createChannels",
+              "editChannels",
+              "deleteChannels",
+              "move",
+              "mute",
+              "kick",
+              "ban",
+              "manageRoles",
+              "manageInvitations",
+              "manageSettings",
+              "viewAdmin",
+              "attachFiles",
+              "sendDirectMessages",
+              "shareScreen",
+              "useCamera",
+              "whisper",
+              "removeChannels",
+              "pinMessages",
+              "manageEmojis"
+            ]
+          }
+        },
+        "mentionable": {
+          "type": "boolean"
+        },
+        "badgeHidden": {
+          "type": "boolean"
         }
       }
     },
@@ -4841,13 +4892,11 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "name"
+        "id"
       ],
       "properties": {
-        "name": {
-          "minLength": 1,
-          "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+        "id": {
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
           "type": "string"
         }
       }
@@ -4866,9 +4915,7 @@
           "type": "string"
         },
         "defaultRole": {
-          "minLength": 1,
-          "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
           "type": "string"
         },
         "defaultAudioBitrate": {
@@ -4993,9 +5040,7 @@
             ],
             "properties": {
               "role": {
-                "minLength": 1,
-                "maxLength": 80,
-                "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                 "type": "string"
               },
               "permission": {
@@ -5109,9 +5154,7 @@
               "maxItems": 5,
               "type": "array",
               "items": {
-                "minLength": 1,
-                "maxLength": 80,
-                "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
                 "type": "string"
               }
             }

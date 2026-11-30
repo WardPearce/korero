@@ -3,6 +3,8 @@ export interface RoleSummary {
   id: string;
   name: string;
   mentionable: boolean;
+  /** Clients leave the role out of member badges and show the member's next held role instead. */
+  badgeHidden: boolean;
   /** One of the five roles every server has. Built-in roles can be renamed but never deleted. */
   builtIn: boolean;
 }

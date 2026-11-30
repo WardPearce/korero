@@ -102,8 +102,9 @@
   let roleEditing = $state(false);
   /** The ID of the role being edited; empty while creating one. */
   let editedRole = $state("");
-  /** The edited role's saved name, permissions and mentionable setting, and what the caller may change. */
-  let editedOriginal = $state.raw<{ name: string; permissions: Permission[]; mentionable: boolean; editable: boolean; renamable: boolean } | null>(null);
+  /** The edited role's saved name, permissions, mentionable and display settings, and what the caller may change. */
+  let editedOriginal = $state.raw<{ name: string; permissions: Permission[]; mentionable: boolean; badgeHidden: boolean;
+    editable: boolean; renamable: boolean } | null>(null);
   let editingBadge = $state("");
   let badgeDraft = $state("");
   let banningAccount = $state("");
@@ -114,6 +115,7 @@
   let selectedTemplate = $state("");
   let rolePermissions = $state<Permission[]>([]);
   let roleMentionable = $state(false);
+  let roleBadgeHidden = $state(false);
   const roleDefaults = $derived(editedOriginal?.editable ? members?.builtInRoles?.find(({ id }) => id === editedRole)?.defaultPermissions : undefined);
   const editingDefaultRole = $derived(Boolean(editedRole && editedRole === members?.defaultRole));
   const templateOptions = $derived(roleTemplates.filter(({ permissions }) =>
@@ -354,10 +356,11 @@
     selectedTemplate = "";
     editedRole = role?.id ?? "";
     editedOriginal = role ? { name: role.name, permissions: [...role.permissions], mentionable: role.mentionable,
-      editable: role.editable, renamable: role.renamable } : null;
+      badgeHidden: role.badgeHidden, editable: role.editable, renamable: role.renamable } : null;
     roleName = role?.name ?? "";
     rolePermissions = [...role?.permissions ?? []];
     roleMentionable = role?.mentionable ?? false;
+    roleBadgeHidden = role?.badgeHidden ?? false;
     roleEditing = true;
   }
 
@@ -448,6 +451,7 @@
     return {
       id: editedRole,
       ...original.renamable && name !== original.name ? { name } : {},
+      ...original.renamable && roleBadgeHidden !== original.badgeHidden ? { badgeHidden: roleBadgeHidden } : {},
       ...original.editable && !samePermissions ? { permissions: rolePermissions } : {},
       ...original.editable && roleMentionable !== original.mentionable ? { mentionable: roleMentionable } : {},
     };
@@ -458,7 +462,8 @@
     void run(async () => {
       const api = apiFor(origin).admin.roles;
       const response = editedRole && editedOriginal ? await api.definition.patch(roleChanges(editedOriginal))
-        : await api.post({ name: roleName.trim(), permissions: rolePermissions, mentionable: roleMentionable });
+        : await api.post({ name: roleName.trim(), permissions: rolePermissions, mentionable: roleMentionable,
+          badgeHidden: roleBadgeHidden });
       if (response.error) throw requestError(response.error);
       if (!response.data || !("id" in response.data)) throw requestError({ value: response.data });
       const role = response.data;
@@ -466,7 +471,8 @@
         const builtInRoles = members.builtInRoles ?? [];
         const isBuiltIn = builtInRoles.some(({ id }) => id === role.id);
         const update = <T extends RoleDefinition>(item: T): T => item.id === role.id
-          ? { ...item, name: role.name, permissions: role.permissions, mentionable: role.mentionable } : item;
+          ? { ...item, name: role.name, permissions: role.permissions, mentionable: role.mentionable,
+            badgeHidden: role.badgeHidden } : item;
         members = {
           ...members,
           roles: editedRole ? members.roles : [...members.roles, role.id],
@@ -685,6 +691,8 @@
                 {/if}
                 {#if !editedOriginal || editedOriginal.renamable}
                   <label>{$_("admin.roleName")}<Input required maxlength={80} disabled={busy} bind:value={roleName} /></label>
+                  <Checkbox label={$_("admin.badgeHidden")} disabled={busy} bind:checked={roleBadgeHidden} />
+                  <p class="field-hint">{$_("admin.badgeHiddenHint")}</p>
                 {/if}
                 {#if grantsEditable}
                 {#if editingDefaultRole}
