@@ -45,7 +45,7 @@ test("upgrading preserves inherited channel denials when the grants become serve
       const owner = await server.ws(await server.owner());
       const admin = await server.register("Administrator");
       const member = await server.ws(await server.register("Member"));
-      await owner.rpc("role.add", { accountId: admin.account.id, role: "Administrator" });
+      await owner.rpc("role.add", { accountId: admin.account.id, role: roleIds.Administrator });
       const editor = await server.ws(admin);
       await member.rpc("channel.join", { channelId: LOBBY });
       await expect(editor.rpc("channel.create", { name: "New child", parentId: child })).rejects.toThrow("FORBIDDEN");
@@ -276,7 +276,7 @@ test("Drizzle migrations, server ID, account and channels survive restart and a 
       const { messageId } = await ws.rpc<{ messageId: string }>("message.send", { channelId, text: "Saved pin" });
       await ws.rpc("message.pin", { channelId, messageId, pinned: true });
       const settings = await original.call("/api/v1/admin/preferences", {
-        motd: "Saved welcome", defaultRole: "Guest", defaultAudioBitrate: 128000, maxAttachmentMiB: 12,
+        motd: "Saved welcome", defaultRole: roleIds.Guest, defaultAudioBitrate: 128000, maxAttachmentMiB: 12,
       }, user.accessToken, "PATCH");
       expect(settings.response.status).toBe(200);
       const conflict = Bun.spawn([...original.command, "backup", "--output", backup], { env: original.defaultEnv, stderr: "pipe" });
@@ -305,7 +305,7 @@ test("Drizzle migrations, server ID, account and channels survive restart and a 
       const savedRoom = ws.state.channels.find(({ name }) => name === "Saved room")!;
       expect(await ws.rpc("message.pins", { channelId: savedRoom.id })).toMatchObject({ messages: [{ text: "Saved pin" }] });
       expect(ws.state).toMatchObject({ motd: "Saved welcome", targetAudioBitrate: 128000, maxAttachmentBytes: 12 * 1024 * 1024 });
-      expect((await restored.register("New guest")).account.role).toBe("Guest");
+      expect((await restored.register("New guest")).account.role).toBe(roleIds.Guest);
       const audit = await restored.call("/api/v1/admin/audit?prefix=server", undefined, user.accessToken);
       expect(audit.payload).toMatchObject({ events: expect.arrayContaining([
         expect.objectContaining({ action: "server.voice_quality_changed", details: { previousBitrate: null, bitrate: 128000 } }),

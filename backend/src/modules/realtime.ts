@@ -2,12 +2,12 @@ import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, no
 import { alias } from "drizzle-orm/sqlite-core";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Config } from "../config";
-import { audit, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editableBuiltInRoles, INITIAL_ROLE, LOBBY,
-  MAX_ACCOUNT_ROLES, inheritedChannelPermissions, limitAuditInserts, memberPermissions, permissions, pruneAudit, roles, type Permission, type Role, type Store } from "../database";
-import { accountRoleNames } from "./auth";
+import { audit, builtInRoleIds, channelPermissions, defaultPermissions, DEFAULT_ROLE_KEY, editableBuiltInRoleIds, INITIAL_ROLE, LOBBY,
+  MAX_ACCOUNT_ROLES, inheritedChannelPermissions, limitAuditInserts, memberPermissions, permissions, pruneAudit, roleIds, roles, type Permission, type Role, type Store } from "../database";
+import { accountRoleIds } from "./auth";
 import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions,
   hostedAccounts, hostedAccountUsage, storedMessageUsage } from "../database/schema";
-import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request } from "../protocol";
+import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request, version } from "../protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "../security/errors";
 import { sanitizeChatHtml } from "../security/html";
 import { PasswordWork } from "../security/work";
@@ -73,7 +73,7 @@ const replayByteLimit = 262144;
 const liveAttachmentLimit = 32 * bytesPerMiB;
 const liveAttachmentLimitPerAccount = 8 * bytesPerMiB;
 const registrationGrants = new Set<Permission>(memberPermissions);
-const configurableRoles = new Set<Role>(editableBuiltInRoles);
+const configurableRoles = new Set<Role>(editableBuiltInRoleIds);
 const videoPermissions = { screen: "shareScreen", camera: "useCamera" } satisfies Record<VideoSource, Permission>;
 const auditActor = alias(accounts, "audit_actor_account");
 const auditTarget = alias(accounts, "audit_target_account");
@@ -88,6 +88,8 @@ export class Realtime {
   private readonly catalog = new Map<string, Channel>();
   private readonly roleGrants = new Map<Role, Set<Permission>>();
   private readonly customRoles = new Map<Role, number>();
+  /** Every role's current name, keyed by role ID. */
+  private readonly roleNames = new Map<Role, string>();
   /** Roles members may @mention; mentions of other roles are rejected. */
   private readonly mentionableRoles = new Set<Role>();
   private readonly overrides = new Map<string, Map<string, boolean>>();
@@ -141,11 +143,10 @@ export class Realtime {
       ? attachmentLimit : defaultAttachmentMiB;
     db.delete(channels).where(eq(channels.temporary, true)).run();
     for (const channel of db.select().from(channels).all()) this.catalog.set(channel.id, channel);
-    for (const { name, rank } of db.select().from(rolesTable).where(lt(rolesTable.rank, 0)).orderBy(desc(rolesTable.rank)).all()) {
-      this.customRoles.set(name, rank);
-    }
-    for (const { name } of db.select({ name: rolesTable.name }).from(rolesTable).where(eq(rolesTable.mentionable, true)).all()) {
-      this.mentionableRoles.add(name);
+    for (const { id, name, rank, mentionable } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
+      this.roleNames.set(id, name);
+      if (rank < 0) this.customRoles.set(id, rank);
+      if (mentionable) this.mentionableRoles.add(id);
     }
     for (const { role, permission } of db.select().from(rolePermissions).all()) {
       const grants = this.roleGrants.get(role) ?? new Set<Permission>();
@@ -410,7 +411,7 @@ export class Realtime {
    * held role decides, and an allow there beats a deny. Without one, any held role's server-wide grant allows.
    */
   private rolesAllowed(held: readonly Role[], permission: Permission, channel?: Channel, reparented?: Channel) {
-    if (held.includes("Owner")) return true;
+    if (held.includes(roleIds.Owner)) return true;
     // A proposed move affects both the moved channel and its descendants.
     const cacheable = !reparented && (!channel || this.catalog.get(channel.id) === channel);
     const key = `${held.join("\0")}\0${channel?.id ?? ""}\0${permission}`;
@@ -453,7 +454,7 @@ export class Realtime {
   private rank(role: Role) {
     // Custom roles share a tier between Moderator and Administrator.
     if (this.customRoles.has(role)) return 2.5;
-    const rank = roles.findIndex((name) => name === role);
+    const rank = builtInRoleIds.indexOf(role);
     return rank < 0 ? fail("NOT_FOUND") : rank;
   }
   /** An account's place in the hierarchy is that of its highest-ranked role; one without roles ranks below every role. */
@@ -464,7 +465,7 @@ export class Realtime {
     return [...grants ?? []].every((permission) => this.allowed(actor, permission));
   }
   private holdsRoleGrants(actor: Account, role: Role, grants = this.roleGrants.get(role)) {
-    if (actor.roles.includes("Owner")) return true;
+    if (actor.roles.includes(roleIds.Owner)) return true;
     if (!this.holdsServerGrants(actor, grants)) return false;
     // Effective grants can only differ from their parent where the role or one the actor holds has an override.
     for (const [channelId, overrides] of this.overrides) {
@@ -480,9 +481,12 @@ export class Realtime {
   private canManageRole(actor: Account, role: Role) {
     return this.rank(role) < this.effectiveRank(actor) && this.holdsRoleGrants(actor, role);
   }
+  private rolesByRank() {
+    return [...builtInRoleIds].reverse().flatMap((id, index) => index === 2 ? [...this.customRoles.keys(), id] : [id]);
+  }
   private lowerRoles(actor: Account) {
     const rank = this.effectiveRank(actor);
-    return [...roles, ...this.customRoles.keys()].filter((role) => this.rank(role) < rank);
+    return [...builtInRoleIds, ...this.customRoles.keys()].filter((role) => this.rank(role) < rank);
   }
   listAccounts(accountId: string, filter: AccountFilter = {}) {
     const actor = this.authorize(accountId, "manageRoles");
@@ -501,7 +505,7 @@ export class Realtime {
         status === "banned" ? inArray(accounts.id, activeBans) : status === "active" ? notInArray(accounts.id, activeBans) : undefined,
       )).orderBy(accounts.id).limit(51).all();
     const page = rows.slice(0, 50);
-    const held = accountRoleNames(this.db, page.map(({ id }) => id));
+    const held = accountRoleIds(this.db, page.map(({ id }) => id));
     const manageable = new Set(this.lowerRoles(actor).filter((role) => this.holdsRoleGrants(actor, role)));
     const actorCanBan = this.allowed(actor, "ban");
     const actorRank = this.effectiveRank(actor);
@@ -517,15 +521,16 @@ export class Realtime {
         bannedUntil: bannedUntil ?? null,
       };
     });
-    const canDefineRoles = actorRank >= this.rank("Administrator");
+    const canDefineRoles = actorRank >= this.rank(roleIds.Administrator);
     const customRoles = [...this.customRoles.keys()];
     return { accounts: accountsPage, next: rows.length > 50 ? accountsPage.at(-1)!.id : null,
-      roles: [...manageable], allRoles: [...roles, ...customRoles],
-      builtInRoles: canDefineRoles ? roles.map((name) => ({ name, permissions: [...this.roleGrants.get(name) ?? []],
-        mentionable: this.mentionableRoles.has(name),
-        editable: configurableRoles.has(name) && manageable.has(name), defaultPermissions: [...defaultPermissions[name]] })) : [],
-      customRoles: canDefineRoles ? customRoles.map((name) => ({ name, permissions: [...this.roleGrants.get(name) ?? []],
-        mentionable: this.mentionableRoles.has(name) })) : [],
+      roles: [...manageable], allRoles: [...builtInRoleIds, ...customRoles],
+      builtInRoles: canDefineRoles ? roles.map((builtIn) => {
+        const id = roleIds[builtIn];
+        return { ...this.roleDefinition(id), editable: configurableRoles.has(id) && manageable.has(id),
+          renamable: this.canRenameRole(actor, id), defaultPermissions: [...defaultPermissions[builtIn]] };
+      }) : [],
+      customRoles: canDefineRoles ? customRoles.map((id) => ({ ...this.roleDefinition(id), renamable: this.canRenameRole(actor, id) })) : [],
       assignablePermissions: canDefineRoles ? permissions.filter((permission) => this.allowed(actor, permission)) : [],
       canDefineRoles, defaultRole: this.defaultRole, registrationPermissions: [...registrationGrants] };
   }
@@ -551,6 +556,7 @@ export class Realtime {
   private changeRole(actor: Account, accountId: string, role: Role, add: boolean) {
     this.require(actor, "manageRoles");
     const target = this.auth.account(accountId);
+    if (!this.roleNames.has(role)) fail("NOT_FOUND");
     if (this.effectiveRank(target) >= this.effectiveRank(actor) || !this.canManageRole(actor, role)) fail("FORBIDDEN");
     if (target.roles.includes(role) === add) return { roles: target.roles };
     if (add && target.roles.length >= MAX_ACCOUNT_ROLES) {
@@ -560,8 +566,8 @@ export class Realtime {
     const roles = this.db.transaction((tx) => {
       if (add) tx.insert(accountRoles).values({ accountId, role }).run();
       else tx.delete(accountRoles).where(and(eq(accountRoles.accountId, accountId), eq(accountRoles.role, role))).run();
-      const roles = accountRoleNames(tx, [accountId]).get(accountId)!;
-      audit(tx, actor.id, add ? "role.added" : "role.removed", accountId, { role, roles });
+      const roles = accountRoleIds(tx, [accountId]).get(accountId)!;
+      audit(tx, actor.id, add ? "role.added" : "role.removed", accountId, { role, roleName: this.roleNames.get(role) ?? null, roles });
       return roles;
     }, { behavior: "immediate" });
     this.accountChanged(accountId);
@@ -585,80 +591,129 @@ export class Realtime {
     }
     return { badge };
   }
-  /** `mentionable` is left unchanged when omitted while editing; new roles default to not mentionable. */
-  defineRole(accountId: string, name: Role, grants: Permission[], create: boolean, mentionable?: boolean) {
-    const actor = this.authorize(accountId, "manageRoles");
-    if (this.effectiveRank(actor) < this.rank("Administrator")) fail("FORBIDDEN");
-    if (create) {
-      if ([...roles, ...this.customRoles.keys()].some((role) => role.toLowerCase() === name.toLowerCase())) {
-        throw new ProtocolError("CONFLICT", "A role with that name already exists.");
-      }
-    } else if (!this.customRoles.has(name) && !configurableRoles.has(name)) {
-      if (roles.some((role) => role === name)) fail("FORBIDDEN");
-      fail("NOT_FOUND");
+  private roleDefinition(id: Role) {
+    return { id, name: this.roleNames.get(id)!, permissions: [...this.roleGrants.get(id) ?? []], mentionable: this.mentionableRoles.has(id) };
+  }
+  /** Owners may rename every role, Owner included: a name is only a label. Others need to manage the role. */
+  private canRenameRole(actor: Account, id: Role) {
+    if (actor.roles.includes(roleIds.Owner)) return true;
+    return this.effectiveRank(actor) >= this.rank(roleIds.Administrator) && this.canManageRole(actor, id);
+  }
+  private requireUniqueRoleName(name: string, except?: Role) {
+    const folded = name.toLowerCase();
+    if ([...this.roleNames].some(([id, other]) => id !== except && other.toLowerCase() === folded)) {
+      throw new ProtocolError("CONFLICT", "A role with that name already exists.");
     }
-    if (!create && !this.canManageRole(actor, name)) fail("FORBIDDEN");
-    const unique = new Set(grants);
-    if (!this.holdsRoleGrants(actor, name, unique)) fail("FORBIDDEN");
-    if (name === this.defaultRole && [...unique].some((permission) => !registrationGrants.has(permission))) {
+  }
+  /** Checks that `actor` may give `id` exactly `grants`. */
+  private authorizeRoleGrants(actor: Account, id: Role, grants: Set<Permission>) {
+    if (!this.holdsRoleGrants(actor, id, grants)) fail("FORBIDDEN");
+    if (id === this.defaultRole && [...grants].some((permission) => !registrationGrants.has(permission))) {
       throw new ProtocolError("CONFLICT", "Choose a different default role before granting elevated permissions to this role.");
     }
-    const previousPermissions = [...this.roleGrants.get(name) ?? []];
-    const previousMentionable = this.mentionableRoles.has(name);
-    const nextMentionable = mentionable ?? previousMentionable;
-    const sameGrants = previousPermissions.length === unique.size && previousPermissions.every((permission) => unique.has(permission));
-    if (!create && sameGrants && nextMentionable === previousMentionable) {
-      return { name, permissions: previousPermissions, mentionable: previousMentionable };
-    }
+  }
+  /** New roles are not mentionable unless asked. */
+  createRole(accountId: string, name: string, grants: Permission[], mentionable = false) {
+    const actor = this.authorize(accountId, "manageRoles");
+    if (this.effectiveRank(actor) < this.rank(roleIds.Administrator)) fail("FORBIDDEN");
+    this.requireUniqueRoleName(name);
+    const id = randomUUID();
+    const unique = new Set(grants);
+    this.authorizeRoleGrants(actor, id, unique);
     // Negative database ranks distinguish custom roles from the fixed built-in ranks.
-    const rank = create ? Math.min(0, ...this.customRoles.values()) - 1 : undefined;
+    const rank = Math.min(0, ...this.customRoles.values()) - 1;
     this.db.transaction((tx) => {
-      if (rank !== undefined) tx.insert(rolesTable).values({ name, rank, mentionable: nextMentionable }).run();
-      else {
-        tx.delete(rolePermissions).where(eq(rolePermissions.role, name)).run();
-        tx.update(rolesTable).set({ mentionable: nextMentionable }).where(eq(rolesTable.name, name)).run();
-      }
-      if (unique.size) tx.insert(rolePermissions).values([...unique].map((permission) => ({ role: name, permission }))).run();
-      audit(tx, actor.id, create ? "role.created" : "role.permissions_changed", name, {
-        previousPermissions, permissions: [...unique],
-        ...nextMentionable !== previousMentionable || create ? { previousMentionable, mentionable: nextMentionable } : {},
-      });
+      tx.insert(rolesTable).values({ id, name, rank, mentionable }).run();
+      if (unique.size) tx.insert(rolePermissions).values([...unique].map((permission) => ({ role: id, permission }))).run();
+      audit(tx, actor.id, "role.created", id, { name, previousPermissions: [], permissions: [...unique], previousMentionable: false, mentionable });
     }, { behavior: "immediate" });
-    if (rank !== undefined) this.customRoles.set(name, rank);
-    if (nextMentionable) this.mentionableRoles.add(name);
-    else this.mentionableRoles.delete(name);
-    this.roleGrants.set(name, unique);
+    this.roleNames.set(id, name);
+    this.customRoles.set(id, rank);
+    if (mentionable) this.mentionableRoles.add(id);
+    this.roleGrants.set(id, unique);
     this.clearPermissionCache();
     this.recheckAll();
-    return { name, permissions: [...unique], mentionable: nextMentionable };
+    return this.roleDefinition(id);
   }
-  deleteRole(accountId: string, name: Role) {
+  /** Omitted fields keep their current value. Renaming needs `canRenameRole`; grant changes need the role to be editable. */
+  editRole(accountId: string, id: Role, changes: { name?: string; permissions?: Permission[]; mentionable?: boolean }) {
     const actor = this.authorize(accountId, "manageRoles");
-    if (this.effectiveRank(actor) < this.rank("Administrator")) fail("FORBIDDEN");
-    if (!this.customRoles.has(name)) fail("NOT_FOUND");
-    if (!this.canManageRole(actor, name)) fail("FORBIDDEN");
-    if (this.defaultRole === name) throw new ProtocolError("CONFLICT", "Choose a different default role before deleting this role.");
+    if (this.effectiveRank(actor) < this.rank(roleIds.Administrator)) fail("FORBIDDEN");
+    const previousName = this.roleNames.get(id);
+    if (previousName === undefined) fail("NOT_FOUND");
+    const name = changes.name?.trim() ?? previousName;
+    const renaming = name !== previousName;
+    if (renaming) {
+      if (!this.canRenameRole(actor, id)) fail("FORBIDDEN");
+      this.requireUniqueRoleName(name, id);
+    }
+    const previousPermissions = [...this.roleGrants.get(id) ?? []];
+    const previousMentionable = this.mentionableRoles.has(id);
+    const unique = new Set(changes.permissions ?? previousPermissions);
+    const nextMentionable = changes.mentionable ?? previousMentionable;
+    const sameGrants = previousPermissions.length === unique.size && previousPermissions.every((permission) => unique.has(permission));
+    // Supplying grants is checked even when they match, as it always was.
+    if (changes.permissions !== undefined || changes.mentionable !== undefined) {
+      if (!this.customRoles.has(id) && !configurableRoles.has(id)) fail("FORBIDDEN");
+      if (!this.canManageRole(actor, id)) fail("FORBIDDEN");
+      this.authorizeRoleGrants(actor, id, unique);
+    }
+    const regranting = !sameGrants || nextMentionable !== previousMentionable;
+    if (!renaming && !regranting) return this.roleDefinition(id);
     this.db.transaction((tx) => {
-      if (tx.select().from(accountRoles).where(eq(accountRoles.role, name)).limit(1).get()) {
+      if (renaming) {
+        tx.update(rolesTable).set({ name }).where(eq(rolesTable.id, id)).run();
+        audit(tx, actor.id, "role.renamed", id, { previousName, name });
+      }
+      if (regranting) {
+        tx.delete(rolePermissions).where(eq(rolePermissions.role, id)).run();
+        tx.update(rolesTable).set({ mentionable: nextMentionable }).where(eq(rolesTable.id, id)).run();
+        if (unique.size) tx.insert(rolePermissions).values([...unique].map((permission) => ({ role: id, permission }))).run();
+        audit(tx, actor.id, "role.permissions_changed", id, {
+          name, previousPermissions, permissions: [...unique],
+          ...nextMentionable !== previousMentionable ? { previousMentionable, mentionable: nextMentionable } : {},
+        });
+      }
+    }, { behavior: "immediate" });
+    this.roleNames.set(id, name);
+    if (regranting) {
+      if (nextMentionable) this.mentionableRoles.add(id);
+      else this.mentionableRoles.delete(id);
+      this.roleGrants.set(id, unique);
+      this.clearPermissionCache();
+      this.recheckAll();
+    } else this.broadcastAll("state.invalidated", {});
+    return this.roleDefinition(id);
+  }
+  deleteRole(accountId: string, id: Role) {
+    const actor = this.authorize(accountId, "manageRoles");
+    if (this.effectiveRank(actor) < this.rank(roleIds.Administrator)) fail("FORBIDDEN");
+    if (!this.customRoles.has(id)) fail("NOT_FOUND");
+    if (!this.canManageRole(actor, id)) fail("FORBIDDEN");
+    if (this.defaultRole === id) throw new ProtocolError("CONFLICT", "Choose a different default role before deleting this role.");
+    const name = this.roleNames.get(id);
+    this.db.transaction((tx) => {
+      if (tx.select().from(accountRoles).where(eq(accountRoles.role, id)).limit(1).get()) {
         throw new ProtocolError("CONFLICT", "Reassign accounts using this role before deleting it.");
       }
-      tx.delete(channelOverrides).where(eq(channelOverrides.role, name)).run();
-      tx.delete(rolePermissions).where(eq(rolePermissions.role, name)).run();
-      tx.delete(rolesTable).where(eq(rolesTable.name, name)).run();
-      audit(tx, actor.id, "role.deleted", name);
+      tx.delete(channelOverrides).where(eq(channelOverrides.role, id)).run();
+      tx.delete(rolePermissions).where(eq(rolePermissions.role, id)).run();
+      tx.delete(rolesTable).where(eq(rolesTable.id, id)).run();
+      audit(tx, actor.id, "role.deleted", id, { name: name ?? null });
     }, { behavior: "immediate" });
-    this.customRoles.delete(name);
-    this.mentionableRoles.delete(name);
-    this.roleGrants.delete(name);
+    this.roleNames.delete(id);
+    this.customRoles.delete(id);
+    this.mentionableRoles.delete(id);
+    this.roleGrants.delete(id);
     for (const overrides of this.overrides.values()) {
-      for (const key of overrides.keys()) if (key.startsWith(`${name}/`)) overrides.delete(key);
+      for (const key of overrides.keys()) if (key.startsWith(`${id}/`)) overrides.delete(key);
     }
     this.clearPermissionCache();
     this.broadcastAll("state.invalidated", {});
     return {};
   }
   private registrationRoles() {
-    return ["Guest", INITIAL_ROLE, ...this.customRoles.keys()].filter((role) =>
+    return [roleIds.Guest, INITIAL_ROLE, ...this.customRoles.keys()].filter((role) =>
       [...this.roleGrants.get(role) ?? []].every((permission) => registrationGrants.has(permission)) &&
       [...this.overrides.values()].every((overrides) =>
         channelPermissions.every((permission) => registrationGrants.has(permission) || overrides.get(`${role}/${permission}`) !== true)));
@@ -724,7 +779,8 @@ export class Realtime {
       if (defaultRole !== this.defaultRole) {
         tx.insert(settings).values({ key: DEFAULT_ROLE_KEY, value: defaultRole })
           .onConflictDoUpdate({ target: settings.key, set: { value: defaultRole } }).run();
-        audit(tx, actor.id, "server.default_role_changed", null, { previousRole: this.defaultRole, role: defaultRole });
+        audit(tx, actor.id, "server.default_role_changed", null, { previousRole: this.defaultRole, role: defaultRole,
+          previousRoleName: this.roleNames.get(this.defaultRole) ?? null, roleName: this.roleNames.get(defaultRole) ?? null });
       }
       if (bitrate !== this.defaultAudioBitrate) {
         const key = "defaultAudioBitrate";
@@ -755,17 +811,18 @@ export class Realtime {
     this.authorize(accountId, "viewAdmin");
     const { before, actorId, prefix } = filters;
     const rows = this.db.select({ event: auditEvents, actorName: auditActor.displayName,
-      targetAccountName: auditTarget.displayName, targetChannelName: channels.name })
+      targetAccountName: auditTarget.displayName, targetChannelName: channels.name, targetRoleName: rolesTable.name })
       .from(auditEvents)
       .leftJoin(auditActor, eq(auditEvents.actorId, auditActor.id))
       .leftJoin(auditTarget, eq(auditEvents.targetId, auditTarget.id))
       .leftJoin(channels, eq(auditEvents.targetId, channels.id))
+      .leftJoin(rolesTable, eq(auditEvents.targetId, rolesTable.id))
       .where(and(before === undefined ? undefined : lt(auditEvents.id, Number(before)),
         actorId ? eq(auditEvents.actorId, actorId) : undefined,
         prefix ? like(auditEvents.action, prefix + ".%") : undefined))
       .orderBy(desc(auditEvents.id)).limit(101).all();
-    const events = rows.slice(0, 100).map(({ event, actorName, targetAccountName, targetChannelName }) =>
-      ({ ...event, actorName, targetName: targetAccountName ?? targetChannelName }));
+    const events = rows.slice(0, 100).map(({ event, actorName, targetAccountName, targetChannelName, targetRoleName }) =>
+      ({ ...event, actorName, targetName: targetAccountName ?? targetChannelName ?? targetRoleName }));
     return { events, next: rows.length > 100 ? events.at(-1)!.id : null };
   }
   async metrics(accountId: string) {
@@ -895,6 +952,9 @@ export class Realtime {
       maxAttachmentBytes: this.maxAttachmentBytes,
       canReorderChannels: visible.some((channel) => this.allowed(account, "editChannels", channel)),
       mentionableRoles: [...this.mentionableRoles],
+      /** Every role's name, highest rank first. Everything else refers to roles by ID. */
+      roles: this.rolesByRank().map((id) => ({ id, name: this.roleNames.get(id)!, mentionable: this.mentionableRoles.has(id),
+        builtIn: !this.customRoles.has(id) })),
       customEmojiCatalog: true,
       ...this.customEmojis.usage().count <= customEmojiPage ? { customEmojis: this.customEmojis.list() } : {},
     };
@@ -1031,14 +1091,14 @@ export class Realtime {
       this.require(actor, "editChannels", scope);
     }
     const subtree = this.validateChannelParent(current.id, parent, current);
-    if (actor.roles.includes("Owner")) return;
+    if (actor.roles.includes(roleIds.Owner)) return;
     const moved = { ...current, parentId: parent?.id ?? null };
     const inheritedRoles = new Map<Permission, Set<Role>>();
     for (const root of [previousParent, parent]) {
       for (let ancestor = root; ancestor; ancestor = this.channelParent(ancestor)) {
         for (const key of this.overrides.get(ancestor.id)?.keys() ?? []) {
           const [role, permission] = key.split("/") as [Role, Permission];
-          if (role === "Owner") continue;
+          if (role === roleIds.Owner) continue;
           const held = inheritedRoles.get(permission) ?? new Set<Role>();
           held.add(role);
           inheritedRoles.set(permission, held);
@@ -1128,11 +1188,11 @@ export class Realtime {
     if (!this.canManageChannelPermissions(actor, channel)) fail("FORBIDDEN");
     const parent = channel.parentId ? this.channel(channel.parentId) : undefined;
     const overrides = this.overrides.get(channel.id);
-    const roleNames = this.lowerRoles(actor).filter((role) => this.holdsServerGrants(actor, this.roleGrants.get(role)));
+    const listed = this.lowerRoles(actor).filter((role) => this.holdsServerGrants(actor, this.roleGrants.get(role)));
     return {
       editable: channelPermissions.filter((permission) => this.allowed(actor, permission) && this.allowed(actor, permission, channel)),
-      roles: roleNames.map((name) => ({ name, permissions: Object.fromEntries(channelPermissions.map((permission) => [permission, {
-        allow: overrides?.get(`${name}/${permission}`) ?? null, inherited: this.roleAllowed(name, permission, parent),
+      roles: listed.map((id) => ({ id, name: this.roleNames.get(id)!, permissions: Object.fromEntries(channelPermissions.map((permission) => [permission, {
+        allow: overrides?.get(`${id}/${permission}`) ?? null, inherited: this.roleAllowed(id, permission, parent),
       }])) })),
     };
   }
@@ -1173,7 +1233,7 @@ export class Realtime {
   }
   private authorizeRolePermissionChange(actor: Account, channel: Channel, role: Role, permission: Permission, affectsDescendants: boolean) {
     this.requireRolePermissionChange(actor, role, permission);
-    if (actor.roles.includes("Owner")) return;
+    if (actor.roles.includes(roleIds.Owner)) return;
     this.requireChannelRoleScope(actor, channel, role, permission);
     if (!affectsDescendants) return;
 
@@ -1453,7 +1513,7 @@ export class Realtime {
   private validMentions(mentions: { accounts?: string[]; roles?: string[] } | undefined): Mentions {
     const accountIds = [...new Set(mentions?.accounts ?? [])];
     const roleNames = [...new Set(mentions?.roles ?? [])] as Role[];
-    if (roleNames.some((role) => role === "Owner" || !this.mentionableRoles.has(role))) fail("INVALID_REQUEST");
+    if (roleNames.some((role) => role === roleIds.Owner || !this.mentionableRoles.has(role))) fail("INVALID_REQUEST");
     if (accountIds.length) {
       const { total } = this.db.select({ total: count() }).from(accounts).where(inArray(accounts.id, accountIds)).get()!;
       if (total !== accountIds.length) fail("INVALID_REQUEST");
@@ -1660,7 +1720,7 @@ export class Realtime {
   private async dispatch(peer: Peer, request: Request) {
     if (request.type === "connection.authenticate") {
       if (peer.account || peer.deadline <= Date.now()) fail("AUTH_FAILED");
-      if (!request.payload.versions.includes(1)) fail("VERSION_UNSUPPORTED");
+      if (!request.payload.versions.includes(version)) fail("VERSION_UNSUPPORTED");
       const session = this.auth.consumeTicket(request.payload.ticket);
       if ((this.kicked.get(session.accountId) ?? 0) > Date.now()) {
         throw new ProtocolError("FORBIDDEN", "You were kicked from this server. Try again in a minute.");
@@ -1812,7 +1872,7 @@ export class Realtime {
           : (restricted ? "account.muted" : "account.unmuted");
         this.db.transaction((tx) => {
           const existing = tx.select({ actorId: table.actorId }).from(table).where(eq(table.accountId, accountId)).get();
-          if (existing && !actor.roles.includes("Owner") &&
+          if (existing && !actor.roles.includes(roleIds.Owner) &&
               this.effectiveRank(actor) < this.effectiveRank(this.auth.account(existing.actorId))) fail("FORBIDDEN");
           if (restricted) tx.insert(table).values({ accountId, actorId: actor.id })
             .onConflictDoUpdate({ target: table.accountId, set: { actorId: actor.id } }).run();

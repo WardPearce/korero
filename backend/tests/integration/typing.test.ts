@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { roleIds } from "../../src/database";
 import { fixture, testIdentity, until, type Device } from "../server";
 
 type Server = Awaited<ReturnType<typeof fixture>>;
@@ -29,10 +30,10 @@ async function restrictedChannel(server: Server, connect: (device: Device) => Pr
   const senderOtherDevice = await connect(owner);
   const reader = await connect(readerDevice);
   const blocked = await connect(blockedDevice);
-  await sender.rpc("role.add", { accountId: readerDevice.account.id, role: "Moderator" });
+  await sender.rpc("role.add", { accountId: readerDevice.account.id, role: roleIds.Moderator });
   const { channelId } = await sender.rpc<{ channelId: string }>("channel.create", { name: "Typing" });
-  await sender.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: false });
-  await sender.rpc("channel.override", { channelId, role: "Moderator", permission: "text", allow: true });
+  await sender.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
+  await sender.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "text", allow: true });
   await reader.rpc("channel.view", { channelId });
   await blocked.rpc("channel.view", { channelId }).catch(() => {});
   return { owner, channelId, sender, senderOtherDevice, reader, blocked };

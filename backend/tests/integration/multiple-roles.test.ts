@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixture, until, type Device } from "../server";
-import { LOBBY, memberPermissions } from "../../src/database";
+import { LOBBY, memberPermissions, permissions, roleIds } from "../../src/database";
 
 type Server = Awaited<ReturnType<typeof fixture>>;
 type Socket = Awaited<ReturnType<Server["ws"]>>;
@@ -9,18 +9,19 @@ const accountRoles = "/api/v1/admin/accounts/roles";
 
 function helpers(server: Server, owner: Device) {
   const grant = (actor: Device, target: Device, role: string) =>
-    server.fail(accountRoles, { accountId: target.account.id, role }, actor.accessToken, "POST");
+    server.fail(accountRoles, { accountId: target.account.id, role: server.roleId(role) }, actor.accessToken, "POST");
   const revoke = (actor: Device, target: Device, role: string) =>
-    server.fail(accountRoles, { accountId: target.account.id, role }, actor.accessToken, "DELETE");
+    server.fail(accountRoles, { accountId: target.account.id, role: server.roleId(role) }, actor.accessToken, "DELETE");
   const define = async (name: string, permissions: string[]) =>
     expect((await server.fail("/api/v1/admin/roles", { name, permissions }, owner.accessToken)).status).toBe(200);
   const edit = async (name: string, permissions: string[]) =>
-    expect((await server.fail("/api/v1/admin/roles/definition", { name, permissions }, owner.accessToken, "PATCH")).status).toBe(200);
+    expect((await server.fail("/api/v1/admin/roles/definition", { id: server.roleId(name), permissions }, owner.accessToken, "PATCH")).status).toBe(200);
   const override = (socket: Socket, channelId: string, role: string, permission: string, allow: boolean | null) =>
-    socket.rpc("channel.override", { channelId, role, permission, allow });
+    socket.rpc("channel.override", { channelId, role: server.roleId(role), permission, allow });
   const channel = async (socket: Socket, name: string, parentId?: string) =>
     (await socket.rpc<{ channelId: string }>("channel.create", { name, ...parentId ? { parentId } : {} })).channelId;
-  return { grant, revoke, define, edit, override, channel };
+  const ids = (...names: string[]) => names.map((name) => server.roleId(name));
+  return { grant, revoke, define, edit, override, channel, ids };
 }
 
 async function withServer(run: (server: Server, owner: Device, ownerWs: Socket) => Promise<void>) {
@@ -33,19 +34,19 @@ async function withServer(run: (server: Server, owner: Device, ownerWs: Socket) 
 }
 
 test("server grants combine across held roles", () => withServer(async (server, owner) => {
-  const { grant, revoke, define } = helpers(server, owner);
+  const { grant, revoke, define, ids } = helpers(server, owner);
   await define("Talker", ["join", "speak"]);
   await define("Writer", ["join", "text"]);
   const account = await server.register("Combined");
   for (const role of ["Guest", "Talker", "Writer"]) expect((await grant(owner, account, role)).status).toBe(200);
   const removed = await revoke(owner, account, "Member");
-  expect(removed).toMatchObject({ status: 200, payload: { roles: ["Talker", "Writer", "Guest"] } });
+  expect(removed).toMatchObject({ status: 200, payload: { roles: ids("Talker", "Writer", "Guest") } });
   const socket = await server.ws(account);
   await socket.rpc("channel.join", { channelId: LOBBY });
   const state = await socket.rpc<{ canSendText: boolean; serverPermissions: string[]; account: Device["account"] }>("state.get");
   expect(state.canSendText).toBe(true);
   expect(state.serverPermissions.toSorted()).toEqual(["join", "speak", "text"]);
-  expect(state.account).toMatchObject({ role: "Talker", roles: ["Talker", "Writer", "Guest"] });
+  expect(state.account).toMatchObject({ role: server.roleId("Talker"), roles: ids("Talker", "Writer", "Guest") });
 }));
 
 test("an allow on one role beats a deny on another at the same channel level", () => withServer(async (server, owner, ownerWs) => {
@@ -134,10 +135,10 @@ test("an actor cannot grant a role carrying permissions they lack", () => withSe
 }));
 
 test("an account can lose every role and then holds no permissions", () => withServer(async (server, owner) => {
-  const { grant, revoke } = helpers(server, owner);
+  const { grant, revoke, ids } = helpers(server, owner);
   const member = await server.register("Member");
   expect((await grant(owner, member, "Guest")).status).toBe(200);
-  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Guest"] } });
+  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ids("Guest") } });
   expect(await revoke(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: [] } });
   const socket = await server.ws(member);
   const state = await socket.rpc<{ canSendText: boolean; serverPermissions: string[]; account: Device["account"] }>("state.get");
@@ -147,7 +148,7 @@ test("an account can lose every role and then holds no permissions", () => withS
   await expect(socket.rpc("channel.join", { channelId: LOBBY })).rejects.toThrow("FORBIDDEN");
   const listing = await server.call<{ accounts: { id: string; roles: string[]; editable: boolean }[] }>("/api/v1/admin/accounts", undefined, owner.accessToken);
   expect(listing.payload.accounts.find(({ id }) => id === member.account.id)).toMatchObject({ roles: [], editable: true });
-  expect(await grant(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Member"] } });
+  expect(await grant(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ids("Member") } });
 }));
 
 test("an account holds at most 25 roles", () => withServer(async (server, owner) => {
@@ -161,29 +162,29 @@ test("an account holds at most 25 roles", () => withServer(async (server, owner)
 }));
 
 test("role additions and removals are audited, and repeating them changes nothing", () => withServer(async (server, owner) => {
-  const { grant, revoke } = helpers(server, owner);
+  const { grant, revoke, ids } = helpers(server, owner);
   const member = await server.register("Member");
-  expect(await grant(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: ["Member", "Guest"] } });
-  expect(await grant(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: ["Member", "Guest"] } });
-  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Guest"] } });
-  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ["Guest"] } });
+  expect(await grant(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: ids("Member", "Guest") } });
+  expect(await grant(owner, member, "Guest")).toMatchObject({ status: 200, payload: { roles: ids("Member", "Guest") } });
+  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ids("Guest") } });
+  expect(await revoke(owner, member, "Member")).toMatchObject({ status: 200, payload: { roles: ids("Guest") } });
   type EventPage = { events: { action: string; targetId: string; details: unknown }[] };
   const { events } = (await server.call<EventPage>("/api/v1/admin/audit?prefix=role", undefined, owner.accessToken)).payload;
   expect(events.filter(({ targetId }) => targetId === member.account.id)).toEqual([
-    expect.objectContaining({ action: "role.removed", details: { role: "Member", roles: ["Guest"] } }),
-    expect.objectContaining({ action: "role.added", details: { role: "Guest", roles: ["Member", "Guest"] } }),
+    expect.objectContaining({ action: "role.removed", details: { role: roleIds.Member, roleName: "Member", roles: ids("Guest") } }),
+    expect.objectContaining({ action: "role.added", details: { role: roleIds.Guest, roleName: "Guest", roles: ids("Member", "Guest") } }),
   ]);
 }));
 
 test("the role.add and role.remove requests change roles over the socket", () => withServer(async (server, owner, ownerWs) => {
   const member = await server.register("Member");
-  expect(await ownerWs.rpc<{ roles: string[] }>("role.add", { accountId: member.account.id, role: "Moderator" })).toEqual({ roles: ["Moderator", "Member"] });
-  expect(await ownerWs.rpc<{ roles: string[] }>("role.remove", { accountId: member.account.id, role: "Moderator" })).toEqual({ roles: ["Member"] });
-  await expect(ownerWs.rpc("role.set", { accountId: member.account.id, role: "Moderator" })).rejects.toThrow();
+  expect(await ownerWs.rpc<{ roles: string[] }>("role.add", { accountId: member.account.id, role: roleIds.Moderator })).toEqual({ roles: [roleIds.Moderator, roleIds.Member] });
+  expect(await ownerWs.rpc<{ roles: string[] }>("role.remove", { accountId: member.account.id, role: roleIds.Moderator })).toEqual({ roles: [roleIds.Member] });
+  await expect(ownerWs.rpc("role.set", { accountId: member.account.id, role: roleIds.Moderator })).rejects.toThrow();
 }));
 
 test("the accounts listing pages by account", () => withServer(async (server, owner) => {
-  const { grant, define } = helpers(server, owner);
+  const { grant, define, ids } = helpers(server, owner);
   await define("Extra", ["join"]);
   const registered: Device[] = [];
   for (let index = 0; index < 55; index++) registered.push(await server.register(`Account ${String(index).padStart(2, "0")}`));
@@ -200,9 +201,9 @@ test("the accounts listing pages by account", () => withServer(async (server, ow
   expect(first.accounts.length + second.accounts.length).toBe(56);
   const all = [...first.accounts, ...second.accounts];
   for (const account of registered.slice(0, 3)) {
-    expect(all.find(({ id }) => id === account.account.id)).toMatchObject({ role: "Extra", roles: ["Extra", "Member", "Guest"], editable: true });
+    expect(all.find(({ id }) => id === account.account.id)).toMatchObject({ role: server.roleId("Extra"), roles: ids("Extra", "Member", "Guest"), editable: true });
   }
-  expect(all.find(({ id }) => id === owner.account.id)).toMatchObject({ roles: ["Owner", "Member"], editable: false });
+  expect(all.find(({ id }) => id === owner.account.id)).toMatchObject({ roles: ids("Owner", "Member"), editable: false });
 }));
 
 test("a held custom role cannot be deleted until it is removed", () => withServer(async (server, owner) => {
@@ -211,9 +212,9 @@ test("a held custom role cannot be deleted until it is removed", () => withServe
   const member = await server.register("Member");
   expect((await grant(owner, member, "Temporary")).status).toBe(200);
   const definition = "/api/v1/admin/roles/definition";
-  expect((await server.fail(definition, { name: "Temporary" }, owner.accessToken, "DELETE")).status).toBe(409);
+  expect((await server.fail(definition, { id: server.roleId("Temporary") }, owner.accessToken, "DELETE")).status).toBe(409);
   expect((await revoke(owner, member, "Temporary")).status).toBe(200);
-  expect((await server.fail(definition, { name: "Temporary" }, owner.accessToken, "DELETE")).status).toBe(200);
+  expect((await server.fail(definition, { id: server.roleId("Temporary") }, owner.accessToken, "DELETE")).status).toBe(200);
 }));
 
 const codec = { mimeType: "audio/opus", clockRate: 48000, channels: 2, payloadType: 111 };
@@ -286,7 +287,7 @@ test("redefining a role's grants takes effect after a cached check", () => withS
   const account = await server.register("Writer");
   expect((await grant(owner, account, "Guest")).status).toBe(200);
   expect((await grant(owner, account, "Writer")).status).toBe(200);
-  expect((await server.fail(accountRoles, { accountId: account.account.id, role: "Member" }, owner.accessToken, "DELETE")).status).toBe(200);
+  expect((await server.fail(accountRoles, { accountId: account.account.id, role: roleIds.Member }, owner.accessToken, "DELETE")).status).toBe(200);
   const socket = await server.ws(account);
   await socket.rpc("channel.join", { channelId: LOBBY });
   expect(await socket.rpc("message.send", { channelId: LOBBY, text: "First" })).toHaveProperty("messageId");
@@ -402,7 +403,7 @@ test("role managers are told when any account's roles change", () => withServer(
 }));
 
 test("the account listing filters by search, role and ban status", () => withServer(async (server, owner, ownerWs) => {
-  const { grant, define } = helpers(server, owner);
+  const { grant, define, ids } = helpers(server, owner);
   await define("Helper", ["join"]);
   const alice = await server.register("Alice_1");
   const bob = await server.register("Bobby");
@@ -416,8 +417,79 @@ test("the account listing filters by search, role and ban status", () => withSer
   expect(await names("search=ali")).toEqual(["Alice_1"]);
   expect(await names("search=_")).toEqual(["Alice_1"]);
   expect(await names(`search=${alice.account.id.slice(0, 8)}`)).toEqual(["Alice_1"]);
-  expect(await names("role=Helper")).toEqual(["Bobby"]);
+  expect(await names(`role=${server.roleId("Helper")}`)).toEqual(["Bobby"]);
   expect(await names("status=banned")).toEqual(["Carol"]);
   expect(await names("status=active&search=bob")).toEqual(["Bobby"]);
-  expect((await list("")).allRoles).toEqual(expect.arrayContaining(["Owner", "Member", "Guest", "Helper"]));
+  expect((await list("")).allRoles).toEqual(expect.arrayContaining(ids("Owner", "Member", "Guest", "Helper")));
+}));
+
+type Catalog = { roles: { id: string; name: string; mentionable: boolean; builtIn: boolean }[]; account: { roles: string[] };
+  serverPermissions: string[] };
+const definitionPath = "/api/v1/admin/roles/definition";
+const createRole = async (server: Server, owner: Device, name: string, permissions: string[]) => {
+  const response = await server.fail("/api/v1/admin/roles", { name, permissions }, owner.accessToken);
+  expect(response.status).toBe(200);
+  return (response.payload as unknown as { id: string }).id;
+};
+const rename = (server: Server, actor: Device, id: string, name: string) =>
+  server.fail(definitionPath, { id, name }, actor.accessToken, "PATCH");
+const catalogName = (state: Catalog, id: string) => state.roles.find((role) => role.id === id)?.name;
+
+test("owner renames a custom role and members see the new name", () => withServer(async (server, owner) => {
+  const id = await createRole(server, owner, "Talker", ["join", "speak"]);
+  const account = await server.register("Talker account");
+  expect((await server.fail(accountRoles, { accountId: account.account.id, role: id }, owner.accessToken, "POST")).status).toBe(200);
+  const renamed = await rename(server, owner, id, "Speaker");
+  expect(renamed.status).toBe(200);
+  expect(renamed.payload).toMatchObject({ id, name: "Speaker" });
+  const socket = await server.ws(account);
+  const state = await socket.rpc<Catalog>("state.get");
+  expect(catalogName(state, id)).toBe("Speaker");
+  expect(state.account.roles).toContain(id);
+}));
+
+test("renaming is case-insensitively unique but allows recasing itself", () => withServer(async (server, owner) => {
+  const id = await createRole(server, owner, "Talker", ["join"]);
+  const clash = await rename(server, owner, id, "member");
+  expect(clash.status).toBe(409);
+  expect(JSON.stringify(clash.payload)).toContain("A role with that name already exists.");
+  expect((await rename(server, owner, id, "TALKER")).status).toBe(200);
+  expect((await server.fail("/api/v1/admin/roles", { name: "talker", permissions: [] }, owner.accessToken)).status).toBe(409);
+}));
+
+test("built-in roles can be renamed and keep their behaviour", () => withServer(async (server, owner, ownerWs) => {
+  expect((await rename(server, owner, roleIds.Member, "Citizen")).status).toBe(200);
+  expect((await rename(server, owner, roleIds.Owner, "Founder")).status).toBe(200);
+  const newcomer = await server.register("Newcomer");
+  expect(newcomer.account.roles).toContain(roleIds.Member);
+  const state = await ownerWs.rpc<Catalog>("state.get");
+  expect(catalogName(state, roleIds.Member)).toBe("Citizen");
+  expect(catalogName(state, roleIds.Owner)).toBe("Founder");
+  expect(state.serverPermissions).toContain("manageSettings");
+  const listing = (await server.call<{ builtInRoles: { id: string; permissions: string[] }[] }>("/api/v1/admin/accounts", undefined, owner.accessToken)).payload;
+  expect(listing.builtInRoles.find(({ id }) => id === roleIds.Administrator)!.permissions.toSorted()).toEqual([...permissions].sort());
+}));
+
+test("administrators cannot rename roles at or above their rank", () => withServer(async (server, owner) => {
+  const admin = await server.register("Admin");
+  expect((await server.fail(accountRoles, { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST")).status).toBe(200);
+  expect((await rename(server, admin, roleIds.Administrator, "Boss")).status).toBe(403);
+  expect((await rename(server, admin, roleIds.Owner, "Boss")).status).toBe(403);
+  expect((await rename(server, admin, roleIds.Moderator, "Helper")).status).toBe(200);
+}));
+
+test("permission edits on Owner or Administrator are still forbidden", () => withServer(async (server, owner) => {
+  expect((await server.fail(definitionPath, { id: roleIds.Administrator, permissions: ["join"] }, owner.accessToken, "PATCH")).status).toBe(403);
+  expect((await server.fail(definitionPath, { id: roleIds.Owner, permissions: ["join"] }, owner.accessToken, "PATCH")).status).toBe(403);
+}));
+
+test("a rename is audited and invalidates state", () => withServer(async (server, owner, ownerWs) => {
+  const id = await createRole(server, owner, "Talker", ["join"]);
+  const seen = ownerWs.received.filter(({ type }) => type === "state.invalidated").length;
+  expect((await rename(server, owner, id, "Speaker")).status).toBe(200);
+  await until(() => ownerWs.received.filter(({ type }) => type === "state.invalidated").length, (count) => count > seen);
+  const audit = (await server.call<{ events: { action: string; targetId: string; targetName?: string; details?: unknown }[] }>(
+    "/api/v1/admin/audit", undefined, owner.accessToken)).payload;
+  const event = audit.events.find(({ action }) => action === "role.renamed");
+  expect(event).toMatchObject({ targetId: id, targetName: "Speaker", details: { previousName: "Talker", name: "Speaker" } });
 }));

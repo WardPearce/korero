@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixture, openSocket, testIdentity, type Device } from "../server";
-import { LOBBY } from "../../src/database";
+import { LOBBY, roleIds } from "../../src/database";
 
 const base = "/api/v1/auth/";
 
@@ -111,7 +111,7 @@ test("signing in at the device session cap replaces the oldest active session", 
     expect((await server.fail("/api/v1/account", undefined, oldest.accessToken)).status).toBe(401);
     expect((await server.fail(base + "refresh", { refreshToken: oldest.refreshToken })).status).toBe(401);
     const pending = await openSocket(server.origin, server.tls);
-    await expect(pending.rpc("connection.authenticate", { ticket, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    await expect(pending.rpc("connection.authenticate", { ticket, versions: [2] })).rejects.toThrow("AUTH_FAILED");
     pending.close();
 
     expect((await server.fail("/api/v1/account", undefined, second.payload.accessToken)).status).toBe(200);
@@ -154,7 +154,7 @@ test("users can list and revoke only their own server sessions", async () => {
     expect((await server.fail(path, undefined, other.accessToken)).status).toBe(401);
     expect((await server.fail(base + "refresh", { refreshToken: other.refreshToken })).status).toBe(401);
     const pending = await openSocket(server.origin, server.tls);
-    await expect(pending.rpc("connection.authenticate", { ticket, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    await expect(pending.rpc("connection.authenticate", { ticket, versions: [2] })).rejects.toThrow("AUTH_FAILED");
     pending.close();
     expect(await list(current.accessToken)).toMatchObject([{ id: current.sessionId, current: true }]);
     expect((await revoke(current.accessToken, current.sessionId)).response.status).toBe(200);
@@ -227,21 +227,21 @@ test("connection ticket is single-use, bound to a session, short-lived and origi
     const issue = async () => (await server.call<{ ticket: string }>(base + "connection-ticket", {}, user.accessToken)).payload.ticket;
     const first = await issue();
     const client = await openSocket(server.origin, server.tls);
-    await client.rpc("connection.authenticate", { ticket: first, versions: [1] });
+    await client.rpc("connection.authenticate", { ticket: first, versions: [2] });
     const other = await openSocket(server.origin, server.tls);
-    await expect(other.rpc("connection.authenticate", { ticket: first, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    await expect(other.rpc("connection.authenticate", { ticket: first, versions: [2] })).rejects.toThrow("AUTH_FAILED");
     const next = await issue();
     await client.rpc("connection.renew", { ticket: next });
     await expect(openSocket(server.origin, server.tls, { origin: "https://untrusted.example" })).rejects.toThrow();
     const expires = await issue();
     await Bun.sleep(2050);
     const late = await openSocket(server.origin, server.tls);
-    await expect(late.rpc("connection.authenticate", { ticket: expires, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    await expect(late.rpc("connection.authenticate", { ticket: expires, versions: [2] })).rejects.toThrow("AUTH_FAILED");
     const revoked = await issue();
     await server.call(base + "logout", {}, user.accessToken);
     expect((await client.closed).code).toBe(4401);
     const after = await openSocket(server.origin, server.tls);
-    await expect(after.rpc("connection.authenticate", { ticket: revoked, versions: [1] })).rejects.toThrow("AUTH_FAILED");
+    await expect(after.rpc("connection.authenticate", { ticket: revoked, versions: [2] })).rejects.toThrow("AUTH_FAILED");
   } finally { await server.cleanup(); }
 }, 10000);
 
@@ -267,16 +267,16 @@ test("accounts carry every role they hold, ordered by rank", async () => {
   const server = await fixture();
   try {
     const newcomer = await server.register("Newcomer");
-    expect(newcomer.account).toMatchObject({ role: "Member", roles: ["Member"] });
-    expect((await server.call<Device["account"]>("/api/v1/account", undefined, newcomer.accessToken)).payload.roles).toEqual(["Member"]);
+    expect(newcomer.account).toMatchObject({ role: roleIds.Member, roles: [roleIds.Member] });
+    expect((await server.call<Device["account"]>("/api/v1/account", undefined, newcomer.accessToken)).payload.roles).toEqual([roleIds.Member]);
 
     const owner = await server.owner();
-    expect(owner.account).toMatchObject({ role: "Owner", roles: ["Owner", "Member"] });
+    expect(owner.account).toMatchObject({ role: roleIds.Owner, roles: [roleIds.Owner, roleIds.Member] });
 
     await server.call("/api/v1/admin/roles", { name: "Visitor", permissions: ["join"] }, owner.accessToken);
-    expect((await server.call("/api/v1/admin/preferences", { defaultRole: "Visitor" }, owner.accessToken, "PATCH")).response.status).toBe(200);
+    expect((await server.call("/api/v1/admin/preferences", { defaultRole: server.roleId("Visitor") }, owner.accessToken, "PATCH")).response.status).toBe(200);
     const visitor = await server.register("Visitor account");
-    expect(visitor.account).toMatchObject({ role: "Visitor", roles: ["Visitor", "Guest"] });
+    expect(visitor.account).toMatchObject({ role: server.roleId("Visitor"), roles: [server.roleId("Visitor"), roleIds.Guest] });
   } finally { await server.cleanup(); }
 });
 
@@ -287,7 +287,20 @@ test("bootstrapping an existing account adds Owner without dropping its roles", 
     const member = await server.register("Promoted", identity);
     const socket = await server.ws(member);
     const owner = await server.owner(identity);
-    expect(owner.account).toMatchObject({ role: "Owner", roles: ["Owner", "Member"] });
+    expect(owner.account).toMatchObject({ role: roleIds.Owner, roles: [roleIds.Owner, roleIds.Member] });
     expect((await socket.closed).code).toBe(4401);
+  } finally { await server.cleanup(); }
+});
+
+test("clients that only speak protocol 1 are refused, because roles are referenced by ID since protocol 2", async () => {
+  const server = await fixture();
+  try {
+    const user = await server.register("Old client");
+    const ticket = async () => (await server.call<{ ticket: string }>("/api/v1/auth/connection-ticket", {}, user.accessToken)).payload.ticket;
+    const old = await openSocket(server.origin, server.tls);
+    await expect(old.rpc("connection.authenticate", { ticket: await ticket(), versions: [1] })).rejects.toThrow("VERSION_UNSUPPORTED");
+    expect((await server.call<{ protocolVersions: number[] }>("/api/v1/server/info")).payload.protocolVersions).toEqual([2]);
+    const current = await openSocket(server.origin, server.tls);
+    expect(await current.rpc("connection.authenticate", { ticket: await ticket(), versions: [1, 2] })).toHaveProperty("roles");
   } finally { await server.cleanup(); }
 });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { roleIds } from "../../src/database";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { fixture, until, type Device } from "../server";
@@ -138,9 +139,9 @@ test("losing manageEmojis mid-session revokes it", () => session(async (server, 
   const ownerSocket = await connect(owner);
   const memberSocket = await connect(member);
   const { id } = (await upload(server, owner, "emoji", "party", png(16, 16))).payload as unknown as Emoji;
-  await ownerSocket.rpc("role.add", { accountId: member.account.id, role: "Administrator" });
+  await ownerSocket.rpc("role.add", { accountId: member.account.id, role: roleIds.Administrator });
   await memberSocket.rpc("emoji.rename", { id, name: "granted" });
-  await ownerSocket.rpc("role.remove", { accountId: member.account.id, role: "Administrator" });
+  await ownerSocket.rpc("role.remove", { accountId: member.account.id, role: roleIds.Administrator });
   await expect(memberSocket.rpc("emoji.delete", { id })).rejects.toThrow("FORBIDDEN");
 }));
 

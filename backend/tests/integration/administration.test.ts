@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { fixture, testIdentity, until, type Device, type Snapshot } from "../server";
-import { LOBBY } from "../../src/database";
+import { LOBBY, roleIds } from "../../src/database";
 
 const accountRoles = "/api/v1/admin/accounts/roles";
 
@@ -11,13 +11,13 @@ test("channel permission changes respect the caller's access throughout the affe
   try {
     const owner = await server.owner();
     const admin = await server.register("Administrator");
-    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     const ownerWs = await server.ws(owner);
     const adminWs = await server.ws(admin);
     const { channelId: parent } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Parent" });
     const { channelId: child } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Child", parentId: parent });
     const override = (socket: typeof ownerWs, channelId: string, role: string, permission: string, allow: boolean | null) =>
-      socket.rpc("channel.override", { channelId, role, permission, allow });
+      socket.rpc("channel.override", { channelId, role: server.roleId(role), permission, allow });
 
     for (const permission of ["join", "text"]) {
       await override(ownerWs, child, "Administrator", permission, false);
@@ -51,9 +51,9 @@ test("role administration requires a lower rank and control of current and propo
     const roles = "/api/v1/admin/roles";
     const definition = `${roles}/definition`;
     const assign = (actor: Device, target: Device, role: string) =>
-      server.fail(accountRoles, { accountId: target.account.id, role }, actor.accessToken, "POST");
+      server.fail(accountRoles, { accountId: target.account.id, role: server.roleId(role) }, actor.accessToken, "POST");
     const revoke = (actor: Device, target: Device, role: string) =>
-      server.fail(accountRoles, { accountId: target.account.id, role }, actor.accessToken, "DELETE");
+      server.fail(accountRoles, { accountId: target.account.id, role: server.roleId(role) }, actor.accessToken, "DELETE");
     const delegator = { name: "Role manager", permissions: ["join", "manageRoles"] };
     const reader = { name: "Reader", permissions: ["join"] };
     expect((await assign(owner, admin, "Administrator")).status).toBe(200);
@@ -66,22 +66,22 @@ test("role administration requires a lower rank and control of current and propo
     // Removing a role requires holding its grants.
     expect((await revoke(delegate, moderator, "Moderator")).status).toBe(403);
     expect((await assign(delegate, guest, "Moderator")).status).toBe(403);
-    expect((await server.fail(definition, { ...delegator, permissions: ["join"] }, delegate.accessToken, "PATCH")).status).toBe(403);
+    expect((await server.fail(definition, { id: server.roleId(delegator.name), permissions: ["join"] }, delegate.accessToken, "PATCH")).status).toBe(403);
     const delegateWs = await server.ws(delegate);
-    await expect(delegateWs.rpc("role.remove", { accountId: moderator.account.id, role: "Moderator" })).rejects.toThrow("FORBIDDEN");
+    await expect(delegateWs.rpc("role.remove", { accountId: moderator.account.id, role: roleIds.Moderator })).rejects.toThrow("FORBIDDEN");
 
     expect((await server.fail(roles, reader, admin.accessToken)).status).toBe(200);
     const ownerWs = await server.ws(owner);
     const { channelId } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Restricted text" });
-    await ownerWs.rpc("channel.override", { channelId, role: "Administrator", permission: "text", allow: false });
-    expect((await server.fail(definition, { ...reader, permissions: ["join", "text"] }, admin.accessToken, "PATCH")).status).toBe(403);
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Administrator, permission: "text", allow: false });
+    expect((await server.fail(definition, { id: server.roleId(reader.name), permissions: ["join", "text"] }, admin.accessToken, "PATCH")).status).toBe(403);
     expect((await assign(admin, guest, reader.name)).status).toBe(200);
     expect((await revoke(owner, guest, reader.name)).status).toBe(200);
-    await ownerWs.rpc("channel.override", { channelId, role: reader.name, permission: "text", allow: true });
+    await ownerWs.rpc("channel.override", { channelId, role: server.roleId(reader.name), permission: "text", allow: true });
     expect((await assign(admin, guest, reader.name)).status).toBe(403);
-    expect((await server.fail(definition, reader, admin.accessToken, "PATCH")).status).toBe(403);
-    expect((await server.fail(definition, { name: reader.name }, admin.accessToken, "DELETE")).status).toBe(403);
-    expect((await server.fail(definition, { name: reader.name }, owner.accessToken, "DELETE")).status).toBe(200);
+    expect((await server.fail(definition, { id: server.roleId(reader.name), permissions: reader.permissions }, admin.accessToken, "PATCH")).status).toBe(403);
+    expect((await server.fail(definition, { id: server.roleId(reader.name) }, admin.accessToken, "DELETE")).status).toBe(403);
+    expect((await server.fail(definition, { id: server.roleId(reader.name) }, owner.accessToken, "DELETE")).status).toBe(200);
   } finally { await server.cleanup(); }
 });
 
@@ -90,7 +90,7 @@ test("bans are audited and accounts that can ban others cannot be banned", async
   try {
     const owner = await server.owner();
     const admin = await server.register("Administrator");
-    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     const member = await server.register("Member");
 
     const ownerWs = await server.ws(owner);
@@ -145,10 +145,10 @@ test("built-in role permissions apply to connected accounts and protect the regi
     const guest = await server.register("Guest");
     const roles = "/api/v1/admin/roles";
     const edit = (name: string, permissions: string[], token = owner.accessToken) =>
-      server.call(`${roles}/definition`, { name, permissions }, token, "PATCH");
-    const assign = (accountId: string, role: string) => server.call(accountRoles, { accountId, role }, owner.accessToken, "POST");
+      server.call(`${roles}/definition`, { id: server.roleId(name), permissions }, token, "PATCH");
+    const assign = (accountId: string, role: string) => server.call(accountRoles, { accountId, role: server.roleId(role) }, owner.accessToken, "POST");
     expect((await assign(guest.account.id, "Guest")).response.status).toBe(200);
-    expect((await server.call(accountRoles, { accountId: guest.account.id, role: "Member" }, owner.accessToken, "DELETE")).response.status).toBe(200);
+    expect((await server.call(accountRoles, { accountId: guest.account.id, role: roleIds.Member }, owner.accessToken, "DELETE")).response.status).toBe(200);
     expect((await edit("Member", ["join", "kick"])).response.status).toBe(409);
     expect((await edit("Administrator", ["join"])).response.status).toBe(403);
     expect((await edit("Owner", ["join"])).response.status).toBe(403);
@@ -164,7 +164,7 @@ test("built-in role permissions apply to connected accounts and protect the regi
       await guestWs.rpc("channel.join", { channelId: LOBBY });
       await expect(guestWs.rpc("message.send", { channelId: LOBBY, text: "Hello" })).rejects.toThrow("FORBIDDEN");
       expect((await edit("Guest", ["join", "text"])).response.status).toBe(200);
-      expect(await guestWs.rpc("state.get")).toMatchObject({ account: { role: "Guest" }, canSendText: true });
+      expect(await guestWs.rpc("state.get")).toMatchObject({ account: { role: roleIds.Guest }, canSendText: true });
       await guestWs.rpc("message.send", { channelId: LOBBY, text: "Hello" });
 
       const upload = { channelId: LOBBY, connectionId: memberWs.state.connectionId, files: [{ name: "test.txt", data: "YQ==" }], text: "" };
@@ -185,10 +185,10 @@ test("built-in role permissions apply to connected accounts and protect the regi
       await expect(memberWs.rpc("direct.send", { accountId: owner.account.id, id: crypto.randomUUID(),
         nonce: randomBytes(12).toString("base64url"), ciphertext: randomBytes(25).toString("base64url"),
         signature: randomBytes(64).toString("base64url") })).rejects.toThrow("FORBIDDEN");
-      await expect(ownerWs.rpc("channel.override", { channelId: studio, role: "Member", permission: "mute", allow: true }))
+      await expect(ownerWs.rpc("channel.override", { channelId: studio, role: roleIds.Member, permission: "mute", allow: true }))
         .rejects.toThrow("CONFLICT");
       const listing = await server.call("/api/v1/admin/accounts", undefined, owner.accessToken);
-      expect(listing.payload).toMatchObject({ defaultRole: "Member", customRoles: [], builtInRoles: expect.arrayContaining([
+      expect(listing.payload).toMatchObject({ defaultRole: roleIds.Member, customRoles: [], builtInRoles: expect.arrayContaining([
         expect.objectContaining({ name: "Guest", editable: true, permissions: ["join", "text"] }),
         expect.objectContaining({ name: "Member", editable: true, permissions: ["join", "text", "speak", "useCamera"] }),
       ]) });
@@ -204,21 +204,21 @@ test("identity enrollment, role hierarchy, and server administration are enforce
   try {
     const identity = testIdentity();
     const member = await server.register("Operator", identity);
-    expect(member.account.role).toBe("Member");
+    expect(member.account.role).toBe(roleIds.Member);
     expect((await server.fail("/api/v1/admin/accounts", undefined, member.accessToken)).status).toBe(403);
     const owner = await server.owner(identity);
-    expect(owner.account).toMatchObject({ id: member.account.id, role: "Owner" });
+    expect(owner.account).toMatchObject({ id: member.account.id, role: roleIds.Owner });
 
     const aliceIdentity = testIdentity();
     const alice = await server.register("Alice", aliceIdentity);
     const roles = "/api/v1/admin/roles";
-    expect((await server.fail(accountRoles, { accountId: owner.account.id, role: "Member" }, owner.accessToken, "POST")).status).toBe(403);
-    const grant = await server.call(accountRoles, { accountId: alice.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    expect((await server.fail(accountRoles, { accountId: owner.account.id, role: roleIds.Member }, owner.accessToken, "POST")).status).toBe(403);
+    const grant = await server.call(accountRoles, { accountId: alice.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     expect(grant.response.status).toBe(200);
-    expect((await server.fail(accountRoles, { accountId: owner.account.id, role: "Member" }, alice.accessToken, "POST")).status).toBe(403);
+    expect((await server.fail(accountRoles, { accountId: owner.account.id, role: roleIds.Member }, alice.accessToken, "POST")).status).toBe(403);
     const accounts = await server.call("/api/v1/admin/accounts", undefined, alice.accessToken);
     expect(accounts.payload).toMatchObject({ accounts: expect.arrayContaining([{ id: owner.account.id,
-      displayName: "Operator", role: "Owner", roles: ["Owner", "Member"], badge: null, editable: false, bannable: false, banned: false, bannedUntil: null }]) });
+      displayName: "Operator", role: roleIds.Owner, roles: [roleIds.Owner, roleIds.Member], badge: null, editable: false, bannable: false, banned: false, bannedUntil: null }]) });
 
     const configPath = "/api/v1/admin/configuration";
     const file = join(server.directory, "server.toml");
@@ -237,7 +237,7 @@ test("identity enrollment, role hierarchy, and server administration are enforce
     const loginPath = "/api/v1/auth/identity/login";
     expect((await server.fail(loginPath, await server.proof("login", aliceIdentity))).status).toBe(401);
     const login = await server.call<Device>(loginPath, { ...await server.proof("login", aliceIdentity), password: "private phrase" });
-    expect(login.payload.account.role).toBe("Administrator");
+    expect(login.payload.account.role).toBe(roleIds.Administrator);
     const registration = await server.fail("/api/v1/auth/register", { displayName: "Bobby", deviceName: "Test",
       identity: await server.proof("register", testIdentity()), password: "incorrect" });
     expect(registration.status).toBe(401);
@@ -254,7 +254,7 @@ test("the server counts unique accounts and shares badges from authorized accoun
     const admin = await server.register("Administrator");
     const identity = testIdentity();
     const member = await server.register("Member", identity);
-    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     const badges = "/api/v1/admin/badges";
     const target = { accountId: member.account.id, badge: "  Event host  " };
     expect((await server.fail(badges, { ...target, accountId: admin.account.id }, member.accessToken, "PATCH")).status).toBe(403);
@@ -275,11 +275,11 @@ test("the server counts unique accounts and shares badges from authorized accoun
     try {
       expect(await observer.rpc("state.get")).toMatchObject({ totalUsers: 4, presence: [
         { accountId: owner.account.id, connections: 1 }, { accountId: member.account.id, connections: 2 },
-      ], channelMembers: { [LOBBY]: [{ accountId: member.account.id, role: "Member", badge: "Event host" }] } });
+      ], channelMembers: { [LOBBY]: [{ accountId: member.account.id, role: roleIds.Member, badge: "Event host" }] } });
       expect((await server.call(badges, { ...target, badge: null }, admin.accessToken, "PATCH")).payload).toEqual({ badge: null });
       await until(() => observer.received.some(({ type, payload }) => type === "channel.member" &&
         payload.accountId === member.account.id && payload.badge === null), Boolean);
-      expect(await memberWs.rpc("state.get")).toMatchObject({ account: { role: "Member", badge: null } });
+      expect(await memberWs.rpc("state.get")).toMatchObject({ account: { role: roleIds.Member, badge: null } });
     } finally {
       for (const socket of [observer, memberWs, secondDevice]) socket.close();
       await Promise.all([observer.closed, memberWs.closed, secondDevice.closed]);
@@ -301,7 +301,7 @@ test("the host password is enforced at startup and stays read-only in the admin 
     const claimed = await server.call<Device>(bootstrapPath, { ...await bootstrap(), password });
     expect(claimed.response.status).toBe(201);
     const owner = claimed.payload;
-    expect(owner.account.role).toBe("Owner");
+    expect(owner.account.role).toBe(roleIds.Owner);
     expect((await server.fail(bootstrapPath, await bootstrap())).status).toBe(404);
     const passwordPath = "/api/v1/admin/password";
     expect((await server.call(passwordPath, undefined, owner.accessToken)).payload)
@@ -327,16 +327,16 @@ test("custom role grants, server presentation, and channel order are enforced an
     const admin = await server.register("Administrator");
     const member = await server.register("Listener");
     const roles = "/api/v1/admin/roles";
-    await server.call(accountRoles, { accountId: admin.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    await server.call(accountRoles, { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     const role = { name: "Listener", permissions: ["join", "manageRoles"] };
     expect((await server.fail(roles, role, member.accessToken)).status).toBe(403);
-    expect((await server.call(roles, role, admin.accessToken)).payload).toEqual({ ...role, mentionable: false });
+    expect((await server.call(roles, role, admin.accessToken)).payload).toEqual({ id: expect.any(String), ...role, mentionable: false });
     expect((await server.fail(roles, { ...role, name: "administrator" }, admin.accessToken)).status).toBe(409);
-    expect((await server.call(accountRoles, { accountId: member.account.id, role: role.name }, admin.accessToken, "POST")).response.status).toBe(200);
-    expect((await server.call(accountRoles, { accountId: member.account.id, role: "Guest" }, admin.accessToken, "POST")).response.status).toBe(200);
-    expect((await server.call(accountRoles, { accountId: member.account.id, role: "Member" }, admin.accessToken, "DELETE")).response.status).toBe(200);
+    expect((await server.call(accountRoles, { accountId: member.account.id, role: server.roleId(role.name) }, admin.accessToken, "POST")).response.status).toBe(200);
+    expect((await server.call(accountRoles, { accountId: member.account.id, role: roleIds.Guest }, admin.accessToken, "POST")).response.status).toBe(200);
+    expect((await server.call(accountRoles, { accountId: member.account.id, role: roleIds.Member }, admin.accessToken, "DELETE")).response.status).toBe(200);
     expect((await server.fail(roles, { ...role, name: "Other role" }, member.accessToken)).status).toBe(403);
-    expect((await server.fail(accountRoles, { accountId: admin.account.id, role: "Guest" }, member.accessToken, "POST")).status).toBe(403);
+    expect((await server.fail(accountRoles, { accountId: admin.account.id, role: roleIds.Guest }, member.accessToken, "POST")).status).toBe(403);
 
     const adminWs = await server.ws(admin);
     const memberWs = await server.ws(member);
@@ -351,7 +351,7 @@ test("custom role grants, server presentation, and channel order are enforced an
     const state = await memberWs.rpc<Snapshot & { serverPermissions: string[] }>("state.get");
     expect(state.channels.filter(({ parentId }) => parentId === null).map(({ id }) => id).slice(0, 2)).toEqual([second, first]);
     expect(state.serverPermissions).toEqual(role.permissions);
-    expect((await server.call(roles + "/definition", { ...role, permissions: ["join", "text"] }, admin.accessToken, "PATCH")).response.status).toBe(200);
+    expect((await server.call(roles + "/definition", { id: server.roleId(role.name), permissions: ["join", "text"] }, admin.accessToken, "PATCH")).response.status).toBe(200);
     expect(await memberWs.rpc("state.get")).toMatchObject({ serverPermissions: ["join", "text"] });
 
     const banner = "/api/v1/admin/banner";
@@ -376,7 +376,7 @@ test("channel deletion uses its own grant and protects the Lobby and parents wit
     const name = "Channel moderator";
     const permissions = ["join", "deleteChannels"];
     expect((await server.call(roles, { name, permissions }, owner.accessToken)).response.status).toBe(200);
-    expect((await server.call(accountRoles, { accountId: member.account.id, role: name }, owner.accessToken, "POST")).response.status).toBe(200);
+    expect((await server.call(accountRoles, { accountId: member.account.id, role: server.roleId(name) }, owner.accessToken, "POST")).response.status).toBe(200);
 
     const ownerWs = await server.ws(owner);
     const memberWs = await server.ws(member);
@@ -387,7 +387,7 @@ test("channel deletion uses its own grant and protects the Lobby and parents wit
     expect(await capability(child)).toMatchObject({ canDelete: false });
     await expect(memberWs.rpc("channel.delete", { channelId: child })).rejects.toThrow("FORBIDDEN");
 
-    expect((await server.call(`${roles}/definition`, { name, permissions: ["join", "removeChannels"] }, owner.accessToken, "PATCH")).response.status).toBe(200);
+    expect((await server.call(`${roles}/definition`, { id: server.roleId(name), permissions: ["join", "removeChannels"] }, owner.accessToken, "PATCH")).response.status).toBe(200);
     expect(await capability(child)).toMatchObject({ canDelete: true, canEdit: false });
     for (const channelId of [LOBBY, parent]) {
       expect(await capability(channelId)).toMatchObject({ canDelete: false });
@@ -409,7 +409,7 @@ test("channel moves preserve subtrees and enforce destination permissions and de
     const owner = await server.owner();
     const admin = await server.register("Administrator");
     const member = await server.register("Listener");
-    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: "Administrator" }, owner.accessToken, "POST");
+    await server.call("/api/v1/admin/accounts/roles", { accountId: admin.account.id, role: roleIds.Administrator }, owner.accessToken, "POST");
     const ownerWs = await server.ws(owner);
     const adminWs = await server.ws(admin);
     const memberWs = await server.ws(member);
@@ -429,7 +429,7 @@ test("channel moves preserve subtrees and enforce destination permissions and de
     expect((await order(LOBBY, destination, "inside")).response.status).toBe(403);
     expect((await order(source, sibling, "after", null)).response.status).toBe(409);
     const override = (channelId: string, role: string, permission: string, allow: boolean) =>
-      ownerWs.rpc("channel.override", { channelId, role, permission, allow });
+      ownerWs.rpc("channel.override", { channelId, role: server.roleId(role), permission, allow });
     await override(destination, "Member", "join", false);
     // Administrators also hold Member, so they need their own allow to keep reaching the channel.
     await override(destination, "Administrator", "join", true);
@@ -444,7 +444,7 @@ test("channel moves preserve subtrees and enforce destination permissions and de
     const editor = await server.register("Channel editor");
     const roles = "/api/v1/admin/roles";
     expect((await server.call(roles, { name: "Editor", permissions: ["join", "editChannels"] }, owner.accessToken)).response.status).toBe(200);
-    await server.call(accountRoles, { accountId: editor.account.id, role: "Editor" }, owner.accessToken, "POST");
+    await server.call(accountRoles, { accountId: editor.account.id, role: server.roleId("Editor") }, owner.accessToken, "POST");
     const editorWs = await server.ws(editor);
     expect((await server.fail("/api/v1/channels/order", { channelId: source, targetId: destination, placement: "before", parentId: null },
       editor.accessToken, "PATCH")).status).toBe(403);
@@ -472,10 +472,10 @@ test("live server preferences and paged audit history enforce role permissions",
     const settings = "/api/v1/admin/preferences";
     const roles = "/api/v1/admin/roles";
     const save = (body: Record<string, unknown>) => server.call(settings, body, owner.accessToken, "PATCH");
-    const remove = (name: string) => server.call(roles + "/definition", { name }, owner.accessToken, "DELETE");
+    const remove = (name: string) => server.call(roles + "/definition", { id: server.roleId(name) }, owner.accessToken, "DELETE");
     expect((await server.fail(audit, undefined, member.accessToken)).status).toBe(403);
     expect((await server.fail(settings, undefined, member.accessToken)).status).toBe(403);
-    expect((await save({ defaultRole: "Administrator" })).response.status).toBe(403);
+    expect((await save({ defaultRole: roleIds.Administrator })).response.status).toBe(403);
     expect((await save({ defaultAudioBitrate: 128001 })).response.status).toBe(400);
     expect((await save({ maxAttachmentMiB: 33 })).response.status).toBe(400);
     expect((await server.fail(settings, { maxAttachmentMiB: 8 }, member.accessToken, "PATCH")).status).toBe(403);
@@ -484,14 +484,14 @@ test("live server preferences and paged audit history enforce role permissions",
     const { channelId } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Studio", audioBitrate: 128000 });
     const listener = { name: "Listener", permissions: ["join"] };
     expect((await server.call(roles, listener, owner.accessToken)).response.status).toBe(200);
-    await ownerWs.rpc("channel.override", { channelId, role: listener.name, permission: "mute", allow: true });
-    expect((await save({ defaultRole: listener.name })).response.status).toBe(403);
-    await ownerWs.rpc("channel.override", { channelId, role: listener.name, permission: "mute", allow: null });
-    expect((await save({ defaultRole: listener.name, motd: " Hello!\nVoice meetup tonight. ", defaultAudioBitrate: 40000 })).payload)
-      .toMatchObject({ defaultRole: listener.name, motd: "Hello!\nVoice meetup tonight.", defaultAudioBitrate: 40000 });
+    await ownerWs.rpc("channel.override", { channelId, role: server.roleId(listener.name), permission: "mute", allow: true });
+    expect((await save({ defaultRole: server.roleId(listener.name) })).response.status).toBe(403);
+    await ownerWs.rpc("channel.override", { channelId, role: server.roleId(listener.name), permission: "mute", allow: null });
+    expect((await save({ defaultRole: server.roleId(listener.name), motd: " Hello!\nVoice meetup tonight. ", defaultAudioBitrate: 40000 })).payload)
+      .toMatchObject({ defaultRole: server.roleId(listener.name), motd: "Hello!\nVoice meetup tonight.", defaultAudioBitrate: 40000 });
     expect((await remove(listener.name)).response.status).toBe(409);
-    expect((await server.call(roles + "/definition", { ...listener, permissions: ["join", "kick"] }, owner.accessToken, "PATCH")).response.status).toBe(409);
-    await expect(ownerWs.rpc("channel.override", { channelId, role: listener.name, permission: "mute", allow: true }))
+    expect((await server.call(roles + "/definition", { id: server.roleId(listener.name), permissions: ["join", "kick"] }, owner.accessToken, "PATCH")).response.status).toBe(409);
+    await expect(ownerWs.rpc("channel.override", { channelId, role: server.roleId(listener.name), permission: "mute", allow: true }))
       .rejects.toThrow("CONFLICT");
     expect(await ownerWs.rpc("state.get")).toMatchObject({
       motd: "Hello!\nVoice meetup tonight.", targetAudioBitrate: 40000,
@@ -504,9 +504,9 @@ test("live server preferences and paged audit history enforce role permissions",
     expect((await save({ motd: "Plain welcome" })).payload).toMatchObject({ motd: "Plain welcome", motdHtml: "" });
     expect(await ownerWs.rpc("state.get")).not.toHaveProperty("motdHtml");
     expect((await save({ motd: "", motdHtml: "<p>Orphaned</p>" })).payload).toMatchObject({ motd: "", motdHtml: "" });
-    expect((await server.call("/api/v1/account", undefined, member.accessToken)).payload).toMatchObject({ role: "Member" });
+    expect((await server.call("/api/v1/account", undefined, member.accessToken)).payload).toMatchObject({ role: roleIds.Member });
     const registered = await server.register("New listener");
-    expect(registered.account.role).toBe(listener.name);
+    expect(registered.account.role).toBe(server.roleId(listener.name));
     const socket = await server.ws(registered);
     await socket.rpc("channel.join", { channelId });
     await socket.rpc("channel.join", { channelId });
@@ -524,10 +524,10 @@ test("live server preferences and paged audit history enforce role permissions",
     await until(async () => (await query<EventPage>(`${audit}?prefix=connection&actorId=${registered.account.id}`)).payload.events,
       (events) => events.some(({ action }) => action === "connection.closed"));
 
-    await save({ defaultRole: "Member", defaultAudioBitrate: null, motd: "" });
+    await save({ defaultRole: roleIds.Member, defaultAudioBitrate: null, motd: "" });
     expect((await remove(listener.name)).response.status).toBe(409);
-    await server.call(accountRoles, { accountId: registered.account.id, role: "Member" }, owner.accessToken, "POST");
-    await server.call(accountRoles, { accountId: registered.account.id, role: listener.name }, owner.accessToken, "DELETE");
+    await server.call(accountRoles, { accountId: registered.account.id, role: roleIds.Member }, owner.accessToken, "POST");
+    await server.call(accountRoles, { accountId: registered.account.id, role: server.roleId(listener.name) }, owner.accessToken, "DELETE");
     expect((await remove(listener.name)).response.status).toBe(200);
     expect(await ownerWs.rpc("state.get")).toMatchObject({ motd: "", targetAudioBitrate: 64000 });
     for (let index = 0; index < 101; index++) {
@@ -604,7 +604,7 @@ test("channel permission settings list and apply per-role overrides over HTTP", 
     const owner = await server.owner();
     const moderator = await server.register("Moderator");
     const member = await server.register("Member");
-    await server.call("/api/v1/admin/accounts/roles", { accountId: moderator.account.id, role: "Moderator" }, owner.accessToken, "POST");
+    await server.call("/api/v1/admin/accounts/roles", { accountId: moderator.account.id, role: roleIds.Moderator }, owner.accessToken, "POST");
     const ownerWs = await server.ws(owner);
     const memberWs = await server.ws(member);
     const { channelId: parent } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Staff" });
@@ -621,8 +621,8 @@ test("channel permission settings list and apply per-role overrides over HTTP", 
     expect((await server.fail(path(child), undefined, moderator.accessToken, "GET")).status).toBe(403);
 
     const changes = [
-      { role: "Member", permission: "speak", allow: false },
-      { role: "Moderator", permission: "speak", allow: true },
+      { role: roleIds.Member, permission: "speak", allow: false },
+      { role: roleIds.Moderator, permission: "speak", allow: true },
     ];
     expect((await server.fail(path(parent), { changes }, owner.accessToken, "PATCH")).status).toBe(200);
     const { payload: table } = await server.call<Table>(path(child), undefined, owner.accessToken, "GET");
@@ -634,12 +634,12 @@ test("channel permission settings list and apply per-role overrides over HTTP", 
 
     await memberWs.rpc("channel.join", { channelId: child });
     expect((await memberWs.rpc<State>("state.get")).canShareScreen).toBe(false);
-    expect((await server.fail(path(parent), { changes: [{ role: "Member", permission: "speak", allow: null }] },
+    expect((await server.fail(path(parent), { changes: [{ role: roleIds.Member, permission: "speak", allow: null }] },
       owner.accessToken, "PATCH")).status).toBe(200);
     const { payload: parentTable } = await server.call<Table>(path(parent), undefined, owner.accessToken, "GET");
     expect(parentTable.roles.find((role) => role.name === "Member")!.permissions.speak).toEqual({ allow: null, inherited: true });
     expect(parentTable.roles.find((role) => role.name === "Moderator")!.permissions.speak).toEqual({ allow: true, inherited: true });
-    expect((await server.fail(path(parent), { changes: [{ role: "Owner", permission: "speak", allow: false }] },
+    expect((await server.fail(path(parent), { changes: [{ role: roleIds.Owner, permission: "speak", allow: false }] },
       owner.accessToken, "PATCH")).status).toBe(403);
   } finally { await server.cleanup(); }
 }, 20000);
@@ -686,7 +686,7 @@ test("invitation analytics report who invited whom and how many times each invit
       displayName, deviceName: "Test", identity: await server.proof("register", testIdentity()), invitation,
     })).payload;
     const moderator = await register("Moderator", moderatorInvite.token);
-    expect((await server.fail("/api/v1/admin/accounts/roles", { accountId: moderator.account.id, role: "Moderator" },
+    expect((await server.fail("/api/v1/admin/accounts/roles", { accountId: moderator.account.id, role: roleIds.Moderator },
       owner.accessToken, "POST")).status).toBe(200);
     const created = (await server.call<{ id: string; token: string }>(path, {}, moderator.accessToken)).payload;
     const alice = await register("Alice", created.token);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { fixture, openSocket, type Snapshot, until } from "../server";
-import { LOBBY } from "../../src/database";
+import { LOBBY, roleIds } from "../../src/database";
 import type { SearchPage } from "../../src/modules/message-search-worker";
 
 test("channel pins follow chat access, pin permissions and message deletion", async () => {
@@ -32,16 +32,16 @@ test("channel pins follow chat access, pin permissions and message deletion", as
     expect(context).toHaveLength(2);
     await expect(pin(reader, first.messageId, false)).rejects.toThrow("FORBIDDEN");
 
-    await owner.rpc("role.add", { accountId: member.account.id, role: "Moderator" });
-    await owner.rpc("channel.override", { channelId, role: "Moderator", permission: "pinMessages", allow: false });
+    await owner.rpc("role.add", { accountId: member.account.id, role: roleIds.Moderator });
+    await owner.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "pinMessages", allow: false });
     await expect(pin(reader, second.messageId, false)).rejects.toThrow("FORBIDDEN");
-    await owner.rpc("channel.override", { channelId, role: "Moderator", permission: "pinMessages", allow: null });
+    await owner.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "pinMessages", allow: null });
     await pin(reader, second.messageId, false);
     expect((await pins(reader)).messages).toMatchObject([{ id: first.messageId }]);
-    await owner.rpc("channel.override", { channelId, role: "Moderator", permission: "text", allow: false });
+    await owner.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "text", allow: false });
     await expect(pins(reader)).rejects.toThrow("FORBIDDEN");
     await expect(reader.rpc("message.context", { channelId, ...first })).rejects.toThrow("FORBIDDEN");
-    await owner.rpc("channel.override", { channelId, role: "Moderator", permission: "text", allow: null });
+    await owner.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "text", allow: null });
 
     await reader.rpc("message.delete", first);
     expect((await pins(owner)).messages).toEqual([]);
@@ -88,7 +88,7 @@ test("channel search matches stored text newest first and follows chat access", 
 
     await owner.rpc("message.delete", { messageId: sent[0] });
     expect((await search("Deploy note 0")).messages).toEqual([]);
-    await owner.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: false });
+    await owner.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
     await expect(search("deploy")).rejects.toThrow("FORBIDDEN");
   } finally { await server.cleanup(); }
 });
@@ -150,7 +150,7 @@ test("connection info keeps diagnostics scoped to the session and visible channe
       expect(visible.response.status).toBe(200);
       expect(visible.payload).toEqual({ displayName: "Owner", channelName: "Studio", connectedSeconds: expect.any(Number), latencyMs: expect.any(Number) });
 
-      await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "join", allow: false });
+      await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "join", allow: false });
       expect((await info(member.accessToken)).response.status).toBe(404);
       expect((await info(owner.accessToken)).response.status).toBe(200);
       ownerWs.close();
@@ -221,9 +221,9 @@ test("attachments follow session ownership, channel permissions, history and del
     expect(response.status).toBe(200);
     expect((await server.call(preferences, { maxAttachmentMiB: 1 }, owner.accessToken, "PATCH")).response.status).toBe(200);
     const download = path + "/" + payload.messageId + "?connectionId=" + memberWs.state.connectionId;
-    await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: false });
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
     expect((await server.fail(download, undefined, member.accessToken)).status).toBe(404);
-    await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: null });
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: null });
     await memberWs.rpc("channel.join", { channelId });
     expect(await memberWs.rpc("message.history", { channelId })).toMatchObject([
       { id: payload.messageId, text: upload.text, html: upload.html, attachments: [{ name, size: bytes.length }] },
@@ -281,13 +281,13 @@ test("members can read and send in channels they have not joined", async () => {
     await until(() => memberWs.received.find(({ type, payload }) => type === "message.deleted" && payload.messageId === outside.messageId), Boolean);
     await expect(memberWs.rpc("message.delete", live)).rejects.toThrow("FORBIDDEN");
 
-    await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: false });
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
     expect(await studio()).toMatchObject({ canChat: false, canAttachFiles: false });
     expect(memberWs.received.find(({ type }) => type === "channel.viewEnded")?.payload).toEqual({ channelId });
     await expect(memberWs.rpc("message.send", { channelId, text: "Denied" })).rejects.toThrow("FORBIDDEN");
     await expect(memberWs.rpc("channel.view", { channelId })).rejects.toThrow("FORBIDDEN");
     const hidden = await ownerWs.rpc<{ messageId: string }>("message.send", { channelId, text: "Hidden" });
-    await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: null });
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: null });
     // Losing access drops the subscription, so restoring it needs a fresh view.
     const after = await ownerWs.rpc<{ messageId: string }>("message.send", { channelId, text: "After" });
     await until(() => ownerWs.received.find(({ type, payload }) => type === "message.created" && payload.id === after.messageId), Boolean);
@@ -402,11 +402,11 @@ test("channels, inheritance, password membership, moderation and text are permis
     expect((await aliceWs.rpc<Snapshot>("state.get")).channels).toContainEqual(expect.objectContaining({
       id: parent.channelId, icon: null,
     }));
-    await expect(aliceWs.rpc("role.add", { accountId: alice.account.id, role: "Owner" })).rejects.toThrow("FORBIDDEN");
-    await expect(adminWs.rpc("role.add", { accountId: owner.account.id, role: "Member" })).rejects.toThrow("FORBIDDEN");
-    await adminWs.rpc("channel.override", { channelId: parent.channelId, role: "Member", permission: "join", allow: false });
+    await expect(aliceWs.rpc("role.add", { accountId: alice.account.id, role: roleIds.Owner })).rejects.toThrow("FORBIDDEN");
+    await expect(adminWs.rpc("role.add", { accountId: owner.account.id, role: roleIds.Member })).rejects.toThrow("FORBIDDEN");
+    await adminWs.rpc("channel.override", { channelId: parent.channelId, role: roleIds.Member, permission: "join", allow: false });
     await expect(aliceWs.rpc("channel.join", { channelId: child.channelId, password: "private phrase" })).rejects.toThrow("FORBIDDEN");
-    await adminWs.rpc("channel.override", { channelId: child.channelId, role: "Member", permission: "join", allow: true });
+    await adminWs.rpc("channel.override", { channelId: child.channelId, role: roleIds.Member, permission: "join", allow: true });
     await expect(aliceWs.rpc("channel.join", { channelId: child.channelId, password: "wrong" })).rejects.toThrow("FORBIDDEN");
     expect((await aliceWs.rpc<Snapshot>("channel.join", { channelId: child.channelId, password: "private phrase" })).channelId).toBe(child.channelId);
     await expect(bobWs.rpc("message.history", { channelId: child.channelId })).rejects.toThrow("FORBIDDEN");
@@ -436,7 +436,7 @@ test("channels, inheritance, password membership, moderation and text are permis
     await expect(bobWs.rpc("message.delete", sent)).rejects.toThrow("FORBIDDEN");
     await aliceWs.rpc("message.delete", sent);
     expect(await bobWs.rpc<unknown[]>("message.history", { channelId: child.channelId })).toEqual([]);
-    await adminWs.rpc("channel.override", { channelId: child.channelId, role: "Member", permission: "join", allow: null });
+    await adminWs.rpc("channel.override", { channelId: child.channelId, role: roleIds.Member, permission: "join", allow: null });
     expect((await aliceWs.rpc<Snapshot>("state.get")).channelId).toBeNull();
     const temporary = await create({ name: "Temporary", temporary: true });
     expect(temporary.state.channelId).toBe(temporary.channelId);
@@ -457,7 +457,7 @@ test("member moves enforce capacity and server mute members placed without chann
     const bobWs = await server.ws(await server.register("Bobby"));
     const adminWs = await server.ws(owner);
     const moderatorWs = await server.ws(moderator);
-    await adminWs.rpc("role.add", { accountId: moderator.account.id, role: "Moderator" });
+    await adminWs.rpc("role.add", { accountId: moderator.account.id, role: roleIds.Moderator });
     const create = (payload: object) => adminWs.rpc<{ channelId: string }>("channel.create", payload);
     const source = await create({ name: "Source" });
     const destination = await create({ name: "Destination", capacity: 1, password: "private phrase" });
@@ -474,7 +474,7 @@ test("member moves enforce capacity and server mute members placed without chann
     expect(await channelOf(bobWs)).toBe(LOBBY);
 
     await adminWs.rpc("channel.edit", { channelId: destination.channelId, capacity: 2 });
-    await adminWs.rpc("channel.override", { channelId: destination.channelId, role: "Member", permission: "join", allow: false });
+    await adminWs.rpc("channel.override", { channelId: destination.channelId, role: roleIds.Member, permission: "join", allow: false });
     const ownMember = async (ws: typeof aliceWs) => {
       const state = await ws.rpc<Snapshot>("state.get");
       return state.members.find(({ connectionId }) => connectionId === state.connectionId)!;
@@ -502,7 +502,7 @@ test("member moves enforce capacity and server mute members placed without chann
     expect(await ownMember(bobWs)).toMatchObject({ adminMuted: true });
     expect(await produce(aliceWs, 1002)).toHaveProperty("id");
     expect(await channelOf(aliceWs)).toBe(destination.channelId);
-    await adminWs.rpc("channel.override", { channelId: destination.channelId, role: "Member", permission: "join", allow: null });
+    await adminWs.rpc("channel.override", { channelId: destination.channelId, role: roleIds.Member, permission: "join", allow: null });
 
     await moderatorWs.rpc("channel.move", { channelId: LOBBY, connectionId: alice.connectionId });
     expect(await channelOf(aliceWs)).toBe(LOBBY);
@@ -524,7 +524,7 @@ test("server deafen follows the moderation hierarchy and survives reconnects", a
     const owner = await connect(await server.owner());
     const member = await server.register("Listener");
     const moderator = await server.register("Moderator");
-    await owner.rpc("role.add", { accountId: moderator.account.id, role: "Moderator" });
+    await owner.rpc("role.add", { accountId: moderator.account.id, role: roleIds.Moderator });
     const moderatorWs = await connect(moderator);
     const listener = await connect(member);
     const otherDevice = await connect(member);

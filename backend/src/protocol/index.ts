@@ -9,13 +9,15 @@ const list = <S extends Parameters<typeof t.Array>[0]>(items: S, maxItems: numbe
 const optional = t.Optional;
 const nullable = <S extends Parameters<typeof t.Optional>[0]>(schema: S) => t.Union([schema, t.Null()]);
 const empty = object({});
-const uuidBody = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
+export const uuidBody = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 export const uuid = new RegExp(`^${uuidBody}$`);
 export const id = t.String({ pattern: uuid.source });
 export const token = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
 const displayName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$" });
 const deviceName = displayName;
 const roleName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$" });
+/** Roles are referenced by ID; names are editable labels. */
+const roleId = id;
 const requestId = int(1, Number.MAX_SAFE_INTEGER);
 const identityProof = { id: token, signature: t.String({ pattern: "^[A-Za-z0-9_-]{86}$" }) };
 const enrollmentProof = object(identityProof);
@@ -36,7 +38,7 @@ export const customReaction = new RegExp(`^custom:${uuidBody}$`);
 export const maxProfilePictureBytes = 192 * 1024;
 export const maxScreenVideoBitrate = 12000000;
 const richMessageHtml = optional(text(32768));
-const messageMentions = optional(object({ accounts: optional(list(id, 20)), roles: optional(list(roleName, 5)) }));
+const messageMentions = optional(object({ accounts: optional(list(id, 20)), roles: optional(list(roleId, 5)) }));
 export const httpBodies = {
   identityChallenge: object({ operation: t.UnionEnum(["login", "register", "bootstrap"]),
     publicKey: t.String({ pattern: "^[A-Za-z0-9_-]{43}$" }), deviceName, origin: text(512) }),
@@ -50,24 +52,27 @@ export const httpBodies = {
   }),
   serverPassword: object({ password: nullable(password) }),
   invitationUpdate: object({ expiresAt: optional(nullable(invitationExpiry)), usesLeft: optional(nullable(int(0, 10000))) }),
-  roleDefinition: object({ name: roleName, permissions: list(t.UnionEnum([...permissions]), permissions.length),
+  roleCreate: object({ name: roleName, permissions: list(t.UnionEnum([...permissions]), permissions.length),
     mentionable: optional(t.Boolean()) }),
+  /** Omitted fields keep their current value. */
+  roleEdit: object({ id: roleId, name: optional(roleName),
+    permissions: optional(list(t.UnionEnum([...permissions]), permissions.length)), mentionable: optional(t.Boolean()) }),
   accountBadge: object({ accountId: id, badge: nullable(t.String({
     minLength: 1, maxLength: 32, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
   })) }),
-  deleteRole: object({ name: roleName }),
+  deleteRole: object({ id: roleId }),
   serverPreferences: object({
     motd: optional(t.String({ maxLength: 1000, pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*$" })),
     /** Formatted MOTD in the chat markup allowlist; an empty string clears it. Omitted alongside a new `motd` clears it too. */
     motdHtml: optional(t.String({ maxLength: 32768 })),
-    defaultRole: optional(roleName),
+    defaultRole: optional(roleId),
     defaultAudioBitrate: optional(nullable(int(32000, 128000))),
     maxAttachmentMiB: optional(int(1, maxSupportedAttachmentMiB)),
   }),
   channelOrder: object({ channelId: id, targetId: id, placement: t.UnionEnum(["before", "after", "inside"]),
     parentId: optional(nullable(id)) }),
   serverBanner: object({ bannerImageUrl: nullable(text(512)) }),
-  channelPermissions: object({ changes: list(object({ role: roleName, permission: t.UnionEnum([...channelPermissions]),
+  channelPermissions: object({ changes: list(object({ role: roleId, permission: t.UnionEnum([...channelPermissions]),
     allow: nullable(t.Boolean()) }), 512, 1) }),
   customEmojiUpload: object({
     kind: t.UnionEnum(["emoji", "sticker"]), name: text(32),
@@ -160,9 +165,9 @@ export const payloads = {
   ]),
   "presence.set": object({ muted: optional(t.Boolean()), deafened: optional(t.Boolean()), afk: optional(t.Boolean()),
     afkMessage: optional(t.String({ maxLength: 120, pattern: "^[^\\u0000-\\u001f\\u007f]*$" })) }),
-  "role.add": object({ accountId: id, role: roleName }),
-  "role.remove": object({ accountId: id, role: roleName }),
-  "channel.override": object({ channelId: id, role: roleName, permission: t.UnionEnum([...channelPermissions]), allow: nullable(t.Boolean()) }),
+  "role.add": object({ accountId: id, role: roleId }),
+  "role.remove": object({ accountId: id, role: roleId }),
+  "channel.override": object({ channelId: id, role: roleId, permission: t.UnionEnum([...channelPermissions]), allow: nullable(t.Boolean()) }),
   "moderation.mute": object({ connectionId: id, muted: t.Boolean() }),
   "moderation.deafen": object({ connectionId: id, deafened: t.Boolean() }),
   "moderation.kick": object({ accountId: id }),
@@ -232,4 +237,5 @@ export function decode(message: unknown): Request {
   if (!Object.hasOwn(validators, type) || !validators[type]!.Check(payload)) fail("INVALID_REQUEST");
   return message as Request;
 }
-export const version = 1;
+/** Negotiated in `connection.authenticate`. Version 2 references roles by ID. */
+export const version = 2;

@@ -1,11 +1,11 @@
-import { uuid } from "../protocol";
+import { uuid, uuidBody } from "../protocol";
 
 // Server-side mirror of the client's DOMPurify allowlist (frontend/src/lib/chat/rich-chat.ts).
 // Clients still sanitize on render; this keeps stored and relayed markup safe for any client.
 const allowedTags = new Set(["p", "br", "strong", "b", "em", "i", "u", "s", "del", "code", "pre",
   "blockquote", "ul", "ol", "li", "a", "span"]);
-/** A mention pill names an account (UUID) or a role; clients resolve the label from the ID. */
-export const mentionAttribute = /^(account|role):(?=.*\S)[^\u0000-\u001f\u007f/]{1,80}$/;
+/** A mention pill names an account or a role by ID; clients resolve the label. */
+export const mentionAttribute = new RegExp(`^(account|role):${uuidBody}$`);
 // Elements whose content is never shown as chat text.
 const droppedTags = new Set(["script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "noscript",
   "noembed", "noframes", "textarea", "title", "xmp", "plaintext", "svg", "math", "select", "head", "link", "meta", "base"]);

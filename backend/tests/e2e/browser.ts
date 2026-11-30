@@ -76,7 +76,7 @@ export async function initialize(name: string) {
       else slot?.reject(new Error(message.error.code));
     } else observed.push(message);
   };
-  const state = await rpc<Snapshot>("connection.authenticate", { ticket, versions: [1] });
+  const state = await rpc<Snapshot>("connection.authenticate", { ticket, versions: [2] });
   lobby = state.channels.find((entry) => entry.name === "Lobby")!.id;
   await join();
   return { connectionId: state.connectionId, sessionId: auth.sessionId, accountId: auth.account.id };

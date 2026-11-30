@@ -5,6 +5,7 @@ import { checkServerIdentity } from "node:tls";
 import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
 import { endpoint } from "../src/config";
 import { fingerprint } from "../src/security/tls";
+import { roleIds } from "../src/database";
 
 export type Device = {
   account: { id: string; displayName: string; role: string; roles: string[] };
@@ -117,10 +118,26 @@ export async function fixture(options: {
       return response.ok ? pem : "";
     }, Boolean);
     const tls = trusted(ca);
+    // Custom role IDs by name, learned from successful role creations and renames made through `call`.
+    const customRoleIds = new Map<string, string>();
     async function call<T>(path: string, body?: unknown, access?: string, method = body === undefined ? "GET" : "POST") {
       const response = await fetch(origin + path, { method, tls, body: body === undefined ? undefined : JSON.stringify(body),
         headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(access ? { authorization: `Bearer ${access}` } : {}) } });
-      return { response, payload: await response.json() as T };
+      const payload = await response.json() as T;
+      if (response.ok && (path === "/api/v1/admin/roles" || path === "/api/v1/admin/roles/definition" && method === "PATCH")) {
+        const role = payload as { id?: string; name?: string };
+        if (role.id && role.name) {
+          for (const [name, id] of customRoleIds) if (id === role.id) customRoleIds.delete(name);
+          customRoleIds.set(role.name, role.id);
+        }
+      }
+      return { response, payload };
+    }
+    /** The ID of a built-in role by its default name, or of a custom role created or renamed through this fixture. */
+    function roleId(name: string) {
+      const id = Object.hasOwn(roleIds, name) ? roleIds[name as keyof typeof roleIds] : customRoleIds.get(name);
+      if (!id) throw new Error(`Unknown test role ${name}`);
+      return id;
     }
     async function proof(operation: "login" | "register" | "bootstrap", identity: ReturnType<typeof testIdentity>,
       deviceName = "Test", challengeOrigin = origin) {
@@ -133,7 +150,7 @@ export async function fixture(options: {
       const transcript = ["korero-identity-v1", serverId, challengeOrigin, operation, id, publicKey, binding, deviceName, expiresAt];
       return { id, signature: sign(null, Buffer.from(JSON.stringify(transcript)), identity.privateKey).toString("base64url") };
     }
-    return { directory, port, mediaPort, origin, ca, tls, command, defaultEnv, setupToken, stop, cleanup, call, proof,
+    return { directory, port, mediaPort, origin, ca, tls, command, defaultEnv, setupToken, stop, cleanup, call, proof, roleId,
       async register(name: string, identity = testIdentity()) {
         return (await call<Device>("/api/v1/auth/register", {
           displayName: name, deviceName: "Test", identity: await proof("register", identity),
@@ -147,7 +164,7 @@ export async function fixture(options: {
       async ws(device: Device) {
         const { payload } = await call<{ ticket: string }>("/api/v1/auth/connection-ticket", {}, device.accessToken);
         const socket = await openSocket(origin, tls);
-        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [1] });
+        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [2] });
         return { ...socket, state };
       },
       async fail(path: string, body?: unknown, access?: string, method?: string): Promise<Failure> {
