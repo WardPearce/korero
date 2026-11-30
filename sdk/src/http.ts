@@ -50,7 +50,9 @@ export interface RoleDefinition {
   name: string;
   permissions: Permission[];
   mentionable: boolean;
-  /** The caller may rename the role. Present in account listings. */
+  /** Clients leave the role out of member badges. */
+  badgeHidden: boolean;
+  /** The caller may rename the role and hide its badge. Present in account listings. */
   renamable?: boolean;
 }
 
@@ -58,6 +60,7 @@ export interface RoleCreation {
   name: string;
   permissions: Permission[];
   mentionable?: boolean;
+  badgeHidden?: boolean;
 }
 
 /** Omitted fields keep their current value. */
@@ -66,6 +69,7 @@ export interface RoleEdit {
   name?: string;
   permissions?: Permission[];
   mentionable?: boolean;
+  badgeHidden?: boolean;
 }
 
 export interface AuditPage {

@@ -7,7 +7,9 @@ export const storedMessageUsage = sqliteTable("stored_message_usage", {
   id: integer().primaryKey(), bytes: integer().notNull(),
 }, (table) => [check("stored_message_usage_singleton", sql`${table.id} = 1`)]);
 export const rolesTable = sqliteTable("roles", { id: text().primaryKey(), name: text().notNull(), rank: integer().notNull().unique(),
-  mentionable: integer({ mode: "boolean" }).notNull().default(false) },
+  mentionable: integer({ mode: "boolean" }).notNull().default(false),
+  /** Clients leave the role out of member badges and show the next held role instead. */
+  badgeHidden: integer("badge_hidden", { mode: "boolean" }).notNull().default(false) },
   // Role names are unique regardless of case.
   (table) => [uniqueIndex("roles_name_unique").on(sql`lower(${table.name})`)]);
 export const permissionsTable = sqliteTable("permissions", { name: text().primaryKey() });

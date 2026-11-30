@@ -53,10 +53,12 @@ export const httpBodies = {
   serverPassword: object({ password: nullable(password) }),
   invitationUpdate: object({ expiresAt: optional(nullable(invitationExpiry)), usesLeft: optional(nullable(int(0, 10000))) }),
   roleCreate: object({ name: roleName, permissions: list(t.UnionEnum([...permissions]), permissions.length),
-    mentionable: optional(t.Boolean()) }),
+    mentionable: optional(t.Boolean()), badgeHidden: optional(t.Boolean()) }),
   /** Omitted fields keep their current value. */
   roleEdit: object({ id: roleId, name: optional(roleName),
-    permissions: optional(list(t.UnionEnum([...permissions]), permissions.length)), mentionable: optional(t.Boolean()) }),
+    permissions: optional(list(t.UnionEnum([...permissions]), permissions.length)), mentionable: optional(t.Boolean()),
+    /** Hidden roles are left out of member badges; clients show the next held role instead. */
+    badgeHidden: optional(t.Boolean()) }),
   accountBadge: object({ accountId: id, badge: nullable(t.String({
     minLength: 1, maxLength: 32, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
   })) }),

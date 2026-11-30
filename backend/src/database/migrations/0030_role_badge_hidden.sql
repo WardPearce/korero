@@ -1,0 +1,1 @@
+ALTER TABLE `roles` ADD `badge_hidden` integer DEFAULT false NOT NULL;

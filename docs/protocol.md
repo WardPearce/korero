@@ -57,8 +57,8 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after adding the role |
 | DELETE `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after removing the role |
 | PATCH `/api/v1/admin/badges` | `manageRoles` | `accountId, badge` | `{badge}` |
-| POST `/api/v1/admin/roles` | Administrator or Owner | `name, permissions, mentionable?` | `{name, permissions, mentionable}` |
-| PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `name, permissions, mentionable?` | `{name, permissions, mentionable}` |
+| POST `/api/v1/admin/roles` | Administrator or Owner | `name, permissions, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
+| PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `id, name?, permissions?, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
 | DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `name` | `{}` |
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
 | GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment, hosted-account and custom emoji (with `count` and `countLimit`) storage budgets plus the database file size |
@@ -102,12 +102,17 @@ unassigned from all accounts and replaced as the default, if selected.
 
 Administrators and the Owner can update the grants for Guest, Member, Moderator,
 and custom roles through `PATCH /api/v1/admin/roles/definition`. Each `builtInRoles`
-entry has `name, permissions, mentionable, editable, defaultPermissions`, and each
-`customRoles` entry has `name, permissions, mentionable`. Role grants apply to
+entry has `name, permissions, mentionable, badgeHidden, editable, defaultPermissions`, and each
+`customRoles` entry has `name, permissions, mentionable, badgeHidden`. Role grants apply to
 connected accounts immediately and trigger `state.invalidated`.
 `mentionable` controls whether channel messages may mention the role. Every role starts
 unmentionable, Administrator and Owner cannot be made mentionable, and omitting the field
 keeps the current setting. Snapshots list the current set as `mentionableRoles`.
+`badgeHidden` ("Do not display") asks clients to leave the role out of member badges and
+show the member's highest held role that is not hidden instead. Every role starts displayed.
+Changing it follows the rename rule: the Owner may change any role, and other
+administrators may change roles they manage. Changes are audited as `role.display_changed`,
+and the snapshot `roles` catalog carries `badgeHidden` for every role.
 
 An account holds 1–25 roles and always keeps Guest or Member. New accounts receive the
 registration default role. When that is a custom role they also receive Guest, and the

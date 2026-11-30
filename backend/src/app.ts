@@ -378,7 +378,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
     .delete("/api/v1/admin/accounts/roles", ({ request, body }) =>
       realtime.removeRole(auth.account(bearer(request).accountId), body.accountId, body.role), { body: payloads["role.remove"] })
     .post("/api/v1/admin/roles", ({ request, body }) =>
-      realtime.createRole(bearer(request).accountId, body.name.trim(), body.permissions, body.mentionable), { body: httpBodies.roleCreate })
+      realtime.createRole(bearer(request).accountId, body.name.trim(), body.permissions, body.mentionable,
+        body.badgeHidden), { body: httpBodies.roleCreate })
     .patch("/api/v1/admin/roles/definition", ({ request, body }) =>
       realtime.editRole(bearer(request).accountId, body.id, body), { body: httpBodies.roleEdit })
     .delete("/api/v1/admin/roles/definition", ({ request, body }) =>

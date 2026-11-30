@@ -92,6 +92,8 @@ export class Realtime {
   private readonly roleNames = new Map<Role, string>();
   /** Roles members may @mention; mentions of other roles are rejected. */
   private readonly mentionableRoles = new Set<Role>();
+  /** Roles clients leave out of member badges. */
+  private readonly badgeHiddenRoles = new Set<Role>();
   private readonly overrides = new Map<string, Map<string, boolean>>();
   /** Memoised permission results keyed by role set, channel and permission. Cleared whenever grants, overrides or the channel tree change. */
   private readonly permissionCache = new Map<string, boolean>();
@@ -143,10 +145,11 @@ export class Realtime {
       ? attachmentLimit : defaultAttachmentMiB;
     db.delete(channels).where(eq(channels.temporary, true)).run();
     for (const channel of db.select().from(channels).all()) this.catalog.set(channel.id, channel);
-    for (const { id, name, rank, mentionable } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
+    for (const { id, name, rank, mentionable, badgeHidden } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
       this.roleNames.set(id, name);
       if (rank < 0) this.customRoles.set(id, rank);
       if (mentionable) this.mentionableRoles.add(id);
+      if (badgeHidden) this.badgeHiddenRoles.add(id);
     }
     for (const { role, permission } of db.select().from(rolePermissions).all()) {
       const grants = this.roleGrants.get(role) ?? new Set<Permission>();
@@ -592,9 +595,13 @@ export class Realtime {
     return { badge };
   }
   private roleDefinition(id: Role) {
-    return { id, name: this.roleNames.get(id)!, permissions: [...this.roleGrants.get(id) ?? []], mentionable: this.mentionableRoles.has(id) };
+    return { id, name: this.roleNames.get(id)!, permissions: [...this.roleGrants.get(id) ?? []], mentionable: this.mentionableRoles.has(id),
+      badgeHidden: this.badgeHiddenRoles.has(id) };
   }
-  /** Owners may rename every role, Owner included: a name is only a label. Others need to manage the role. */
+  /**
+   * Owners may rename every role, Owner included: a name is only a label. Others need to manage the role.
+   * The same rule covers hiding a role's badge, which is also only presentation.
+   */
   private canRenameRole(actor: Account, id: Role) {
     if (actor.roles.includes(roleIds.Owner)) return true;
     return this.effectiveRank(actor) >= this.rank(roleIds.Administrator) && this.canManageRole(actor, id);
@@ -612,8 +619,8 @@ export class Realtime {
       throw new ProtocolError("CONFLICT", "Choose a different default role before granting elevated permissions to this role.");
     }
   }
-  /** New roles are not mentionable unless asked. */
-  createRole(accountId: string, name: string, grants: Permission[], mentionable = false) {
+  /** New roles are not mentionable and show their badge unless asked. */
+  createRole(accountId: string, name: string, grants: Permission[], mentionable = false, badgeHidden = false) {
     const actor = this.authorize(accountId, "manageRoles");
     if (this.effectiveRank(actor) < this.rank(roleIds.Administrator)) fail("FORBIDDEN");
     this.requireUniqueRoleName(name);
@@ -623,20 +630,26 @@ export class Realtime {
     // Negative database ranks distinguish custom roles from the fixed built-in ranks.
     const rank = Math.min(0, ...this.customRoles.values()) - 1;
     this.db.transaction((tx) => {
-      tx.insert(rolesTable).values({ id, name, rank, mentionable }).run();
+      tx.insert(rolesTable).values({ id, name, rank, mentionable, badgeHidden }).run();
       if (unique.size) tx.insert(rolePermissions).values([...unique].map((permission) => ({ role: id, permission }))).run();
-      audit(tx, actor.id, "role.created", id, { name, previousPermissions: [], permissions: [...unique], previousMentionable: false, mentionable });
+      audit(tx, actor.id, "role.created", id, { name, previousPermissions: [], permissions: [...unique], previousMentionable: false, mentionable,
+        ...badgeHidden ? { badgeHidden } : {} });
     }, { behavior: "immediate" });
     this.roleNames.set(id, name);
     this.customRoles.set(id, rank);
     if (mentionable) this.mentionableRoles.add(id);
+    if (badgeHidden) this.badgeHiddenRoles.add(id);
     this.roleGrants.set(id, unique);
     this.clearPermissionCache();
     this.recheckAll();
     return this.roleDefinition(id);
   }
-  /** Omitted fields keep their current value. Renaming needs `canRenameRole`; grant changes need the role to be editable. */
-  editRole(accountId: string, id: Role, changes: { name?: string; permissions?: Permission[]; mentionable?: boolean }) {
+  /**
+   * Omitted fields keep their current value. Renaming and hiding the badge need `canRenameRole`;
+   * grant changes need the role to be editable.
+   */
+  editRole(accountId: string, id: Role,
+    changes: { name?: string; permissions?: Permission[]; mentionable?: boolean; badgeHidden?: boolean }) {
     const actor = this.authorize(accountId, "manageRoles");
     if (this.effectiveRank(actor) < this.rank(roleIds.Administrator)) fail("FORBIDDEN");
     const previousName = this.roleNames.get(id);
@@ -647,6 +660,10 @@ export class Realtime {
       if (!this.canRenameRole(actor, id)) fail("FORBIDDEN");
       this.requireUniqueRoleName(name, id);
     }
+    const previousBadgeHidden = this.badgeHiddenRoles.has(id);
+    const badgeHidden = changes.badgeHidden ?? previousBadgeHidden;
+    const redisplaying = badgeHidden !== previousBadgeHidden;
+    if (redisplaying && !this.canRenameRole(actor, id)) fail("FORBIDDEN");
     const previousPermissions = [...this.roleGrants.get(id) ?? []];
     const previousMentionable = this.mentionableRoles.has(id);
     const unique = new Set(changes.permissions ?? previousPermissions);
@@ -659,11 +676,15 @@ export class Realtime {
       this.authorizeRoleGrants(actor, id, unique);
     }
     const regranting = !sameGrants || nextMentionable !== previousMentionable;
-    if (!renaming && !regranting) return this.roleDefinition(id);
+    if (!renaming && !redisplaying && !regranting) return this.roleDefinition(id);
     this.db.transaction((tx) => {
       if (renaming) {
         tx.update(rolesTable).set({ name }).where(eq(rolesTable.id, id)).run();
         audit(tx, actor.id, "role.renamed", id, { previousName, name });
+      }
+      if (redisplaying) {
+        tx.update(rolesTable).set({ badgeHidden }).where(eq(rolesTable.id, id)).run();
+        audit(tx, actor.id, "role.display_changed", id, { name, previousBadgeHidden, badgeHidden });
       }
       if (regranting) {
         tx.delete(rolePermissions).where(eq(rolePermissions.role, id)).run();
@@ -676,6 +697,8 @@ export class Realtime {
       }
     }, { behavior: "immediate" });
     this.roleNames.set(id, name);
+    if (badgeHidden) this.badgeHiddenRoles.add(id);
+    else this.badgeHiddenRoles.delete(id);
     if (regranting) {
       if (nextMentionable) this.mentionableRoles.add(id);
       else this.mentionableRoles.delete(id);
@@ -704,6 +727,7 @@ export class Realtime {
     this.roleNames.delete(id);
     this.customRoles.delete(id);
     this.mentionableRoles.delete(id);
+    this.badgeHiddenRoles.delete(id);
     this.roleGrants.delete(id);
     for (const overrides of this.overrides.values()) {
       for (const key of overrides.keys()) if (key.startsWith(`${id}/`)) overrides.delete(key);
@@ -954,7 +978,7 @@ export class Realtime {
       mentionableRoles: [...this.mentionableRoles],
       /** Every role's name, highest rank first. Everything else refers to roles by ID. */
       roles: this.rolesByRank().map((id) => ({ id, name: this.roleNames.get(id)!, mentionable: this.mentionableRoles.has(id),
-        builtIn: !this.customRoles.has(id) })),
+        badgeHidden: this.badgeHiddenRoles.has(id), builtIn: !this.customRoles.has(id) })),
       customEmojiCatalog: true,
       ...this.customEmojis.usage().count <= customEmojiPage ? { customEmojis: this.customEmojis.list() } : {},
     };

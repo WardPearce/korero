@@ -4,7 +4,7 @@
   import { Activity, Ban, BellOff, BellRing, HeadphoneOff, LogOut, MessageCircle, MicOff, MonitorUp, Shield, Volume2 } from "@lucide/svelte";
   import { tick } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
-  import { isBaseRole, roleName } from "#lib/roles";
+  import { displayedRole as displayedRoleId, roleName } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
@@ -38,7 +38,10 @@
   const pokeWait = $derived(pokes.cooldown(workspace.serverOrigin));
   const pokesMuted = $derived(Boolean(workspace.serverId) && pokes.isMuted(workspace.serverId, member.accountId));
   const canModerate = $derived(!ownAccount && outranks(snapshot, member.role));
-  const displayedRole = $derived(!member.role || isBaseRole(member.role) ? undefined : roleName(snapshot?.roles, member.role, $_("roles.unknown")));
+  const displayedRole = $derived.by(() => {
+    const id = displayedRoleId(snapshot?.roles, member);
+    return id && roleName(snapshot?.roles, id, $_("roles.unknown"));
+  });
   const roles = $derived(canModerate ? snapshot?.assignableRoles ?? [] : []);
   const heldRoles = $derived(member.roles ?? (member.role ? [member.role] : []));
   const canMute = $derived(canModerate && channel.canMute);

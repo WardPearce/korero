@@ -18,3 +18,12 @@ export function isBaseRole(id: string) {
 export function roleName(catalog: readonly RoleSummary[] | undefined, id: string, fallback: string) {
   return catalog?.find((role) => role.id === id)?.name ?? fallback;
 }
+
+/**
+ * The ID of the role shown next to a member's name: their highest held role that is neither a base role
+ * nor marked "Do not display". Undefined when no held role qualifies.
+ */
+export function displayedRole(catalog: readonly RoleSummary[] | undefined, member: { role?: string; roles?: readonly string[] }) {
+  const held = member.roles ?? (member.role ? [member.role] : []);
+  return held.find((id) => !isBaseRole(id) && !catalog?.find((role) => role.id === id)?.badgeHidden);
+}

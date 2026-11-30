@@ -927,7 +927,8 @@
       "serverMotdChanged": "Updated message of the day",
       "serverDefaultRoleChanged": "Changed default role",
       "serverVoiceQualityChanged": "Changed default voice bitrate",
-      "roleRenamed": "Renamed a role"
+      "roleRenamed": "Renamed a role",
+      "roleDisplayChanged": "Changed whether a role is displayed"
     },
     "serverConfiguration": "Server configuration",
     "none": "None",
@@ -1159,6 +1160,8 @@
     "dependencies": "Screen sharing, camera, and whispering also require voice access. Attachments require channel chat access.",
     "mentionable": "Allow anyone to @mention this role",
     "mentionableHint": "Members holding the role hear a sound when someone mentions it.",
+    "badgeHidden": "Do not display",
+    "badgeHiddenHint": "The role is not shown next to member names in voice channels. Members holding another displayed role show that one instead.",
     "restoreDefaults": "Restore defaults",
     "savePermissions": "Save permissions",
     "createRole": "Create role",
