@@ -86,6 +86,8 @@ export interface CapturePreferences {
   frameRate: number;
   videoBitrate: number;
   audioMode: CaptureAudioMode;
+  /** Camera only: the chosen video input, or undefined for the system default. */
+  deviceId?: string;
 }
 
 export const defaultScreenCapture: CapturePreferences = { resolution: 1080, frameRate: 30, videoBitrate: 6_000_000, audioMode: "source" };
@@ -106,7 +108,8 @@ export async function getCapturePreferences(source: "screen" | "camera"): Promis
     saved.videoBitrate >= minimum && saved.videoBitrate <= maximum ? saved.videoBitrate : fallback.videoBitrate;
   const audioModes: CaptureAudioMode[] = source === "camera" ? ["none"] : ["none", "source", "applications"];
   const audioMode = audioModes.includes(saved.audioMode as CaptureAudioMode) ? saved.audioMode! : fallback.audioMode;
-  return { resolution, frameRate, videoBitrate, audioMode };
+  const deviceId = source === "camera" && typeof saved.deviceId === "string" && saved.deviceId ? saved.deviceId : undefined;
+  return { resolution, frameRate, videoBitrate, audioMode, ...(deviceId ? { deviceId } : {}) };
 }
 
 export function saveCapturePreferences(source: "screen" | "camera", value: CapturePreferences) {

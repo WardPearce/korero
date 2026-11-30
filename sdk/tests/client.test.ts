@@ -1,12 +1,18 @@
 import { expect, spyOn, test } from "bun:test";
-import { Channel, ChannelMessage, KoreroClient, generateIdentity, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
+import { Channel, ChannelMessage, KoreroClient, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
 
 test("follows a channel, handles live messages, and uses channel and message actions", async () => {
   const origin = "https://korero.example";
   const account = { id: "account", displayName: "Bot", role: "Member" };
   const snapshot: Snapshot = {
     account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [],
+    customEmojiCatalog: true,
   };
+  const emoji: CustomEmoji = {
+    id: "1e5aa447-c509-4090-8faa-63f277acbcae",
+    kind: "emoji", name: "party", mime: "image/gif", animated: true, size: 64, width: 1, height: 1, createdBy: account.id, createdAt: 1000,
+  };
+  const list = Promise.withResolvers<Response>();
   const requests: { type: string; payload: unknown }[] = [];
   const authHeaders: (string | null)[] = [];
   const transport: Transport = {
@@ -25,6 +31,7 @@ test("follows a channel, handles live messages, and uses channel and message act
       }
       authHeaders.push(request.headers.get("authorization"));
       if (pathname === "/api/v1/auth/connection-ticket") return Response.json({ ticket: "one-time-ticket" });
+      if (pathname === "/api/v1/emojis") return list.promise;
       if (pathname === "/api/v1/auth/logout") return Response.json({});
       throw new Error(`Unexpected HTTP request ${pathname}`);
     },
@@ -62,9 +69,20 @@ test("follows a channel, handles live messages, and uses channel and message act
     expect(ready).toEqual([snapshot]);
     expect(client.state.phase).toBe("online");
 
+    const renamed = { ...emoji, name: "party_blob" };
+    receive({ type: "emoji.updated", payload: renamed });
+    const loaded = new Promise<void>((resolve) => client.once("state", () => resolve()));
+    list.resolve(Response.json({ customEmojis: [emoji] }));
+    await loaded;
+    expect(client.state.snapshot?.customEmojis).toEqual([renamed]);
+    receive({ type: "emoji.deleted", payload: { id: emoji.id } });
+    expect(client.state.snapshot?.customEmojis).toEqual([]);
+
     const channel = new Channel("channel", client);
     await channel.follow();
     expect(await client.channel(channel.id).send("Hello")).toEqual({ messageId: "sent" });
+    const stickerId = "f8a29396-d1df-4028-9402-43cb7b6ef001";
+    expect(await client.channel(channel.id).send({ text: "", stickerId })).toEqual({ messageId: "sent" });
 
     const received: ChannelMessage[] = [];
     const onMessage = (message: ChannelMessage) => received.push(message);
@@ -81,11 +99,12 @@ test("follows a channel, handles live messages, and uses channel and message act
 
     expect(requests).toContainEqual({ type: "channel.view", payload: { channelId: channel.id } });
     expect(requests).toContainEqual({ type: "message.send", payload: { channelId: channel.id, text: "Hello" } });
+    expect(requests).toContainEqual({ type: "message.send", payload: { channelId: channel.id, text: "", stickerId } });
     expect(requests).toContainEqual({ type: "message.edit", payload: { messageId: "sent", text: "Edited" } });
   } finally {
     await client.disconnect();
   }
-  expect(authHeaders).toEqual(["Bearer access", "Bearer access"]);
+  expect(authHeaders).toEqual(["Bearer access", "Bearer access", "Bearer access"]);
   expect(client.state.phase).toBe("offline");
 });
 

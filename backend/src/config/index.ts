@@ -26,17 +26,22 @@ const configuration = object({
     transports: integer(2, 16), producers: integer(1, 16), consumers: integer(1, 1024), users_per_channel: integer(1, 1024),
     websocket_bytes: integer(4096, 262144), websocket_pending: integer(1, 128), websocket_requests_per_minute: integer(10, 60000),
     message_searches_per_minute: integer(1, 600), message_searches_global_per_minute: integer(1, 6000),
+    link_previews_per_minute: integer(1, 1000),
     media_per_minute: integer(1, 20000), ice_restarts_per_minute: integer(1, 1000), channel_joins_per_minute: integer(1, 1000),
     attachment_uploads_per_minute: integer(1, 10000), attachment_downloads_per_minute: integer(1, 10000),
     attachment_download_bytes_per_minute: integer(1048576, 1073741824), attachment_uploads_concurrent: integer(1, 256),
     stored_attachment_bytes: integer(33554432, 1099511627776), stored_attachment_bytes_per_account: integer(33554432, 1099511627776),
+    custom_emoji_bytes: integer(16384, 1048576), custom_sticker_bytes: integer(16384, 4194304),
+    stored_custom_emoji_bytes: integer(1048576, 1099511627776), custom_emoji_count: integer(1, 10000),
+    custom_emoji_uploads_per_minute: integer(1, 1000),
     auth_per_minute: integer(1, 1000), registration_per_minute: integer(1, 1000), upgrades_per_minute: integer(1, 1000), max_channels: integer(1, 10000),
     hosted_accounts: integer(1, 10000000), hosted_account_bytes: integer(1, 1099511627776),
     hosted_account_requests_concurrent: integer(1, 128), profile_updates_per_minute: integer(1, 1000),
     audit_events: integer(1, 10000000), audit_retention_hours: integer(1, 87600) }),
   messaging: object({ persistence: t.Boolean(), retention_hours: integer(1, 8760), offline_delivery_hours: integer(1, 8760),
     stored_message_bytes: integer(1048576, 1099511627776),
-    offline_delivery_queue: integer(1, 100000), offline_delivery_per_sender: integer(1, 100000), max_length: integer(1, 8192), per_minute: integer(1, 10000) }),
+    offline_delivery_queue: integer(1, 100000), offline_delivery_per_sender: integer(1, 100000), max_length: integer(1, 8192), per_minute: integer(1, 10000),
+    link_previews: t.Boolean() }),
 });
 type Settings = typeof configuration.static;
 const defaults: Settings = {
@@ -49,15 +54,17 @@ const defaults: Settings = {
   authentication: { access_seconds: 900, refresh_seconds: 7776000, setup_seconds: 900, ticket_seconds: 20, refresh_retry_seconds: 10, max_sessions: 32 },
   limits: { connections_per_account: 24, pending_connections: 64, pending_connections_per_ip: 4, transports: 2, producers: 1, consumers: 128, users_per_channel: 32,
     websocket_bytes: 65536, websocket_pending: 16, websocket_requests_per_minute: 3600, media_per_minute: 1800, ice_restarts_per_minute: 30,
-    message_searches_per_minute: 60, message_searches_global_per_minute: 600,
+    message_searches_per_minute: 60, message_searches_global_per_minute: 600, link_previews_per_minute: 60,
     channel_joins_per_minute: 60, attachment_uploads_per_minute: 120, attachment_downloads_per_minute: 240,
     attachment_download_bytes_per_minute: 134217728, attachment_uploads_concurrent: 32,
     stored_attachment_bytes: 2147483648, stored_attachment_bytes_per_account: 268435456,
+    custom_emoji_bytes: 262144, custom_sticker_bytes: 524288, stored_custom_emoji_bytes: 67108864,
+    custom_emoji_count: 500, custom_emoji_uploads_per_minute: 30,
     auth_per_minute: 60, registration_per_minute: 12, upgrades_per_minute: 60, max_channels: 1024,
     hosted_accounts: 10000, hosted_account_bytes: 1073741824, hosted_account_requests_concurrent: 16,
     profile_updates_per_minute: 10, audit_events: 100000, audit_retention_hours: 2160 },
   messaging: { persistence: true, retention_hours: 168, offline_delivery_hours: 168, stored_message_bytes: 536870912,
-    offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120 },
+    offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120, link_previews: true },
 };
 export const localAddresses = () => [...new Set(Object.values(networkInterfaces()).flatMap((entries) =>
   (entries ?? []).filter(({ address }) => !address.toLowerCase().startsWith("fe80:")).map(({ address }) => address)))];

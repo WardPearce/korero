@@ -12,7 +12,7 @@ export default {
         "script-src": ["self", "wasm-unsafe-eval"], // Compile the bundled DeepFilterNet model on desktop.
         "worker-src": ["self", "blob:"], // Tone.js creates a Blob worker for UI sounds.
         "object-src": ["none"],
-        "frame-src": ["none"],
+        "frame-src": ["https://www.youtube-nocookie.com"], // YouTube embeds, loaded only after the reader presses play.
         "base-uri": ["none"],
       },
     },

@@ -44,13 +44,17 @@
 
   let budgets = $derived.by(() => {
     if (!metrics) return [];
-    const { messages, attachments, hostedAccounts } = metrics.storage;
+    const { messages, attachments, hostedAccounts, customEmojis } = metrics.storage;
     return [
       { label: $_("metrics.messages"), hint: $_("metrics.messagesHint"), ...messages },
       ...(attachments.enabled ? [{ label: $_("metrics.attachments"), hint: $_("metrics.attachmentsHint"), ...attachments }] : []),
       ...(hostedAccounts.registration === "open" || hostedAccounts.accounts > 0 ? [{
         label: $_("metrics.hostedAccounts"), hint: $_("metrics.accountsOf", { used: hostedAccounts.accounts.toLocaleString($locale), limit: hostedAccounts.accountLimit.toLocaleString($locale) }),
         used: hostedAccounts.used, limit: hostedAccounts.limit,
+      }] : []),
+      ...(customEmojis ? [{
+        label: $_("metrics.customEmojis"), hint: $_("metrics.customEmojisOf", { used: customEmojis.count.toLocaleString($locale), limit: customEmojis.countLimit.toLocaleString($locale) }),
+        used: customEmojis.used, limit: customEmojis.limit,
       }] : []),
     ];
   });

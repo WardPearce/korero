@@ -193,3 +193,11 @@ test("password work queues fairly and limits each client", async () => {
   expect(await Promise.all([first, second])).toEqual([1, 2]);
   expect(await work.run("a", async () => 4)).toBe(4);
 });
+
+test("server-side chat markup keeps UUID references on custom emoji spans", async () => {
+  const { sanitizeChatHtml } = await import("../../src/security/html");
+  const id = "12345678-1234-1234-1234-123456789abc";
+  expect(sanitizeChatHtml(`<span data-emoji="${id}">:party:</span>`)).toBe(`<span data-emoji="${id}">:party:</span>`);
+  expect(sanitizeChatHtml('<span data-emoji="not-an-id">:party:</span>')).toBe("<span>:party:</span>");
+  expect(sanitizeChatHtml(`<a data-emoji="${id}">link</a>`)).toBe("<a>link</a>");
+});

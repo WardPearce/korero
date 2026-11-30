@@ -23,6 +23,8 @@ export interface ArchivedDirectMessage extends DirectMessageReference {
   editedAt: number | null;
   text: string;
   html?: string;
+  /** A custom sticker sent on its own, with empty `text`. */
+  stickerId?: string;
   /** Lowercased `text` for substring search. */
   folded: string;
 }
@@ -102,11 +104,11 @@ async function decrypt(scope: ArchiveScope, message: DirectMessage): Promise<Arc
   if (!identity || peerId === scope.ownerId) return undefined;
   try {
     const { peer, conversation } = await openConversation(scope, peerId);
-    const { text, html } = decodeDirectContent(await conversation.decrypt(message));
+    const { text, html, stickerId } = decodeDirectContent(await conversation.decrypt(message));
     return {
       key: archiveKey(scope.serverId, message), serverId: scope.serverId, ownerId: scope.ownerId, identity: identity.publicKey,
       id: message.id, senderId: message.senderId, recipientId: message.recipientId, peerId, peerName: peer.displayName,
-      createdAt: message.createdAt, editedAt: message.editedAt ?? null, text, ...(html ? { html } : {}), folded: text.toLocaleLowerCase(),
+      createdAt: message.createdAt, editedAt: message.editedAt ?? null, text, ...(html ? { html } : {}), ...(stickerId ? { stickerId } : {}), folded: text.toLocaleLowerCase(),
     };
   } catch {
     // Unverifiable packets stay out of the archive. The conversation reports them.

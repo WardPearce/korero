@@ -1,3 +1,5 @@
+import { uuid } from "../protocol";
+
 // Server-side mirror of the client's DOMPurify allowlist (frontend/src/lib/chat/rich-chat.ts).
 // Clients still sanitize on render; this keeps stored and relayed markup safe for any client.
 const allowedTags = new Set(["p", "br", "strong", "b", "em", "i", "u", "s", "del", "code", "pre",
@@ -18,7 +20,8 @@ const rewriter = new HTMLRewriter()
       for (const [name, value] of [...element.attributes]) {
         const keep = (tag === "a" && name === "href" && /^https?:\/\//i.test(value.trim())) ||
           (tag === "ol" && name === "start" && /^\d{1,6}$/.test(value.trim())) ||
-          (tag === "span" && name === "data-mention" && mentionAttribute.test(value));
+          (tag === "span" && ((name === "data-mention" && mentionAttribute.test(value)) ||
+            (name === "data-emoji" && uuid.test(value))));
         if (!keep) element.removeAttribute(name);
       }
     },

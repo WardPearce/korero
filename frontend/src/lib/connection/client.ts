@@ -4,7 +4,7 @@ import { browserSessions } from "./browser-session";
 import { call, desktopApp, watchDesktop } from "./platform";
 
 export {
-  isSameDirectMessage, messageFrom, offline, requestError,
+  isSameDirectMessage, maxAttachmentsPerMessage, messageFrom, offline, requestError,
   type Account, type ChannelData as Channel, type DirectMessage, type DirectMessageChange,
   type DirectMessageReference, type Member, type MemberRequest, type Message, type MessageReaction, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type Poke,
   type ReplyPreview, type SearchCursor, type TypingEntry, typingExpiryMs,

@@ -1,5 +1,5 @@
 import { serverOrigin, webTransport } from "./transport.js";
-import type { Account, ServerInfo } from "./types.js";
+import type { Account, CustomEmoji, CustomEmojiKind, CustomEmojiLimits, LinkPreview, ServerInfo } from "./types.js";
 
 type Query = Record<string, string | number | boolean | undefined>;
 type QueryOptions<T extends Query> = { query: T };
@@ -13,7 +13,7 @@ export type ApiResult<T> =
 export type ChannelPermission = "join" | "speak" | "text" | "deleteChannels" | "mute" |
   "attachFiles" | "shareScreen" | "useCamera" | "whisper" | "pinMessages";
 export type Permission = ChannelPermission | "createChannels" | "editChannels" | "move" | "kick" |
-  "ban" | "manageRoles" | "manageInvitations" | "manageSettings" | "viewAdmin" | "sendDirectMessages" | "removeChannels";
+  "ban" | "manageRoles" | "manageInvitations" | "manageSettings" | "viewAdmin" | "sendDirectMessages" | "removeChannels" | "manageEmojis";
 
 export interface ChannelPermissionTable {
   editable: ChannelPermission[];
@@ -107,6 +107,7 @@ export interface ServerMetrics {
   storage: {
     messages: StorageBudget;
     attachments: StorageBudget & { enabled: boolean };
+    customEmojis?: StorageBudget & { count: number; countLimit: number };
     hostedAccounts: StorageBudget & { accounts: number; accountLimit: number; registration: "open" | "closed" };
     database: { bytes: number };
   };
@@ -139,6 +140,8 @@ export interface ServerCapabilities {
   udp: boolean;
   tcp: boolean;
   textPersistence: boolean;
+  customEmojis?: boolean;
+  customEmojiLimits?: CustomEmojiLimits;
 }
 
 export interface AttachmentUpload {
@@ -148,9 +151,12 @@ export interface AttachmentUpload {
   html?: string;
   replyTo?: string;
   mentions?: { accounts?: string[]; roles?: string[] };
-  name: string;
-  data: string;
+  /** One to `maxAttachmentsPerMessage` files, each with standard padded base64 `data`. */
+  files: { name: string; data: string }[];
 }
+
+/** Files one channel message can carry. */
+export const maxAttachmentsPerMessage = 10;
 
 export interface ChannelOrder {
   channelId: string;
@@ -188,7 +194,8 @@ export function createApi(origin: string, send: Requester = (request) => webTran
   );
   const attachments = Object.assign(
     ({ messageId }: { messageId: string }) => ({
-      get: ({ query }: QueryOptions<{ connectionId: string }>) =>
+      /** `index` picks the message's file, from 0. */
+      get: ({ query }: QueryOptions<{ connectionId: string; index?: number }>) =>
         request<{ data: string }>("GET", "chat/attachments/" + encodeURIComponent(messageId), undefined, query),
     }),
     { post: (body: AttachmentUpload) => request<{ messageId: string }>("POST", "chat/attachments", body) },
@@ -238,7 +245,15 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       get: () => request<ConnectionDetails>("GET", "connections/" + encodeURIComponent(id)),
     }),
     channels,
-    chat: { attachments },
+    emojis: {
+      list: () => request<{ customEmojis: CustomEmoji[] }>("GET", "emojis"),
+      get: (id: string) => request<{ mime: string; data: string }>("GET", "emojis/" + encodeURIComponent(id)),
+      post: (body: { kind: CustomEmojiKind; name: string; data: string }) => request<CustomEmoji>("POST", "emojis", body),
+    },
+    chat: {
+      attachments,
+      linkPreview: { get: ({ query }: QueryOptions<{ url: string }>) => request<{ preview: LinkPreview | null }>("GET", "chat/link-preview", undefined, query) },
+    },
     admin: {
       accounts: {
         get: (options?: QueryOptions<AccountQuery>) => request<AccountPage>("GET", "admin/accounts", undefined, options?.query),

@@ -10,13 +10,19 @@
   import TimestampPicker from "#lib/components/chat/TimestampPicker.svelte";
   import RichTextEditor from "#lib/components/chat/RichTextEditor.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
-  import { uploadAttachment } from "#lib/chat/chat-attachments";
+  import DraftAttachments from "#lib/components/chat/DraftAttachments.svelte";
+  import StickerPicker from "#lib/components/chat/StickerPicker.svelte";
+  import { CustomEmojiNode } from "#lib/chat/custom-emoji-node";
+  import { replaceTypedShortcodes } from "#lib/chat/custom-emojis";
+  import type { CustomEmoji } from "korero-chat/source";
+  import { uploadAttachments } from "#lib/chat/chat-attachments";
+  import { maxAttachmentsPerMessage } from "#lib/connection/client";
   import { maxChatHtmlLength, maxChatTextLength, sanitizeChatHtml } from "#lib/chat/rich-chat";
   import { editorCharBefore, editorText, formattedHtml, paddedTimestamp, plainDocument, type RichEditor } from "#lib/chat/rich-editor";
   import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
   import { getWorkspace } from "#lib/workspace";
 
-  type DirectComposer = { busy: boolean; maxBytes: number; send: (text: string, html?: string) => Promise<boolean> };
+  type DirectComposer = { busy: boolean; maxBytes: number; send: (text: string, html?: string, stickerId?: string) => Promise<boolean> };
   type ReplyDraft = { id: string; name: string; text: string };
   /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
   type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
@@ -42,7 +48,7 @@
   const workspace = getWorkspace();
   let message = $state("");
   let editor = $state.raw<TipexEditor>();
-  let file = $state<File>();
+  let files = $state.raw<File[]>([]);
   let field = $state<HTMLInputElement | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let pickerOpen = $state(false);
@@ -69,7 +75,7 @@
   type Editor = RichEditor;
 
   /** The unsent draft set aside while a message is being edited, restored afterwards. */
-  let setAside: { content: JSONContent | string; mentions: MentionCandidate[]; file?: File } | undefined;
+  let setAside: { content: JSONContent | string; mentions: MentionCandidate[]; files: File[] } | undefined;
   let loadedEdit: string | undefined;
   let form = $state<HTMLFormElement | null>(null);
   /** True once the composer has taken focus by itself, so tabbing away is not undone. */
@@ -84,16 +90,16 @@
     untrack(() => {
       if (target?.id === loadedEdit) return;
       if (target) {
-        if (loadedEdit === undefined) setAside = { content: draft ? draft.getJSON() : message, mentions: plainMentions, file };
+        if (loadedEdit === undefined) setAside = { content: draft ? draft.getJSON() : message, mentions: plainMentions, files };
         loadedEdit = target.id;
         fill(draft ? target.html ?? plainDocument(target.text) : target.text, []);
-        file = undefined;
+        files = [];
       } else {
         loadedEdit = undefined;
         const previous = setAside;
         setAside = undefined;
         fill(previous?.content ?? "", previous?.mentions ?? []);
-        file = previous?.file;
+        files = previous?.files ?? [];
       }
       mention = null;
       formattingError = "";
@@ -219,11 +225,15 @@
     return true;
   }
 
-  function attachFile(next?: File) {
-    if (!next || !enabled || !attaching || busy) return;
-    if (!validAttachment(next)) return;
+  /** Adds files to the draft, up to the per-message limit; reports files that are skipped. */
+  function attachFiles(picked: Iterable<File>) {
+    const next = [...picked];
+    if (!next.length || !enabled || !attaching || busy) return;
     workspace.actionError = "";
-    file = next;
+    const valid = next.filter(validAttachment);
+    const room = maxAttachmentsPerMessage - files.length;
+    if (valid.length > room) workspace.actionError = $_("chat.composer.tooManyFiles", { count: maxAttachmentsPerMessage });
+    if (room > 0 && valid.length) files = [...files, ...valid.slice(0, room)];
   }
 
   function validAttachment(attachment: File) {
@@ -243,11 +253,16 @@
   function dropFile(event: DragEvent) {
     if (direct || !event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
-    if (event.dataTransfer.files.length > 1) {
-      workspace.actionError = $_("chat.composer.oneFile");
-      return;
-    }
-    attachFile(event.dataTransfer.files[0]);
+    attachFiles(event.dataTransfer.files);
+  }
+
+  /** Pasted files, such as a copied screenshot, join the draft instead of the text. */
+  function pasteFiles(event: ClipboardEvent) {
+    if (direct || editing || !attaching || !event.clipboardData?.files.length) return;
+    // Caught on the way down so the editor does not also paste the clipboard's text or markup.
+    event.preventDefault();
+    event.stopPropagation();
+    attachFiles(event.clipboardData.files);
   }
 
   async function insertText(text: string) {
@@ -271,6 +286,35 @@
     await insertText(emoji);
   }
 
+  /** A server emoji goes in as an image node in the rich editor, or as its `:name:` shortcode in plain text. */
+  async function insertCustomEmoji(emoji: CustomEmoji) {
+    pickerOpen = false;
+    if (!enabled || busy) return;
+    if (!editor) {
+      await insertText(`:${emoji.name}:`);
+      return;
+    }
+    editor.chain().focus().insertContent({ type: CustomEmojiNode.name, attrs: { id: emoji.id, name: emoji.name } }).run();
+  }
+
+  const customEmojiNode = CustomEmojiNode.configure({ image: (id) => workspace.customEmojiImage(id) });
+
+  /** Sends a sticker on its own, straight away, answering the reply draft if there is one. */
+  async function sendSticker(stickerId: string) {
+    if (!enabled || busy || editing) return;
+    if (direct) {
+      refocus = true;
+      await direct.send("", undefined, stickerId);
+      return;
+    }
+    if (!channelId) return;
+    const reply = replyTo?.id;
+    refocus = true;
+    if (await workspace.run("message", "send_message", { channelId, text: "", stickerId, ...(reply ? { replyTo: reply } : {}) }) && reply) {
+      oncancelreply?.();
+    }
+  }
+
   function insertTimestamp(token: string) {
     const before = editor ? editorCharBefore(editor) : message.slice(0, field?.selectionStart ?? message.length).slice(-1);
     void insertText(paddedTimestamp(token, before));
@@ -279,7 +323,9 @@
   /** The draft's HTML, or undefined when it has no formatting; reports an error and returns null when it has too much. */
   function draftHtml(text: string) {
     const markup = rich && text && editor ? formattedHtml(editor) : undefined;
-    const html = markup ? sanitizeChatHtml(markup) || undefined : undefined;
+    // Typed `:name:` shortcodes in an unformatted draft become server emojis.
+    const typed = rich && text && !markup ? replaceTypedShortcodes(text, workspace.customEmojis)?.html : undefined;
+    const html = markup ? sanitizeChatHtml(markup) || undefined : typed;
     if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
     if (direct) formattingError = $_("chat.composer.tooMuchFormatting");
     else workspace.actionError = $_("chat.composer.tooMuchFormatting");
@@ -312,7 +358,7 @@
       await saveEdit(editing, text);
       return;
     }
-    if (!enabled || busy || draftTooLong || (!text && !file)) return;
+    if (!enabled || busy || draftTooLong || (!text && !files.length)) return;
     const html = draftHtml(text);
     if (html === null) return;
     if (direct) {
@@ -326,17 +372,17 @@
     }
     const snapshot = workspace.view.snapshot;
     if (!snapshot || !channelId) return;
-    const attachment = file;
-    if (attachment && !attaching) {
+    const attachments = files;
+    if (attachments.length && !attaching) {
       workspace.actionError = $_("chat.composer.noUpload");
       return;
     }
-    if (attachment && !validAttachment(attachment)) return;
+    if (!attachments.every(validAttachment)) return;
     const mentions = draftMentions();
     const reply = replyTo?.id;
     const payload = { channelId, text, html, ...(reply ? { replyTo: reply } : {}), ...(mentions ? { mentions } : {}) };
     const limit = workspace.maxWebSocketBytes;
-    if (!attachment && limit !== undefined) {
+    if (!attachments.length && limit !== undefined) {
       const request = JSON.stringify({ version: 1, id: Number.MAX_SAFE_INTEGER, type: "message.send", payload });
       if (new TextEncoder().encode(request).byteLength > limit) {
         workspace.actionError = $_("chat.composer.tooLarge");
@@ -345,14 +391,14 @@
     }
     const origin = workspace.serverOrigin;
     refocus = true;
-    const sent = attachment
-      ? await workspace.runAction("message", () => uploadAttachment(origin, snapshot.connectionId, channelId, text, attachment, html,
+    const sent = attachments.length
+      ? await workspace.runAction("message", () => uploadAttachments(origin, snapshot.connectionId, channelId, text, attachments, html,
         { replyTo: reply, mentions }))
       : await workspace.run("message", "send_message", payload);
     if (sent) {
       editor?.commands.clearContent();
       message = "";
-      file = undefined;
+      files = [];
       plainMentions = [];
       mention = null;
       if (reply) oncancelreply?.();
@@ -362,25 +408,31 @@
 
 {#snippet actions()}
   {#if attaching && !editing}
-    <input type="file" hidden bind:this={fileInput} onchange={(event) => {
-      attachFile(event.currentTarget.files?.[0]);
+    <input type="file" multiple hidden bind:this={fileInput} onchange={(event) => {
+      attachFiles(event.currentTarget.files ?? []);
       event.currentTarget.value = "";
     }} />
-    <IconButton label={$_("chat.composer.attach")} disabled={!enabled || busy} onclick={() => fileInput?.click()}><Paperclip size={17} /></IconButton>
+    <IconButton label={$_("chat.composer.attach")} disabled={!enabled || busy || files.length >= maxAttachmentsPerMessage}
+      onclick={() => fileInput?.click()}><Paperclip size={17} /></IconButton>
   {/if}
   <EmojiPicker bind:open={pickerOpen} disabled={!enabled || busy} onpick={(emoji) => void insertEmoji(emoji)}
+    customEmojis={workspace.customEmojis} oncustom={(emoji) => void insertCustomEmoji(emoji)}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })}>
     <Smile size={17} />
   </EmojiPicker>
+  {#if !editing && workspace.customEmojis.some(({ kind }) => kind === "sticker")}
+    <StickerPicker stickers={workspace.customEmojis} disabled={!enabled || busy} onpick={(id) => void sendSticker(id)}
+      triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
+  {/if}
   <TimestampPicker disabled={!enabled || busy} oninsert={insertTimestamp}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
   <Button type="submit" class="send-button" variant="default" aria-label={sendLabel} title={sendLabel}
-    disabled={!enabled || (!message.trim() && !file && !editing?.attachment) || busy || draftTooLong}>
+    disabled={!enabled || (!message.trim() && !files.length && !editing?.attachment) || busy || draftTooLong}>
     {#if editing}<Check size={17} />{:else}<Send size={17} />{/if}
   </Button>
 {/snippet}
 
-<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile}>
+<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile} onpastecapture={pasteFiles}>
   {#if editing}
     <div class="reply-draft" role="status">
       <Pencil size={14} aria-hidden="true" />
@@ -414,15 +466,11 @@
       {/each}
     </ul>
   {/if}
-  {#if file}
-    <div class="attachment-draft">
-      <Paperclip size={15} />
-      <span class="truncate">{file.name}</span>
-      <IconButton label={$_("chat.composer.removeAttachment")} disabled={busy} onclick={() => { file = undefined; }}><X size={15} /></IconButton>
-    </div>
+  {#if files.length}
+    <DraftAttachments {files} disabled={busy} onremove={(removed) => { files = files.filter((file) => file !== removed); }} />
   {/if}
   {#if rich}
-    <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} extensions={[MentionNode]}
+    <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} extensions={[MentionNode, customEmojiNode]}
       onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
         message = editorText(draft);
         formattingError = "";
@@ -440,10 +488,11 @@
 </form>
 
 <style>
+  .composer :global(.composer-custom-emoji img) { display: inline-block; height: 1.375em; width: auto; max-width: 4em; vertical-align: -.3em; object-fit: contain; }
   .composer.formatted { grid-template-columns: minmax(0, 1fr); }
   .message-actions { display: flex; align-items: center; gap: .25rem; margin-inline-start: auto; }
   .draft-limit { color: var(--destructive); font-size: var(--type-caption); }
-  .attachment-draft, .reply-draft { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .reply-draft { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
   .reply-draft {
     min-width: 0;
     padding: .35rem .35rem .35rem .65rem;
@@ -493,5 +542,4 @@
   .mention-suggestions button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius-sm); text-align: start; }
   .mention-suggestions [aria-selected="true"] button { background: var(--control-selected); }
   .mention-kind { margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--type-small); }
-  .attachment-draft :global(svg) { flex: none; }
 </style>

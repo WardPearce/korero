@@ -9,7 +9,9 @@ const list = <S extends Parameters<typeof t.Array>[0]>(items: S, maxItems: numbe
 const optional = t.Optional;
 const nullable = <S extends Parameters<typeof t.Optional>[0]>(schema: S) => t.Union([schema, t.Null()]);
 const empty = object({});
-export const id = t.String({ pattern: "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$" });
+const uuidBody = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
+export const uuid = new RegExp(`^${uuidBody}$`);
+export const id = t.String({ pattern: uuid.source });
 export const token = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
 const displayName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$" });
 const deviceName = displayName;
@@ -23,6 +25,14 @@ export const bytesPerMiB = 1024 * 1024;
 export const defaultAttachmentMiB = 4;
 export const maxSupportedAttachmentMiB = 32;
 export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
+/** Files one channel message can carry. */
+export const maxAttachmentsPerMessage = 10;
+/** Longest side, in pixels, of an uploaded custom emoji and custom sticker. */
+export const customEmojiMaxSide = 128;
+export const customStickerMaxSide = 320;
+export const customEmojiName = /^[a-z0-9_]{2,32}$/;
+/** A reaction that names a custom emoji by its ID. */
+export const customReaction = new RegExp(`^custom:${uuidBody}$`);
 export const maxProfilePictureBytes = 192 * 1024;
 export const maxScreenVideoBitrate = 12000000;
 const richMessageHtml = optional(text(32768));
@@ -59,10 +69,16 @@ export const httpBodies = {
   serverBanner: object({ bannerImageUrl: nullable(text(512)) }),
   channelPermissions: object({ changes: list(object({ role: roleName, permission: t.UnionEnum([...channelPermissions]),
     allow: nullable(t.Boolean()) }), 512, 1) }),
+  customEmojiUpload: object({
+    kind: t.UnionEnum(["emoji", "sticker"]), name: text(32),
+    data: t.String({ minLength: 4, maxLength: attachmentDataLength(4194304), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+  }),
   attachmentUpload: object({
     connectionId: id, channelId: id, text: text(8192, 0), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions,
-    name: t.String({ minLength: 1, maxLength: 255, pattern: "^[^\\u0000-\\u001f\\u007f/:\\\\]+$" }),
-    data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+    files: list(object({
+      name: t.String({ minLength: 1, maxLength: 255, pattern: "^[^\\u0000-\\u001f\\u007f/:\\\\]+$" }),
+      data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+    }), maxAttachmentsPerMessage, 1),
   }),
 };
 export const auditQuery = object({
@@ -161,12 +177,16 @@ export const payloads = {
   "admin.diagnostics": empty,
   "admin.audit": object({ before: optional(int(1, Number.MAX_SAFE_INTEGER)) }),
   "server.settings": object({ name: optional(displayName) }),
-  "message.send": object({ channelId: id, text: text(8192), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions }),
+  "message.send": object({ channelId: id, text: text(8192, 0), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions,
+    stickerId: optional(id) }),
   "message.history": object({ channelId: id, before: optional(int(1, Number.MAX_SAFE_INTEGER)), beforeId: optional(id) }),
   "message.context": object({ channelId: id, messageId: id }),
   "message.pins": object({ channelId: id, before: optional(object({ id, pinnedAt: int(1, Number.MAX_SAFE_INTEGER) })) }),
   "message.pin": object({ channelId: id, messageId: id, pinned: t.Boolean() }),
-  "message.react": object({ channelId: id, messageId: id, emoji: text(32), reacted: t.Boolean() }),
+  "emoji.list": object({ after: optional(id) }),
+  "emoji.rename": object({ id, name: text(32) }),
+  "emoji.delete": object({ id }),
+  "message.react": object({ channelId: id, messageId: id, emoji: t.Union([text(32), t.String({ pattern: customReaction.source })]), reacted: t.Boolean() }),
   "message.search": object({ channelId: id, query: t.String({ minLength: 1, maxLength: 100, pattern: "\\S" }),
     before: optional(object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) })) }),
   "message.delete": object({ messageId: id }),

@@ -3,6 +3,9 @@
   import { onMount, tick, untrack } from "svelte";
   import ChatMessage from "./ChatMessage.svelte";
   import ChatComposer from "./ChatComposer.svelte";
+  import MessageEmbeds from "./embeds/MessageEmbeds.svelte";
+  import { followEmbeds } from "#lib/chat/follow-embeds";
+  import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
@@ -166,8 +169,16 @@
 
   function attachLog(element: HTMLDivElement) {
     list = element;
+    let atLatest = true;
+    const record = () => { atLatest = element.scrollHeight - element.scrollTop - element.clientHeight < 2; };
+    element.addEventListener("scroll", record);
+    const stopFollowing = followEmbeds(element, () => atLatest);
     void scrollToBottom();
-    return () => { if (list === element) list = undefined; };
+    return () => {
+      element.removeEventListener("scroll", record);
+      stopFollowing();
+      if (list === element) list = undefined;
+    };
   }
 
   async function scrollToBottom() {
@@ -317,9 +328,9 @@
     await directRequest(scope.connectionId, "direct.delete", { accountId, id: message.id });
   }
 
-  async function send(text: string, html?: string) {
-    if ((mode !== "verified" && mode !== "unverified") || !conversation || !canSend || pending || !text) return false;
-    const content = encodeDirectContent(text, html);
+  async function send(text: string, html?: string, stickerId?: string) {
+    if ((mode !== "verified" && mode !== "unverified") || !conversation || !canSend || pending || (!text && !stickerId)) return false;
+    const content = encodeDirectContent(text, html, stickerId);
     if (!fits(content)) {
       error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
       return false;
@@ -393,9 +404,14 @@
         {#if content}
           <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
             editing={editing?.message.id === message.id}
-            onedit={own && canSendDirectMessages ? () => { editing = { message, text: content.text, html: content.html }; } : undefined}
+            onedit={own && canSendDirectMessages && !content.stickerId ? () => { editing = { message, text: content.text, html: content.html }; } : undefined}
             ondelete={own ? () => remove(message) : undefined}>
-            <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
+            {#if content.stickerId}
+              <StickerMessage stickerId={content.stickerId} />
+            {:else}
+              <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
+            {/if}
+            <MessageEmbeds text={content.text} html={content.html} origin={workspace.serverOrigin} onlink={confirmLink} />
           </ChatMessage>
         {:else}
           <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>

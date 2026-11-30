@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type AnySQLiteColumn, blob, check, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { type AnySQLiteColumn, blob, check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const metadata = sqliteTable("metadata", { key: text().primaryKey(), value: text().notNull() });
 export const settings = sqliteTable("settings", { key: text().primaryKey(), value: text().notNull() });
@@ -89,6 +89,8 @@ export const messages = sqliteTable("messages", {
   text: text().notNull(), html: text(), createdAt: integer("created_at").notNull(), editedAt: integer("edited_at"), pinnedAt: integer("pinned_at"),
   // Not a foreign key: replies outlive the message they answer.
   replyToId: text("reply_to_id"),
+  /** A custom sticker's ID. Not a foreign key: deleting a sticker keeps old messages. */
+  stickerId: text("sticker_id"),
 }, (table) => [
   check("message_destination", sql`(${table.channelId} IS NULL) != (${table.recipientId} IS NULL)`),
   index("messages_channel").on(table.channelId, table.createdAt, table.id),
@@ -97,11 +99,13 @@ export const messages = sqliteTable("messages", {
   index("messages_retention").on(table.createdAt),
 ]);
 export const attachments = sqliteTable("attachments", {
-  messageId: text("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+  messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  /** The file's place in its message, from 0. */
+  position: integer().notNull().default(0),
   name: text().notNull(),
   size: integer().notNull(),
   data: blob({ mode: "buffer" }).notNull(),
-});
+}, (table) => [primaryKey({ columns: [table.messageId, table.position] })]);
 export const messageReactions = sqliteTable("message_reactions", {
   messageId: text("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
   emoji: text().notNull(),
@@ -146,3 +150,16 @@ export const hearingRestrictions = sqliteTable("hearing_restrictions", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
   actorId: text("actor_id").notNull().references(() => accounts.id),
 });
+export const customEmojis = sqliteTable("custom_emojis", {
+  id: text().primaryKey(),
+  kind: text({ enum: ["emoji", "sticker"] }).notNull(),
+  name: text().notNull(),
+  mime: text().notNull(),
+  size: integer().notNull(),
+  width: integer().notNull(),
+  height: integer().notNull(),
+  animated: integer({ mode: "boolean" }).notNull(),
+  data: blob({ mode: "buffer" }).notNull(),
+  createdBy: text("created_by").references(() => accounts.id, { onDelete: "set null" }),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [uniqueIndex("custom_emojis_name").on(table.kind, table.name)]);

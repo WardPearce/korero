@@ -4,8 +4,9 @@ import type { Config } from "./config";
 import type { Auth } from "./modules/auth";
 import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
+import { LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
 import type { Realtime } from "./modules/realtime";
-import { attachmentDataLength, auditQuery, bytesPerMiB, httpBodies, id, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
+import { attachmentDataLength, auditQuery, bytesPerMiB, customEmojiMaxSide, customStickerMaxSide, httpBodies, id, maxAttachmentsPerMessage, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "./security/errors";
 import { version as serverVersion } from "../package.json";
 
@@ -34,7 +35,11 @@ export function clientKey(address: string) {
 const requestBodyLimit = 393728;
 
 // Allow worst-case JSON escaping of the caption, formatting and filename.
-const attachmentBodyLimit = (bytes: number) => attachmentDataLength(bytes) + 262144;
+/** One upload carries up to `maxAttachmentsPerMessage` files of `bytes` each, plus the caption and file names. */
+const attachmentBodyLimit = (bytes: number) => attachmentDataLength(bytes) * maxAttachmentsPerMessage + 262144;
+/** The largest upload either kind allows, plus the JSON around it. */
+const emojiBodyLimit = (limits: Config["limits"]) =>
+  attachmentDataLength(Math.max(limits.custom_emoji_bytes, limits.custom_sticker_bytes)) + 256;
 const pictureBodyLimit = attachmentDataLength(maxProfilePictureBytes) + 256;
 
 async function readBoundedJson(request: Request, limit: number, tooLarge: () => never, allowEmpty = false) {
@@ -90,9 +95,13 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const globalAuth = new RateLimit(Math.max(240, config.limits.auth_per_minute * 8, config.server.max_users * 4), 1);
   const attachmentRequests = new RateLimit(config.limits.attachment_uploads_per_minute);
   const attachmentDownloads = new RateLimit(config.limits.attachment_downloads_per_minute);
+  const linkPreviewRequests = new RateLimit(config.limits.link_previews_per_minute);
+  const linkPreviews = new LinkPreviews(config.messaging.link_previews);
   const connectionInfoRequests = new RateLimit(30);
   const profilePictureUpdates = new RateLimit(10);
   const profilePictureDownloads = new RateLimit(300);
+  const customEmojiUploads = new RateLimit(config.limits.custom_emoji_uploads_per_minute);
+  const customEmojiDownloads = new RateLimit(600);
   const attachmentUploadsInProgress = new Set<string>();
   const hostedWritesBySource = new Map<string, number>();
   const hostedWriteLimit = config.limits.hosted_account_requests_concurrent;
@@ -100,6 +109,11 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   let hostedWritesInProgress = 0;
   const attachmentPath = "/api/v1/chat/attachments";
   const picturePath = "/api/v1/account/picture";
+  const emojiPath = "/api/v1/emojis";
+  const customEmojiInfo = { customEmojis: true, customEmojiLimits: {
+    emojiBytes: config.limits.custom_emoji_bytes, stickerBytes: config.limits.custom_sticker_bytes,
+    emojiSide: customEmojiMaxSide, stickerSide: customStickerMaxSide,
+    storageBytes: config.limits.stored_custom_emoji_bytes, count: config.limits.custom_emoji_count } } as const;
   const proxyIps = new Set(config.server.trusted_proxies.map(normalizeIp));
   const origins = new Set(config.server.origins);
   // The client is the rightmost forwarded address that is not a trusted proxy. Entries to its
@@ -175,14 +189,15 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
         if (path === hostedRegisterPath) hostedAccounts.requireOpenRegistration();
         limit(request, path === hostedRegisterPath);
       }
-      if ((path !== attachmentPath || request.method !== "POST") &&
+      if ((path !== attachmentPath || request.method !== "POST") && (path !== emojiPath || request.method !== "POST") &&
           Number(request.headers.get("content-length")) > jsonBodyLimit(path, request.method)) fail("LIMIT");
     })
     // Bound every body by bytes read, not by the client's content-length, before it is parsed.
     // Attachment and profile picture routes authenticate first and apply their own limits.
     .onParse(async ({ request }) => {
       const path = new URL(request.url).pathname.replace(/\/$/, "");
-      if ((path === attachmentPath && request.method === "POST") || (path === picturePath && request.method === "PATCH")) return;
+      if ((path === attachmentPath && request.method === "POST") || (path === picturePath && request.method === "PATCH") ||
+          (path === emojiPath && request.method === "POST")) return;
       const bodyLimit = jsonBodyLimit(path, request.method);
       if (!hostedWrite(path, request.method)) return readBoundedJson(request, bodyLimit, () => fail("LIMIT"), true);
       const client = clientIp(request);
@@ -218,13 +233,14 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       passwordRequired: auth.passwordRequired(),
       invitationPasswordBypass: true, bannerImageUrl: realtime.bannerImageUrl,
       screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true, typingIndicators: true,
-      maxWebSocketBytes: config.limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes }))
+      maxWebSocketBytes: config.limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes, ...customEmojiInfo }))
     .get("/api/v1/server/capabilities", ({ request }) => {
       const access = request.headers.get("authorization");
       if (access) bearer(request);
       return { protocolVersions: [version], websocketPath: "/api/v1/ws", audio: "opus", targetAudioBitrate: realtime.targetAudioBitrate,
         heartbeatSeconds: 25, maxWebSocketBytes: config.limits.websocket_bytes,
         udp: config.media.enable_udp, tcp: config.media.enable_tcp, textPersistence: config.messaging.persistence,
+        ...customEmojiInfo,
         ...(access ? { iceServers: config.media.ice_servers } : {}) };
     })
     .post(hostedRegisterPath, ({ body, set }) => {
@@ -297,11 +313,32 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       body: httpBodies.attachmentUpload,
       parse: parseAttachment,
     })
+    .post(emojiPath, ({ request, body }) => realtime.uploadCustomEmoji(bearer(request), body), {
+      body: httpBodies.customEmojiUpload,
+      parse: ({ request }) => {
+        customEmojiUploads.take(bearer(request).accountId);
+        return readBoundedJson(request, emojiBodyLimit(config.limits), () => fail("LIMIT"));
+      },
+    })
+    .get(emojiPath, ({ request }) => {
+      customEmojiDownloads.take(bearer(request).accountId);
+      return { customEmojis: realtime.customEmojiCatalog() };
+    })
+    .get(emojiPath + "/:id", ({ request, set, params }) => {
+      customEmojiDownloads.take(bearer(request).accountId);
+      set.headers["cache-control"] = "private, max-age=31536000, immutable";
+      return realtime.customEmojiImage(params.id);
+    }, { params: t.Object({ id }) })
     .get("/api/v1/chat/attachments/:messageId", ({ request, params, query }) => {
       const session = bearer(request);
       attachmentDownloads.take(session.accountId);
-      return realtime.downloadAttachment(session, query.connectionId, params.messageId);
-    }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id }) })
+      return realtime.downloadAttachment(session, query.connectionId, params.messageId, query.index ?? 0);
+    }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id,
+      index: t.Optional(t.Numeric({ minimum: 0, maximum: maxAttachmentsPerMessage - 1, multipleOf: 1 })) }) })
+    .get("/api/v1/chat/link-preview", async ({ request, query }) => {
+      linkPreviewRequests.take(bearer(request).accountId);
+      return { preview: await linkPreviews.preview(query.url) };
+    }, { query: t.Object({ url: t.String({ minLength: 8, maxLength: maxPreviewUrlLength }) }) })
     .patch("/api/v1/account", ({ request, body }) => auth.updateAccount(bearer(request).accountId, body.displayName.trim()), { body: httpBodies.account })
     .patch(picturePath, ({ request, body }) => auth.updateProfilePicture(bearer(request).accountId, body.data), {
       body: httpBodies.profilePicture,

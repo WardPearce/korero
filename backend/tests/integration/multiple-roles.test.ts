@@ -418,6 +418,6 @@ test("the account listing filters by search, role and ban status", () => withSer
   expect(await names(`search=${alice.account.id.slice(0, 8)}`)).toEqual(["Alice_1"]);
   expect(await names("role=Helper")).toEqual(["Bobby"]);
   expect(await names("status=banned")).toEqual(["Carol"]);
-  expect(await names("status=active&search=b")).toEqual(["Bobby"]);
+  expect(await names("status=active&search=bob")).toEqual(["Bobby"]);
   expect((await list("")).allRoles).toEqual(expect.arrayContaining(["Owner", "Member", "Guest", "Helper"]));
 }));

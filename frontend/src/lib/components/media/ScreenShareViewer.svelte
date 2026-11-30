@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
-  import { ExternalLink, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
+  import { ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -57,6 +57,10 @@
   let floatingDismissed = $state(false);
   let gridPopout = $state<ReturnType<typeof openGridPopout>>();
   let volumeSlider = $state<HTMLElement | null>(null);
+  // Where the user dragged the floating PiP, as its top-left corner. Unset keeps the default
+  // bottom-right corner.
+  let floatingPosition = $state<{ x: number; y: number }>();
+  let floatingDrag: { id: number; x: number; y: number; left: number; top: number } | undefined;
   const popouts = new SvelteMap<string, NonNullable<ReturnType<typeof openScreenPopout>> & { stream: MediaStream }>();
   const playback = new SvelteMap<string, ScreenPlayback>();
   const videos = new Map<string, HTMLVideoElement>();
@@ -213,6 +217,61 @@
     // The streams now live in their own window, so leave any in-app fullscreen view.
     fullscreenGrid = false;
     focusedShare = undefined;
+  }
+
+  const floatingMargin = 8;
+
+  function placeFloating(x: number, y: number) {
+    if (!inlineViewer) return;
+    const { width, height } = inlineViewer.getBoundingClientRect();
+    floatingPosition = {
+      x: Math.round(Math.max(floatingMargin, Math.min(window.innerWidth - width - floatingMargin, x))),
+      y: Math.round(Math.max(floatingMargin, Math.min(window.innerHeight - height - floatingMargin, y))),
+    };
+  }
+
+  function startFloatingDrag(event: PointerEvent) {
+    if (visible || event.button !== 0 || floatingDrag || !inlineViewer) return;
+    // Buttons in the header keep working; only the bare header and the grip start a drag.
+    const target = event.target as HTMLElement;
+    if (target.closest("button:not([data-floating-grip])")) return;
+    const { left, top } = inlineViewer.getBoundingClientRect();
+    floatingDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function moveFloatingDrag(event: PointerEvent) {
+    if (floatingDrag?.id !== event.pointerId) return;
+    placeFloating(floatingDrag.left + event.clientX - floatingDrag.x, floatingDrag.top + event.clientY - floatingDrag.y);
+  }
+
+  function endFloatingDrag(event: PointerEvent) {
+    if (floatingDrag?.id === event.pointerId) floatingDrag = undefined;
+  }
+
+  function floatingKey(event: KeyboardEvent) {
+    if (!inlineViewer) return;
+    const step = event.shiftKey ? 64 : 16;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step],
+    };
+    const delta = moves[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const { left, top } = inlineViewer.getBoundingClientRect();
+    placeFloating(left + delta[0], top + delta[1]);
+  }
+
+  // Keep a moved PiP on screen when the window shrinks or the PiP changes size.
+  function keepFloatingOnScreen() {
+    if (floatingPosition) placeFloating(floatingPosition.x, floatingPosition.y);
+  }
+
+  function watchFloatingSize(node: HTMLElement) {
+    const observer = new ResizeObserver(keepFloatingOnScreen);
+    observer.observe(node);
+    return () => observer.disconnect();
   }
 
   function showFullscreen(dialog: HTMLDialogElement) {
@@ -407,8 +466,20 @@
   </dialog>
 {:else if (visible && (tiles.length || error || popoutError)) || floatingTiles.length}
   <Portal to={visible && inlineTarget ? inlineTarget : "body"} disabled={visible && !inlineTarget}>
-    <section class={["share-viewer", { floating: !visible }]} aria-label={$_("screen.viewer.sharing")} bind:this={inlineViewer}>
-      <header class="viewer-header">
+    <section class={["share-viewer", { floating: !visible, moved: !visible && floatingPosition }]} aria-label={$_("screen.viewer.sharing")}
+      bind:this={inlineViewer}
+      style:left={!visible && floatingPosition ? `${floatingPosition.x}px` : undefined}
+      style:top={!visible && floatingPosition ? `${floatingPosition.y}px` : undefined}
+      {@attach (node) => visible ? undefined : watchFloatingSize(node)}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <header class="viewer-header" onpointerdown={startFloatingDrag} onpointermove={moveFloatingDrag}
+        onlostpointercapture={endFloatingDrag}>
+        {#if !visible}
+          <button type="button" class="floating-grip" data-floating-grip aria-label={$_("screen.viewer.move")}
+            title={$_("screen.viewer.moveHint")} onkeydown={floatingKey}>
+            <GripVertical size={16} aria-hidden="true" />
+          </button>
+        {/if}
         <h2>{$_("screen.viewer.title")}</h2>
         {#if inlinePlaying.length > 1}
           <Button size="sm" variant="outline" data-fullscreen="true" onclick={openFullscreenGrid}>
@@ -445,6 +516,8 @@
   </Portal>
 {/if}
 
+<svelte:window onresize={keepFloatingOnScreen} />
+
 <style>
   .share-viewer, .share-fullscreen {
     display: flex;
@@ -466,6 +539,22 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-floating);
   }
+  .floating.moved { right: auto; bottom: auto; }
+  .floating .viewer-header { cursor: grab; touch-action: none; user-select: none; }
+  .floating .viewer-header:active { cursor: grabbing; }
+  .floating-grip {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.75rem;
+    margin-left: -4px;
+    border-radius: var(--radius-sm);
+    color: var(--muted-foreground);
+    cursor: inherit;
+  }
+  .floating-grip:hover { color: var(--foreground); }
+  .floating-grip:focus-visible { outline: var(--focus-ring); outline-offset: 0; }
   .viewer-header, .tile-header { display: flex; align-items: center; gap: 6px; }
   .viewer-header { padding: 6px var(--ui-gap); }
   .viewer-header h2 { flex: 1; min-width: 0; font-size: var(--type-small); font-weight: 650; }

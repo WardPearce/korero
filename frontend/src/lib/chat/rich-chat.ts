@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { isCustomEmojiId } from "./custom-emojis";
 
 export const maxChatTextLength = 2000;
 export const maxChatHtmlLength = 32768;
@@ -22,10 +23,10 @@ export function sanitizeChatMarkup(html: string) {
   const fragment = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: ["p", "br", "strong", "b", "em", "i", "u", "s", "del", "code", "pre",
       "blockquote", "ul", "ol", "li", "a", "span"],
-    ALLOWED_ATTR: ["href", "start", "data-mention"],
+    ALLOWED_ATTR: ["href", "start", "data-mention", "data-emoji"],
     ALLOWED_URI_REGEXP: httpUrl,
-    // Values are checked against `mentionAttribute` below rather than as URLs.
-    ADD_URI_SAFE_ATTR: ["data-mention"],
+    // Values are checked below rather than as URLs.
+    ADD_URI_SAFE_ATTR: ["data-mention", "data-emoji"],
     ALLOW_ARIA_ATTR: false,
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
@@ -34,6 +35,10 @@ export function sanitizeChatMarkup(html: string) {
   // Mirrors the server: only spans may carry a mention, and only in the `kind:target` form.
   for (const element of fragment.querySelectorAll("[data-mention]")) {
     if (element.localName !== "span" || !mentionAttribute.test(element.getAttribute("data-mention") ?? "")) element.removeAttribute("data-mention");
+  }
+  // Custom emoji spans name the emoji by its UUID, as the server allows.
+  for (const element of fragment.querySelectorAll("[data-emoji]")) {
+    if (element.localName !== "span" || !isCustomEmojiId(element.getAttribute("data-emoji"))) element.removeAttribute("data-emoji");
   }
   for (const link of fragment.querySelectorAll("[href]")) {
     const destination = link.localName === "a" ? chatLinkUrl(link.getAttribute("href") ?? "") : undefined;

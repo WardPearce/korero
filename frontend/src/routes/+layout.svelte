@@ -41,6 +41,7 @@
   import { HostedAccount, type AccountPreferences, type BookmarkPassword } from "#lib/identity/hosted-account";
   import { identityModeKey, readLocalIdentity, rememberIdentityMode, type LocalProfile } from "#lib/identity/local-identity";
   import { createProfilePictureCache } from "#lib/identity/profile-picture";
+  import { createCustomEmojiImageCache } from "#lib/chat/custom-emojis";
   import { browserServerOrigin, browserSessions } from "#lib/connection/browser-session";
   import { certificateApproval, inspectServer, trustServer, type CertificateContact } from "#lib/connection/server-trust";
   import { applyAppearance, readAppearance, saveAppearance, type Appearance } from "#lib/theme";
@@ -177,10 +178,16 @@
   let me = $derived(view.snapshot?.account);
   let online = $derived(view.phase === "online");
   const profilePictureCache = createProfilePictureCache();
+  const customEmojiImages = createCustomEmojiImageCache(async (id, origin) => {
+    const { data, error } = await apiFor(origin!).emojis.get(id);
+    if (error || !data) throw requestError(error);
+    return data;
+  });
+  const customEmojis = $derived(view.snapshot?.customEmojis ?? []);
   const avatarIds = $derived(new Map(view.snapshot?.presence.map(({ accountId, avatarId }) => [accountId, avatarId])));
   let serverPermissions = $derived(view.snapshot?.serverPermissions ?? []);
   let canAdminister = $derived(online && Boolean(serverInfo?.serverAdministration) &&
-    (["manageRoles", "manageSettings", "manageInvitations"].some((permission) => serverPermissions.includes(permission)) ||
+    (["manageRoles", "manageSettings", "manageInvitations", "manageEmojis"].some((permission) => serverPermissions.includes(permission)) ||
       Boolean(serverInfo?.extendedServerAdministration && serverPermissions.includes("viewAdmin"))));
   let onWorkspace = $derived(page.route.id === "/");
   // Saved servers, plus connections the user chose not to save.
@@ -265,6 +272,9 @@
     avatarId(accountId) { return accountId === me?.id ? me.avatarId : avatarIds.get(accountId); },
     profilePicture: profilePictureCache.get,
     cacheProfilePicture: profilePictureCache.set,
+    get customEmojis() { return customEmojis; },
+    get customEmojiLimits() { return serverInfo?.customEmojiLimits; },
+    customEmojiImage(id) { return customEmojiImages.get(id, serverOrigin); },
     get maxAttachmentBytes() { return view.snapshot?.maxAttachmentBytes ?? serverInfo?.maxAttachmentBytes ?? 0; },
     get richChat() { return serverInfo?.richChat === true; },
     get maxWebSocketBytes() { return serverInfo?.maxWebSocketBytes; },
@@ -1154,10 +1164,13 @@
       if (command === "leave_channel") return session.leaveChannel();
       if (command === "set_presence") return session.setPresence(args);
       if (command === "send_message") return session.channel(args?.channelId as string).send({ text: args?.text as string, html: args?.html as string | undefined,
-        replyTo: args?.replyTo as string | undefined, mentions: args?.mentions as { accounts?: string[]; roles?: string[] } | undefined });
+        replyTo: args?.replyTo as string | undefined, mentions: args?.mentions as { accounts?: string[]; roles?: string[] } | undefined,
+        stickerId: args?.stickerId as string | undefined });
       if (command === "edit_message") return session.editMessage(args?.messageId as string, args?.text as string, args?.html as string | undefined,
         args?.mentions as { accounts?: string[]; roles?: string[] } | undefined);
       if (command === "delete_message") return session.deleteMessage(args?.messageId as string);
+      if (command === "rename_emoji") return session.renameCustomEmoji(args?.id as string, args?.name as string);
+      if (command === "delete_emoji") return session.deleteCustomEmoji(args?.id as string);
       if (command === "react_message") return session.reactToMessage(args?.channelId as string, args?.messageId as string,
         args?.emoji as string, args?.reacted === true);
       if (command === "pin_message") return session.setMessagePin(args?.channelId as string, args?.messageId as string, args?.pinned === true);

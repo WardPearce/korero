@@ -5,6 +5,7 @@
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import SelectField from "#lib/components/fields/SelectField.svelte";
+  import CustomEmojiManager from "./CustomEmojiManager.svelte";
   import VoiceBitrateField from "#lib/components/fields/VoiceBitrateField.svelte";
   import MotdEditor from "./MotdEditor.svelte";
   import { onMount, tick, untrack } from "svelte";
@@ -38,6 +39,7 @@
     { id: "metrics", label: "admin.tabs.metrics", permission: "viewAdmin" },
     { id: "audit", label: "audit.label", permission: "viewAdmin" },
     { id: "invitation", label: "audit.categories.invitation", permission: "manageInvitations" },
+    { id: "emojis", label: "admin.tabs.emojis", permission: "manageEmojis" },
   ] as const;
   type Tab = typeof tabs[number]["id"];
   type Roles = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["accounts"]["get"]>>["data"], { accounts: unknown }>;
@@ -49,7 +51,7 @@
     { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
     { label: "admin.groups.channels", permissions: ["createChannels", "editChannels", "removeChannels"] },
     { label: "permissions.groups.moderation", permissions: ["move", "mute", "kick", "ban"] },
-    { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "viewAdmin"] },
+    { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "manageEmojis", "viewAdmin"] },
   ] satisfies { label: string; permissions: Permission[] }[];
   const roleTemplates: RoleDefinition[] = $derived([
     { name: $_("admin.templates.listener"), permissions: ["join"] },
@@ -621,6 +623,8 @@
           </div>
         </form>
       {/if}
+    {:else if tab === "emojis" && permissions.includes("manageEmojis")}
+      <CustomEmojiManager {origin} />
     {:else if tab === "metrics" && extended && permissions.includes("viewAdmin")}
       <ServerMetrics {origin} />
     {:else if tab === "audit" && extended && permissions.includes("viewAdmin")}

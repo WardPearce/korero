@@ -27,6 +27,7 @@ const menuItem = (page: Page, name: string) => page.locator('[data-slot="context
   .getByRole("menuitem", { name, exact: true });
 const channelLog = (page: Page) => page.getByRole("log", { name: "Channel messages" });
 const directLog = (page: Page) => page.getByRole("log", { name: "Direct messages" });
+const animatedGif = Buffer.from("R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAHgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQBHgABACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7", "base64");
 
 function monitor(page: Page) {
   page.setDefaultTimeout(10000);
@@ -130,6 +131,35 @@ try {
   await enroll(alice, "Alice SDK", server.origin, server.setupToken);
   await enroll(bob, "Bobby SDK", server.origin);
   console.log("PASS local key generation, owner bootstrap, and member enrollment");
+
+  await exactButton(alice, "Server settings").click();
+  await exactButton(alice, "Emojis & stickers").click();
+  const library = alice.getByRole("region", { name: "Emojis & stickers" });
+  const uploadImage = async (name: string) => {
+    await library.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+    await library.getByLabel("Image", { exact: true }).setInputFiles({
+      name: name + ".gif", mimeType: "image/gif", buffer: animatedGif,
+    });
+    await library.getByRole("button", { name: "Upload", exact: true }).click();
+    await library.getByText(name, { exact: true }).waitFor();
+  };
+  await uploadImage("animated_wave");
+  await library.getByRole("radiogroup", { name: "Kind" }).getByText("Sticker", { exact: true }).click();
+  await uploadImage("animated_sticker");
+  await exactButton(alice, "Back to chat").click();
+  assert.equal(await exactButton(bob, "Server settings").count(), 0);
+
+  await exactButton(bob, "Choose emoji").click();
+  await exactButton(bob, "Server").click();
+  await exactButton(bob, ":animated_wave:").click();
+  await exactButton(bob, "Send message").click();
+  await channelLog(alice).getByRole("img", { name: ":animated_wave:", exact: true })
+    .evaluate((image: HTMLImageElement) => image.decode());
+  await exactButton(bob, "Choose a sticker").click();
+  await exactButton(bob, "animated_sticker").click();
+  await channelLog(alice).getByRole("img", { name: "animated_sticker", exact: true })
+    .evaluate((image: HTMLImageElement) => image.decode());
+  console.log("PASS owner uploads animated media and a member sends a custom emoji and sticker");
 
   await send(alice, "SDK channel original");
   await channelLog(bob).getByText("SDK channel original", { exact: true }).waitFor();
@@ -269,10 +299,56 @@ try {
   assert.equal(await Bun.file((await downloaded.path())!).text(), "SDK attachment round trip");
   console.log("PASS attachment upload and cross-client download with byte equality");
 
+  await until(() => exactButton(alice, "Attach file").isEnabled(), Boolean);
+  await alice.locator(".composer input[type=file]").setInputFiles({
+    name: "sdk-e2e.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  });
+  await exactButton(alice, "Send message").click();
+  const imagePreview = channelLog(bob).getByRole("button", { name: "View sdk-e2e.png", exact: true });
+  await imagePreview.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+  await imagePreview.click();
+  const viewer = bob.getByRole("dialog", { name: "sdk-e2e.png" });
+  await exactButton(bob, "Zoom in").click();
+  await viewer.getByRole("status").or(viewer.locator("output")).filter({ hasText: "125%" }).waitFor();
+  await bob.keyboard.press("Escape");
+  await viewer.waitFor({ state: "hidden" });
+
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await alice.locator(".composer input[type=file]").setInputFiles(["first", "second"].map((name) => ({
+    name: `gallery-${name}.png`, mimeType: "image/png", buffer: pixel })));
+  // Both drafts can be previewed before sending, stepping between them in the viewer.
+  await exactButton(alice, "Preview gallery-first.png").click();
+  const draftViewer = alice.getByRole("dialog", { name: "gallery-first.png" });
+  await draftViewer.getByText("1 of 2", { exact: true }).waitFor();
+  await alice.keyboard.press("ArrowRight");
+  await alice.getByRole("dialog", { name: "gallery-second.png" }).waitFor();
+  await alice.keyboard.press("Escape");
+  await exactButton(alice, "Send message").click();
+  const gallery = channelLog(bob).getByRole("list", { name: "Gallery of 2 files", exact: true });
+  await gallery.getByRole("button", { name: "View gallery-second.png", exact: true }).click();
+  await bob.getByRole("dialog", { name: "gallery-second.png" }).waitFor();
+  await exactButton(bob, "Next").click();
+  await bob.getByRole("dialog", { name: "gallery-first.png" }).waitFor();
+  await bob.keyboard.press("Escape");
+  await exactButton(bob, "gallery-second.png").waitFor();
+  console.log("PASS multiple attachments previewed before sending and shown as one gallery");
+
+  await send(alice, "Watch https://youtu.be/dQw4w9WgXcQ");
+  // The embed waits for a click, so no YouTube frame exists until then.
+  await channelLog(bob).getByRole("button", { name: "Play YouTube video", exact: true }).waitFor();
+  assert.equal(await bob.locator("iframe").count(), 0);
+  console.log("PASS image attachment preview with zoomable viewer, and click-to-load YouTube embed");
+
   const codes = await Promise.all([safetyCode(alice, "Bobby SDK"), safetyCode(bob, "Alice SDK")]);
   assert.match(codes[0]!, /[a-f0-9]/i);
   assert.equal(codes[0], codes[1]);
   await Promise.all([verify(alice, codes[1]!), verify(bob, codes[0]!)]);
+  await exactButton(bob, "Choose a sticker").click();
+  await exactButton(bob, "animated_sticker").click();
+  await directLog(alice).getByRole("img", { name: "animated_sticker", exact: true })
+    .evaluate((image: HTMLImageElement) => image.decode());
+  console.log("PASS custom sticker in an encrypted direct message");
   await send(alice, "SDK private original", true);
   await directLog(bob).getByText("SDK private original", { exact: true }).waitFor();
   await edit(alice, "SDK private original", "SDK private edited", true);

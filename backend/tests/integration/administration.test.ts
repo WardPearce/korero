@@ -167,7 +167,7 @@ test("built-in role permissions apply to connected accounts and protect the regi
       expect(await guestWs.rpc("state.get")).toMatchObject({ account: { role: "Guest" }, canSendText: true });
       await guestWs.rpc("message.send", { channelId: LOBBY, text: "Hello" });
 
-      const upload = { channelId: LOBBY, connectionId: memberWs.state.connectionId, name: "test.txt", data: "YQ==", text: "" };
+      const upload = { channelId: LOBBY, connectionId: memberWs.state.connectionId, files: [{ name: "test.txt", data: "YQ==" }], text: "" };
       const attachmentPath = "/api/v1/chat/attachments";
       expect((await server.call(attachmentPath, upload, member.accessToken)).response.status).toBe(200);
       const screen = { kind: "video", direction: "send" };

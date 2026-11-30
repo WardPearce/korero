@@ -1,11 +1,15 @@
 <script lang="ts">
   import { _, locale } from "#lib/i18n";
-  import { ChevronRight, CircleAlert, Download, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
+  import { ChevronRight, CircleAlert, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
+  import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
+  import MessageAttachments from "./MessageAttachments.svelte";
+  import MessageEmbeds from "./embeds/MessageEmbeds.svelte";
+  import { followEmbeds } from "#lib/chat/follow-embeds";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
@@ -148,9 +152,11 @@
     });
     element.addEventListener("scroll", recordScrollPosition);
     observer.observe(element);
+    const stopFollowing = followEmbeds(element, () => followingLatest && !showingHistory);
     void scrollMessages();
     return () => {
       observer.disconnect();
+      stopFollowing();
       element.removeEventListener("scroll", recordScrollPosition);
       if (messageList === element) messageList = undefined;
     };
@@ -323,7 +329,7 @@
   function startEdit(entry: Message) {
     if (!entry.channelId) return;
     replying = null;
-    editingMessage = { channelId: entry.channelId, id: entry.id, text: entry.text, html: entry.html ?? undefined, attachment: Boolean(entry.attachment) };
+    editingMessage = { channelId: entry.channelId, id: entry.id, text: entry.text, html: entry.html ?? undefined, attachment: Boolean(entry.attachments?.length) };
   }
 
   async function saveEdit(messageId: string, text: string, html?: string, mentions?: MessageMentions) {
@@ -335,7 +341,7 @@
     if (!entry.channelId) return;
     editingMessage = null;
     replying = { channelId: entry.channelId, id: entry.id, name: authorName(entry),
-      text: entry.text.slice(0, 120) || entry.attachment?.name || "" };
+      text: entry.text.slice(0, 120) || entry.attachments?.[0]?.name || "" };
     focusComposer();
   }
 
@@ -440,19 +446,22 @@
             onreply={canChat ? () => startReply(entry) : undefined}
             previous={displayedMessages[index - 1]} name={authorName(entry)}
             editing={editDraft?.id === entry.id}
-            onedit={own && canChat ? () => startEdit(entry) : undefined}
+            onedit={own && canChat && !entry.stickerId ? () => startEdit(entry) : undefined}
             onpin={currentChannel?.canPinMessages && !pending ? () => {
               void run("message-pin", "pin_message", { channelId: entry.channelId, messageId: entry.id, pinned: !entry.pinnedAt });
             } : undefined}
             ondelete={own || currentChannel?.canDeleteMessages
               ? () => changeMessage("message-delete", "delete_message", { messageId: entry.id }) : undefined}>
-            <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
-            {#if entry.attachment && snapshot}
+            {#if entry.stickerId}
+              <StickerMessage stickerId={entry.stickerId} />
+            {:else}
+              <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
+            {/if}
+            <MessageEmbeds text={entry.text} html={entry.html} origin={workspace.serverOrigin} />
+            {#if entry.attachments?.length && snapshot}
               {@const connectionId = snapshot.connectionId}
-              <Button type="button" variant="outline" class="chat-attachment" disabled={!canChat || Boolean(pending)}
-                onclick={() => workspace.runAction("attachment-download", () => downloadAttachment(workspace.serverOrigin, connectionId, entry))}>
-                <Download size={15} /><span class="truncate">{entry.attachment.name}</span>
-              </Button>
+              <MessageAttachments origin={workspace.serverOrigin} {connectionId} message={entry} disabled={!canChat || Boolean(pending)}
+                ondownload={(file) => workspace.runAction("attachment-download", () => downloadAttachment(workspace.serverOrigin, connectionId, file))} />
             {/if}
           </ChatMessage>
         {/each}

@@ -1,4 +1,5 @@
 import { createContext, type Snippet } from "svelte";
+import type { CustomEmoji, CustomEmojiLimits } from "korero-chat/source";
 import type { DirectMessageChange, Member, MemberRequest, VoiceState } from "./connection/client";
 import type { DeviceLink } from "./identity/device-link";
 import type { VoicePresence } from "./media/voice-shortcuts";
@@ -31,6 +32,11 @@ interface Workspace {
   avatarId(accountId: string): string | null | undefined;
   profilePicture(origin: string, accountId: string, avatarId?: string | null): Promise<string | undefined>;
   cacheProfilePicture(origin: string, accountId: string, avatarId: string | null, data: string | null): void;
+  /** The focused server's custom emojis and stickers. */
+  readonly customEmojis: readonly CustomEmoji[];
+  readonly customEmojiLimits: CustomEmojiLimits | undefined;
+  /** A data URL for a custom emoji or sticker on the focused server, or undefined when it can't be loaded. */
+  customEmojiImage(id: string): Promise<string | undefined>;
   readonly maxAttachmentBytes: number;
   readonly richChat: boolean;
   readonly maxWebSocketBytes: number | undefined;
