@@ -4,6 +4,7 @@
   import { Activity, Ban, BellOff, BellRing, HeadphoneOff, LogOut, MessageCircle, MicOff, MonitorUp, Shield, Volume2 } from "@lucide/svelte";
   import { tick } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
+  import { isBaseRole, roleName } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
@@ -37,7 +38,7 @@
   const pokeWait = $derived(pokes.cooldown(workspace.serverOrigin));
   const pokesMuted = $derived(Boolean(workspace.serverId) && pokes.isMuted(workspace.serverId, member.accountId));
   const canModerate = $derived(!ownAccount && outranks(snapshot, member.role));
-  const displayedRole = $derived(member.role === "Guest" || member.role === "Member" ? undefined : member.role);
+  const displayedRole = $derived(!member.role || isBaseRole(member.role) ? undefined : roleName(snapshot?.roles, member.role, $_("roles.unknown")));
   const roles = $derived(canModerate ? snapshot?.assignableRoles ?? [] : []);
   const heldRoles = $derived(member.roles ?? (member.role ? [member.role] : []));
   const canMute = $derived(canModerate && channel.canMute);
@@ -165,7 +166,7 @@
               {@const held = heldRoles.includes(role)}
               <ContextMenu.CheckboxItem checked={held}
                 onCheckedChange={(checked) => act({ kind: checked ? "role.add" : "role.remove", payload: { accountId: member.accountId, role } })}>
-                {role}
+                {roleName(snapshot?.roles, role, $_("roles.unknown"))}
               </ContextMenu.CheckboxItem>
             {/each}
           </ContextMenu.SubContent>

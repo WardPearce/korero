@@ -21,6 +21,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
   import { mentionsMe, type MentionKind, type MessageMentions } from "#lib/chat/mentions";
+  import { roleName } from "#lib/roles";
   import { voiceApp } from "#lib/connection/platform";
   import { playUiSound } from "#lib/ui-sounds";
   import { getWorkspace } from "#lib/workspace";
@@ -341,7 +342,7 @@
   }
 
   function mentionLabel(kind: MentionKind, target: string) {
-    if (kind === "role") return { label: target, me: myRoles.includes(target) };
+    if (kind === "role") return { label: roleName(snapshot?.roles, target, $_("roles.unknown")), me: myRoles.includes(target) };
     const label = target === me?.id ? me.displayName : snapshot?.presence.find((person) => person.accountId === target)?.displayName;
     return { label, me: target === me?.id };
   }

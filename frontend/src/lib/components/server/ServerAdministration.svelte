@@ -18,6 +18,7 @@
   import { getWorkspace } from "#lib/workspace";
   import { banDurationOptions, banDurations, banPayload, type BanDuration } from "#lib/ban-duration";
   import { permissionLabels as sharedPermissionLabels } from "#lib/permissions";
+  import { roleName as catalogRoleName } from "#lib/roles";
 
   let { origin, title, permissions, bannerSupported, bannerImageUrl, extended, onclose }: {
     origin: string;
@@ -44,6 +45,7 @@
   type Tab = typeof tabs[number]["id"];
   type Roles = Extract<Awaited<ReturnType<ReturnType<typeof apiFor>["admin"]["accounts"]["get"]>>["data"], { accounts: unknown }>;
   type RoleDefinition = Roles["customRoles"][number];
+  type RoleTemplate = Pick<RoleDefinition, "name" | "permissions">;
   type Permission = RoleDefinition["permissions"][number];
   const permissionLabels: Record<Permission, string> = sharedPermissionLabels;
   const permissionGroups = [
@@ -53,7 +55,7 @@
     { label: "permissions.groups.moderation", permissions: ["move", "mute", "kick", "ban"] },
     { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "manageEmojis", "viewAdmin"] },
   ] satisfies { label: string; permissions: Permission[] }[];
-  const roleTemplates: RoleDefinition[] = $derived([
+  const roleTemplates: RoleTemplate[] = $derived([
     { name: $_("admin.templates.listener"), permissions: ["join"] },
     { name: $_("admin.templates.textOnly"), permissions: ["join", "text"] },
     { name: $_("admin.templates.presenter"), permissions: ["join", "speak", "shareScreen", "useCamera"] },
@@ -98,7 +100,10 @@
   let savedBannerUrl = $state("");
   let bannerChanged = $derived(bannerSupported && bannerUrl.trim() !== savedBannerUrl);
   let roleEditing = $state(false);
+  /** The ID of the role being edited; empty while creating one. */
   let editedRole = $state("");
+  /** The edited role's saved name, permissions and mentionable setting, and what the caller may change. */
+  let editedOriginal = $state.raw<{ name: string; permissions: Permission[]; mentionable: boolean; editable: boolean; renamable: boolean } | null>(null);
   let editingBadge = $state("");
   let badgeDraft = $state("");
   let banningAccount = $state("");
@@ -109,20 +114,25 @@
   let selectedTemplate = $state("");
   let rolePermissions = $state<Permission[]>([]);
   let roleMentionable = $state(false);
-  const roleDefaults = $derived(members?.builtInRoles?.find(({ name }) => name === editedRole)?.defaultPermissions);
+  const roleDefaults = $derived(editedOriginal?.editable ? members?.builtInRoles?.find(({ id }) => id === editedRole)?.defaultPermissions : undefined);
   const editingDefaultRole = $derived(Boolean(editedRole && editedRole === members?.defaultRole));
   const templateOptions = $derived(roleTemplates.filter(({ permissions }) =>
     permissions.every((permission) => members?.assignablePermissions.includes(permission)))
     .map(({ name }) => ({ label: name, value: name })));
-  const roleOptions = $derived((members?.roles ?? []).map((role) => ({ label: role, value: role })));
+  /** A role's current name: from the definitions when the caller may see them, otherwise from the live catalog. */
+  function nameOf(id: string) {
+    return [...members?.builtInRoles ?? [], ...members?.customRoles ?? []].find((role) => role.id === id)?.name ??
+      catalogRoleName(workspace.view.snapshot?.roles, id, $_("roles.unknown"));
+  }
+  const roleOptions = $derived((members?.roles ?? []).map((role) => ({ label: nameOf(role), value: role })));
 
-  type RoleRow = RoleDefinition & { builtIn: boolean; editable: boolean; deletable: boolean };
+  type RoleRow = RoleDefinition & { builtIn: boolean; editable: boolean; renamable: boolean; deletable: boolean };
   let roleSearch = $state("");
   let roleFilter = $state<Permission | "any">("any");
   /** Built-in roles first, in rank order, then custom roles in the order the server lists them. */
   const roleRows = $derived<RoleRow[]>(members ? [
-    ...(members.builtInRoles ?? []).map((role) => ({ ...role, builtIn: true, deletable: false })),
-    ...members.customRoles.map((role) => ({ ...role, builtIn: false, editable: true, deletable: extended })),
+    ...(members.builtInRoles ?? []).map((role) => ({ ...role, builtIn: true, renamable: role.renamable ?? false, deletable: false })),
+    ...members.customRoles.map((role) => ({ ...role, builtIn: false, editable: true, renamable: role.renamable ?? false, deletable: extended })),
   ] : []);
   const visibleRoles = $derived.by(() => {
     const term = roleSearch.trim().toLocaleLowerCase();
@@ -146,7 +156,7 @@
   const usersFiltered = $derived(Boolean(userSearch.trim()) || userRole !== "any" || userStatus !== "all");
   const userRoleOptions = $derived([
     { value: "any", label: $_("admin.allRoles") },
-    ...(members?.allRoles ?? members?.roles ?? []).map((role) => ({ value: role, label: role })),
+    ...(members?.allRoles ?? members?.roles ?? []).map((role) => ({ value: role, label: nameOf(role) })),
   ]);
   const userStatusOptions: { value: UserStatus; label: string }[] = $derived([
     { value: "all", label: $_("admin.anyStatus") },
@@ -164,7 +174,7 @@
   let voiceBitrate = $state<number | null>(null);
   let attachmentMiB = $state<number | undefined>();
   let defaultRoleOptions = $derived([...new Set([...(serverPreferences?.defaultRoles ?? []), serverPreferences?.defaultRole ?? ""])]
-    .filter(Boolean).map((role) => ({ value: role, label: role })));
+    .filter(Boolean).map((role) => ({ value: role, label: nameOf(role) })));
   let preferencesChanged = $derived(serverPreferences && (motd.trim() !== serverPreferences.motd ||
     (motdFormatting && motdHtml !== (serverPreferences.motdHtml ?? "")) ||
     defaultRole !== serverPreferences.defaultRole || voiceBitrate !== serverPreferences.defaultAudioBitrate ||
@@ -288,7 +298,8 @@
       if (members) {
         members = { ...members, accounts: members.accounts.map((row) => row.id === account.id ? { ...row, roles, role: roles[0] } : row) };
       }
-      notice = add ? $_("admin.roleAdded", { name: account.displayName, role }) : $_("admin.roleRemoved", { name: account.displayName, role });
+      const label = nameOf(role);
+      notice = add ? $_("admin.roleAdded", { name: account.displayName, role: label }) : $_("admin.roleRemoved", { name: account.displayName, role: label });
     });
   }
 
@@ -338,11 +349,13 @@
     });
   }
 
-  function editRole(role?: RoleDefinition) {
+  function editRole(role?: RoleRow) {
     deletingRole = "";
     selectedTemplate = "";
-    editedRole = role?.name ?? "";
-    roleName = editedRole;
+    editedRole = role?.id ?? "";
+    editedOriginal = role ? { name: role.name, permissions: [...role.permissions], mentionable: role.mentionable,
+      editable: role.editable, renamable: role.renamable } : null;
+    roleName = role?.name ?? "";
     rolePermissions = [...role?.permissions ?? []];
     roleMentionable = role?.mentionable ?? false;
     roleEditing = true;
@@ -356,12 +369,13 @@
     rolePermissions = [...template.permissions];
   }
 
-  function deleteRole(name: string) {
+  function deleteRole(id: string) {
+    const name = nameOf(id);
     void run(async () => {
-      const response = await apiFor(origin).admin.roles.definition.delete({ name });
+      const response = await apiFor(origin).admin.roles.definition.delete({ id });
       if (response.error) throw requestError(response.error);
-      if (members) members = { ...members, roles: members.roles.filter((role) => role !== name),
-        customRoles: members.customRoles.filter((role) => role.name !== name) };
+      if (members) members = { ...members, roles: members.roles.filter((role) => role !== id),
+        allRoles: members.allRoles.filter((role) => role !== id), customRoles: members.customRoles.filter((role) => role.id !== id) };
       deletingRole = "";
       notice = $_("admin.deletedRole", { name });
     });
@@ -426,24 +440,40 @@
       : rolePermissions.filter((selected) => selected !== permission);
   }
 
+  /** Sends only what changed when editing, so a rename alone needs no permission to edit grants. */
+  function roleChanges(original: NonNullable<typeof editedOriginal>) {
+    const name = roleName.trim();
+    const samePermissions = rolePermissions.length === original.permissions.length &&
+      rolePermissions.every((permission) => original.permissions.includes(permission));
+    return {
+      id: editedRole,
+      ...original.renamable && name !== original.name ? { name } : {},
+      ...original.editable && !samePermissions ? { permissions: rolePermissions } : {},
+      ...original.editable && roleMentionable !== original.mentionable ? { mentionable: roleMentionable } : {},
+    };
+  }
+
   function saveRole(event: SubmitEvent) {
     event.preventDefault();
     void run(async () => {
-      const body = { name: roleName.trim(), permissions: rolePermissions, mentionable: roleMentionable };
       const api = apiFor(origin).admin.roles;
-      const response = editedRole ? await api.definition.patch(body) : await api.post(body);
+      const response = editedRole && editedOriginal ? await api.definition.patch(roleChanges(editedOriginal))
+        : await api.post({ name: roleName.trim(), permissions: rolePermissions, mentionable: roleMentionable });
       if (response.error) throw requestError(response.error);
-      if (!response.data || !("name" in response.data)) throw requestError({ value: response.data });
+      if (!response.data || !("id" in response.data)) throw requestError({ value: response.data });
       const role = response.data;
       if (members) {
         const builtInRoles = members.builtInRoles ?? [];
-        const isBuiltIn = builtInRoles.some(({ name }) => name === role.name);
+        const isBuiltIn = builtInRoles.some(({ id }) => id === role.id);
+        const update = <T extends RoleDefinition>(item: T): T => item.id === role.id
+          ? { ...item, name: role.name, permissions: role.permissions, mentionable: role.mentionable } : item;
         members = {
           ...members,
-          roles: editedRole ? members.roles : [...members.roles, role.name],
-          builtInRoles: builtInRoles.map((item) => item.name === role.name ? { ...item, permissions: role.permissions, mentionable: role.mentionable } : item),
+          roles: editedRole ? members.roles : [...members.roles, role.id],
+          allRoles: editedRole ? members.allRoles : [...members.allRoles, role.id],
+          builtInRoles: builtInRoles.map(update),
           customRoles: isBuiltIn ? members.customRoles :
-            editedRole ? members.customRoles.map((item) => item.name === role.name ? role : item) : [...members.customRoles, role],
+            editedRole ? members.customRoles.map(update) : [...members.customRoles, { ...role, renamable: true }],
         };
       }
       roleEditing = false;
@@ -645,14 +675,18 @@
           {/if}
           <section class="admin-panel" aria-label={$_("admin.roleDefinitions")}>
             {#if roleEditing}
-              {@render panelHeading(editedRole ? $_("admin.editRole", { name: editedRole }) : $_("admin.createRoleTitle"),
-                editedRole ? $_("admin.editRoleHint") : $_("admin.createRoleHint"))}
+              {@const grantsEditable = !editedOriginal || editedOriginal.editable}
+              {@render panelHeading(editedOriginal ? $_("admin.editRole", { name: editedOriginal.name }) : $_("admin.createRoleTitle"),
+                editedOriginal ? $_(grantsEditable ? "admin.editRoleHint" : "admin.renameRoleHint") : $_("admin.createRoleHint"))}
               <form class="dialog-form" onsubmit={saveRole}>
-                {#if !editedRole}
+                {#if !editedOriginal}
                   <SelectField label={$_("admin.template")} placeholder={$_("admin.templatePlaceholder")} options={templateOptions}
                     disabled={busy} bind:value={() => selectedTemplate, applyRoleTemplate} />
+                {/if}
+                {#if !editedOriginal || editedOriginal.renamable}
                   <label>{$_("admin.roleName")}<Input required maxlength={80} disabled={busy} bind:value={roleName} /></label>
                 {/if}
+                {#if grantsEditable}
                 {#if editingDefaultRole}
                   <p class="field-hint">{$_("admin.defaultRoleLimit")}</p>
                 {/if}
@@ -676,13 +710,14 @@
                     {/if}
                   {/each}
                 </div>
+                {/if}
                 <div class="dialog-actions">
                   {#if roleDefaults}
                     <Button variant="outline" type="button" disabled={busy}
                       onclick={() => { rolePermissions = [...roleDefaults]; }}>{$_("admin.restoreDefaults")}</Button>
                   {/if}
                   <Button variant="outline" type="button" disabled={busy} onclick={() => { roleEditing = false; }}>{$_("common.cancel")}</Button>
-                  <Button variant="default" type="submit" disabled={busy}>{editedRole ? $_("admin.savePermissions") : $_("admin.createRole")}</Button>
+                  <Button variant="default" type="submit" disabled={busy}>{editedRole ? $_("admin.saveRole") : $_("admin.createRole")}</Button>
                 </div>
               </form>
             {:else}
@@ -698,13 +733,13 @@
               {/if}
               {#if visibleRoles.length}
                 <ul class="admin-members">
-                  {#each visibleRoles as role (role.name)}
+                  {#each visibleRoles as role (role.id)}
                     <li>
                       <div class="shrinkable role-summary">
                         <div class="role-title">
                           <strong class="truncate" title={role.name}>{role.name}</strong>
                           <span class="member-badge">{role.builtIn ? $_("admin.builtIn") : $_("admin.custom")}</span>
-                          {#if members.defaultRole === role.name}<span class="member-badge member-role">{$_("admin.default")}</span>{/if}
+                          {#if members.defaultRole === role.id}<span class="member-badge member-role">{$_("admin.default")}</span>{/if}
                         </div>
                         <p class="field-hint">
                           {role.permissions.length === totalPermissions ? $_("admin.allPermissions") :
@@ -713,17 +748,19 @@
                         </p>
                       </div>
                       <div class="dialog-actions">
-                        {#if deletingRole === role.name}
+                        {#if deletingRole === role.id}
                           <Button variant="outline" disabled={busy} onclick={() => { deletingRole = ""; }}>{$_("common.cancel")}</Button>
-                          <Button variant="destructive" disabled={busy} onclick={() => deleteRole(role.name)}>{$_("admin.confirmDelete")}</Button>
+                          <Button variant="destructive" disabled={busy} onclick={() => deleteRole(role.id)}>{$_("admin.confirmDelete")}</Button>
                         {:else}
                           {#if role.editable}
                             <Button variant="outline" aria-label={$_("admin.editPermissionsFor", { name: role.name })} disabled={busy} onclick={() => editRole(role)}>{$_("common.edit")}</Button>
+                          {:else if role.renamable}
+                            <Button variant="outline" aria-label={$_("admin.renameRoleFor", { name: role.name })} disabled={busy} onclick={() => editRole(role)}>{$_("admin.rename")}</Button>
                           {:else}
                             <span class="field-hint">{$_("admin.notEditable")}</span>
                           {/if}
                           {#if role.deletable}
-                            <Button variant="outline" aria-label={$_("admin.deleteNamed", { name: role.name })} disabled={busy} onclick={() => { deletingRole = role.name; }}>{$_("common.delete")}</Button>
+                            <Button variant="outline" aria-label={$_("admin.deleteNamed", { name: role.name })} disabled={busy} onclick={() => { deletingRole = role.id; }}>{$_("common.delete")}</Button>
                           {/if}
                         {/if}
                       </div>
@@ -793,10 +830,10 @@
                   <div class="role-chips user-roles" role="group" aria-label={$_("admin.rolesFor", { name: account.displayName })}>
                     {#each heldRoles(account) as role (role)}
                       <span class="member-badge member-role role-chip">
-                        {role}
+                        {nameOf(role)}
                         {#if removable(account, role)}
                           <button type="button" class="role-chip-remove" disabled={busy}
-                            aria-label={$_("admin.removeRoleFrom", { role, name: account.displayName })} title={$_("admin.removeRole", { role })}
+                            aria-label={$_("admin.removeRoleFrom", { role: nameOf(role), name: account.displayName })} title={$_("admin.removeRole", { role: nameOf(role) })}
                             onclick={() => void changeRole(account, role, false)}><X /></button>
                         {/if}
                       </span>

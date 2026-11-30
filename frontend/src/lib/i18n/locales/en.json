@@ -926,7 +926,8 @@
       "moderationUnban": "Unbanned member",
       "serverMotdChanged": "Updated message of the day",
       "serverDefaultRoleChanged": "Changed default role",
-      "serverVoiceQualityChanged": "Changed default voice bitrate"
+      "serverVoiceQualityChanged": "Changed default voice bitrate",
+      "roleRenamed": "Renamed a role"
     },
     "serverConfiguration": "Server configuration",
     "none": "None",
@@ -1116,7 +1117,7 @@
     "deletedRole": "Deleted {{name}}.",
     "motdTooLong": "The message of the day can contain up to {{max}} characters.",
     "saved": "Server settings saved.",
-    "roleUpdated": "Updated permissions for {{name}}.",
+    "roleUpdated": "Updated {{name}}.",
     "roleCreated": "Created {{name}}.",
     "futureExpiry": "Choose a future expiration date.",
     "copyError": "Could not copy automatically. Select and copy the invitation link.",
@@ -1285,7 +1286,11 @@
       "delete": "Delete {{name}}",
       "deleteTitle": "Delete {{name}}?",
       "deleteDescription": "Messages that already use it will show a placeholder instead."
-    }
+    },
+    "saveRole": "Save role",
+    "rename": "Rename",
+    "renameRoleFor": "Rename {{name}}",
+    "renameRoleHint": "This role's permissions are fixed, but you can change its name."
   },
   "dm": {
     "unknown": "Unknown member",
@@ -1604,5 +1609,8 @@
     "removeTitle": "Remove server?",
     "removeDescription": "Remove this server from your list.",
     "removing": "Removing…"
+  },
+  "roles": {
+    "unknown": "Unknown role"
   }
 }
