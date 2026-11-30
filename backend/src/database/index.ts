@@ -11,23 +11,37 @@ import * as schema from "./schema";
 
 export const LOBBY = "00000000-0000-4000-8000-000000000001";
 export const DEFAULT_ROLE_KEY = "defaultRole";
-export const INITIAL_ROLE = "Member";
+/** Built-in role names, in rank order. They seed new servers; afterwards each is a renamable label. */
 export const roles = ["Guest", "Member", "Moderator", "Administrator", "Owner"] as const;
-export const editableBuiltInRoles = ["Guest", "Member", "Moderator"] as const;
+export type BuiltInRole = typeof roles[number];
+/** Fixed IDs that identify the built-in roles whatever they are named. */
+export const roleIds: Readonly<Record<BuiltInRole, string>> = {
+  Guest: "00000000-0000-4000-8000-000000000100",
+  Member: "00000000-0000-4000-8000-000000000101",
+  Moderator: "00000000-0000-4000-8000-000000000102",
+  Administrator: "00000000-0000-4000-8000-000000000103",
+  Owner: "00000000-0000-4000-8000-000000000104",
+};
+/** Built-in role IDs in rank order: the index is the rank. */
+export const builtInRoleIds: readonly string[] = roles.map((name) => roleIds[name]);
+export const INITIAL_ROLE = roleIds.Member;
+/** Built-in roles whose permissions can be edited. */
+export const editableBuiltInRoleIds: readonly string[] = [roleIds.Guest, roleIds.Member, roleIds.Moderator];
+/** A role ID. */
 export type Role = string;
 /** Every account holds at least one of these. */
-export const baseRoles = ["Guest", "Member"] as const;
+export const baseRoleIds: readonly string[] = [roleIds.Guest, roleIds.Member];
 export const MAX_ACCOUNT_ROLES = 25;
-export function isBaseRole(role: Role) { return (baseRoles as readonly string[]).includes(role); }
+export function isBaseRole(role: Role) { return baseRoleIds.includes(role); }
 /** Built-in roles rank by position. Custom roles (negative database ranks) share a tier between Moderator and Administrator. */
-export function roleRank(name: Role, dbRank: number) {
+export function roleRank(id: Role, dbRank: number) {
   if (dbRank < 0) return 2.5;
-  const rank = roles.findIndex((role) => role === name);
+  const rank = builtInRoleIds.indexOf(id);
   return rank < 0 ? dbRank : rank;
 }
 /** Highest rank first. Among custom roles the earliest created (database rank closest to zero) comes first. */
-export function sortRoles(rows: readonly { name: Role; rank: number }[]) {
-  return [...rows].sort((a, b) => roleRank(b.name, b.rank) - roleRank(a.name, a.rank) || b.rank - a.rank).map(({ name }) => name);
+export function sortRoles(rows: readonly { id: Role; rank: number }[]) {
+  return [...rows].sort((a, b) => roleRank(b.id, b.rank) - roleRank(a.id, a.rank) || b.rank - a.rank).map(({ id }) => id);
 }
 export const permissions = ["join", "speak", "text", "createChannels", "editChannels", "deleteChannels", "move", "mute", "kick",
   "ban", "manageRoles", "manageInvitations", "manageSettings", "viewAdmin", "attachFiles", "sendDirectMessages",
@@ -87,9 +101,9 @@ export function openDatabase(directory: string) {
         tx.insert(schema.channels).values({ id: LOBBY, name: "Lobby" }).run();
         tx.insert(schema.permissionsTable).values(permissions.map((name) => ({ name })))
           .onConflictDoNothing({ target: schema.permissionsTable.name }).run();
-        tx.insert(schema.rolesTable).values(roles.map((name, rank) => ({ name, rank }))).run();
+        tx.insert(schema.rolesTable).values(roles.map((name, rank) => ({ id: roleIds[name], name, rank }))).run();
         tx.insert(schema.rolePermissions).values(roles.flatMap((role) =>
-          defaultPermissions[role].map((permission) => ({ role, permission })))).run();
+          defaultPermissions[role].map((permission) => ({ role: roleIds[role], permission })))).run();
       }
     }, { behavior: "immediate" });
     return db;
