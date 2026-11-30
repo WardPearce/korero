@@ -41,7 +41,7 @@ jobs:
       - name: Bundle standalone server
         run: bun run build "dist/voice-server-linux-${{ matrix.architecture }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: server-linux-${{ matrix.architecture }}
           path: backend/dist/voice-server-linux-${{ matrix.architecture }}
