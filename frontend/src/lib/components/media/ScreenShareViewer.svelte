@@ -1,14 +1,17 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
-  import { ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
+  import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
-  import { Button } from "#lib/components/ui/button/index.js";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Root as Slider } from "#lib/components/ui/slider/index.js";
   import { openGridPopout, openScreenPopout, type ScreenPlayback } from "#lib/media/screen-popout";
-  import { defaultScreenPlayback, getScreenPlayback, saveScreenPlayback } from "#lib/preferences";
+  import { defaultScreenPlayback, getScreenFullscreen, getScreenPlayback, saveScreenPlayback } from "#lib/preferences";
+  import { desktopApp, framelessDesktopWindow } from "#lib/connection/platform";
+  import { getWorkspace } from "#lib/workspace";
 
   interface Share {
     id: string;
@@ -58,6 +61,10 @@
 
   let fullscreenGrid = $state(false);
   let focusedShare = $state<string>();
+  // The stream shown large inside the grid itself, with the rest in a strip beneath it.
+  let spotlightShare = $state<string>();
+  // Tiles the user hid from the grid. Hidden streams stay subscribed so showing them again is instant.
+  const hiddenShares = new SvelteSet<string>();
   let fullscreenDialog = $state<HTMLDialogElement>();
   let inlineViewer = $state<HTMLElement>();
   let popoutError = $state("");
@@ -72,13 +79,18 @@
   const playback = new SvelteMap<string, ScreenPlayback>();
   const videos = new Map<string, HTMLVideoElement>();
   let defaultPlayback = $state<ScreenPlayback>({ ...defaultScreenPlayback });
+  const workspace = getWorkspace();
+  // Pop-ups match the main window: frameless with the app's own title bar unless the native one is chosen.
+  const customTitleBar = $derived(desktopApp() && framelessDesktopWindow() && !workspace.appearance.nativeTitleBar);
   // Your own shares are only shown inline on the channel page. The floating
   // picture-in-picture on other pages shows other members' shares only.
   const tiles: Tile[] = $derived([
     ...(visible ? own.map((entry) => ({ id: entry.id, title: entry.title, live: entry.live, stream: entry.stream, own: entry })) : []),
     ...entries.map((share) => ({ id: share.id, title: share.title, live: true, stream: share.stream, share })),
   ]);
-  const playing = $derived(tiles.filter(({ id, stream }) => stream && !popouts.has(id)));
+  const shownTiles = $derived(tiles.filter(({ id }) => !hiddenShares.has(id)));
+  const hiddenTiles = $derived(tiles.filter(({ id }) => hiddenShares.has(id)));
+  const playing = $derived(shownTiles.filter(({ id, stream }) => stream && !popouts.has(id)));
   // When the whole grid is popped out to its own window, those streams render there
   // instead of inline (or in the floating picture-in-picture).
   const gridPoppedOut = $derived(Boolean(gridPopout));
@@ -88,7 +100,12 @@
   const active = $derived(tiles.filter((tile) => (tile.stream || tile.share?.loading) && !popouts.has(tile.id) && !gridPoppedOut));
   // Shares the user dismissed from the floating PiP. They keep streaming in the background and
   // reappear when the viewer returns inline.
-  const floatingTiles = $derived(floatingDismissed ? [] : active);
+  const floatingTiles = $derived(floatingDismissed ? [] : active.filter(({ id }) => !hiddenShares.has(id)));
+  const floatingHidden = $derived(floatingDismissed ? [] : active.filter(({ id }) => hiddenShares.has(id)));
+  const gridTiles = $derived(visible ? shownTiles : floatingTiles);
+  const gridHidden = $derived(visible ? hiddenTiles : floatingHidden);
+  const spotlightTile = $derived(gridTiles.find(({ id }) => id === spotlightShare));
+  const stripTiles = $derived(spotlightTile ? gridTiles.filter((tile) => tile !== spotlightTile) : []);
   const focusedTile = $derived(inlinePlaying.find(({ id }) => id === focusedShare));
   const stage = $derived(focusedTile ? [focusedTile] : inlinePlaying);
   // The grid pop-up shows every stream, including your own share, even on pages
@@ -106,7 +123,11 @@
       if (!tiles.some((tile) => tile.id === id && tile.stream)) playback.delete(id);
     }
     if (focusedShare && !focusedTile) focusedShare = undefined;
+    for (const id of hiddenShares) {
+      if (!tiles.some((tile) => tile.id === id)) hiddenShares.delete(id);
+    }
     if (fullscreenGrid && !playing.length) fullscreenGrid = false;
+    if (spotlightShare && !tiles.some(({ id }) => id === spotlightShare && !hiddenShares.has(id))) spotlightShare = undefined;
     if (gridPopout && !popoutTiles.length) gridPopout.close();
   });
 
@@ -205,7 +226,7 @@
     popoutError = "";
     const popup = openScreenPopout(tile.stream, tile.title, playbackFor(tile.id),
       () => popouts.delete(tile.id),
-      tile.share?.stop);
+      tile.share?.stop, customTitleBar);
     if (popup) popouts.set(tile.id, { ...popup, stream: tile.stream });
     else popoutError = $_("screen.viewer.popoutError");
   }
@@ -218,7 +239,7 @@
     }, (id) => {
       const share = entries.find(({ id: shareId }) => shareId === id);
       if (share) void share.stop();
-    });
+    }, customTitleBar);
     if (popup) gridPopout = popup;
     else popoutError = $_("screen.viewer.popoutError");
     // The streams now live in their own window, so leave any in-app fullscreen view.
@@ -284,9 +305,78 @@
   function showFullscreen(dialog: HTMLDialogElement) {
     fullscreenDialog = dialog;
     dialog.showModal();
+    let attached = true;
+    // Browsers refuse fullscreen on a <dialog> itself, so the page root goes fullscreen and the
+    // modal dialog, already covering the viewport from the top layer, then covers the display.
+    const root = document.documentElement;
+    // Leaving true fullscreen some other way (Esc, the OS) also leaves the viewer's fullscreen.
+    const left = () => {
+      if (document.fullscreenElement !== root) void exitFullscreen();
+    };
+    // By default the viewer fills the whole display; the setting can keep it inside the app window.
+    void getScreenFullscreen().catch(() => "screen" as const).then(async (mode) => {
+      if (!attached || mode !== "screen" || !root.requestFullscreen || document.fullscreenElement) return;
+      try {
+        await root.requestFullscreen();
+      } catch {
+        // Fullscreen can be refused (no user gesture, embedded frame); the in-window view still works.
+        return;
+      }
+      if (attached) document.addEventListener("fullscreenchange", left);
+      else if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
+    });
     return () => {
+      attached = false;
+      document.removeEventListener("fullscreenchange", left);
+      if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
       dialog.close();
       fullscreenDialog = undefined;
+    };
+  }
+
+  // A single stream fullscreen hides its controls so only the video shows. Pointing at the top
+  // edge or clicking the video brings them back, and they fade again after a moment of stillness.
+  const CHROME_REVEAL_EDGE = 96;
+  const CHROME_HIDE_DELAY = 2500;
+  let chromeShown = $state(true);
+  let chromeHeight = $state(0);
+  let chromeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleChromeHide() {
+    clearTimeout(chromeTimer);
+    chromeTimer = setTimeout(() => {
+      // Keep the controls up while the pointer rests on them.
+      if (fullscreenDialog?.querySelector(".viewer-header:hover, .tile-header:hover")) scheduleChromeHide();
+      else chromeShown = false;
+    }, CHROME_HIDE_DELAY);
+  }
+
+  function revealChrome() {
+    chromeShown = true;
+    scheduleChromeHide();
+  }
+
+  function toggleChrome() {
+    if (chromeShown) {
+      clearTimeout(chromeTimer);
+      chromeShown = false;
+    } else {
+      revealChrome();
+    }
+  }
+
+  function autoHideChrome(dialog: HTMLDialogElement) {
+    const moved = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      const target = event.target as Element | null;
+      if (event.clientY <= CHROME_REVEAL_EDGE || target?.closest(".viewer-header, .tile-header")) revealChrome();
+    };
+    dialog.addEventListener("pointermove", moved);
+    revealChrome();
+    return () => {
+      dialog.removeEventListener("pointermove", moved);
+      clearTimeout(chromeTimer);
+      chromeShown = true;
     };
   }
 
@@ -318,6 +408,24 @@
     restoreFocus(inlineViewer, trigger);
   }
 
+  function toggleSpotlight(id: string) {
+    spotlightShare = spotlightShare === id ? undefined : id;
+  }
+
+  function hideShare(id: string) {
+    hiddenShares.add(id);
+    if (spotlightShare === id) spotlightShare = undefined;
+    if (focusedShare === id) focusedShare = undefined;
+  }
+
+  function showShare(id: string) {
+    hiddenShares.delete(id);
+  }
+
+  function showAllShares() {
+    hiddenShares.clear();
+  }
+
   function restoreFocus(viewer: HTMLElement | undefined, trigger: string | undefined) {
     const buttons = viewer?.querySelectorAll<HTMLButtonElement>("button[data-fullscreen]");
     for (const button of buttons ?? []) {
@@ -329,8 +437,12 @@
   }
 </script>
 
-{#snippet tileContent(tile: Tile, canFocus: boolean)}
+<!-- grid: a tile in the inline grid; spotlight/strip: the large tile and the thumbnails beside it;
+     fullscreen: a tile in the fullscreen grid; focused: the one stream shown fullscreen. -->
+{#snippet tileContent(tile: Tile, mode: "grid" | "spotlight" | "strip" | "fullscreen" | "focused")}
   {@const id = tile.id}
+  {@const canFocus = mode !== "focused"}
+  {@const compact = mode === "strip"}
   {@const stream = tile.stream}
   {@const popup = popouts.get(id)}
   {@const volumeLabelId = `${id}-volume`}
@@ -340,7 +452,15 @@
         <header class="tile-header">
           {#if tile.live}<span class="live-dot" aria-label={$_("screen.viewer.live")} role="img"></span>{/if}
           <span class="tile-name truncate" title={tile.title}>{tile.title}</span>
-          {#if tile.stream && !popup}
+          {#if canFocus && !compact}
+            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.hideNamed", { name: tile.title })} title={$_("screen.viewer.hide")}
+              onclick={() => hideShare(id)}>
+              <EyeOff aria-hidden="true" />
+            </Button>
+          {/if}
+          {#if compact}
+            <!-- Thumbnails keep only the title; the context menu still has every control. -->
+          {:else if tile.stream && !popup}
             {#if canFocus}
               <Button size="icon-sm" variant="ghost" data-fullscreen={tile.id}
                 aria-label={$_("screen.viewer.fullscreenNamed", { name: tile.title })} title={$_("screen.viewer.fullscreenInApp")} onclick={() => focusShare(id)}>
@@ -352,7 +472,9 @@
               <ExternalLink aria-hidden="true" />
             </Button>
           {/if}
-          {#if tile.own}
+          {#if compact}
+            <!-- See above. -->
+          {:else if tile.own}
             {#if tile.own.audio}
               {@const audio = tile.own.audio}
               <Button size="icon-sm" variant="ghost" aria-pressed={audio.muted}
@@ -384,12 +506,20 @@
           <div class="tile-video">
             <video autoplay playsinline aria-label={tile.title}
               {@attach (node) => attachStream(node, id, stream)}></video>
-            {#if canFocus}
+            {#if mode === "fullscreen"}
               <button type="button" class="focus-preview" aria-label={$_("screen.viewer.focusNamed", { name: tile.title })}
                 onclick={() => focusShare(id)}></button>
-            {:else if fullscreenGrid}
-              <button type="button" class="focus-preview leave" aria-label={$_("screen.viewer.backToGrid")}
-                onclick={backToGrid}></button>
+            {:else if mode === "grid" || mode === "strip"}
+              <button type="button" class="focus-preview" data-spotlight={id} aria-label={$_("screen.viewer.spotlightNamed", { name: tile.title })}
+                onclick={() => toggleSpotlight(id)}></button>
+            {:else if mode === "spotlight"}
+              <button type="button" class="focus-preview leave" data-spotlight={id} aria-label={$_("screen.viewer.backToGrid")}
+                onclick={() => toggleSpotlight(id)}></button>
+            {:else if mode === "focused"}
+              <!-- Back to grid stays in the header, so the video itself toggles the controls. -->
+              <button type="button" class="focus-preview reveal" aria-expanded={chromeShown}
+                aria-label={chromeShown ? $_("screen.viewer.hideControls") : $_("screen.viewer.showControls")}
+                onclick={toggleChrome}></button>
             {/if}
           </div>
         {:else if tile.share?.loading}
@@ -458,6 +588,21 @@
             onValueCommit={(level) => changeVolume(id, level)} />
         </ContextMenu.Item>
       {/if}
+      {#if canFocus}
+        <ContextMenu.Separator />
+        {#if mode !== "fullscreen" && stream && !popup}
+          <ContextMenu.Item onSelect={() => toggleSpotlight(id)}>
+            {#if mode === "spotlight"}
+              <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
+            {:else}
+              <Maximize aria-hidden="true" /> {$_("screen.viewer.spotlight")}
+            {/if}
+          </ContextMenu.Item>
+        {/if}
+        <ContextMenu.Item onSelect={() => hideShare(id)}>
+          <EyeOff aria-hidden="true" /> {$_("screen.viewer.hide")}
+        </ContextMenu.Item>
+      {/if}
       {#if tile.share && (stream || tile.share.loading || popup)}
         <ContextMenu.Separator />
         <ContextMenu.Item onSelect={() => tile.share?.stop()}>
@@ -468,17 +613,44 @@
   </ContextMenu.Root>
 {/snippet}
 
+{#snippet hiddenMenu(hidden: Tile[])}
+  {#if hidden.length}
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger class={buttonVariants({ size: "sm", variant: "outline" })}>
+        <EyeOff aria-hidden="true" /> {$_("screen.viewer.hiddenCount", { count: hidden.length })}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" class="w-auto min-w-48 max-w-[calc(100vw-1rem)]" portalProps={{ to: fullscreenDialog ?? "body" }}>
+        {#each hidden as tile (tile.id)}
+          <DropdownMenu.Item onSelect={() => showShare(tile.id)}>
+            <Eye aria-hidden="true" /> <span class="truncate">{$_("screen.viewer.showNamed", { name: tile.title })}</span>
+          </DropdownMenu.Item>
+        {/each}
+        {#if hidden.length > 1}
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item onSelect={showAllShares}>
+            <Eye aria-hidden="true" /> {$_("screen.viewer.showAll")}
+          </DropdownMenu.Item>
+        {/if}
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
+  {/if}
+{/snippet}
+
 {#snippet errors()}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   {#if popoutError}<p class="form-error" role="alert">{popoutError}</p>{/if}
 {/snippet}
 
 {#if (fullscreenGrid || focusedTile) && stage.length}
-  <dialog class="share-fullscreen" aria-label={$_("screen.viewer.fullscreenLabel")} {@attach showFullscreen}
+  {@const fullscreenHidden = tiles.filter(({ id, stream }) => hiddenShares.has(id) && stream && !popouts.has(id))}
+  <dialog class={["share-fullscreen", { focused: focusedTile, "chrome-hidden": focusedTile && !chromeShown }]}
+    style:--chrome-height="{chromeHeight}px" aria-label={$_("screen.viewer.fullscreenLabel")}
+    {@attach showFullscreen} {@attach focusedTile ? autoHideChrome : undefined}
     oncancel={(event) => { event.preventDefault(); void exitFullscreen(); }}>
-    <header class="viewer-header">
+    <header class="viewer-header" bind:offsetHeight={chromeHeight}>
       <h2 class="truncate">{focusedTile?.title ?? $_("screen.viewer.title")}</h2>
       {#if fullscreenGrid}
+        {#if !focusedTile}{@render hiddenMenu(fullscreenHidden)}{/if}
         {#if focusedTile}
           <Button size="sm" variant="outline" data-back-to-grid onclick={backToGrid}>
             <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
@@ -500,7 +672,7 @@
     {@render errors()}
     <div class={["share-grid", { single: stage.length === 1 }]}>
       {#each stage as tile (tile.id)}
-        {@render tileContent(tile, !focusedTile)}
+        {@render tileContent(tile, focusedTile ? "focused" : "fullscreen")}
       {/each}
     </div>
   </dialog>
@@ -521,6 +693,12 @@
           </button>
         {/if}
         <h2>{$_("screen.viewer.title")}</h2>
+        {#if !gridPopout}{@render hiddenMenu(gridHidden)}{/if}
+        {#if spotlightTile && !gridPopout}
+          <Button size="sm" variant="outline" onclick={() => spotlightShare = undefined}>
+            <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
+          </Button>
+        {/if}
         {#if inlinePlaying.length > 1}
           <Button size="sm" variant="outline" data-fullscreen="true" onclick={openFullscreenGrid}>
             <Maximize aria-hidden="true" /> {$_("screen.viewer.fullscreenGrid")}
@@ -544,10 +722,21 @@
           <Button size="sm" variant="outline" onclick={() => gridPopout?.focus()}>{$_("screen.viewer.showWindow")}</Button>
           <Button size="sm" variant="ghost" onclick={() => gridPopout?.close()}><PanelTop aria-hidden="true" /> {$_("screenPopout.returnToApp")}</Button>
         </div>
+      {:else if spotlightTile}
+        <div class="share-spotlight">
+          {@render tileContent(spotlightTile, "spotlight")}
+          {#if stripTiles.length}
+            <div class="share-strip" role="list" aria-label={$_("screen.viewer.otherShares")}>
+              {#each stripTiles as tile (tile.id)}
+                <div role="listitem">{@render tileContent(tile, "strip")}</div>
+              {/each}
+            </div>
+          {/if}
+        </div>
       {:else}
         <div class="share-grid">
-          {#each (visible ? tiles : floatingTiles) as tile (tile.id)}
-            {@render tileContent(tile, true)}
+          {#each gridTiles as tile (tile.id)}
+            {@render tileContent(tile, "grid")}
           {/each}
         </div>
       {/if}
@@ -606,6 +795,26 @@
     overflow: auto;
     min-height: 0;
   }
+  .share-spotlight {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 0 var(--ui-gap) 8px;
+    overflow: auto;
+  }
+  .share-spotlight video { max-height: 38dvh; }
+  .share-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .share-strip > div { flex: none; width: 11rem; }
+  .share-strip .tile-header { min-height: 30px; padding: 2px 6px; }
+  .share-strip video { max-height: 6.5rem; }
+  .share-strip .join-share { min-height: 6.5rem; padding: 6px; }
+  .share-strip .join-share-hint { display: none; }
   .grid-popout-note {
     display: flex;
     flex-wrap: wrap;
@@ -701,5 +910,35 @@
   .share-fullscreen video { flex: 1; height: 0; min-height: 0; max-height: none; aspect-ratio: auto; }
   @media (max-width: 560px) {
     .share-fullscreen .share-grid { grid-template-columns: 1fr; }
+  }
+  /* One stream fullscreen: the video fills the display and the controls float over its top edge. */
+  .share-fullscreen.focused { background: #000; }
+  .share-fullscreen.focused .share-grid { padding: 0; }
+  .share-fullscreen.focused .share-tile { border: 0; border-radius: 0; background: transparent; }
+  .share-fullscreen.focused video { background: #000; }
+  .share-fullscreen.focused .viewer-header,
+  .share-fullscreen.focused .tile-header {
+    position: absolute;
+    z-index: 1;
+    left: 0;
+    right: 0;
+    background: color-mix(in oklab, var(--background) 82%, transparent);
+    backdrop-filter: blur(8px);
+    transition: opacity 160ms ease-out, translate 160ms ease-out;
+  }
+  .share-fullscreen.focused .viewer-header { top: 0; }
+  .share-fullscreen.focused .tile-header { top: var(--chrome-height); border-bottom: 1px solid var(--border); }
+  .share-fullscreen.focused .focus-preview.reveal { cursor: default; }
+  .share-fullscreen.chrome-hidden, .share-fullscreen.chrome-hidden .focus-preview.reveal { cursor: none; }
+  /* Tabbing into the controls keeps them up while they hold keyboard focus. */
+  .share-fullscreen.chrome-hidden .viewer-header:not(:has(:focus-visible)),
+  .share-fullscreen.chrome-hidden .tile-header:not(:has(:focus-visible)) {
+    opacity: 0;
+    translate: 0 calc(-1 * var(--chrome-height));
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .share-fullscreen.focused .viewer-header,
+    .share-fullscreen.focused .tile-header { transition: opacity 160ms ease-out; translate: none !important; }
   }
 </style>

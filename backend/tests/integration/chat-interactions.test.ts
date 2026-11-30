@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { roleIds } from "../../src/database";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { fixture, type Snapshot, until } from "../server";
@@ -28,10 +29,7 @@ test("channel history can page across a shared timestamp after its cursor messag
 });
 
 async function setMentionable(server: Server, owner: Device, name: string, mentionable: boolean) {
-  const { payload } = await server.call<{ builtInRoles: { name: string; permissions: string[] }[]; customRoles: { name: string; permissions: string[] }[] }>(
-    "/api/v1/admin/accounts", undefined, owner.accessToken);
-  const role = [...payload.builtInRoles, ...payload.customRoles].find((entry) => entry.name === name)!;
-  return server.fail("/api/v1/admin/roles/definition", { name, permissions: role.permissions, mentionable }, owner.accessToken, "PATCH");
+  return server.fail("/api/v1/admin/roles/definition", { id: server.roleId(name), mentionable }, owner.accessToken, "PATCH");
 }
 
 test("roles can be marked mentionable, and the snapshot lists them", async () => {
@@ -42,9 +40,9 @@ test("roles can be marked mentionable, and the snapshot lists them", async () =>
     expect((before.state as Snapshot & { mentionableRoles: string[] }).mentionableRoles).toEqual([]);
     const changed = await setMentionable(server, owner, "Moderator", true);
     expect(changed.status).toBe(200);
-    expect(changed.payload).toMatchObject({ name: "Moderator", mentionable: true });
+    expect(changed.payload).toMatchObject({ id: roleIds.Moderator, name: "Moderator", mentionable: true });
     const after = await server.ws(owner);
-    expect((after.state as Snapshot & { mentionableRoles: string[] }).mentionableRoles).toEqual(["Moderator"]);
+    expect((after.state as Snapshot & { mentionableRoles: string[] }).mentionableRoles).toEqual([roleIds.Moderator]);
     expect((await setMentionable(server, owner, "Owner", true)).status).toBe(403);
     const { payload } = await server.call<{ builtInRoles: { name: string; mentionable: boolean }[] }>("/api/v1/admin/accounts", undefined, owner.accessToken);
     expect(payload.builtInRoles.find(({ name }) => name === "Moderator")?.mentionable).toBe(true);
@@ -60,7 +58,7 @@ test("replies show the original and mentions reach readers outside the channel",
     const readerDevice = await server.register("Reader");
     const reader = await server.ws(readerDevice);
     const modDevice = await server.register("Helper");
-    await ownerWs.rpc("role.add", { accountId: modDevice.account.id, role: "Moderator" });
+    await ownerWs.rpc("role.add", { accountId: modDevice.account.id, role: roleIds.Moderator });
     const mod = await server.ws(modDevice);
     const { channelId } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Talk" });
     const { channelId: otherId } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Other" });
@@ -68,7 +66,7 @@ test("replies show the original and mentions reach readers outside the channel",
 
     const original = await ownerWs.rpc<{ messageId: string }>("message.send", { channelId, text: "Original question" });
     await expect(ownerWs.rpc("message.send", { channelId: otherId, text: "Wrong", replyTo: original.messageId })).rejects.toThrow("INVALID_REQUEST");
-    await expect(ownerWs.rpc("message.send", { channelId, text: "Hi", mentions: { roles: ["Moderator"] } })).rejects.toThrow("INVALID_REQUEST");
+    await expect(ownerWs.rpc("message.send", { channelId, text: "Hi", mentions: { roles: [roleIds.Moderator] } })).rejects.toThrow("INVALID_REQUEST");
     await expect(ownerWs.rpc("message.send", { channelId, text: "Hi", mentions: { accounts: [crypto.randomUUID()] } })).rejects.toThrow("INVALID_REQUEST");
 
     const reply = await ownerWs.rpc<{ messageId: string }>("message.send", { channelId, text: "@Reader answer",
@@ -83,9 +81,9 @@ test("replies show the original and mentions reach readers outside the channel",
     expect(ownerWs.received.some(({ type }) => type === "message.mentioned")).toBe(false);
 
     expect((await setMentionable(server, owner, "Moderator", true)).status).toBe(200);
-    await ownerWs.rpc("message.send", { channelId, text: "@Moderator look", mentions: { roles: ["Moderator"] } });
+    await ownerWs.rpc("message.send", { channelId, text: "@Moderator look", mentions: { roles: [roleIds.Moderator] } });
     await until(() => mod.received.find(({ type }) => type === "message.mentioned"), Boolean);
-    await ownerWs.rpc("channel.override", { channelId, role: "Member", permission: "text", allow: false });
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
     await ownerWs.rpc("message.send", { channelId, text: "@Reader hidden", mentions: { accounts: [readerDevice.account.id] } });
     await Bun.sleep(100);
     expect(reader.received.filter(({ type }) => type === "message.mentioned")).toHaveLength(1);

@@ -6,11 +6,13 @@ export const settings = sqliteTable("settings", { key: text().primaryKey(), valu
 export const storedMessageUsage = sqliteTable("stored_message_usage", {
   id: integer().primaryKey(), bytes: integer().notNull(),
 }, (table) => [check("stored_message_usage_singleton", sql`${table.id} = 1`)]);
-export const rolesTable = sqliteTable("roles", { name: text().primaryKey(), rank: integer().notNull().unique(),
-  mentionable: integer({ mode: "boolean" }).notNull().default(false) });
+export const rolesTable = sqliteTable("roles", { id: text().primaryKey(), name: text().notNull(), rank: integer().notNull().unique(),
+  mentionable: integer({ mode: "boolean" }).notNull().default(false) },
+  // Role names are unique regardless of case.
+  (table) => [uniqueIndex("roles_name_unique").on(sql`lower(${table.name})`)]);
 export const permissionsTable = sqliteTable("permissions", { name: text().primaryKey() });
 export const rolePermissions = sqliteTable("role_permissions", {
-  role: text().notNull().references(() => rolesTable.name),
+  role: text().notNull().references(() => rolesTable.id),
   permission: text().notNull().references(() => permissionsTable.name),
 }, (table) => [primaryKey({ columns: [table.role, table.permission] })]);
 export const accounts = sqliteTable("accounts", {
@@ -35,7 +37,7 @@ export const hostedAccountUsage = sqliteTable("hosted_account_usage", {
 }, (table) => [check("hosted_account_usage_singleton", sql`${table.id} = 1`)]);
 export const accountRoles = sqliteTable("account_roles", {
   accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
-  role: text().notNull().references(() => rolesTable.name),
+  role: text().notNull().references(() => rolesTable.id),
 }, (table) => [primaryKey({ columns: [table.accountId, table.role] }), index("account_roles_role").on(table.role)]);
 export const accountIdentities = sqliteTable("account_identities", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
@@ -76,7 +78,7 @@ export const channels = sqliteTable("channels", {
 }, (table) => [index("channels_parent").on(table.parentId, table.position)]);
 export const channelOverrides = sqliteTable("channel_overrides", {
   channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
-  role: text().notNull().references(() => rolesTable.name), permission: text().notNull().references(() => permissionsTable.name),
+  role: text().notNull().references(() => rolesTable.id), permission: text().notNull().references(() => permissionsTable.name),
   allow: integer({ mode: "boolean" }).notNull(),
 }, (table) => [primaryKey({ columns: [table.channelId, table.role, table.permission] }), check("override_allow", sql`${table.allow} IN (0,1)`)]);
 export const bans = sqliteTable("bans", {

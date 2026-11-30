@@ -9,7 +9,7 @@ export const maxAccountMentions = 20;
 export const maxRoleMentions = 5;
 const mentionValue = /^(account|role):(.+)$/;
 
-/** Splits a `data-mention` value such as `account:<id>` or `role:Moderator`. */
+/** Splits a `data-mention` value such as `account:<id>` or `role:<id>`. */
 export function parseMention(value: string | null | undefined): { kind: MentionKind; target: string } | undefined {
   const match = value ? mentionValue.exec(value) : null;
   return match ? { kind: match[1] as MentionKind, target: match[2]! } : undefined;
@@ -31,7 +31,10 @@ export function mentionCandidates(snapshot: Snapshot | null | undefined, message
     if (senderName && !accounts.has(senderId)) accounts.set(senderId, senderName);
   }
   const people: MentionCandidate[] = [...accounts].map(([target, label]) => ({ kind: "account", target, label }));
-  const roles: MentionCandidate[] = (snapshot.mentionableRoles ?? []).map((role) => ({ kind: "role", target: role, label: role }));
+  const roles: MentionCandidate[] = (snapshot.mentionableRoles ?? []).flatMap((id) => {
+    const name = snapshot.roles?.find((role) => role.id === id)?.name;
+    return name ? [{ kind: "role" as const, target: id, label: name }] : [];
+  });
   const matches = (candidate: MentionCandidate) => candidate.label.toLocaleLowerCase().includes(needle);
   const rank = (candidate: MentionCandidate) => candidate.label.toLocaleLowerCase().startsWith(needle) ? 0 : 1;
   return [...people, ...roles].filter(matches)

@@ -1,9 +1,18 @@
+/** A role's ID and current name. Roles can be renamed, so clients look names up by ID. */
+export interface RoleSummary {
+  id: string;
+  name: string;
+  mentionable: boolean;
+  /** One of the five roles every server has. Built-in roles can be renamed but never deleted. */
+  builtIn: boolean;
+}
+
 export interface Account {
   id: string;
   displayName: string;
-  /** The highest-ranked held role, used for display. */
+  /** The ID of the highest-ranked held role, used for display. Look its name up in {@link Snapshot.roles}. */
   role: string;
-  /** Every held role, highest rank first. Servers without multiple roles omit it. */
+  /** The IDs of every held role, highest rank first. */
   roles?: string[];
   badge?: string | null;
   avatarId?: string | null;
@@ -73,7 +82,11 @@ export interface Snapshot {
   members: Member[];
   channelMembers?: Record<string, Member[]>;
   serverPermissions: string[];
+  /** Every role on the server, highest rank first. Every other role field holds IDs from this list. */
+  roles: RoleSummary[];
+  /** IDs of the roles ranked below the account. */
   lowerRoles?: string[];
+  /** IDs of the roles the account may give or take away. */
   assignableRoles?: string[];
   /** Sent to role managers. Changes whenever any account's roles change. */
   accountsRevision?: number;
@@ -84,7 +97,7 @@ export interface Snapshot {
   targetAudioBitrate?: number;
   maxAttachmentBytes?: number;
   canReorderChannels?: boolean;
-  /** Roles that messages may mention. */
+  /** IDs of the roles that messages may mention. */
   mentionableRoles?: string[];
   /** Set by servers that support the custom emoji and sticker catalog. */
   customEmojiCatalog?: true;
@@ -140,16 +153,54 @@ export interface Message {
   reactions?: MessageReaction[];
 }
 
-/** Page metadata from `GET /api/v1/chat/link-preview`. `kind` is `image` or `video` when the URL serves that media directly. */
+/** A photo, video or looping GIF attached to a post. Every URL is `https`. */
+export interface LinkPreviewMedia {
+  type: "image" | "video" | "gif";
+  url: string;
+  thumbnail: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+/** An X post. `text` is plain text with line breaks kept; `publishedAt` is ISO 8601. */
+export interface LinkPreviewPost {
+  url: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar: string | null;
+  text: string;
+  publishedAt: string | null;
+  replies: number | null;
+  reposts: number | null;
+  likes: number | null;
+  media: LinkPreviewMedia[];
+  /** The post this one quotes; quotes are not nested further. */
+  quote: LinkPreviewPost | null;
+}
+
+/**
+ * Page metadata from `GET /api/v1/chat/link-preview`. `kind` is `image` or `video` when the URL serves that media
+ * directly, and `post` when `post` describes an X post. Fields after `themeColor` may be missing from older servers.
+ */
 export interface LinkPreview {
   url: string;
-  kind: "page" | "image" | "video";
+  kind: "page" | "image" | "video" | "post";
   title: string | null;
   description: string | null;
   siteName: string | null;
   /** An `https` image the client loads from its host. */
   image: string | null;
   themeColor: string | null;
+  /** Show `image` wide rather than as a thumbnail. */
+  largeImage?: boolean;
+  author?: string | null;
+  /** ISO 8601. */
+  publishedAt?: string | null;
+  /** The site's `https` icon. */
+  icon?: string | null;
+  /** An `https` MP4 or WebM file. */
+  video?: string | null;
+  post?: LinkPreviewPost | null;
 }
 
 export interface ReplyPreview {

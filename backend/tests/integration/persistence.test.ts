@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
 import { fixture, testIdentity, trusted, until, type Device } from "../server";
 import { fingerprint } from "../../src/security/tls";
-import { defaultPermissions, LOBBY, migrationHistory, openDatabase, permissions, roles } from "../../src/database";
+import { defaultPermissions, LOBBY, migrationHistory, openDatabase, permissions, roleIds, roles } from "../../src/database";
 import journal from "../../src/database/migrations/meta/_journal.json";
 
 test("upgrading preserves inherited channel denials when the grants become server-wide", async () => {
@@ -45,7 +45,7 @@ test("upgrading preserves inherited channel denials when the grants become serve
       const owner = await server.ws(await server.owner());
       const admin = await server.register("Administrator");
       const member = await server.ws(await server.register("Member"));
-      await owner.rpc("role.add", { accountId: admin.account.id, role: "Administrator" });
+      await owner.rpc("role.add", { accountId: admin.account.id, role: roleIds.Administrator });
       const editor = await server.ws(admin);
       await member.rpc("channel.join", { channelId: LOBBY });
       await expect(editor.rpc("channel.create", { name: "New child", parentId: child })).rejects.toThrow("FORBIDDEN");
@@ -102,7 +102,8 @@ test("upgrading to multiple roles keeps each account's role, adds Member, and pr
     try {
       const client = store.$client;
       const held = (id: string) => client.query<{ role: string }, [string]>(
-        "SELECT role FROM account_roles WHERE account_id = ? ORDER BY role").all(id).map(({ role }) => role);
+        "SELECT roles.name AS role FROM account_roles JOIN roles ON roles.id = account_roles.role WHERE account_id = ? ORDER BY roles.name")
+        .all(id).map(({ role }) => role);
       expect(held(accountIds.guest)).toEqual(["Guest"]);
       expect(held(accountIds.member)).toEqual(["Member"]);
       expect(held(accountIds.mod)).toEqual(["Member", "Moderator"]);
@@ -110,7 +111,8 @@ test("upgrading to multiple roles keeps each account's role, adds Member, and pr
       expect(held(accountIds.reader)).toEqual(["Member", "Reader"]);
 
       const overrides = (channelId: string) => client.query<{ role: string; permission: string; allow: number }, [string]>(
-        "SELECT role, permission, allow FROM channel_overrides WHERE channel_id = ? ORDER BY role, permission").all(channelId);
+        "SELECT roles.name AS role, permission, allow FROM channel_overrides JOIN roles ON roles.id = channel_overrides.role " +
+        "WHERE channel_id = ? ORDER BY roles.name, permission").all(channelId);
       expect(overrides(parent)).toEqual([
         { role: "Administrator", permission: "join", allow: 1 },
         { role: "Administrator", permission: "text", allow: 1 },
@@ -132,9 +134,83 @@ test("upgrading to multiple roles keeps each account's role, adds Member, and pr
 
       const indexes = client.query<{ name: string }, []>("PRAGMA index_list('account_roles')").all().map(({ name }) => name);
       expect(indexes).toContain("account_roles_role");
-      expect(() => client.run("INSERT INTO account_roles (account_id, role) VALUES (?, 'Member')", [accountIds.member])).toThrow();
-      client.run("INSERT INTO account_roles (account_id, role) VALUES (?, 'Reader')", [accountIds.member]);
+      expect(() => client.run("INSERT INTO account_roles (account_id, role) VALUES (?, ?)", [accountIds.member, roleIds.Member])).toThrow();
+      client.run("INSERT INTO account_roles (account_id, role) SELECT ?, id FROM roles WHERE name = 'Reader'", [accountIds.member]);
       expect(held(accountIds.member)).toEqual(["Member", "Reader"]);
+    } finally { store.$client.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("upgrading to role IDs keeps every role reference and rewrites mention pills", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "voice-role-ids-upgrade-"));
+  const [channel, accountId, first, second] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const crew = 'Q&A "Crew"';
+  try {
+    const migrationsFolder = join(directory, "migrations");
+    await cp(join(import.meta.dir, "../../src/database/migrations"), migrationsFolder, { recursive: true });
+    await Bun.write(join(migrationsFolder, "meta/_journal.json"), JSON.stringify({
+      ...journal, entries: journal.entries.filter(({ idx }) => idx < 29),
+    }));
+    const sqlite = new Database(join(directory, "server.db"));
+    try {
+      migrate(drizzle(sqlite), { migrationsFolder });
+      sqlite.run("INSERT INTO metadata VALUES ('serverId', ?)", [crypto.randomUUID()]);
+      sqlite.run("INSERT OR IGNORE INTO permissions SELECT value FROM json_each(?)", [JSON.stringify(permissions)]);
+      roles.forEach((role, rank) => {
+        sqlite.run("INSERT INTO roles (name, rank) VALUES (?, ?)", [role, rank]);
+        for (const permission of defaultPermissions[role]) {
+          sqlite.run("INSERT INTO role_permissions (role, permission) VALUES (?, ?)", [role, permission]);
+        }
+      });
+      sqlite.run("INSERT INTO roles (name, rank, mentionable) VALUES (?, -1, 1), ('<Ops>', -2, 1)", [crew]);
+      sqlite.run("INSERT INTO role_permissions (role, permission) VALUES (?, 'join')", [crew]);
+      sqlite.run("INSERT INTO accounts (id, display_name, created_at) VALUES (?, 'Crewmate', 0)", [accountId]);
+      sqlite.run("INSERT INTO account_roles (account_id, role) VALUES (?, 'Member'), (?, ?)", [accountId, accountId, crew]);
+      sqlite.run("INSERT INTO channels (id, name) VALUES (?, 'Lobby'), (?, 'Crew room')", [LOBBY, channel]);
+      sqlite.run("INSERT INTO channel_overrides (channel_id, role, permission, allow) VALUES (?, ?, 'text', 1)", [channel, crew]);
+      sqlite.run("INSERT INTO settings (key, value) VALUES ('defaultRole', ?)", [crew]);
+      const message = sqlite.prepare("INSERT INTO messages (id, channel_id, sender_id, text, html, created_at) VALUES (?, ?, ?, '', ?, 0)");
+      message.run(first, channel, accountId, '<p><span data-mention="role:Q&amp;A &quot;Crew&quot;">@Q&amp;A "Crew"</span> ' +
+        '<span data-mention="role:Moderator">@Moderator</span> <span data-mention="role:&lt;Ops&gt;">@Ops</span></p>');
+      message.run(second, channel, accountId, '<p><span data-mention="role:<Ops>">@Ops</span></p>');
+      const mention = sqlite.prepare("INSERT INTO message_mentions (message_id, kind, target) VALUES (?, 'role', ?)");
+      mention.run(first, crew);
+      mention.run(first, "Moderator");
+      mention.run(first, "<Ops>");
+      mention.run(second, "<Ops>");
+    } finally { sqlite.close(); }
+
+    const store = openDatabase(directory);
+    try {
+      const client = store.$client;
+      const rows = client.query<{ id: string; name: string; mentionable: number }, []>("SELECT id, name, mentionable FROM roles").all();
+      for (const role of roles) expect(rows.find(({ id }) => id === roleIds[role])?.name).toBe(role);
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+      const crewId = rows.find(({ name }) => name === crew)!.id;
+      const opsId = rows.find(({ name }) => name === "<Ops>")!.id;
+      expect(crewId).toMatch(uuid);
+      expect(opsId).toMatch(uuid);
+      expect(crewId).not.toBe(opsId);
+      expect(rows.find(({ id }) => id === crewId)!.mentionable).toBe(1);
+
+      expect(client.query<{ role: string }, [string]>("SELECT role FROM account_roles WHERE account_id = ? ORDER BY role")
+        .all(accountId).map(({ role }) => role)).toEqual([roleIds.Member, crewId].sort());
+      expect(client.query<{ permission: string }, [string]>("SELECT permission FROM role_permissions WHERE role = ?")
+        .all(crewId).map(({ permission }) => permission)).toEqual(["join"]);
+      expect(client.query<{ role: string }, [string]>("SELECT role FROM channel_overrides WHERE channel_id = ?").get(channel)?.role).toBe(crewId);
+      expect(client.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'defaultRole'").get()?.value).toBe(crewId);
+      expect(client.query<{ role: string }, [string]>("SELECT role FROM role_permissions WHERE role = ? LIMIT 1")
+        .get(roleIds.Owner)?.role).toBe(roleIds.Owner);
+
+      const html = (id: string) => client.query<{ html: string }, [string]>("SELECT html FROM messages WHERE id = ?").get(id)!.html;
+      expect(html(first)).toBe(`<p><span data-mention="role:${crewId}">@Q&amp;A "Crew"</span> ` +
+        `<span data-mention="role:${roleIds.Moderator}">@Moderator</span> <span data-mention="role:${opsId}">@Ops</span></p>`);
+      expect(html(second)).toBe(`<p><span data-mention="role:${opsId}">@Ops</span></p>`);
+      expect(client.query<{ target: string }, [string]>("SELECT target FROM message_mentions WHERE message_id = ? ORDER BY target")
+        .all(first).map(({ target }) => target)).toEqual([crewId, roleIds.Moderator, opsId].sort());
+
+      expect(() => client.run("INSERT INTO roles (id, name, rank) VALUES (?, 'member', -5)", [crypto.randomUUID()])).toThrow();
+      expect(() => client.run("INSERT INTO account_roles (account_id, role) VALUES (?, 'Moderator')", [accountId])).toThrow();
     } finally { store.$client.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -200,7 +276,7 @@ test("Drizzle migrations, server ID, account and channels survive restart and a 
       const { messageId } = await ws.rpc<{ messageId: string }>("message.send", { channelId, text: "Saved pin" });
       await ws.rpc("message.pin", { channelId, messageId, pinned: true });
       const settings = await original.call("/api/v1/admin/preferences", {
-        motd: "Saved welcome", defaultRole: "Guest", defaultAudioBitrate: 128000, maxAttachmentMiB: 12,
+        motd: "Saved welcome", defaultRole: roleIds.Guest, defaultAudioBitrate: 128000, maxAttachmentMiB: 12,
       }, user.accessToken, "PATCH");
       expect(settings.response.status).toBe(200);
       const conflict = Bun.spawn([...original.command, "backup", "--output", backup], { env: original.defaultEnv, stderr: "pipe" });
@@ -229,7 +305,7 @@ test("Drizzle migrations, server ID, account and channels survive restart and a 
       const savedRoom = ws.state.channels.find(({ name }) => name === "Saved room")!;
       expect(await ws.rpc("message.pins", { channelId: savedRoom.id })).toMatchObject({ messages: [{ text: "Saved pin" }] });
       expect(ws.state).toMatchObject({ motd: "Saved welcome", targetAudioBitrate: 128000, maxAttachmentBytes: 12 * 1024 * 1024 });
-      expect((await restored.register("New guest")).account.role).toBe("Guest");
+      expect((await restored.register("New guest")).account.role).toBe(roleIds.Guest);
       const audit = await restored.call("/api/v1/admin/audit?prefix=server", undefined, user.accessToken);
       expect(audit.payload).toMatchObject({ events: expect.arrayContaining([
         expect.objectContaining({ action: "server.voice_quality_changed", details: { previousBitrate: null, bitrate: 128000 } }),

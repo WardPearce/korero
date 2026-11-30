@@ -11,7 +11,8 @@
       "identity": "Identity",
       "general": "General",
       "update": "Update",
-      "notifications": "Notifications"
+      "notifications": "Notifications",
+      "github": "GitHub"
     },
     "general": {
       "pageTitle": "General · Korero.chat",
@@ -28,7 +29,14 @@
       "startupDisabled": "Korero.chat will no longer start when you sign in.",
       "startupReadError": "Could not read the start-on-boot setting.",
       "startupUpdateError": "Could not update the start-on-boot setting.",
-      "startupDesktopOnly": "Start-on-boot is only available in the Korero.chat desktop app."
+      "startupDesktopOnly": "Start-on-boot is only available in the Korero.chat desktop app.",
+      "screenFullscreenHeading": "Screen share fullscreen",
+      "screenFullscreenHint": "Choose what fullscreen fills when you watch a screen share.",
+      "screenFullscreenLabel": "Fullscreen fills",
+      "screenFullscreenScreen": "The whole screen",
+      "screenFullscreenWindow": "The app window",
+      "screenFullscreenSaved": "Fullscreen preference saved.",
+      "screenFullscreenError": "Could not save the fullscreen preference."
     },
     "update": {
       "pageTitle": "Update · Korero.chat",
@@ -302,6 +310,7 @@
           "connect": "Connected to a server",
           "disconnect": "Disconnected or left a channel",
           "channel": "Joined a channel",
+          "memberJoined": "Someone joined your channel",
           "memberLeft": "Someone left your channel",
           "mute": "Mute",
           "unmute": "Unmute",
@@ -544,7 +553,20 @@
       "gallery": "Gallery of {{count}} files",
       "position": "{{index}} of {{count}}",
       "previous": "Previous",
-      "next": "Next"
+      "next": "Next",
+      "post": {
+        "by": "Post by {{name}} (@{{handle}})",
+        "quote": "Quoted post by {{name}} (@{{handle}})",
+        "media": "Media {{index}} from {{name}}'s post",
+        "mediaCount_one": "1 photo or video",
+        "mediaCount_other": "{{count}} photos or videos",
+        "replies_one": "{{count}} reply",
+        "replies_other": "{{count}} replies",
+        "reposts_one": "{{count}} repost",
+        "reposts_other": "{{count}} reposts",
+        "likes_one": "{{count}} like",
+        "likes_other": "{{count}} likes"
+      }
     },
     "message": {
       "attachmentLower": "attachment",
@@ -632,7 +654,8 @@
       "pinnedTitle": "Pinned Messages",
       "morePins": "Load more pins",
       "loadingPins": "Loading pinned messages…",
-      "noPins": "This channel doesn't have any pinned messages… yet."
+      "noPins": "This channel doesn't have any pinned messages… yet.",
+      "dropFiles": "Drop files to attach to #{{name}}"
     },
     "sticker": "Sticker",
     "stickers": "Stickers",
@@ -903,7 +926,8 @@
       "moderationUnban": "Unbanned member",
       "serverMotdChanged": "Updated message of the day",
       "serverDefaultRoleChanged": "Changed default role",
-      "serverVoiceQualityChanged": "Changed default voice bitrate"
+      "serverVoiceQualityChanged": "Changed default voice bitrate",
+      "roleRenamed": "Renamed a role"
     },
     "serverConfiguration": "Server configuration",
     "none": "None",
@@ -1093,7 +1117,7 @@
     "deletedRole": "Deleted {{name}}.",
     "motdTooLong": "The message of the day can contain up to {{max}} characters.",
     "saved": "Server settings saved.",
-    "roleUpdated": "Updated permissions for {{name}}.",
+    "roleUpdated": "Updated {{name}}.",
     "roleCreated": "Created {{name}}.",
     "futureExpiry": "Choose a future expiration date.",
     "copyError": "Could not copy automatically. Select and copy the invitation link.",
@@ -1262,7 +1286,11 @@
       "delete": "Delete {{name}}",
       "deleteTitle": "Delete {{name}}?",
       "deleteDescription": "Messages that already use it will show a placeholder instead."
-    }
+    },
+    "saveRole": "Save role",
+    "rename": "Rename",
+    "renameRoleFor": "Rename {{name}}",
+    "renameRoleHint": "This role's permissions are fixed, but you can change its name."
   },
   "dm": {
     "unknown": "Unknown member",
@@ -1361,7 +1389,7 @@
       "title": "Screen shares",
       "live": "Live",
       "fullscreenNamed": "Fullscreen {{name}}",
-      "fullscreenInApp": "Fullscreen in app",
+      "fullscreenInApp": "Fullscreen",
       "popOutNamed": "Pop out {{name}}",
       "separateWindow": "Open in separate window",
       "edit": "Edit screen share",
@@ -1370,6 +1398,14 @@
       "stopWatchingNamed": "Stop watching {{name}}",
       "showWindow": "Show window",
       "focusNamed": "Focus {{name}}",
+      "spotlight": "Focus in grid",
+      "spotlightNamed": "Focus {{name}} in the grid",
+      "otherShares": "Other screen shares",
+      "hide": "Hide from grid",
+      "hideNamed": "Hide {{name}} from the grid",
+      "hiddenCount": "{{count}} hidden",
+      "showNamed": "Show {{name}}",
+      "showAll": "Show all",
       "backToGrid": "Back to grid",
       "opening": "Opening screen share…",
       "joinFrom": "Join screenshare from {{name}}",
@@ -1388,6 +1424,8 @@
       "popOutAll": "Pop out screen shares",
       "popOut": "Pop out",
       "exitFullscreen": "Exit fullscreen",
+      "showControls": "Show controls",
+      "hideControls": "Hide controls",
       "fullscreenGrid": "Fullscreen grid",
       "sharing": "Screen sharing",
       "close": "Close screen shares",
@@ -1571,5 +1609,8 @@
     "removeTitle": "Remove server?",
     "removeDescription": "Remove this server from your list.",
     "removing": "Removing…"
+  },
+  "roles": {
+    "unknown": "Unknown role"
   }
 }

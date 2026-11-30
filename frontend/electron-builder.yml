@@ -7,9 +7,10 @@ directories:
 files:
   - dist/**/*
   - electron/**/*
-  - "!node_modules/!(ws|x11|electron-updater|builder-util-runtime|fs-extra|graceful-fs|jsonfile|universalify|js-yaml|argparse|lazy-val|lodash.escaperegexp|lodash.isequal|semver|tiny-typed-emitter|debug|ms|sax|@studio-sadola){,/**/*}"
+  - "!node_modules/!(ws|x11|electron-updater|builder-util-runtime|fs-extra|graceful-fs|jsonfile|universalify|js-yaml|argparse|lazy-val|lodash.escaperegexp|lodash.isequal|semver|tiny-typed-emitter|debug|ms|sax|@studio-sadola|koffi|@koromix){,/**/*}"
 asarUnpack:
   - node_modules/@studio-sadola/flexaudio-win32-*/*.node
+  - node_modules/@koromix/koffi-*/**/*.node
 publish:
   provider: github
   owner: WardPearce

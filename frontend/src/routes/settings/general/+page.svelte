@@ -5,6 +5,7 @@
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import { desktopApp, getOpenAtLogin, setOpenAtLogin } from "#lib/connection/platform";
   import { _, localePreference, locales, setLocalePreference, type LocaleCode, type LocalePreference } from "#lib/i18n";
+  import { defaultScreenFullscreen, getScreenFullscreen, saveScreenFullscreen, type ScreenFullscreenMode } from "#lib/preferences";
 
   let openAtLogin = $state(false);
   let ready = $state(false);
@@ -12,6 +13,14 @@
   let status = $state("");
   let error = $state("");
   let languageError = $state("");
+  let screenFullscreen = $state<ScreenFullscreenMode>(defaultScreenFullscreen);
+  let screenFullscreenStatus = $state("");
+  let screenFullscreenError = $state("");
+
+  const screenFullscreenOptions = $derived([
+    { value: "screen" as ScreenFullscreenMode, label: $_("settings.general.screenFullscreenScreen") },
+    { value: "window" as ScreenFullscreenMode, label: $_("settings.general.screenFullscreenWindow") },
+  ]);
 
   const languageOptions = $derived([
     { value: "system" as LocalePreference, label: $_("settings.general.systemLanguage") },
@@ -19,6 +28,7 @@
   ]);
 
   onMount(() => {
+    void getScreenFullscreen().then((mode) => { screenFullscreen = mode; }).catch(() => {});
     if (!desktopApp()) return;
     void getOpenAtLogin().then((enabled) => {
       openAtLogin = enabled;
@@ -34,6 +44,20 @@
       await setLocalePreference(preference);
     } catch (cause) {
       languageError = cause instanceof Error ? cause.message : $_("settings.general.languageError");
+    }
+  }
+
+  async function changeScreenFullscreen(mode: ScreenFullscreenMode) {
+    const previous = screenFullscreen;
+    screenFullscreen = mode;
+    screenFullscreenStatus = "";
+    screenFullscreenError = "";
+    try {
+      await saveScreenFullscreen(mode);
+      screenFullscreenStatus = $_("settings.general.screenFullscreenSaved");
+    } catch {
+      screenFullscreen = previous;
+      screenFullscreenError = $_("settings.general.screenFullscreenError");
     }
   }
 
@@ -67,6 +91,16 @@
       <SelectField label={$_("settings.general.languageLabel")} options={languageOptions}
         bind:value={() => $localePreference, changeLanguage} />
       {#if languageError}<p class="form-error" role="alert">{languageError}</p>{/if}
+    </section>
+    <section class="settings-card" aria-labelledby="screen-fullscreen-heading">
+      <div class="settings-heading">
+        <h2 id="screen-fullscreen-heading">{$_("settings.general.screenFullscreenHeading")}</h2>
+        <p class="field-hint">{$_("settings.general.screenFullscreenHint")}</p>
+      </div>
+      <SelectField label={$_("settings.general.screenFullscreenLabel")} options={screenFullscreenOptions}
+        bind:value={() => screenFullscreen, changeScreenFullscreen} />
+      {#if screenFullscreenStatus}<p class="form-status" role="status">{screenFullscreenStatus}</p>{/if}
+      {#if screenFullscreenError}<p class="form-error" role="alert">{screenFullscreenError}</p>{/if}
     </section>
     {#if desktopApp()}
       <section class="settings-card" aria-labelledby="startup-heading">

@@ -176,9 +176,23 @@ test("server-side chat markup keeps only the client allowlist", async () => {
   expect(sanitizeChatHtml("<<x>script>alert(1)<</x>/script>")).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(sanitizeChatHtml("<!-- hidden --><b>&amp;</b>")).toBe("<b>&amp;</b>");
   expect(sanitizeChatHtml('<ol start="3" type="a"><li>x</li></ol>')).toBe('<ol start="3"><li>x</li></ol>');
-  expect(sanitizeChatHtml('<span data-mention="account:abc" onclick="x()">@A</span> <span data-mention="role:Game night">@Game night</span>'))
-    .toBe('<span data-mention="account:abc">@A</span> <span data-mention="role:Game night">@Game night</span>');
+  const accountId = "6f1c2a4e-8b1d-4c3a-9e2f-0a1b2c3d4e5f";
+  const roleId = "00000000-0000-4000-8000-000000000102";
+  expect(sanitizeChatHtml(`<span data-mention="account:${accountId}" onclick="x()">@A</span> <span data-mention="role:${roleId}">@Game night</span>`))
+    .toBe(`<span data-mention="account:${accountId}">@A</span> <span data-mention="role:${roleId}">@Game night</span>`);
+  // Roles are named by ID since protocol 2; name-based pills lose the attribute.
+  expect(sanitizeChatHtml('<span data-mention="role:Game night">@Game night</span>')).toBe("<span>@Game night</span>");
   expect(sanitizeChatHtml('<span data-mention="channel:x" style="x">@B</span>')).toBe("<span>@B</span>");
+});
+
+test("server-side chat markup drops every copy of a repeated attribute", async () => {
+  const { sanitizeChatHtml } = await import("../../src/security/html");
+  // Removing the invalid copy by name must not delete the valid one and leave the invalid one behind.
+  expect(sanitizeChatHtml('<a href="https://example.com" href="javascript:alert(1)">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<a href="https://example.com" HREF="data:text/html,x">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<a href="javascript:alert(1)" href="https://example.com">x</a>')).toBe("<a>x</a>");
+  expect(sanitizeChatHtml('<ol start="3" start="x"><li>x</li></ol>')).toBe("<ol><li>x</li></ol>");
+  expect(sanitizeChatHtml('<span data-mention="account:6f1c2a4e-8b1d-4c3a-9e2f-0a1b2c3d4e5f" data-mention="channel:x">@A</span>')).toBe("<span>@A</span>");
 });
 
 test("password work queues fairly and limits each client", async () => {

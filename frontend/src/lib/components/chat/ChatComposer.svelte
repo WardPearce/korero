@@ -244,16 +244,16 @@
     return true;
   }
 
-  function dragOver(event: DragEvent) {
-    if (direct || !event.dataTransfer?.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = enabled && attaching && !busy ? "copy" : "none";
+  /** Whether files dropped on the chat pane can join this draft now. */
+  export function acceptsFiles() {
+    return !direct && !editing && enabled && attaching && !busy && files.length < maxAttachmentsPerMessage;
   }
 
-  function dropFile(event: DragEvent) {
-    if (direct || !event.dataTransfer?.types.includes("Files")) return;
-    event.preventDefault();
-    attachFiles(event.dataTransfer.files);
+  /** Adds files dropped on the chat pane to the draft. */
+  export function dropFiles(dropped: Iterable<File>) {
+    if (!acceptsFiles()) return;
+    attachFiles(dropped);
+    focusComposer();
   }
 
   /** Pasted files, such as a copied screenshot, join the draft instead of the text. */
@@ -432,7 +432,7 @@
   </Button>
 {/snippet}
 
-<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} ondragover={dragOver} ondrop={dropFile} onpastecapture={pasteFiles}>
+<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} onpastecapture={pasteFiles}>
   {#if editing}
     <div class="reply-draft" role="status">
       <Pencil size={14} aria-hidden="true" />

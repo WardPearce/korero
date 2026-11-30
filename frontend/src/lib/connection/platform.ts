@@ -1,10 +1,11 @@
 import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
 
-type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:update-state";
+type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:popup-state" | "korero:update-state";
 
 /** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
+export type PopupControl = "minimize" | "maximize" | "close";
 
 interface DesktopBridge {
   applicationAudio?: boolean;
@@ -15,6 +16,7 @@ interface DesktopBridge {
   listen<T>(event: DesktopEvent, callback: (payload: T) => void): () => void;
   chooseCapture(id: string, sourceId: string | null): Promise<void>;
   windowControl(action: WindowControl): void;
+  popupControl?(name: string, action: PopupControl): void;
   isWindowMaximized(): Promise<boolean>;
   setNativeTitleBar(enabled: boolean): Promise<void>;
   getOpenAtLogin(): Promise<boolean>;
@@ -136,6 +138,17 @@ export function watchWindowState(callback: (state: { maximized: boolean }) => vo
   const bridge = desktop();
   if (!bridge) throw new Error(t("errors.desktopRequired"));
   return bridge.listen("korero:window-state", callback);
+}
+
+/** Drives a screen share pop-up window, named as it was opened, from its custom title bar. */
+export function popupControl(name: string, action: PopupControl) {
+  desktop()?.popupControl?.(name, action);
+}
+
+export function watchPopupState(callback: (state: { name: string; maximized: boolean }) => void) {
+  const bridge = desktop();
+  if (!bridge) return () => {};
+  return bridge.listen("korero:popup-state", callback);
 }
 
 export function setNativeTitleBar(enabled: boolean) {

@@ -5,6 +5,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
   import { channelPermissionGroups, permissionLabels } from "#lib/permissions";
+  import { roleIds } from "#lib/roles";
 
   let { origin, channelId, disabled = false }: {
     origin: string;
@@ -19,11 +20,12 @@
 
   let table = $state<Table>();
   let loadError = $state("");
+  /** The selected role's ID. */
   let selectedRole = $state("");
-  /** Unsaved choices keyed by `role/permission`. */
+  /** Unsaved choices keyed by `roleId/permission`. */
   let drafts = $state<Record<string, Choice>>({});
 
-  const role = $derived(table?.roles.find(({ name }) => name === selectedRole));
+  const role = $derived(table?.roles.find(({ id }) => id === selectedRole));
   const editable = $derived(new Set<string>(table?.editable ?? []));
 
   // The parent form is keyed by channel, so one load per mount is enough.
@@ -34,7 +36,7 @@
         const loaded = permissionTable(await apiFor(origin).channels({ id: channelId }).permissions.get());
         if (!current) return;
         table = loaded;
-        selectedRole = loaded.roles.find(({ name }) => name === "Member")?.name ?? loaded.roles[0]?.name ?? "";
+        selectedRole = loaded.roles.find(({ id }) => id === roleIds.Member)?.id ?? loaded.roles[0]?.id ?? "";
       } catch (error) {
         if (current) loadError = messageFrom(error);
       }
@@ -48,33 +50,33 @@
     return response.data as Table;
   }
 
-  function choice(roleName: string, permission: Permission): Choice {
-    const key = `${roleName}/${permission}`;
+  function choice(roleId: string, permission: Permission): Choice {
+    const key = `${roleId}/${permission}`;
     if (key in drafts) return drafts[key]!;
-    return table?.roles.find(({ name }) => name === roleName)?.permissions[permission].allow ?? null;
+    return table?.roles.find(({ id }) => id === roleId)?.permissions[permission].allow ?? null;
   }
 
-  function choose(roleName: string, permission: Permission, value: Choice) {
-    const saved = table?.roles.find(({ name }) => name === roleName)?.permissions[permission].allow ?? null;
-    const key = `${roleName}/${permission}`;
+  function choose(roleId: string, permission: Permission, value: Choice) {
+    const saved = table?.roles.find(({ id }) => id === roleId)?.permissions[permission].allow ?? null;
+    const key = `${roleId}/${permission}`;
     if (saved === value) delete drafts[key];
     else drafts[key] = value;
   }
 
   const allPermissions = channelPermissionGroups.flatMap(({ permissions }) => permissions);
-  const overrideCount = (roleName: string) => allPermissions.filter((permission) => choice(roleName, permission) !== null).length;
-  const hasUnsaved = (roleName: string) => Object.keys(drafts).some((key) => key.startsWith(`${roleName}/`));
+  const overrideCount = (roleId: string) => allPermissions.filter((permission) => choice(roleId, permission) !== null).length;
+  const hasUnsaved = (roleId: string) => Object.keys(drafts).some((key) => key.startsWith(`${roleId}/`));
   const resettable = $derived(role ? allPermissions.some((permission) =>
-    editable.has(permission) && choice(role.name, permission) !== null) : false);
+    editable.has(permission) && choice(role.id, permission) !== null) : false);
 
   function resetRole() {
     if (!role) return;
-    for (const permission of allPermissions) if (editable.has(permission)) choose(role.name, permission, null);
+    for (const permission of allPermissions) if (editable.has(permission)) choose(role.id, permission, null);
   }
 
   /** Matching the role's usual grant stores no override, so later server or parent changes still apply. */
-  function setEnabled(roleName: string, permission: Permission, enabled: boolean, inherited: boolean) {
-    choose(roleName, permission, enabled === inherited ? null : enabled);
+  function setEnabled(roleId: string, permission: Permission, enabled: boolean, inherited: boolean) {
+    choose(roleId, permission, enabled === inherited ? null : enabled);
   }
 
   /** Overrides that differ from what the server last reported. */
@@ -108,22 +110,22 @@
     <p class="field-hint">{$_("channelPermissions.noRoles")}</p>
   {:else}
     <div class="role-picker" role="group" aria-label={$_("channelPermissions.role")}>
-      {#each table.roles as entry (entry.name)}
-        {@const count = overrideCount(entry.name)}
-        <Button type="button" size="sm" variant="outline" aria-pressed={entry.name === selectedRole}
-          onclick={() => { selectedRole = entry.name; }}>
+      {#each table.roles as entry (entry.id)}
+        {@const count = overrideCount(entry.id)}
+        <Button type="button" size="sm" variant="outline" aria-pressed={entry.id === selectedRole}
+          onclick={() => { selectedRole = entry.id; }}>
           {entry.name}
           {#if count}<span class="override-count" title={$_("channelPermissions.changedCount", { count })}>{count}</span>{/if}
-          {#if hasUnsaved(entry.name)}<span class="unsaved-dot" title={$_("channelPermissions.unsaved")}><span class="sr-only">{$_("channelPermissions.unsaved")}</span></span>{/if}
+          {#if hasUnsaved(entry.id)}<span class="unsaved-dot" title={$_("channelPermissions.unsaved")}><span class="sr-only">{$_("channelPermissions.unsaved")}</span></span>{/if}
         </Button>
       {/each}
     </div>
 
     {#if role}
-      {@const roleName = role.name}
+      {@const roleId = role.id}
       <div class="permission-panel">
         <div class="panel-header">
-          <span class="text-sm font-medium">{roleName}</span>
+          <span class="text-sm font-medium">{role.name}</span>
           <Button type="button" size="sm" variant="ghost" disabled={disabled || !resettable} onclick={resetRole}>
             <RotateCcw size={14} aria-hidden="true" />{$_("channelPermissions.reset")}
           </Button>
@@ -133,10 +135,10 @@
             <h3 class="group-label">{$_(group.label)}</h3>
             {#each group.permissions as permission (permission)}
               {@const inherited = role.permissions[permission].inherited}
-              {@const enabled = choice(roleName, permission) ?? inherited}
+              {@const enabled = choice(roleId, permission) ?? inherited}
               {@const locked = disabled || !editable.has(permission)}
-              {@const name = `channel-permission-${roleName}-${permission}`}
-              <div class={["permission-row", { changed: `${roleName}/${permission}` in drafts }]}>
+              {@const name = `channel-permission-${roleId}-${permission}`}
+              <div class={["permission-row", { changed: `${roleId}/${permission}` in drafts }]}>
                 <div class="min-w-0">
                   <span id="{name}-label" class="block text-sm">{$_(permissionLabels[permission])}</span>
                   {#if !editable.has(permission)}
@@ -147,7 +149,7 @@
                   {#each [{ value: true, label: "common.enabled", icon: Check }, { value: false, label: "common.disabled", icon: X }] as option (option.label)}
                     <label class="segment" data-option={option.value ? "allow" : "deny"}>
                       <input class="sr-only" type="radio" {name} disabled={locked} checked={enabled === option.value}
-                        onchange={() => setEnabled(roleName, permission, option.value, inherited)} />
+                        onchange={() => setEnabled(roleId, permission, option.value, inherited)} />
                       <option.icon size={14} aria-hidden="true" />{$_(option.label)}
                     </label>
                   {/each}

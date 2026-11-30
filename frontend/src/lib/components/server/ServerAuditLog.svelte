@@ -32,6 +32,7 @@
     "moderation.unban": "audit.actions.moderationUnban",
     "server.motd_changed": "audit.actions.serverMotdChanged",
     "server.default_role_changed": "audit.actions.serverDefaultRoleChanged",
+    "role.renamed": "audit.actions.roleRenamed",
     "server.voice_quality_changed": "audit.actions.serverVoiceQualityChanged",
   };
   let audit = $state.raw<AuditPage | null>(null);

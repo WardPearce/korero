@@ -41,7 +41,7 @@ const configuration = object({
   messaging: object({ persistence: t.Boolean(), retention_hours: integer(1, 8760), offline_delivery_hours: integer(1, 8760),
     stored_message_bytes: integer(1048576, 1099511627776),
     offline_delivery_queue: integer(1, 100000), offline_delivery_per_sender: integer(1, 100000), max_length: integer(1, 8192), per_minute: integer(1, 10000),
-    link_previews: t.Boolean() }),
+    link_previews: t.Boolean(), x_post_previews: t.Boolean() }),
 });
 type Settings = typeof configuration.static;
 const defaults: Settings = {
@@ -64,7 +64,7 @@ const defaults: Settings = {
     hosted_accounts: 10000, hosted_account_bytes: 1073741824, hosted_account_requests_concurrent: 16,
     profile_updates_per_minute: 10, audit_events: 100000, audit_retention_hours: 2160 },
   messaging: { persistence: true, retention_hours: 168, offline_delivery_hours: 168, stored_message_bytes: 536870912,
-    offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120, link_previews: true },
+    offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120, link_previews: true, x_post_previews: true },
 };
 export const localAddresses = () => [...new Set(Object.values(networkInterfaces()).flatMap((entries) =>
   (entries ?? []).filter(({ address }) => !address.toLowerCase().startsWith("fe80:")).map(({ address }) => address)))];

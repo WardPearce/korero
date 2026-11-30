@@ -21,6 +21,9 @@ let pendingCommands = 0;
 let nativeTitleBar = false;
 // Bounds to restore while recreating the window to switch between native and custom title bars.
 let restore;
+// Screen share pop-up windows, keyed by the frame name the app opened them with.
+const popups = new Map();
+const popupName = /^korero-screen-(?:share|grid)-[\da-f-]{36}$/;
 const applicationAudio = new ApplicationAudio(() => app.getAppMetrics().map(({ pid }) => pid));
 
 protocol.registerSchemesAsPrivileged([{
@@ -193,19 +196,29 @@ function openWindow(bounds) {
     if (!isAppPage(url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url === "about:blank" && /^korero-screen-(?:share|grid)-[\da-f-]{36}$/.test(frameName)) {
+    if (url === "about:blank" && popupName.test(frameName)) {
       return {
         action: "allow",
-        overrideBrowserWindowOptions: { autoHideMenuBar: true, minWidth: 320, minHeight: 240 },
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true, minWidth: 320, minHeight: 240,
+          // Pop-ups follow the main window: the app draws their title bar when it draws its own.
+          ...(nativeTitleBar || process.platform === "darwin" ? {} : { frame: false }),
+        },
       };
     }
     const external = URL.parse(url);
     if (external && ["https:", "http:", "mailto:"].includes(external.protocol)) void shell.openExternal(external.href).catch(() => {});
     return { action: "deny" };
   });
-  contents.on("did-create-window", (popup) => {
+  contents.on("did-create-window", (popup, { frameName }) => {
     popup.webContents.on("will-navigate", (event) => event.preventDefault());
     popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    if (!popupName.test(frameName)) return;
+    popups.set(frameName, popup);
+    const sendState = () => sendToWindow("korero:popup-state", { name: frameName, maximized: popup.isMaximized() });
+    popup.on("maximize", sendState);
+    popup.on("unmaximize", sendState);
+    popup.once("closed", () => { if (popups.get(frameName) === popup) popups.delete(frameName); });
   });
   window.once("closed", () => {
     window = undefined;
@@ -287,6 +300,16 @@ else {
         window.show();
         window.focus();
       }
+    });
+    // The app drives its pop-ups' custom title bars, since their pages have no bridge of their own.
+    ipcMain.on("korero:popup-control", (event, name, action) => {
+      if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||
+          typeof name !== "string") return;
+      const popup = popups.get(name);
+      if (!popup || popup.isDestroyed()) return;
+      if (action === "minimize") popup.minimize();
+      else if (action === "maximize") { if (popup.isMaximized()) popup.unmaximize(); else popup.maximize(); }
+      else if (action === "close") popup.close();
     });
     ipcMain.handle("korero:window-maximized", (event) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) {

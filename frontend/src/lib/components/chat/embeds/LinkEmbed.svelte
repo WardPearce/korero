@@ -3,6 +3,7 @@
   import { linkPreview, type LinkPreview } from "#lib/chat/link-previews";
   import ImageEmbed from "./ImageEmbed.svelte";
   import LinkCard from "./LinkCard.svelte";
+  import PostCard from "./PostCard.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
   import YouTubeEmbed from "./YouTubeEmbed.svelte";
 
@@ -39,6 +40,8 @@
   {/if}
 {:else if (direct ?? preview?.kind) === "video"}
   <VideoPlayer src={preview?.url ?? url} title={name} />
+{:else if preview?.kind === "post" && preview.post}
+  <PostCard post={preview.post} {url} {thumbnails} {open} />
 {:else if preview}
   <LinkCard {preview} {url} {thumbnails} {open} />
 {/if}

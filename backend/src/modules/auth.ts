@@ -2,7 +2,7 @@ import { and, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, 
 import { alias, integer, sqliteTable } from "drizzle-orm/sqlite-core";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 import type { Config } from "../config";
-import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, sortRoles, type Queries, type Role, type Store } from "../database";
+import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, roleIds, sortRoles, type Queries, type Role, type Store } from "../database";
 import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions, invitations, profilePictures, refreshHistory, rolesTable, sessions, settings, setup } from "../database/schema";
 import { maxProfilePictureBytes } from "../protocol";
 import { Credentials, equalDigest, randomToken } from "../security/credentials";
@@ -64,15 +64,15 @@ function invitationScope(actor: Account) {
 }
 
 function isAdministrator(account: Account) {
-  return account.roles.includes("Administrator") || account.roles.includes("Owner");
+  return account.roles.includes(roleIds.Administrator) || account.roles.includes(roleIds.Owner);
 }
 
-/** Returns the roles each account holds, ordered by rank, highest first. */
-export function accountRoleNames(db: Queries, ids: readonly string[]) {
-  const held = new Map<string, { name: Role; rank: number }[]>(ids.map((id) => [id, []]));
+/** Returns the IDs of the roles each account holds, ordered by rank, highest first. */
+export function accountRoleIds(db: Queries, ids: readonly string[]) {
+  const held = new Map<string, { id: Role; rank: number }[]>(ids.map((id) => [id, []]));
   if (!ids.length) return new Map<string, Role[]>();
-  for (const row of db.select({ accountId: accountRoles.accountId, name: rolesTable.name, rank: rolesTable.rank }).from(accountRoles)
-    .innerJoin(rolesTable, eq(accountRoles.role, rolesTable.name)).where(inArray(accountRoles.accountId, [...ids])).all()) {
+  for (const row of db.select({ accountId: accountRoles.accountId, id: rolesTable.id, rank: rolesTable.rank }).from(accountRoles)
+    .innerJoin(rolesTable, eq(accountRoles.role, rolesTable.id)).where(inArray(accountRoles.accountId, [...ids])).all()) {
     held.get(row.accountId)?.push(row);
   }
   return new Map([...held].map(([id, rows]) => [id, sortRoles(rows)]));
@@ -81,13 +81,13 @@ export function accountRoleNames(db: Queries, ids: readonly string[]) {
 function getAccount(db: Queries, id: string): Account {
   const row = db.select({ ...getTableColumns(accounts), avatarId: profilePictures.revision })
     .from(accounts).leftJoin(profilePictures, eq(accounts.id, profilePictures.accountId)).where(eq(accounts.id, id)).get();
-  const roles = row && accountRoleNames(db, [id]).get(id);
+  const roles = row && accountRoleIds(db, [id]).get(id);
   if (!row || !roles) fail("NOT_FOUND");
   return { ...row, roles, role: roles[0] };
 }
 
 function hasOwner(db: Queries) {
-  return !!db.select({ id: accountRoles.accountId }).from(accountRoles).where(eq(accountRoles.role, "Owner")).limit(1).get();
+  return !!db.select({ id: accountRoles.accountId }).from(accountRoles).where(eq(accountRoles.role, roleIds.Owner)).limit(1).get();
 }
 
 function activeAt(now: number) { return and(isNull(sessions.revokedAt), gt(sessions.expiresAt, now)); }
@@ -233,12 +233,12 @@ export class Auth {
         .where(eq(accountIdentities.publicKey, identity.publicKey)).get();
       if (existing) {
         if (isBanned(tx, existing.accountId)) fail("FORBIDDEN");
-        tx.insert(accountRoles).values({ accountId: existing.accountId, role: "Owner" }).onConflictDoNothing().run();
+        tx.insert(accountRoles).values({ accountId: existing.accountId, role: roleIds.Owner }).onConflictDoNothing().run();
         audit(tx, existing.accountId, "setup.consumed", existing.accountId);
         const { credentials, revoked } = this.createSession(tx, existing.accountId, device);
         return { created: false, result: { account: getAccount(tx, existing.accountId), ...credentials }, revoked };
       }
-      const result = this.createAccount(tx, name, device, "Owner", identity);
+      const result = this.createAccount(tx, name, device, roleIds.Owner, identity);
       audit(tx, result.account.id, "setup.consumed", result.account.id);
       return { created: true, result, revoked: [] };
     }, { behavior: "immediate" });
@@ -291,7 +291,7 @@ export class Auth {
     const createdAt = Date.now();
     db.insert(accounts).values({ id, displayName: name, createdAt }).run();
     // Every account holds a base role. Owners are also Members, and a custom default role comes with Guest.
-    const assigned = isBaseRole(role) ? [role] : [role, role === "Owner" ? "Member" : "Guest"];
+    const assigned = isBaseRole(role) ? [role] : [role, role === roleIds.Owner ? roleIds.Member : roleIds.Guest];
     db.insert(accountRoles).values(assigned.map((name) => ({ accountId: id, role: name }))).run();
     db.insert(accountIdentities).values({ accountId: id, publicKey, origin, joinedViaInvitation }).run();
     audit(db, id, "identity.attached", id);

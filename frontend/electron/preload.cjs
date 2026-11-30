@@ -11,12 +11,13 @@ contextBridge.exposeInMainWorld("koreroDesktop", {
   invoke: (command, args) => ipcRenderer.invoke("korero:command", command, args),
   chooseCapture: (id, sourceId) => ipcRenderer.invoke("korero:capture-choice", id, sourceId),
   windowControl: (action) => ipcRenderer.send("korero:window-control", action),
+  popupControl: (name, action) => ipcRenderer.send("korero:popup-control", name, action),
   isWindowMaximized: () => ipcRenderer.invoke("korero:window-maximized"),
   setNativeTitleBar: (enabled) => ipcRenderer.invoke("korero:set-native-title-bar", enabled),
   getOpenAtLogin: () => ipcRenderer.invoke("korero:open-at-login"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("korero:set-open-at-login", enabled),
   listen: (event, callback) => {
-    if (!["korero:state", "korero:media", "korero:talk-shortcut", "korero:capture-sources", "korero:capture-previews", "korero:window-state", "korero:update-state"].includes(event)) {
+    if (!["korero:state", "korero:media", "korero:talk-shortcut", "korero:capture-sources", "korero:capture-previews", "korero:window-state", "korero:popup-state", "korero:update-state"].includes(event)) {
       throw new Error("Unsupported desktop event.");
     }
     const listener = (_, payload) => callback(payload);

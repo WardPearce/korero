@@ -21,6 +21,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
   import { mentionsMe, type MentionKind, type MessageMentions } from "#lib/chat/mentions";
+  import { roleName } from "#lib/roles";
   import { voiceApp } from "#lib/connection/platform";
   import { playUiSound } from "#lib/ui-sounds";
   import { getWorkspace } from "#lib/workspace";
@@ -34,6 +35,30 @@
   const workspace = getWorkspace();
   const voiceAvailable = voiceApp();
   const { run } = workspace;
+  let composer = $state<ReturnType<typeof ChatComposer>>();
+  /** Whether files are being dragged over the pane and the composer can take them. */
+  let dropping = $state(false);
+
+  const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+
+  function paneDragOver(event: DragEvent) {
+    if (!carriesFiles(event)) return;
+    // Always cancelled, so a file dropped where it cannot attach is not opened in place of the app.
+    event.preventDefault();
+    dropping = composer?.acceptsFiles() ?? false;
+    event.dataTransfer!.dropEffect = dropping ? "copy" : "none";
+  }
+
+  function paneDragLeave(event: DragEvent & { currentTarget: HTMLElement }) {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) dropping = false;
+  }
+
+  function paneDrop(event: DragEvent) {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    dropping = false;
+    composer?.dropFiles(event.dataTransfer!.files);
+  }
   const view = $derived(workspace.view);
   const pending = $derived(workspace.pending);
   const actionError = $derived(workspace.actionError);
@@ -317,7 +342,7 @@
   }
 
   function mentionLabel(kind: MentionKind, target: string) {
-    if (kind === "role") return { label: target, me: myRoles.includes(target) };
+    if (kind === "role") return { label: roleName(snapshot?.roles, target, $_("roles.unknown")), me: myRoles.includes(target) };
     const label = target === me?.id ? me.displayName : snapshot?.presence.find((person) => person.accountId === target)?.displayName;
     return { label, me: target === me?.id };
   }
@@ -414,7 +439,14 @@
     {/key}
   {/if}
   <div class="contents" bind:this={workspace.screenShareViewerTarget}></div>
-  <section class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}>
+  <section class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}
+    ondragover={paneDragOver} ondragleave={paneDragLeave} ondrop={paneDrop}>
+    {#if dropping}
+      <div class="chat-drop-overlay" aria-hidden="true">
+        <Paperclip size={26} strokeWidth={1.5} />
+        <strong>{$_("chat.view.dropFiles", { name: currentChannel?.name ?? "" })}</strong>
+      </div>
+    {/if}
     {#if showingHistory}
       <div class="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
         <span>{$_("chat.view.earlier")}</span>
@@ -478,7 +510,7 @@
       {/if}
     </div>
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
-      <ChatComposer channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
+      <ChatComposer bind:this={composer} channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}
         replyTo={replyDraft} oncancelreply={() => { replying = null; }}
         editing={editDraft} oncanceledit={() => { editingMessage = null; }}
@@ -600,6 +632,22 @@
 {/snippet}
 
 <style>
+  .chat-pane { position: relative; }
+  .chat-drop-overlay {
+    position: absolute;
+    inset: 8px;
+    z-index: 20;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 8px;
+    border: 2px dashed var(--primary);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--background) 88%, transparent);
+    color: var(--foreground);
+    text-align: center;
+    pointer-events: none;
+  }
   .channel-description {
     margin: 0;
     overflow: hidden;

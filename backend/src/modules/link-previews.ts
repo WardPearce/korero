@@ -4,21 +4,65 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { fail } from "../security/errors";
 
-/** What a client needs to draw a link card. `kind` is `image` or `video` when the URL serves that media directly. */
+/** A photo, video or looping GIF attached to a post. Every URL is `https`. */
+export type LinkPreviewMedia = {
+  type: "image" | "video" | "gif";
+  url: string;
+  thumbnail: string | null;
+  width: number | null;
+  height: number | null;
+};
+
+/** An X post, read from the configured FxTwitter-compatible API. */
+export type LinkPreviewPost = {
+  url: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar: string | null;
+  /** Plain text with line breaks kept. */
+  text: string;
+  publishedAt: string | null;
+  replies: number | null;
+  reposts: number | null;
+  likes: number | null;
+  media: LinkPreviewMedia[];
+  /** The post this one quotes; quotes are not nested further. */
+  quote: LinkPreviewPost | null;
+};
+
+/**
+ * What a client needs to draw a link card. `kind` is `image` or `video` when the URL serves that media directly,
+ * and `post` when `post` describes an X post. Posts also fill `title`, `description` and `image`, so a client that
+ * only knows page cards can still show one.
+ */
 export type LinkPreview = {
   url: string;
-  kind: "page" | "image" | "video";
+  kind: "page" | "image" | "video" | "post";
   title: string | null;
   description: string | null;
   siteName: string | null;
   image: string | null;
   themeColor: string | null;
+  /** The page asks for its image to be shown wide, as `twitter:card = summary_large_image` does. */
+  largeImage: boolean;
+  author: string | null;
+  /** ISO 8601. */
+  publishedAt: string | null;
+  /** The site's `https` icon. */
+  icon: string | null;
+  /** An `https` MP4 or WebM file the page names as its video. */
+  video: string | null;
+  post: LinkPreviewPost | null;
 };
 
 export const maxPreviewUrlLength = 2048;
+/** Where X post links are read from when `messaging.x_post_previews` is on. */
+export const fxTwitterApi = "https://api.fxtwitter.com";
 const maxRedirects = 3;
 const timeoutMs = 5000;
 const maxHtmlBytes = 512 * 1024;
+const maxJsonBytes = 256 * 1024;
+const maxPostMedia = 4;
 const cacheEntries = 1024;
 const cacheMs = 60 * 60_000;
 const failureCacheMs = 10 * 60_000;
@@ -59,18 +103,115 @@ export function previewableUrl(value: string, ports: readonly string[] = []) {
   return url;
 }
 
+const truncate = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text;
+
 const clean = (value: string | undefined, length: number) => {
   const text = value?.replace(/\s+/g, " ").trim();
-  if (!text) return null;
-  return text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text;
+  return text ? truncate(text, length) : null;
 };
+
+/** Like `clean`, but keeps single and double line breaks. */
+const cleanLines = (value: string | undefined, length: number) => {
+  const text = value?.replace(/\r\n?/g, "\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return text ? truncate(text, length) : "";
+};
+
+/** An absolute `https` URL short enough to return, resolved against `base` when given. */
+const secureUrl = (value: unknown, base?: URL) => {
+  const url = typeof value === "string" ? URL.parse(value.trim(), base) : null;
+  // Clients load these themselves, so they must not be mixed content.
+  return url?.protocol === "https:" && url.href.length <= maxPreviewUrlLength ? url.href : null;
+};
+
+/** An ISO 8601 time from a date string or epoch milliseconds, or null when it is not a usable date. */
+const isoTime = (value: string | number | undefined) => {
+  if (value === undefined || value === "") return null;
+  const time = typeof value === "number" ? value : Date.parse(value.trim());
+  // Years 1970 to 9999, so the result is always a valid ISO string.
+  return Number.isFinite(time) && time > 0 && time < 253402300800000 ? new Date(time).toISOString() : null;
+};
+
+const empty = { title: null, description: null, siteName: null, image: null, themeColor: null, largeImage: false,
+  author: null, publishedAt: null, icon: null, video: null, post: null } satisfies Omit<LinkPreview, "url" | "kind">;
+
+const xHosts = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com",
+  "fxtwitter.com", "www.fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"]);
+
+/** The post ID of an X or Twitter status URL, including common embed-fixing mirrors of those hosts. */
+export function xPostId(url: URL) {
+  if (!xHosts.has(url.hostname.toLowerCase())) return undefined;
+  return /^\/(?:\w{1,15}|i\/web)\/status(?:es)?\/(\d{1,20})(?:\/|$)/.exec(url.pathname)?.[1];
+}
+
+const record = (value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const string = (value: unknown) => typeof value === "string" ? value : undefined;
+const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const dimension = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 100_000 ? value : null;
+
+/** Reads a post from an FxTwitter `tweet` object. Links go only to X, whatever the API returns. */
+export function parsePost(value: unknown, quoted = false): LinkPreviewPost | null {
+  const post = record(value);
+  const author = record(post?.author);
+  const handle = string(author?.screen_name);
+  const url = secureUrl(post?.url);
+  const host = url ? new URL(url).hostname : "";
+  if (!post || !author || !handle || !/^\w{1,15}$/.test(handle) || !url || (host !== "x.com" && host !== "twitter.com")) return null;
+  const all = record(post.media)?.all;
+  const media = (Array.isArray(all) ? all : []).flatMap((item): LinkPreviewMedia[] => {
+    const entry = record(item);
+    const type = entry?.type === "photo" ? "image" : entry?.type === "video" || entry?.type === "gif" ? entry.type : undefined;
+    const source = secureUrl(entry?.url);
+    if (!entry || !type || !source) return [];
+    return [{ type, url: source, thumbnail: secureUrl(entry.thumbnail_url), width: dimension(entry.width), height: dimension(entry.height) }];
+  }).slice(0, maxPostMedia);
+  const timestamp = post.created_timestamp;
+  return {
+    url,
+    authorName: clean(string(author.name), 100) ?? handle,
+    authorHandle: handle,
+    authorAvatar: secureUrl(author.avatar_url),
+    text: cleanLines(string(post.text), 1000),
+    publishedAt: typeof timestamp === "number" ? isoTime(timestamp * 1000) : null,
+    replies: count(post.replies),
+    reposts: count(post.retweets),
+    likes: count(post.likes),
+    media,
+    quote: quoted ? null : parsePost(post.quote, true),
+  };
+}
+
+function postPreview(post: LinkPreviewPost): LinkPreview {
+  return {
+    ...empty,
+    url: post.url,
+    kind: "post",
+    title: `${post.authorName} (@${post.authorHandle})`,
+    description: post.text ? clean(post.text, 400) : null,
+    siteName: "X",
+    image: post.media.find((item) => item.type === "image")?.url ?? post.media[0]?.thumbnail ?? null,
+    largeImage: post.media.length > 0,
+    author: `@${post.authorHandle}`,
+    publishedAt: post.publishedAt,
+    icon: post.authorAvatar,
+    post,
+  };
+}
 
 /** Reads OpenGraph, Twitter and standard metadata from the head of an HTML document. */
 export async function parsePreview(html: string, pageUrl: URL): Promise<LinkPreview> {
   const meta = new Map<string, string>();
+  const icons = new Map<string, string>();
   let title = "";
   let inTitle = false;
   await new HTMLRewriter()
+    .on("link[rel][href]", {
+      element(element) {
+        const rel = element.getAttribute("rel")!.toLowerCase().split(/\s+/);
+        const kind = rel.includes("icon") ? "icon" : rel.includes("apple-touch-icon") ? "apple-touch-icon" : undefined;
+        if (kind && !icons.has(kind)) icons.set(kind, element.getAttribute("href")!);
+      },
+    })
     .on("meta", {
       element(element) {
         const key = (element.getAttribute("property") ?? element.getAttribute("name"))?.trim().toLowerCase();
@@ -95,18 +236,33 @@ export async function parsePreview(html: string, pageUrl: URL): Promise<LinkPrev
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
     });
   const read = (...keys: string[]) => decode(keys.map((key) => meta.get(key)).find((value) => value?.trim()));
-  const imageValue = read("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src");
-  const image = imageValue ? URL.parse(imageValue.trim(), pageUrl) : null;
+  const image = secureUrl(read("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"), pageUrl);
   const themeColor = read("theme-color")?.trim();
+  // A summary card asks for a thumbnail. Otherwise a wide, large image is shown wide, as most OpenGraph images are.
+  const card = read("twitter:card")?.trim().toLowerCase();
+  const width = Number(read("og:image:width")), height = Number(read("og:image:height"));
+  const largeImage = Boolean(image) && (card === "summary_large_image"
+    || (card !== "summary" && width >= 400 && height > 0 && width >= height * 1.2));
+  // `article:author` is often a profile URL rather than a name.
+  const author = clean(read("author", "article:author", "twitter:creator"), 100);
+  const videoType = read("og:video:type")?.trim().toLowerCase();
+  const video = secureUrl(read("og:video:secure_url", "og:video:url", "og:video"), pageUrl);
+  const playable = video && (videoType ? /^video\/(?:mp4|webm)$/.test(videoType) : /\.(?:mp4|webm)$/i.test(new URL(video).pathname));
+  const iconValue = icons.get("icon") ?? icons.get("apple-touch-icon");
   return {
     url: pageUrl.href,
     kind: "page",
     title: clean(read("og:title", "twitter:title") ?? decode(title), 200),
     description: clean(read("og:description", "twitter:description", "description"), 400),
     siteName: clean(read("og:site_name", "application-name"), 100),
-    // Clients load the image themselves, so it must not be mixed content.
-    image: image?.protocol === "https:" && image.href.length <= maxPreviewUrlLength ? image.href : null,
+    image,
     themeColor: themeColor && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(themeColor) ? themeColor.toLowerCase() : null,
+    largeImage,
+    author: author && !/^https?:\/\//i.test(author) ? author : null,
+    publishedAt: isoTime(read("article:published_time", "og:published_time", "published_time", "date")),
+    icon: iconValue ? secureUrl(decode(iconValue), pageUrl) : null,
+    video: playable ? video : null,
+    post: null,
   };
 }
 
@@ -118,9 +274,16 @@ export class LinkPreviews {
   private readonly allowAddress: (address: string) => boolean;
   private readonly lookup: Lookup;
   private readonly ports: readonly string[];
+  private readonly xApi: string | undefined;
 
-  /** `allowAddress`, `lookup` and `ports` exist for tests, which serve pages from loopback on a random port. */
-  constructor(readonly enabled: boolean, options: { allowAddress?: (address: string) => boolean; lookup?: Lookup; ports?: string[] } = {}) {
+  /**
+   * `xApi` is the base URL of an FxTwitter-compatible API that X post links are read from; without it they are
+   * previewed as pages. `allowAddress`, `lookup` and `ports` exist for tests, which serve pages from loopback on a random port.
+   */
+  constructor(readonly enabled: boolean, options: {
+    xApi?: string; allowAddress?: (address: string) => boolean; lookup?: Lookup; ports?: string[];
+  } = {}) {
+    this.xApi = options.xApi?.replace(/\/+$/, "");
     this.allowAddress = options.allowAddress ?? isPublicAddress;
     this.ports = options.ports ?? [];
     this.lookup = options.lookup ?? ((hostname, lookupOptions, callback) => dnsLookup(hostname, lookupOptions, callback));
@@ -152,6 +315,12 @@ export class LinkPreviews {
 
   private async fetchPreview(start: URL) {
     const deadline = AbortSignal.timeout(timeoutMs);
+    const postId = this.xApi ? xPostId(start) : undefined;
+    if (postId) {
+      // X shows little to page fetchers, so the page is only read when the API has nothing.
+      const post = await this.fetchPost(postId, deadline).catch(() => null);
+      if (post) return postPreview(post);
+    }
     let url = start;
     for (let redirect = 0; ; redirect++) {
       const response = await this.get(url, deadline);
@@ -170,19 +339,30 @@ export class LinkPreviews {
       const type = (response.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
       if (/^(image\/(?:png|jpeg|gif|webp|avif))$/.test(type) || /^video\/(?:mp4|webm|ogg)$/.test(type)) {
         response.destroy();
-        return { url: url.href, kind: type.startsWith("image/") ? "image" : "video", title: null, description: null, siteName: null, image: null, themeColor: null } satisfies LinkPreview;
+        return { ...empty, url: url.href, kind: type.startsWith("image/") ? "image" : "video" } satisfies LinkPreview;
       }
       if (type !== "text/html" && type !== "application/xhtml+xml") {
         response.destroy();
         return null;
       }
-      const html = await readHead(response, deadline);
+      const html = await readBody(response, deadline, maxHtmlBytes, true);
       const preview = await parsePreview(html, url);
       return preview.title || preview.description || preview.image ? preview : null;
     }
   }
 
-  private get(url: URL, signal: AbortSignal) {
+  private async fetchPost(id: string, signal: AbortSignal) {
+    const response = await this.get(new URL(`${this.xApi}/status/${id}`), signal, "application/json");
+    const type = (response.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+    if (response.statusCode !== 200 || type !== "application/json") {
+      response.destroy();
+      return null;
+    }
+    const body = await readBody(response, signal, maxJsonBytes, false);
+    return parsePost(record(JSON.parse(body))?.tweet);
+  }
+
+  private get(url: URL, signal: AbortSignal, accept = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1") {
     const host = url.hostname.replace(/^\[|\]$/g, "");
     if (isIP(host) && !this.allowAddress(host)) return Promise.reject(new Error("Blocked address"));
     // Checking addresses inside the socket's lookup means the address that is checked is the one that is
@@ -201,7 +381,7 @@ export class LinkPreviews {
         method: "GET",
         signal,
         lookup: lookup as never,
-        headers: { "user-agent": userAgent, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", "accept-language": "en" },
+        headers: { "user-agent": userAgent, accept, "accept-language": "en" },
       }, (response) => {
         const remote = response.socket?.remoteAddress;
         if (remote && !this.allowAddress(remote)) {
@@ -217,8 +397,8 @@ export class LinkPreviews {
   }
 }
 
-/** Reads the document until its head ends or the size limit is reached. */
-async function readHead(response: IncomingMessage, signal: AbortSignal) {
+/** Reads the body up to `limit` bytes, or for HTML only until its head ends. A JSON body over the limit fails to parse. */
+async function readBody(response: IncomingMessage, signal: AbortSignal, limit: number, head: boolean) {
   const charset = /charset=["']?([\w-]+)/i.exec(response.headers["content-type"] ?? "")?.[1];
   let decoder: TextDecoder;
   try { decoder = new TextDecoder(charset ?? "utf-8"); } catch { decoder = new TextDecoder("utf-8"); }
@@ -227,11 +407,11 @@ async function readHead(response: IncomingMessage, signal: AbortSignal) {
   try {
     for await (const chunk of response as AsyncIterable<Buffer>) {
       signal.throwIfAborted();
-      const part = chunk.subarray(0, maxHtmlBytes - bytes);
+      const part = chunk.subarray(0, limit - bytes);
       bytes += part.length;
       html += decoder.decode(part, { stream: true });
       // Only the new text and a few characters before it can complete the closing tag.
-      if (bytes >= maxHtmlBytes || /<\/head\s*>|<body[\s>]/i.test(html.slice(Math.max(0, html.length - part.length - 16)))) break;
+      if (bytes >= limit || (head && /<\/head\s*>|<body[\s>]/i.test(html.slice(Math.max(0, html.length - part.length - 16))))) break;
     }
   } finally {
     response.destroy();

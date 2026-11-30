@@ -18,8 +18,10 @@
     position?: string;
   } = $props();
 
-  const minScale = 1;
+  /** Below 1 the image shrinks under its fitted size; 1 is the fitted size the viewer opens at. */
+  const minScale = 0.25;
   const maxScale = 8;
+  const clickScale = 2.5;
   let scale = $state(1);
   let x = $state(0);
   let y = $state(0);
@@ -45,7 +47,13 @@
   /** Zooms to `next` while keeping the stage point (relative to its centre) under the same spot. */
   function zoomTo(next: number, pointX = 0, pointY = 0) {
     const target = Math.min(maxScale, Math.max(minScale, next));
-    if (target === minScale) return reset();
+    if (target <= 1) {
+      // An image no larger than its fitted size has nothing to pan, so it stays centred.
+      scale = target;
+      x = 0;
+      y = 0;
+      return;
+    }
     const ratio = target / scale;
     x = pointX - (pointX - x) * ratio;
     y = pointY - (pointY - y) * ratio;
@@ -102,14 +110,16 @@
     if (pointers.size < 2) pinchDistance = 0;
   }
 
-  function doubleClick(event: MouseEvent) {
+  /** A click zooms in on the clicked point, or back to the fitted size when already zoomed; a pan or pinch is not a click. */
+  function imageClick(event: MouseEvent) {
+    if (moved) return;
     if (scale > 1) reset();
-    else zoomTo(2.5, ...fromCentre(event.clientX, event.clientY));
+    else zoomTo(clickScale, ...fromCentre(event.clientX, event.clientY));
   }
 
-  function stageClick(event: MouseEvent) {
-    // A click on the empty area around an unzoomed image closes the viewer, as a backdrop would.
-    if (!moved && scale === 1 && event.target === event.currentTarget) open = false;
+  function videoClick(event: MouseEvent) {
+    // A click on the empty area around the video closes the viewer, as a backdrop would.
+    if (event.target === event.currentTarget) open = false;
   }
 
   function step(go: (() => void) | undefined) {
@@ -150,15 +160,15 @@
     </div>
     {#if kind === "video"}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-      <div class="media-viewer-stage video" onclick={stageClick}>
+      <div class="media-viewer-stage video" onclick={videoClick}>
         <!-- svelte-ignore a11y_media_has_caption -->
         {#key src}<video {src} controls preload="metadata" playsinline aria-label={alt}></video>{/key}
       </div>
     {:else}
-      <!-- Pointer and wheel gestures are shortcuts; the toolbar and +, - and 0 keys offer the same zoom. -->
+      <!-- Click, pointer and wheel gestures are shortcuts; the toolbar and +, - and 0 keys offer the same zoom. -->
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-      <div class={["media-viewer-stage", { zoomed: scale > 1 }]} {@attach wheelZoom} onclick={stageClick}
-        onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
+      <div class={["media-viewer-stage", { zoomed: scale > 1 }]} {@attach wheelZoom} onclick={imageClick}
+        onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp}>
         <img {src} {alt} draggable="false" referrerpolicy="no-referrer" style:transform="translate({x}px, {y}px) scale({scale})" />
       </div>
     {/if}

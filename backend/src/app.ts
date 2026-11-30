@@ -4,7 +4,7 @@ import type { Config } from "./config";
 import type { Auth } from "./modules/auth";
 import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
-import { LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
+import { fxTwitterApi, LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
 import type { Realtime } from "./modules/realtime";
 import { attachmentDataLength, auditQuery, bytesPerMiB, customEmojiMaxSide, customStickerMaxSide, httpBodies, id, maxAttachmentsPerMessage, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "./security/errors";
@@ -96,7 +96,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const attachmentRequests = new RateLimit(config.limits.attachment_uploads_per_minute);
   const attachmentDownloads = new RateLimit(config.limits.attachment_downloads_per_minute);
   const linkPreviewRequests = new RateLimit(config.limits.link_previews_per_minute);
-  const linkPreviews = new LinkPreviews(config.messaging.link_previews);
+  const linkPreviews = new LinkPreviews(config.messaging.link_previews,
+    { xApi: config.messaging.x_post_previews ? fxTwitterApi : undefined });
   const connectionInfoRequests = new RateLimit(30);
   const profilePictureUpdates = new RateLimit(10);
   const profilePictureDownloads = new RateLimit(300);
@@ -367,7 +368,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       { query: t.Object({
         after: t.Optional(id),
         search: t.Optional(t.String({ maxLength: 100 })),
-        role: t.Optional(t.String({ minLength: 1, maxLength: 80 })),
+        role: t.Optional(id),
         status: t.Optional(t.Union([t.Literal("banned"), t.Literal("active")])),
       }) })
     .patch("/api/v1/admin/badges", ({ request, body }) =>
@@ -377,11 +378,11 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
     .delete("/api/v1/admin/accounts/roles", ({ request, body }) =>
       realtime.removeRole(auth.account(bearer(request).accountId), body.accountId, body.role), { body: payloads["role.remove"] })
     .post("/api/v1/admin/roles", ({ request, body }) =>
-      realtime.defineRole(bearer(request).accountId, body.name.trim(), body.permissions, true, body.mentionable), { body: httpBodies.roleDefinition })
+      realtime.createRole(bearer(request).accountId, body.name.trim(), body.permissions, body.mentionable), { body: httpBodies.roleCreate })
     .patch("/api/v1/admin/roles/definition", ({ request, body }) =>
-      realtime.defineRole(bearer(request).accountId, body.name.trim(), body.permissions, false, body.mentionable), { body: httpBodies.roleDefinition })
+      realtime.editRole(bearer(request).accountId, body.id, body), { body: httpBodies.roleEdit })
     .delete("/api/v1/admin/roles/definition", ({ request, body }) =>
-      realtime.deleteRole(bearer(request).accountId, body.name.trim()), { body: httpBodies.deleteRole })
+      realtime.deleteRole(bearer(request).accountId, body.id), { body: httpBodies.deleteRole })
     .get("/api/v1/admin/audit", ({ request, query }) =>
       realtime.listAudit(bearer(request).accountId, query), { query: auditQuery })
     .get("/api/v1/admin/metrics", ({ request }) => realtime.metrics(bearer(request).accountId))

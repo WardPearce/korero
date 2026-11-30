@@ -1,6 +1,6 @@
 import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference, type DirectOperation, type Member, type MemberRequest, type Message, type MessageMention, type MessageMentions, type MessageReaction, type PinCursor, type ReactionChange, type PinnedMessagePage, type MessageSearchPage, type SearchCursor, type Poke, type RelayResponse, type ScreenShare, type Snapshot, type VoiceState } from "./types.js";
 import type { CustomEmoji } from "./types.js";
-import { messageFrom, requestError } from "./errors.js";
+import { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
 import { createApi } from "./http.js";
 import { Channel, ChannelMessage, type ChannelOptions } from "./channel.js";
@@ -303,7 +303,8 @@ export class KoreroClient {
         socket.onerror = () => failOpening?.(new Error("Could not open the server connection."));
       });
       failOpening = undefined;
-      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [1] });
+      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [PROTOCOL_VERSION] })
+        .catch((error: Error & { code?: string }) => { throw error.code === "VERSION_UNSUPPORTED" ? new ServerOutdatedError() : error; });
       if (socket !== this.socket) throw new Error("The server connection closed.");
       authorized = true;
       this.showSnapshot(state);

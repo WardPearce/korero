@@ -51,7 +51,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/account/sessions` | Access token | — | Array of active sessions for the caller’s account with `id, deviceName, createdAt, lastActive, expiresAt, current`. `current` is true for the session that authenticated the request. |
 | POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, replyTo?, mentions?, files` with 1–10 `{name, data}` | `{messageId}` |
 | GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId`, `index?` (the file's position in the message, default 0) | `{data}` |
-| GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image` or `video`), `title, description, siteName, image, themeColor`, each nullable, or `null` when the page has nothing to show |
+| GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image`, `video` or `post`), `title, description, siteName, image, themeColor, author, publishedAt, icon, video, post`, each nullable, and `largeImage`, or `null` when the page has nothing to show |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
 | GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?`, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after adding the role |
@@ -460,8 +460,21 @@ and checks every address a host name resolves to, including after redirects. It
 follows up to three redirects, gives up after five seconds and reads at most 512 KiB of
 the document's head. Results are cached for an hour, and failures for ten minutes.
 Each account may make 60 lookups per minute (`limits.link_previews_per_minute`), and
-`messaging.link_previews = false` turns the endpoint off. The `image` it returns is an
-`https` URL that the client loads directly from its host.
+`messaging.link_previews = false` turns the endpoint off. The `image`, `icon` and
+`video` it returns are `https` URLs that the client loads directly from their hosts.
+`largeImage` is true when the page's `twitter:card` is `summary_large_image`, or when it
+names no summary card and its `og:image` is at least 400 pixels wide and wider than it is
+tall. `video` is an MP4 or WebM file named by `og:video`, never an embedded player.
+
+Links to X posts (`x.com`, `twitter.com` and common mirrors such as `fxtwitter.com`) are
+read from the public FxTwitter API at `api.fxtwitter.com`, which sends each such link to
+that third party. These previews have `kind` `post`. `post` holds `url, authorName,
+authorHandle, authorAvatar, text, publishedAt, replies, reposts, likes`, up to four
+`media` items (`type` `image`, `video` or `gif`, with `url, thumbnail, width, height`)
+and `quote`, the quoted post with no further `quote`. The page fields are filled from
+the post too, so clients that only draw page cards still show it. If the API has
+nothing, the link is previewed as a page. `messaging.x_post_previews = false` sends X
+links nowhere but X itself.
 
 AFK is connection-scoped. While `afk` is true, both `muted` and `deafened` are
 reported as true and the server closes and blocks producers and consumers for
