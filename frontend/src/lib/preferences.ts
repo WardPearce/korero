@@ -147,6 +147,19 @@ export async function getScreenPlayback(): Promise<ScreenPlayback> {
   return { muted: typeof saved.muted === "boolean" ? saved.muted : defaultScreenPlayback.muted, volume };
 }
 
+/** `screen` fills the whole display; `window` fills only the app window. */
+export type ScreenFullscreenMode = "screen" | "window";
+export const defaultScreenFullscreen: ScreenFullscreenMode = "screen";
+
+export async function getScreenFullscreen(): Promise<ScreenFullscreenMode> {
+  const { value } = await preferences.local.get("screen-fullscreen") ?? {};
+  return value === "window" || value === "screen" ? value : defaultScreenFullscreen;
+}
+
+export function saveScreenFullscreen(value: ScreenFullscreenMode) {
+  return preferences.local.put({ key: "screen-fullscreen", value });
+}
+
 export function saveScreenPlayback(value: ScreenPlayback) {
   return preferences.local.put({ key: "screen-playback", value: { muted: value.muted, volume: value.volume } });
 }

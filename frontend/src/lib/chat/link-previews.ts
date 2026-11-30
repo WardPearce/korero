@@ -34,3 +34,16 @@ export function linkPreview(origin: string, url: string): Promise<LinkPreview | 
   cache.set(key, request);
   return request;
 }
+
+export type { LinkPreviewMedia, LinkPreviewPost } from "korero-chat/source";
+
+/** A post's reply, repost or like count, shortened as 1.2K and the like. */
+export function compactCount(value: number, locale: string) {
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+/** Unix seconds for a preview's ISO date, or undefined when it has none. */
+export function previewSeconds(iso: string | null | undefined) {
+  const time = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(time) ? Math.floor(time / 1000) : undefined;
+}

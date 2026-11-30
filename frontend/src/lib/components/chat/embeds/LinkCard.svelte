@@ -1,5 +1,8 @@
 <script lang="ts">
-  import type { LinkPreview } from "#lib/chat/link-previews";
+  import { describeTimestamp, formatTimestamp } from "#lib/chat/chat-timestamps";
+  import { previewSeconds, type LinkPreview } from "#lib/chat/link-previews";
+  import ImageEmbed from "./ImageEmbed.svelte";
+  import VideoPlayer from "./VideoPlayer.svelte";
 
   let { preview, url, thumbnails, open }: {
     preview: LinkPreview;
@@ -9,20 +12,39 @@
     open: (url: string) => void;
   } = $props();
   let imageFailed = $state(false);
+  let iconFailed = $state(false);
   const host = $derived(URL.parse(preview.url)?.hostname.replace(/^www\./, "") ?? "");
+  const site = $derived(preview.siteName ?? host);
   const showImage = $derived(thumbnails && preview.image && !imageFailed);
+  const video = $derived(thumbnails ? preview.video : null);
+  const large = $derived(Boolean(video) || (showImage && preview.largeImage));
+  const published = $derived(previewSeconds(preview.publishedAt));
 </script>
 
-<article class="chat-link-card" style:--link-accent={preview.themeColor ?? undefined}>
+<article class={["chat-link-card", { large }]} style:--link-accent={preview.themeColor ?? undefined}>
   <div class="chat-link-text">
-    <p class="chat-link-site truncate">{preview.siteName ?? host}</p>
+    <p class="chat-link-site">
+      {#if thumbnails && preview.icon && !iconFailed}
+        <img class="chat-link-icon" src={preview.icon} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+          onerror={() => { iconFailed = true; }} />
+      {/if}
+      <span class="truncate">{site}</span>
+      {#if preview.author && preview.author !== site}<span aria-hidden="true">·</span><span class="truncate">{preview.author}</span>{/if}
+    </p>
     {#if preview.title}
       <button type="button" role="link" class="chat-link-title" onclick={() => open(url)}>{preview.title}</button>
     {/if}
     {#if preview.description}<p class="chat-link-description">{preview.description}</p>{/if}
+    {#if published !== undefined}
+      <time class="chat-link-date" datetime={preview.publishedAt} title={describeTimestamp(published)}>{formatTimestamp(published, "D")}</time>
+    {/if}
   </div>
-  {#if showImage}
-    <img src={preview.image} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => { imageFailed = true; }} />
+  {#if video}
+    <VideoPlayer src={video} title={preview.title ?? site} poster={showImage ? preview.image! : undefined} />
+  {:else if showImage && large}
+    <ImageEmbed src={preview.image!} alt={preview.title ?? site} onopenoriginal={() => open(url)} onerror={() => { imageFailed = true; }} />
+  {:else if showImage}
+    <img class="chat-link-thumbnail" src={preview.image} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => { imageFailed = true; }} />
   {/if}
 </article>
 
@@ -39,8 +61,17 @@
     border-radius: var(--radius-md);
     background: var(--card);
   }
+  .chat-link-card.large { flex-direction: column; align-items: stretch; gap: 10px; }
   .chat-link-text { display: grid; gap: 3px; flex: 1; min-width: 0; }
-  .chat-link-site { color: var(--muted-foreground); font-size: var(--type-caption); }
+  .chat-link-site {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--muted-foreground);
+    font-size: var(--type-caption);
+  }
+  .chat-link-icon { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
   .chat-link-title {
     display: -webkit-box;
     overflow: hidden;
@@ -64,7 +95,8 @@
     line-clamp: 3;
     -webkit-box-orient: vertical;
   }
-  .chat-link-card img {
+  .chat-link-date { color: var(--muted-foreground); font-size: var(--type-caption); }
+  .chat-link-thumbnail {
     flex: none;
     width: 5rem;
     height: 5rem;
@@ -72,4 +104,5 @@
     object-fit: cover;
     background: var(--muted);
   }
+  .chat-link-card.large :global(.chat-image) { max-width: 100%; }
 </style>

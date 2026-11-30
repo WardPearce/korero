@@ -265,3 +265,7 @@ per_minute = 120
 # URL a client asks it to preview, including links from encrypted direct messages.
 # Valid: true or false.
 link_previews = true
+# Read X (Twitter) post links through the public FxTwitter API (api.fxtwitter.com) so clients can
+# show the post's author, text and media. Every X post link a client asks to preview is sent to
+# that third party. When false, X links are previewed like any other page. Valid: true or false.
+x_post_previews = true

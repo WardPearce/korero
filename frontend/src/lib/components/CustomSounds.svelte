@@ -16,6 +16,7 @@
     connect: "settings.notifications.customSounds.sounds.connect",
     disconnect: "settings.notifications.customSounds.sounds.disconnect",
     channel: "settings.notifications.customSounds.sounds.channel",
+    memberJoined: "settings.notifications.customSounds.sounds.memberJoined",
     memberLeft: "settings.notifications.customSounds.sounds.memberLeft",
     mute: "settings.notifications.customSounds.sounds.mute",
     unmute: "settings.notifications.customSounds.sounds.unmute",

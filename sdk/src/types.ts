@@ -140,16 +140,54 @@ export interface Message {
   reactions?: MessageReaction[];
 }
 
-/** Page metadata from `GET /api/v1/chat/link-preview`. `kind` is `image` or `video` when the URL serves that media directly. */
+/** A photo, video or looping GIF attached to a post. Every URL is `https`. */
+export interface LinkPreviewMedia {
+  type: "image" | "video" | "gif";
+  url: string;
+  thumbnail: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+/** An X post. `text` is plain text with line breaks kept; `publishedAt` is ISO 8601. */
+export interface LinkPreviewPost {
+  url: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar: string | null;
+  text: string;
+  publishedAt: string | null;
+  replies: number | null;
+  reposts: number | null;
+  likes: number | null;
+  media: LinkPreviewMedia[];
+  /** The post this one quotes; quotes are not nested further. */
+  quote: LinkPreviewPost | null;
+}
+
+/**
+ * Page metadata from `GET /api/v1/chat/link-preview`. `kind` is `image` or `video` when the URL serves that media
+ * directly, and `post` when `post` describes an X post. Fields after `themeColor` may be missing from older servers.
+ */
 export interface LinkPreview {
   url: string;
-  kind: "page" | "image" | "video";
+  kind: "page" | "image" | "video" | "post";
   title: string | null;
   description: string | null;
   siteName: string | null;
   /** An `https` image the client loads from its host. */
   image: string | null;
   themeColor: string | null;
+  /** Show `image` wide rather than as a thumbnail. */
+  largeImage?: boolean;
+  author?: string | null;
+  /** ISO 8601. */
+  publishedAt?: string | null;
+  /** The site's `https` icon. */
+  icon?: string | null;
+  /** An `https` MP4 or WebM file. */
+  video?: string | null;
+  post?: LinkPreviewPost | null;
 }
 
 export interface ReplyPreview {

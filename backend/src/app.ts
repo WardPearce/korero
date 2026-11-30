@@ -4,7 +4,7 @@ import type { Config } from "./config";
 import type { Auth } from "./modules/auth";
 import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
-import { LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
+import { fxTwitterApi, LinkPreviews, maxPreviewUrlLength } from "./modules/link-previews";
 import type { Realtime } from "./modules/realtime";
 import { attachmentDataLength, auditQuery, bytesPerMiB, customEmojiMaxSide, customStickerMaxSide, httpBodies, id, maxAttachmentsPerMessage, maxProfilePictureBytes, maxSupportedAttachmentMiB, payloads, version } from "./protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "./security/errors";
@@ -96,7 +96,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const attachmentRequests = new RateLimit(config.limits.attachment_uploads_per_minute);
   const attachmentDownloads = new RateLimit(config.limits.attachment_downloads_per_minute);
   const linkPreviewRequests = new RateLimit(config.limits.link_previews_per_minute);
-  const linkPreviews = new LinkPreviews(config.messaging.link_previews);
+  const linkPreviews = new LinkPreviews(config.messaging.link_previews,
+    { xApi: config.messaging.x_post_previews ? fxTwitterApi : undefined });
   const connectionInfoRequests = new RateLimit(30);
   const profilePictureUpdates = new RateLimit(10);
   const profilePictureDownloads = new RateLimit(300);

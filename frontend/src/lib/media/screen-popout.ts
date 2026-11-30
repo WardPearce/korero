@@ -1,4 +1,5 @@
 import { t } from "#lib/i18n";
+import { popupControl, watchPopupState } from "#lib/connection/platform";
 export interface ScreenPlayback {
   muted: boolean;
   volume: number;
@@ -18,6 +19,73 @@ export interface GridPopoutHandle {
   setTiles: (tiles: GridPopoutTile[]) => void;
 }
 
+const svgNamespace = "http://www.w3.org/2000/svg";
+// Lucide's minus, square, copy and x glyphs, drawn inline since the pop-up has no Svelte runtime.
+const windowIcons = {
+  minimize: [["path", { d: "M5 12h14" }]],
+  maximize: [["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }]],
+  restore: [["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }], ["path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" }]],
+  close: [["path", { d: "M18 6 6 18" }], ["path", { d: "m6 6 12 12" }]],
+} satisfies Record<string, [string, Record<string, string>][]>;
+
+function windowIcon(doc: Document, icon: keyof typeof windowIcons, size: number) {
+  const svg = doc.createElementNS(svgNamespace, "svg");
+  for (const [name, value] of Object.entries({
+    width: String(size), height: String(size), viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  })) svg.setAttribute(name, value);
+  for (const [tag, attributes] of windowIcons[icon]) {
+    const child = doc.createElementNS(svgNamespace, tag);
+    for (const [name, value] of Object.entries(attributes)) child.setAttribute(name, value);
+    svg.append(child);
+  }
+  return svg;
+}
+
+const popupTitleBarStyle = `
+  .title-bar { min-height: var(--titlebar-height, 38px); padding-block: 0; padding-right: 0; -webkit-app-region: drag; user-select: none; }
+  .title-bar button { -webkit-app-region: no-drag; }
+  .window-controls { display: flex; align-self: stretch; -webkit-app-region: no-drag; }
+  .window-controls button {
+    display: inline-flex; align-items: center; justify-content: center; width: 46px; min-height: 0; padding: 0;
+    border: none; border-radius: 0; background: transparent; color: var(--muted-foreground);
+  }
+  .window-controls button:hover { background: var(--control-hover); color: var(--foreground); }
+  .window-controls button.close:hover { background: #e81123; color: #ffffff; }
+`;
+
+/**
+ * Turns a pop-up's header into the frameless window's title bar: the header becomes the drag
+ * handle and gains minimize, maximize and close buttons. Returns a cleanup for the state watcher.
+ */
+function addPopupTitleBar(doc: Document, header: HTMLElement, name: string, close: () => void) {
+  header.classList.add("title-bar");
+  const controls = doc.createElement("div");
+  controls.className = "window-controls";
+  const control = (label: string, icon: keyof typeof windowIcons, size: number, onclick: () => void) => {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.append(windowIcon(doc, icon, size));
+    button.onclick = onclick;
+    return button;
+  };
+  const minimize = control(t("window.minimize"), "minimize", 16, () => popupControl(name, "minimize"));
+  const maximize = control(t("window.maximize"), "maximize", 13, () => popupControl(name, "maximize"));
+  const closeButton = control(t("window.close"), "close", 17, close);
+  closeButton.classList.add("close");
+  controls.append(minimize, maximize, closeButton);
+  header.append(controls);
+  return watchPopupState((state) => {
+    if (state.name !== name) return;
+    const label = t(state.maximized ? "window.restore" : "window.maximize");
+    maximize.setAttribute("aria-label", label);
+    maximize.title = label;
+    maximize.replaceChildren(windowIcon(doc, state.maximized ? "restore" : "maximize", 13));
+  });
+}
+
 // Opens the whole grid of screen shares in its own window. The app keeps the grid
 // in sync by calling `setTiles` whenever a share appears, disappears, or its playback
 // changes; `close` docks it back into the app. Mirrors `openScreenPopout`, but renders
@@ -26,8 +94,10 @@ export function openGridPopout(
   title: string,
   onClose: () => void,
   onStopTile?: (id: string) => void,
+  customTitleBar = false,
 ): GridPopoutHandle | undefined {
-  const popup = window.open("about:blank", `korero-screen-grid-${crypto.randomUUID()}`, "popup,width=1200,height=800");
+  const name = `korero-screen-grid-${crypto.randomUUID()}`;
+  const popup = window.open("about:blank", name, "popup,width=1200,height=800");
   if (!popup || popup.closed) return undefined;
 
   try {
@@ -38,7 +108,8 @@ export function openGridPopout(
     const syncTheme = () => {
       const appStyle = getComputedStyle(appRoot);
       for (const property of ["color-scheme", "--background", "--foreground", "--card", "--input",
-        "--control-hover", "--control-height", "--radius", "--type-small", "--type-caption", "--font-sans", "--focus-ring"]) {
+        "--control-hover", "--control-height", "--radius", "--type-small", "--type-caption", "--font-sans", "--focus-ring",
+        "--muted-foreground", "--titlebar-height"]) {
         doc.documentElement.style.setProperty(property, appStyle.getPropertyValue(property));
       }
     };
@@ -70,6 +141,7 @@ export function openGridPopout(
       button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
       button.small { min-height: 0; padding: 2px 6px; font-size: var(--type-caption); }
       .empty { grid-column: 1 / -1; display: grid; place-items: center; min-height: 8rem; opacity: .7; }
+      ${customTitleBar ? popupTitleBarStyle : ""}
     `;
     doc.head.append(style);
 
@@ -160,6 +232,7 @@ export function openGridPopout(
       if (finished) return;
       finished = true;
       themeObserver.disconnect();
+      stopTitleBar?.();
       window.clearInterval(checkClosed);
       window.removeEventListener("pagehide", close);
       popup.removeEventListener("pagehide", finish);
@@ -174,6 +247,7 @@ export function openGridPopout(
     window.addEventListener("pagehide", close);
     popup.addEventListener("pagehide", finish);
     dock.onclick = close;
+    const stopTitleBar = customTitleBar ? addPopupTitleBar(doc, bar, name, close) : undefined;
 
     return { close, focus: () => popup.focus(), setTiles };
   } catch {
@@ -187,8 +261,10 @@ export function openScreenPopout(
   playback: ScreenPlayback,
   onClose: () => void,
   onStop?: () => void,
+  customTitleBar = false,
 ) {
-  const popup = window.open("about:blank", `korero-screen-share-${crypto.randomUUID()}`, "popup,width=960,height=600");
+  const name = `korero-screen-share-${crypto.randomUUID()}`;
+  const popup = window.open("about:blank", name, "popup,width=960,height=600");
   if (!popup || popup.closed) return;
 
   try {
@@ -199,7 +275,8 @@ export function openScreenPopout(
     const syncTheme = () => {
       const appStyle = getComputedStyle(appRoot);
       for (const property of ["color-scheme", "--background", "--foreground", "--card", "--input",
-        "--control-hover", "--control-height", "--radius", "--type-small", "--font-sans", "--focus-ring"]) {
+        "--control-hover", "--control-height", "--radius", "--type-small", "--font-sans", "--focus-ring",
+        "--muted-foreground", "--titlebar-height"]) {
         doc.documentElement.style.setProperty(property, appStyle.getPropertyValue(property));
       }
     };
@@ -224,6 +301,7 @@ export function openScreenPopout(
       }
       button:hover { background: var(--control-hover); }
       button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+      ${customTitleBar ? popupTitleBarStyle : ""}
     `;
     doc.head.append(style);
 
@@ -262,6 +340,7 @@ export function openScreenPopout(
       if (finished) return;
       finished = true;
       themeObserver.disconnect();
+      stopTitleBar?.();
       window.clearInterval(checkClosed);
       window.removeEventListener("pagehide", close);
       popup.removeEventListener("pagehide", finish);
@@ -286,6 +365,7 @@ export function openScreenPopout(
       };
       actions.append(stop);
     }
+    const stopTitleBar = customTitleBar ? addPopupTitleBar(doc, header, name, close) : undefined;
     return {
       close,
       focus: () => popup.focus(),

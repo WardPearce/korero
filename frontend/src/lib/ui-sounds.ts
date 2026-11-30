@@ -18,6 +18,8 @@ const cues: Record<Sound, Cue> = {
   disconnect: { notes: [["bell", "G5", 0, 0.25, 0.4], ["bell", "E5", 0.08, 0.25, 0.4], ["bell", "C5", 0.16, 0.4, 0.4], ["pad", "C4", 0.16, 0.45, 0.4]] },
   // Leaving a channel plays `disconnect`; joining mirrors it: the pad lands first, then the bells climb back up.
   channel: { notes: [["pad", "C4", 0, 0.45, 0.4], ["bell", "C5", 0, 0.25, 0.4], ["bell", "E5", 0.08, 0.25, 0.4], ["bell", "G5", 0.16, 0.4, 0.4]] },
+  // Someone else joining your channel: a softer, shorter echo of `channel`, mirroring `memberLeft`.
+  memberJoined: { notes: [["pad", "C4", 0, 0.35, 0.25], ["bell", "C5", 0, 0.2, 0.3], ["bell", "G5", 0.09, 0.35, 0.3]] },
   // Someone else leaving your channel: a softer, shorter echo of `disconnect`.
   memberLeft: { notes: [["bell", "G5", 0, 0.2, 0.3], ["bell", "C5", 0.09, 0.35, 0.3], ["pad", "C4", 0.09, 0.35, 0.25]] },
   mute: { notes: [["pluck", "A4", 0, 0.07, 0.6], ["pluck", "E4", 0.07, 0.1, 0.55]] },

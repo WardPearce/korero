@@ -96,8 +96,9 @@ bun run electron:dev
 packages in `frontend/desktop-dist`. On Fedora install `libxcrypt-compat` for
 Electron Builder's bundled FPM and `rpm-build` for `rpmbuild`.
 
-System-wide talk shortcuts use X11. The focused-window shortcuts also work in
-Wayland sessions.
+System-wide talk shortcuts use X11 on Linux. On Windows they register a hotkey
+and poll the key state through Koffi to detect the release. The focused-window
+shortcuts also work in Wayland sessions and on macOS.
 
 When connecting to a server with a private certificate, verify the displayed
 certificate SHA-256 fingerprint with the operator before approving it. See

@@ -1,3 +1,5 @@
+import { globalShortcut } from "electron";
+
 const modifiers = new Map([["Shift", 1], ["Control", 4], ["Alt", 8], ["Super", 64]]);
 const keys = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Space)$/;
 
@@ -5,6 +7,48 @@ function keysym(code) {
   if (code === "Space") return 32;
   if (code.startsWith("F")) return 0xffbd + Number(code.slice(1));
   return code.at(-1).toLowerCase().charCodeAt(0);
+}
+
+function virtualKey(code) {
+  if (code === "Space") return 0x20;
+  if (code.startsWith("F")) return 0x6f + Number(code.slice(1));
+  return code.at(-1).charCodeAt(0);
+}
+
+let keyState;
+
+// RegisterHotKey grabs the shortcut but only reports presses, so poll the key until it is released.
+async function windowsShortcut(shortcut, parts, key, notify) {
+  if (!keyState) {
+    const { default: koffi } = await import("koffi");
+    keyState = koffi.load("user32.dll").func("short __stdcall GetAsyncKeyState(int vKey)");
+  }
+  const code = virtualKey(key);
+  const down = () => (keyState(code) & 0x8000) !== 0;
+  const accelerator = [...parts, key.replace(/^(?:Key|Digit)/, "")].join("+");
+  let poll;
+  let released = 0;
+  const release = () => {
+    if (!poll) return;
+    clearInterval(poll);
+    poll = undefined;
+    released = performance.now();
+    notify({ shortcut, pressed: false });
+  };
+  const registered = globalShortcut.register(accelerator, () => {
+    if (poll) return;
+    if (!down()) {
+      // A repeat queued before the release is stale; anything else was a tap released before we saw it.
+      if (performance.now() - released < 100) return;
+      notify({ shortcut, pressed: true });
+      notify({ shortcut, pressed: false });
+      return;
+    }
+    notify({ shortcut, pressed: true });
+    poll = setInterval(() => { if (!down()) release(); }, 15);
+  });
+  if (!registered) throw new Error("Could not register the system-wide shortcut. It may already be in use.");
+  return { shortcut, close: () => { globalShortcut.unregister(accelerator); release(); } };
 }
 
 export class TalkShortcut {
@@ -21,7 +65,8 @@ export class TalkShortcut {
     if (this.#current?.shortcut === shortcut) return;
     this.close();
     if (shortcut == null) return;
-    if (process.platform !== "linux" || !process.env.DISPLAY) {
+    const windows = process.platform === "win32";
+    if (!windows && (process.platform !== "linux" || !process.env.DISPLAY)) {
       throw new Error("System-wide shortcuts are unavailable. The shortcut works while Korero.chat is focused.");
     }
     const parts = typeof shortcut === "string" ? shortcut.split("+") : [];
@@ -29,6 +74,10 @@ export class TalkShortcut {
     if (!key || !keys.test(key) || (!parts.length && !key.startsWith("F")) ||
         new Set(parts).size !== parts.length || parts.some((name) => !modifiers.has(name))) {
       throw new Error("Invalid system-wide talk shortcut.");
+    }
+    if (windows) {
+      this.#current = await windowsShortcut(shortcut, parts, key, notify);
+      return;
     }
     const { default: x11 } = await import("x11");
     const display = await new Promise((resolve, reject) => x11.createClient({ disableBigRequests: true },

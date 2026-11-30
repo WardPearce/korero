@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { isPublicAddress, LinkPreviews, parsePreview, previewableUrl } from "../../src/modules/link-previews";
+import { isPublicAddress, LinkPreviews, parsePost, parsePreview, previewableUrl, xPostId } from "../../src/modules/link-previews";
 import { ProtocolError } from "../../src/security/errors";
 
 describe("link preview address checks", () => {
@@ -39,7 +39,30 @@ describe("link preview metadata", () => {
     expect(preview).toEqual({
       url: "https://example.com/post", kind: "page", title: "Ko & Rero — launch", description: "A voice-first server",
       siteName: "Korero", image: "https://example.com/cover.png", themeColor: "#5ce0cc",
+      largeImage: false, author: null, publishedAt: null, icon: null, video: null, post: null,
     });
+  });
+
+  test("reads card size, author, date, icon and video", async () => {
+    const page = (head: string) => parsePreview(`<head>${head}</head>`, new URL("https://example.com/a/post"));
+    const rich = await page(`<link rel="shortcut icon" href="/favicon.png?a=1&amp;b=2"><meta name="twitter:card" content="summary_large_image">
+      <meta property="og:image" content="https://cdn.example/a.png"><meta name="author" content="Aroha Smith">
+      <meta property="article:published_time" content="2026-01-02T03:04:05+13:00">
+      <meta property="og:video:secure_url" content="https://cdn.example/clip.mp4"><meta property="og:video:type" content="video/mp4">`);
+    expect(rich).toMatchObject({ largeImage: true, author: "Aroha Smith", publishedAt: "2026-01-01T14:04:05.000Z",
+      icon: "https://example.com/favicon.png?a=1&b=2", video: "https://cdn.example/clip.mp4" });
+
+    const wide = `<meta property="og:image" content="https://cdn.example/a.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">`;
+    expect((await page(wide)).largeImage).toBe(true);
+    expect((await page(`${wide}<meta name="twitter:card" content="summary">`)).largeImage).toBe(false);
+    expect((await page(`<meta property="og:title" content="t"><meta name="twitter:card" content="summary_large_image">`)).largeImage).toBe(false);
+
+    const plain = await page(`<meta property="og:title" content="t"><meta property="article:author" content="https://example.com/me">
+      <meta property="article:published_time" content="soon"><link rel="icon" href="http://example.com/i.png">
+      <meta property="og:video" content="https://player.example/embed/1"><meta property="og:video:type" content="text/html">`);
+    expect(plain).toMatchObject({ author: null, publishedAt: null, icon: null, video: null });
+    expect((await page(`<meta name="twitter:creator" content="@aroha"><link rel="apple-touch-icon" href="/t.png">`)))
+      .toMatchObject({ author: "@aroha", icon: "https://example.com/t.png" });
   });
 
   test("falls back to the title and description and drops insecure images", async () => {
@@ -56,6 +79,48 @@ describe("link preview metadata", () => {
     const preview = await parsePreview(`<meta property="og:title" content="${"word ".repeat(100)}">`, new URL("https://example.com/"));
     expect(preview.title!.length).toBe(200);
     expect(preview.title!.endsWith("…")).toBe(true);
+  });
+});
+
+const fxPost = (overrides: Record<string, unknown> = {}) => ({
+  url: "https://x.com/aroha/status/123", text: "  Kia ora\r\n\r\n\r\nkoutou  ", created_timestamp: 1767225600,
+  replies: 1, retweets: 2, likes: -3,
+  author: { name: "Aroha", screen_name: "aroha", avatar_url: "https://pbs.twimg.com/a.jpg" },
+  media: { all: [
+    { type: "photo", url: "https://pbs.twimg.com/p.jpg", width: 1200, height: 800 },
+    { type: "video", url: "https://video.twimg.com/v.mp4", thumbnail_url: "https://pbs.twimg.com/t.jpg", width: 1920, height: 1080 },
+    { type: "photo", url: "http://pbs.twimg.com/insecure.jpg" },
+    { type: "audio", url: "https://example.com/a.mp3" },
+  ] },
+  ...overrides,
+});
+
+describe("X posts", () => {
+  test("finds post IDs on X, Twitter and their mirrors", () => {
+    for (const value of ["https://x.com/aroha/status/123", "https://twitter.com/aroha/status/123/photo/1", "https://mobile.x.com/aroha/statuses/123",
+      "https://fxtwitter.com/aroha/status/123", "https://x.com/i/web/status/123", "https://x.com/i/status/123?s=20"]) {
+      expect(xPostId(new URL(value))).toBe("123");
+    }
+    for (const value of ["https://x.com/aroha", "https://example.com/aroha/status/123", "https://x.com/aroha/status/abc",
+      "https://x.com/a/b/status/123"]) {
+      expect(xPostId(new URL(value))).toBeUndefined();
+    }
+  });
+
+  test("reads posts and keeps only safe values", () => {
+    expect(parsePost(fxPost({ quote: fxPost({ url: "https://x.com/rua/status/9", quote: fxPost() }) }))).toEqual({
+      url: "https://x.com/aroha/status/123", authorName: "Aroha", authorHandle: "aroha", authorAvatar: "https://pbs.twimg.com/a.jpg",
+      text: "Kia ora\n\nkoutou", publishedAt: "2026-01-01T00:00:00.000Z", replies: 1, reposts: 2, likes: null,
+      media: [
+        { type: "image", url: "https://pbs.twimg.com/p.jpg", thumbnail: null, width: 1200, height: 800 },
+        { type: "video", url: "https://video.twimg.com/v.mp4", thumbnail: "https://pbs.twimg.com/t.jpg", width: 1920, height: 1080 },
+      ],
+      quote: expect.objectContaining({ url: "https://x.com/rua/status/9", quote: null }),
+    });
+    expect(parsePost(fxPost({ url: "https://evil.example/aroha/status/123" }))).toBeNull();
+    expect(parsePost(fxPost({ author: { screen_name: "not a handle" } }))).toBeNull();
+    expect(parsePost(fxPost({ created_timestamp: 1e15 }))?.publishedAt).toBeNull();
+    expect(parsePost("nope")).toBeNull();
   });
 });
 
@@ -78,6 +143,7 @@ describe("link preview fetching", () => {
         if (pathname === "/image") return new Response(new Uint8Array(8), { headers: { "content-type": "image/png" } });
         if (pathname === "/json") return Response.json({ title: "no" });
         if (pathname === "/empty") return new Response("<html><head></head></html>", { headers: { "content-type": "text/html" } });
+        if (pathname === "/fx/status/123") return Response.json({ code: 200, tweet: fxPost() });
         return new Response("missing", { status: 404 });
       },
     });
@@ -115,6 +181,23 @@ describe("link preview fetching", () => {
     expect(await defaults.preview(`http://127.0.0.1:${server.port}/page`)).toBeNull();
     expect(await defaults.preview(`http://localhost:${server.port}/page`)).toBeNull();
     expect(await defaults.preview(`http://[::1]:${server.port}/page`)).toBeNull();
+  });
+
+  test("reads X posts from the API and previews the page when it has nothing", async () => {
+    const previews = new LinkPreviews(true, {
+      xApi: `${base}/fx/`,
+      ports: [String(server.port)],
+      allowAddress: (address) => address === "127.0.0.1",
+      lookup: (hostname, _options, callback) => hostname === "preview.test" || hostname === "x.com"
+        ? callback(null, [{ address: "127.0.0.1", family: 4 }])
+        : callback(Object.assign(new Error("not found"), { code: "ENOTFOUND" }), []),
+    });
+    expect(await previews.preview("https://x.com/aroha/status/123")).toMatchObject({
+      kind: "post", url: "https://x.com/aroha/status/123", title: "Aroha (@aroha)", description: "Kia ora koutou", siteName: "X",
+      image: "https://pbs.twimg.com/p.jpg", largeImage: true, post: { authorHandle: "aroha", media: [{ type: "image" }, { type: "video" }] },
+    });
+    // The API has no post 456, so the page itself is read; nothing listens on loopback port 443, so it fails too.
+    expect(await previews.preview("https://x.com/aroha/status/456")).toBeNull();
   });
 
   test("rejects invalid URLs and requests when disabled", () => {

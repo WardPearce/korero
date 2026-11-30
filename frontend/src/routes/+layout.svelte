@@ -686,7 +686,7 @@
   }
 
   /**
-   * Cues screen share, camera activity and members leaving the channel. Shares that were already
+   * Cues screen share, camera activity and members joining or leaving the channel. Shares that were already
    * live on joining stay silent, as does anything announced while switching channels.
    */
   function announceRoomChanges(before: VoiceState["snapshot"], after: VoiceState["snapshot"]) {
@@ -701,8 +701,12 @@
     else if (appeared("cameras")) playUiSound("cameraStart");
     if (disappeared("screens")) playUiSound("screenShareStop");
     else if (disappeared("cameras")) playUiSound("cameraStop");
-    const present = new Set(after.members.map(({ connectionId }) => connectionId));
-    if (before.members.some(({ connectionId }) => connectionId !== after.connectionId && !present.has(connectionId))) playUiSound("memberLeft");
+    const others = (snapshot: NonNullable<VoiceState["snapshot"]>) =>
+      new Set(snapshot.members.map(({ connectionId }) => connectionId).filter((id) => id !== after.connectionId));
+    const stayed = others(before);
+    const present = others(after);
+    if ([...present].some((id) => !stayed.has(id))) playUiSound("memberJoined");
+    if ([...stayed].some((id) => !present.has(id))) playUiSound("memberLeft");
   }
 
   function updateDesktopVoice(origin: string) {
