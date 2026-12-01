@@ -131,7 +131,10 @@
   function keydown(event: KeyboardEvent) {
     // Arrow keys stay with a focused video's own controls, which use them to seek.
     const inVideo = event.target instanceof HTMLMediaElement;
-    if (event.key === "ArrowLeft" && onprevious && !inVideo) step(onprevious);
+    // A toolbar button's open tooltip cancels Escape to close itself, which would stop the dialog's
+    // own cancel, so the viewer closes itself rather than needing a second Escape.
+    if (event.key === "Escape") open = false;
+    else if (event.key === "ArrowLeft" && onprevious && !inVideo) step(onprevious);
     else if (event.key === "ArrowRight" && onnext && !inVideo) step(onnext);
     else if (kind === "video") return;
     else if (event.key === "+" || event.key === "=") zoomTo(scale * 1.25);

@@ -11,7 +11,12 @@
     const listeners: [string, EventListener][] = [];
     for (const key of Reflect.ownKeys(props)) {
       const value = props[key];
-      if (typeof key === "string" && key.startsWith("on") && typeof value === "function") listeners.push([key.slice(2), value as EventListener]);
+      if (typeof key === "string" && key.startsWith("on") && typeof value === "function") {
+        const listener = value as EventListener;
+        // Removing a focused trigger fires `blur` synchronously while Svelte is still rendering, and
+        // closing the tooltip then writes state mid-render (state_unsafe_mutation), so close after it.
+        listeners.push(key === "onblur" ? ["blur", (event) => queueMicrotask(() => listener(event))] : [key.slice(2), listener]);
+      }
       else if (key !== "tabindex" && key !== "disabled" && key !== "type") (result as Record<string | symbol, unknown>)[key] = value;
     }
     result[createAttachmentKey()] = (node: Element) => {
