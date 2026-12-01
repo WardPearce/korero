@@ -153,7 +153,23 @@
       </div>
     {/if}
     {#if display.value.showAvatars && !grouped}
-      <Avatar {name} accountId={showProfilePicture ? message.senderId : undefined} small={compact} />
+      {#snippet avatar()}<Avatar {name} accountId={showProfilePicture ? message.senderId : undefined} small={compact} />{/snippet}
+      {#if sender}
+        <!-- Same as the sender's name: click mentions, right-click opens their member menu. -->
+        <div class="chat-author-menu" role="presentation" onpointerdown={(event) => event.stopPropagation()}>
+          <MemberMenu accountId={message.senderId} displayName={name} member={sender.member} channel={sender.channel} disabled={sender.disabled}>
+            {#snippet trigger(props)}
+              <!-- The name button is the keyboard and screen reader path; this is its pointer twin. -->
+              <button {...props} type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true"
+                onclick={onmention}>{@render avatar()}</button>
+            {/snippet}
+          </MemberMenu>
+        </div>
+      {:else if onmention}
+        <button type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true" onclick={onmention}>{@render avatar()}</button>
+      {:else}
+        {@render avatar()}
+      {/if}
     {/if}
     <div class="chat-content">
       <div class={["chat-meta", { "sr-only": grouped && !display.value.showTimestamps && !pinned }]}>
@@ -377,6 +393,7 @@
   .chat-author { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
   .chat-author:hover strong { text-decoration: underline; }
   .chat-author-menu { display: contents; }
+  .chat-avatar-button { display: inline-flex; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; }
   .chat-meta time { color: var(--muted-foreground); font-size: var(--type-small); }
   .chat-body { min-width: 0; }
   .chat-body :global(p) { white-space: pre-wrap; }
