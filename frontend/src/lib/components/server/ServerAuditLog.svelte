@@ -23,6 +23,7 @@
     "account.unmuted": "audit.actions.accountUnmuted",
     "account.deafened": "audit.actions.accountDeafened",
     "account.undeafened": "audit.actions.accountUndeafened",
+    "account.marked_afk": "audit.actions.accountMarkedAfk",
     "connection.opened": "audit.actions.connectionOpened",
     "connection.closed": "audit.actions.connectionClosed",
     "voice.joined": "audit.actions.voiceJoined",
@@ -36,6 +37,7 @@
     "role.renamed": "audit.actions.roleRenamed",
     "role.display_changed": "audit.actions.roleDisplayChanged",
     "server.voice_quality_changed": "audit.actions.serverVoiceQualityChanged",
+    "server.afk_timeout_changed": "audit.actions.serverAfkTimeoutChanged",
   };
   let audit = $state.raw<AuditPage | null>(null);
   let pages = $state<(number | undefined)[]>([undefined]);

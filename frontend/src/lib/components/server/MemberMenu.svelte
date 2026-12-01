@@ -10,7 +10,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { Activity, Ban, BellOff, BellRing, HeadphoneOff, LogOut, MessageCircle, MicOff, Shield, Volume2 } from "@lucide/svelte";
+  import { Activity, Ban, BellOff, BellRing, Coffee, HeadphoneOff, LogOut, MessageCircle, MicOff, Shield, Volume2 } from "@lucide/svelte";
   import { tick, type Snippet } from "svelte";
   import { roleName, visibleRoles } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
@@ -205,6 +205,11 @@
           <ContextMenu.Item onSelect={() => act({ kind: "moderation.deafen", payload: { connectionId, deafened: !adminDeafened } })}>
             <HeadphoneOff /> {adminDeafened ? $_("member.serverUndeafen") : $_("member.serverDeafen")}
           </ContextMenu.Item>
+          {#if member.afk === false}
+            <ContextMenu.Item onSelect={() => act({ kind: "moderation.afk", payload: { connectionId } })}>
+              <Coffee /> {$_("member.markAfk")}
+            </ContextMenu.Item>
+          {/if}
         {/if}
         {#if canKick}
           <ContextMenu.Item onSelect={() => showDialog("kick")}><LogOut /> {$_("member.kickFromServer")}</ContextMenu.Item>

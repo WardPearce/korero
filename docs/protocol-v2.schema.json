@@ -1174,6 +1174,53 @@
               ]
             },
             "type": {
+              "const": "moderation.afk"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
               "const": "moderation.kick"
             },
             "payload": {
@@ -4953,6 +5000,22 @@
             {
               "minimum": 1,
               "maximum": 32,
+              "type": "integer"
+            }
+          ]
+        },
+        "afkTimeoutMinutes": {
+          "minimum": 0,
+          "maximum": 1440,
+          "anyOf": [
+            {
+              "format": "integer",
+              "default": 0,
+              "type": "string"
+            },
+            {
+              "minimum": 0,
+              "maximum": 1440,
               "type": "integer"
             }
           ]

@@ -22,7 +22,7 @@ const mediaOperations = new Set([
   "media.capabilities", "media.transport.create", "media.transport.connect", "media.transport.close", "media.producers",
   "media.producer.create", "media.producer.close", "media.consumer.create", "media.consumer.resume", "media.consumer.close",
 ]);
-const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove"]);
+const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove"]);
 const identityPaths = new Map([
   ["login", "/api/v1/auth/identity/login"], ["register", "/api/v1/auth/register"], ["bootstrap", "/api/v1/admin/bootstrap"],
 ]);
