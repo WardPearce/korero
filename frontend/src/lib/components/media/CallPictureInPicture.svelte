@@ -4,6 +4,7 @@
   import Avatar from "#lib/components/Avatar.svelte";
   import type { VoiceState } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";
+  import { memberSpeaking } from "#lib/media/own-voice.svelte";
 
   let { origin, view }: { origin: string; view: VoiceState } = $props();
 
@@ -13,8 +14,7 @@
   const channel = $derived(snapshot?.channels.find(({ id }) => id === snapshot.channelId));
   const members = $derived(snapshot?.members ?? []);
   const own = $derived(members.find(({ connectionId }) => connectionId === snapshot?.connectionId));
-  const speakers = $derived(members.filter((member) =>
-    !member.afk && (member.speaking ?? view.speaking.includes(member.connectionId))));
+  const speakers = $derived(members.filter((member) => memberSpeaking(member, view)));
   // Profile pictures are cached for the focused server only; other servers show initials.
   const pictures = $derived(origin === workspace.serverOrigin);
 </script>

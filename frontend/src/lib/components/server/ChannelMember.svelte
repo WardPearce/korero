@@ -6,6 +6,7 @@
   import { displayedRole as displayedRoleId, roleName } from "#lib/roles";
   import type { Channel, Member } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";
+  import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { _ } from "#lib/i18n";
 
   let { channel, member, selected, onToggleSelection, onDragStart, onDragEnd }: {
@@ -24,7 +25,7 @@
     const id = displayedRoleId(snapshot?.roles, member);
     return id && roleName(snapshot?.roles, id, $_("roles.unknown"));
   });
-  const speaking = $derived(!member.afk && (member.speaking ?? workspace.view.speaking.includes(member.connectionId)));
+  const speaking = $derived(memberSpeaking(member, workspace.view));
   const sharingScreen = $derived(snapshot?.channelId === channel.id &&
     snapshot.screens?.some(({ connectionId }) => connectionId === member.connectionId));
 

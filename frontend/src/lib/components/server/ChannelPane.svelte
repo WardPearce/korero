@@ -13,6 +13,7 @@
   import { groupChannelsByParent } from "#lib/channel-tree";
   import type { Channel, Member } from "#lib/connection/client";
   import { getWorkspace, type ChannelPlacement } from "#lib/workspace";
+  import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { outranks } from "#lib/permissions";
 
   let { onjoin, oncreate, onedit, ondelete, onfooter }: {
@@ -222,10 +223,6 @@
   /** Everyone in a channel and all of its sub-channels, for the avatar summary on a collapsed row. */
   function membersBeneath(channelId: string): Member[] {
     return [...membersIn(channelId), ...(channelsByParent.get(channelId) ?? []).flatMap((child) => membersBeneath(child.id))];
-  }
-
-  function memberSpeaking(member: Member) {
-    return !member.afk && (member.speaking ?? view.speaking.includes(member.connectionId));
   }
 
   function toggleMemberSelection(channel: Channel, member: Member) {
@@ -438,7 +435,7 @@
                 <span {...props} class="channel-presence">
                   <span class="channel-presence-avatars">
                     {#each hiddenMembers.slice(0, collapsedPreviewLimit) as member (member.connectionId)}
-                      <Avatar name={member.displayName} accountId={member.accountId} small speaking={memberSpeaking(member)} />
+                      <Avatar name={member.displayName} accountId={member.accountId} small speaking={memberSpeaking(member, view)} />
                     {/each}
                   </span>
                   {#if hiddenMembers.length > collapsedPreviewLimit}

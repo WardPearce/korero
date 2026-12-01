@@ -48,6 +48,8 @@ export class WebVoice {
   private output: GainNode;
   private talking = false;
   private whisperTalking = false;
+  private voiceDetected = false;
+  private speaking = false;
   private whisper?: WhisperRoute;
   private talkLease?: ReturnType<typeof setInterval>;
   private sources = new Set<string>();
@@ -65,6 +67,7 @@ export class WebVoice {
     private readonly callAudio: MobileCallAudio,
     private readonly request: MediaRequest,
     private readonly changed: () => void,
+    private readonly speakingChanged: (speaking: boolean) => void,
     private volumes: Record<string, number>,
     private profile = defaultAudio,
   ) {
@@ -125,6 +128,7 @@ export class WebVoice {
   private updateTransmission() {
     clearInterval(this.talkLease);
     const capture = this.capture;
+    this.reportSpeaking();
     if (!capture) return;
     const mode = this.profile.transmitMode;
     const keyed = mode === "pushToTalk" || mode === "toggleToTalk";
@@ -137,6 +141,15 @@ export class WebVoice {
     if (pressed && (keyed || this.whisper)) {
       this.talkLease = setInterval(() => capture.processor.port.postMessage(true), 200);
     }
+    this.reportSpeaking();
+  }
+
+  /** Whether this client is sending voice to the channel, judged from the local microphone rather than the server. */
+  private reportSpeaking() {
+    const speaking = this.voiceDetected && !this.whisper && Boolean(this.capture?.track.enabled);
+    if (speaking === this.speaking) return;
+    this.speaking = speaking;
+    this.speakingChanged(speaking);
   }
 
   private setCaptureProfile() {
@@ -290,7 +303,7 @@ export class WebVoice {
       if (!current()) return;
       const route = this.whisper;
       const profile = this.profile;
-      const processor = await microphoneProcessor(this.audio, profile, Boolean(route));
+      const processor = await microphoneProcessor(this.audio, profile, Boolean(route), false, !route);
       const filter = usesDeepFilter(profile) ? await deepFilterProcessor(this.audio).catch((error: unknown) => {
         // Fall back to the browser's noise suppression.
         console.warn("Could not load DeepFilterNet noise suppression:", error);
@@ -317,6 +330,11 @@ export class WebVoice {
         if (!processedTrack) throw new Error(t("errors.microphoneTrack"));
         track = processedTrack;
         this.capture = { source, filter, processor, track };
+        processor.port.onmessage = ({ data }: MessageEvent<{ speaking: boolean }>) => {
+          if (this.capture?.processor !== processor) return;
+          this.voiceDetected = data.speaking;
+          this.reportSpeaking();
+        };
         this.setCaptureProfile();
         this.updateTransmission();
         // Activity detection and the noise gate then see the denoised signal.
@@ -407,6 +425,8 @@ export class WebVoice {
       processor.port.close();
       this.capture = undefined;
     }
+    this.voiceDetected = false;
+    this.reportSpeaking();
     this.producer = undefined;
     this.publishing = false;
     const stopping = this.stopTransport(this.sender);

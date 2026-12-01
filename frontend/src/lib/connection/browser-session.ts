@@ -2,6 +2,7 @@ import { t } from "#lib/i18n";
 import { KoreroClient, serverOrigin, type DirectOperation, type SessionMediaAdapter, type VoiceState } from "korero-chat/source";
 import { MobileCallAudio } from "../media/mobile-call-audio";
 import { WebVoice } from "../media/web-voice";
+import { reportOwnVoice } from "../media/own-voice.svelte";
 import { mobileApp, voiceApp } from "./platform";
 import { openServerSocket, serverFetch } from "./transport";
 
@@ -11,14 +12,21 @@ const callAudio = new MobileCallAudio();
 
 function mobileMedia(): SessionMediaAdapter {
   let audio: AudioContext | undefined;
+  let current: WebVoice | undefined;
   return {
     resume() {
       void (audio ??= new AudioContext()).resume().catch(() => {});
     },
     open(channelId, connectionId, request, onChange, volumes) {
-      return new WebVoice(channelId, connectionId, audio ??= new AudioContext(), callAudio, request, onChange, volumes);
+      reportOwnVoice({ connectionId, speaking: false });
+      const voice: WebVoice = new WebVoice(channelId, connectionId, audio ??= new AudioContext(), callAudio, request, onChange,
+        (speaking) => { if (current === voice) reportOwnVoice({ connectionId, speaking }); }, volumes);
+      current = voice;
+      return voice;
     },
     stop() {
+      current = undefined;
+      reportOwnVoice(null);
       void callAudio.setMode("auto").catch(() => {});
       void audio?.close().catch(() => {});
       audio = undefined;
