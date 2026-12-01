@@ -2,7 +2,7 @@ import { t } from "#lib/i18n";
 import { downloadFile } from "../download-file";
 import { apiFor, requestError } from "../connection/client";
 import { decryptDirectAttachment, directAttachmentName, encryptDirectAttachment, type DirectAttachment, type DirectPacket } from "./direct-crypto";
-import { mediaType } from "./embeds";
+import { audioType, mediaType } from "./embeds";
 
 /** Where one message's files come from, so channel and direct message files render with the same components. */
 export interface AttachmentSource {
@@ -101,9 +101,9 @@ export async function downloadAttachment(file: AttachmentRef) {
 const previews = new Map<string, Promise<Blob>>();
 const previewLimit = 40;
 
-/** Loads an image or video attachment with its media type, reusing a recent download of the same file. */
+/** Loads an image, video or audio attachment with its media type, reusing a recent download of the same file. */
 export function attachmentPreview(file: AttachmentRef) {
-  const type = mediaType(file.name);
+  const type = mediaType(file.name) ?? audioType(file.name);
   if (!type) return Promise.reject(new Error(t("errors.invalidAttachment")));
   const key = `${file.source.key} ${file.index}`;
   const cached = previews.get(key);

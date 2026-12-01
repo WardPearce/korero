@@ -13,6 +13,8 @@
   import IconButton from "#lib/components/IconButton.svelte";
   import DraftAttachments from "#lib/components/chat/DraftAttachments.svelte";
   import StickerPicker from "#lib/components/chat/StickerPicker.svelte";
+  import VoiceMemoButton from "#lib/components/chat/VoiceMemoButton.svelte";
+  import { memoClock } from "#lib/media/voice-memo";
   import { CustomEmojiNode } from "#lib/chat/custom-emoji-node";
   import { replaceTypedShortcodes } from "#lib/chat/custom-emojis";
   import type { CustomEmoji } from "korero-chat/source";
@@ -60,6 +62,8 @@
   let fileInput = $state<HTMLInputElement>();
   let pickerOpen = $state(false);
   let draftError = $state("");
+  /** Set while a voice memo is being recorded. */
+  let voiceRecording = $state<{ elapsedMs: number } | null>(null);
   const channel = $derived(direct ? undefined : workspace.view.snapshot?.channels.find(({ id }) => id === channelId));
   const attaching = $derived(workspace.maxAttachmentBytes > 0 && (direct ? direct.canAttach
     : (channel?.canAttachFiles ?? workspace.view.snapshot?.canAttachFiles) !== false));
@@ -383,6 +387,36 @@
     if (await onsaveedit(text, html, mentions)) oncanceledit?.();
   }
 
+  /**
+   * Sends a recorded voice memo as its own message, answering the reply draft; the typed draft stays. A memo that
+   * cannot be sent now joins the draft's files, so Send retries it instead of the recording being lost.
+   */
+  async function sendVoiceMemo(memo: File) {
+    if (!validAttachment(memo)) return;
+    if (!(enabled && !editing && attaching && !busy && await deliverVoiceMemo(memo))) keepVoiceMemo(memo);
+  }
+
+  async function deliverVoiceMemo(memo: File) {
+    if (direct) {
+      draftError = "";
+      return direct.send("", undefined, undefined, [memo]);
+    }
+    const snapshot = workspace.view.snapshot;
+    if (!snapshot || !channelId) return false;
+    const reply = replyTo?.id;
+    const origin = workspace.serverOrigin;
+    const sent = await workspace.runAction("message", () => uploadAttachments(origin, snapshot.connectionId, channelId, "", [memo], undefined,
+      { replyTo: reply }));
+    if (sent && reply) oncancelreply?.();
+    return sent;
+  }
+
+  function keepVoiceMemo(memo: File) {
+    const kept = !editing && attaching && files.length < maxAttachmentsPerMessage;
+    if (kept) files = [...files, memo];
+    reportDraft($_(kept ? "chat.composer.voiceMemoKept" : "chat.composer.voiceMemoNotSent"));
+  }
+
   async function send(event: SubmitEvent) {
     event.preventDefault();
     const text = message.trim();
@@ -465,6 +499,10 @@
   {/if}
   <TimestampPicker disabled={!enabled || busy} oninsert={insertTimestamp}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
+  {#if attaching && !editing}
+    <VoiceMemoButton disabled={!enabled || busy} maxBytes={workspace.maxAttachmentBytes} bind:recording={voiceRecording}
+      onsend={sendVoiceMemo} onerror={reportDraft} />
+  {/if}
   <Tooltip text={sendLabel}>{#snippet child({ props })}
     <Button {...props} type="submit" class="send-button" variant="default" aria-label={sendLabel}
       disabled={!enabled || (!message.trim() && !files.length && !editing?.attachment) || busy || draftTooLong}>
@@ -473,8 +511,14 @@
   {/snippet}</Tooltip>
 {/snippet}
 
-<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} onpastecapture={pasteFiles}>
-  {#if editing}
+<form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing || voiceRecording)} onsubmit={send} onpastecapture={pasteFiles}>
+  {#if voiceRecording}
+    <div class="reply-draft voice-recording" role="status" aria-label={$_("chat.composer.voiceMemoRecording")}>
+      <span class="recording-dot" aria-hidden="true"></span>
+      <span class="reply-draft-label"><span class="reply-draft-heading"><strong>{memoClock(voiceRecording.elapsedMs / 1000)}</strong></span>
+        <span class="reply-draft-text">{$_("chat.composer.voiceMemoRelease")}</span></span>
+    </div>
+  {:else if editing}
     <div class="reply-draft" role="status">
       <Pencil size={14} aria-hidden="true" />
       <span class="reply-draft-label"><span class="reply-draft-heading"><strong>{$_("chat.composer.editing")}</strong></span>
@@ -566,6 +610,10 @@
     border-radius: 999px;
     color: var(--muted-foreground);
   }
+  .reply-draft.voice-recording { border-inline-start: 1px solid var(--border); }
+  .recording-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--destructive); animation: recording-pulse 1s ease-in-out infinite; }
+  @keyframes recording-pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .recording-dot { animation: none; } }
   .reply-draft-cancel:not(:disabled):hover { background: var(--control-hover); color: var(--foreground); }
   .reply-draft-cancel:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
   .composer { position: relative; }

@@ -94,6 +94,26 @@ async function remove(page: Page, text: string, direct = false) {
   await log.getByText(text, { exact: true }).waitFor({ state: "hidden" });
 }
 
+/** Holds the voice memo button for `ms`, then lets go; the fake microphone supplies a tone. */
+async function holdVoiceMemo(page: Page, ms: number) {
+  const button = exactButton(page, "Hold to record a voice memo");
+  await until(() => button.isEnabled(), Boolean);
+  const box = (await button.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+}
+
+/** Plays the first voice memo in `log` and waits for its length to be known and playback to start. */
+async function playVoiceMemo(log: ReturnType<typeof channelLog>) {
+  const play = log.getByRole("button", { name: /^Play voice-memo-.*\.(weba|ogg|m4a)$/ }).last();
+  await play.click();
+  const player = log.locator(".audio-attachment").last();
+  await player.getByRole("button", { name: /^Pause voice-memo-/ }).waitFor();
+  await player.locator(".audio-time").filter({ hasText: /^\d+:\d\d \/ 0:0[1-3]$/ }).waitFor();
+}
+
 async function safetyCode(page: Page, peer: string) {
   await page.getByRole("button", { name: /^Direct messages/ }).click();
   await page.getByRole("button", { name: new RegExp(peer + ".*Online") }).click();
@@ -118,7 +138,8 @@ try {
   } });
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
-    args: ["--ignore-certificate-errors-spki-list=" + fingerprint(server.ca).slice("sha256/".length)],
+    args: ["--ignore-certificate-errors-spki-list=" + fingerprint(server.ca).slice("sha256/".length),
+      "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
   });
   const alice = await browser.newPage({ acceptDownloads: true });
   const bobContext = await browser.newContext({ acceptDownloads: true });
@@ -334,6 +355,32 @@ try {
   await exactButton(bob, "gallery-second.png").waitFor();
   console.log("PASS multiple attachments previewed before sending and shown as one gallery");
 
+  await holdVoiceMemo(alice, 100);
+  await alice.getByRole("main").getByText("Hold the microphone button to record, then let go to send", { exact: true }).waitFor();
+  await holdVoiceMemo(alice, 1800);
+  await playVoiceMemo(channelLog(bob));
+  console.log("PASS hold-to-record voice memo in a channel, tap hint, and inline playback");
+
+  // Losing focus mid-hold cancels: the release may never arrive, and nothing must send on its own later.
+  const memoButton = exactButton(alice, "Hold to record a voice memo");
+  const memoBox = (await memoButton.boundingBox())!;
+  const recordingStrip = alice.getByRole("status", { name: "Recording voice memo", exact: true });
+  await alice.mouse.move(memoBox.x + memoBox.width / 2, memoBox.y + memoBox.height / 2);
+  await alice.mouse.down();
+  await recordingStrip.waitFor();
+  await alice.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await recordingStrip.waitFor({ state: "hidden", timeout: 2000 });
+  await alice.mouse.up();
+  // An upload that fails keeps the memo in the draft, so Send retries it.
+  await alice.route("**/api/v1/chat/attachments", (route) => route.abort());
+  await holdVoiceMemo(alice, 1200);
+  await alice.getByRole("list", { name: "1 file to send", exact: true }).waitFor();
+  await alice.unroute("**/api/v1/chat/attachments");
+  await exactButton(alice, "Send message").click();
+  await alice.getByRole("list", { name: "1 file to send", exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await channelLog(bob).locator(".audio-attachment").count(), 2);
+  console.log("PASS voice memo cancels when focus is lost, and a failed upload stays in the draft");
+
   await send(alice, "Watch https://youtu.be/dQw4w9WgXcQ");
   // The embed waits for a click, so no YouTube frame exists until then.
   await channelLog(bob).getByRole("button", { name: "Play YouTube video", exact: true }).waitFor();
@@ -376,6 +423,10 @@ try {
   assert.equal(directFile.suggestedFilename(), "direct-e2e.txt");
   assert.equal(await Bun.file((await directFile.path())!).text(), secret);
   console.log("PASS encrypted direct message attachment round trip");
+
+  await holdVoiceMemo(alice, 1800);
+  await playVoiceMemo(directLog(bob));
+  console.log("PASS hold-to-record voice memo in an encrypted direct message");
 
   for (let index = 1; index <= 51; index++) await send(alice, `Direct history ${index}`, true);
   await directLog(bob).getByText("Direct history 51", { exact: true }).waitFor();
