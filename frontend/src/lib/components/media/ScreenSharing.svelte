@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
   import { BitsConfig, Portal } from "bits-ui";
   import { Monitor, MonitorUp, Square, Video, VideoOff, X } from "@lucide/svelte";
@@ -673,13 +674,14 @@
 {#if cameraPublication || (visible && canCapture && snapshot.channelId && hasSharePermission)}
   <Portal to={controlsTarget ?? "body"}>
     <div class={controlsTarget ? "contents" : "share-controls-fallback"}>
-      <Button variant={cameraPublication ? "secondary" : "outline"} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
-        title={camera ? (cameraPublication ? $_("screen.share.cameraOff") : $_("screen.share.cameraOn")) : $_("screen.share.shareScreen")}
+      <Tooltip text={camera ? (cameraPublication ? $_("screen.share.cameraOff") : $_("screen.share.cameraOn")) : $_("screen.share.shareScreen")}>{#snippet child({ props })}
+      <Button {...props} variant={cameraPublication ? "secondary" : "outline"} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
         onclick={() => cameraPublication ? stopPublication(cameraPublication) : openSetup()}
         disabled={!cameraPublication && (!canShare || publishing)}>
         {#if cameraPublication}<StopIcon size={15} aria-hidden="true" />{:else}<CaptureIcon size={15} aria-hidden="true" />{/if}
         {camera ? $_("screen.share.camera") : publications.length ? $_("screen.share.another") : $_("screen.share.screenshare")}
       </Button>
+      {/snippet}</Tooltip>
     </div>
   </Portal>
 {/if}

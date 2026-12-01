@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
+  import { timeFormat } from "#lib/time-format";
   import { CalendarClock } from "@lucide/svelte";
   import { getLocalTimeZone, today, type DateValue } from "@internationalized/date";
   import dayjs from "dayjs";
@@ -50,9 +52,11 @@
 </script>
 
 <Popover.Root bind:open onOpenChange={(next) => { if (next) now = Date.now(); }}>
-  <Popover.Trigger type="button" aria-label={label} title={label} {disabled} class={triggerClass}>
-    <CalendarClock size={17} />
-  </Popover.Trigger>
+  <Tooltip text={label}>{#snippet child({ props })}
+    <Popover.Trigger {...props} type="button" aria-label={label} {disabled} class={triggerClass}>
+      <CalendarClock size={17} />
+    </Popover.Trigger>
+  {/snippet}</Tooltip>
   <Popover.Content side="top" align="end" collisionPadding={8}
     class="w-auto max-w-[calc(100vw-16px)] max-h-(--bits-popover-content-available-height) overflow-y-auto p-2" aria-label={$_("chat.timestamp.picker")}>
     <div class="picker-body">
@@ -65,10 +69,12 @@
       </div>
       <div class="styles" role="group" aria-label={label}>
         {#each timestampStyles as entry (entry.style)}
-          <button type="button" class="style-option" title={$_(entry.label)} aria-label={$_(entry.label)}
-            disabled={seconds === undefined} onclick={() => insert(entry.style)}>
-            {seconds === undefined ? "—" : formatTimestamp(seconds, entry.style, now)}
-          </button>
+          <Tooltip text={$_(entry.label)}>{#snippet child({ props })}
+            <button {...props} type="button" class="style-option" aria-label={$_(entry.label)}
+              disabled={seconds === undefined} onclick={() => insert(entry.style)}>
+              {seconds === undefined ? "—" : formatTimestamp(seconds, entry.style, now, $timeFormat)}
+            </button>
+          {/snippet}</Tooltip>
         {/each}
       </div>
     </div>

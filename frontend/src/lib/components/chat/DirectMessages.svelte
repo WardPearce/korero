@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
+  import { messageTime } from "#lib/time-format";
   import { Check, Copy, LockKeyhole, Search, ShieldAlert, ShieldCheck, UserPlus } from "@lucide/svelte";
   import { onDestroy, onMount } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -7,7 +9,7 @@
   import DirectConversation from "./DirectConversation.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { directRequest, messageFrom, messageTime } from "#lib/connection/client";
+  import { directRequest, messageFrom } from "#lib/connection/client";
   import { getIdentity } from "#lib/identity/identity";
   import { searchArchive, type ArchivedDirectMessage } from "#lib/chat/direct-archive";
   import { matchParts } from "#lib/chat/search-highlight";
@@ -216,8 +218,8 @@
       </span>
       <span class="dm-person-statuses">
         {#if unread}<span class="dm-unread">{$_("dm.unread", { count: unread })}</span>{/if}
-        {#if contact.verified}<span class="dm-trust" title={$_("dm.verifiedHint")}><ShieldCheck size={13} aria-hidden="true" /> {$_("dm.verified")}</span>
-        {:else}<span class="dm-trust dm-trust-pending" title={$_("dm.unverifiedHint")}><ShieldAlert size={13} aria-hidden="true" /> {$_("dm.unverified")}</span>{/if}
+        {#if contact.verified}<Tooltip text={$_("dm.verifiedHint")}>{#snippet child({ props })}<span {...props} class="dm-trust"><ShieldCheck size={13} aria-hidden="true" /> {$_("dm.verified")}</span>{/snippet}</Tooltip>
+        {:else}<Tooltip text={$_("dm.unverifiedHint")}>{#snippet child({ props })}<span {...props} class="dm-trust dm-trust-pending"><ShieldAlert size={13} aria-hidden="true" /> {$_("dm.unverified")}</span>{/snippet}</Tooltip>{/if}
       </span>
     </button>
   </li>
@@ -256,7 +258,7 @@
                     <span class="dm-result-meta">
                       <strong class="truncate">{contactName(result)}</strong>
                       <time datetime={new Date(result.createdAt).toISOString()}>
-                        {new Date(result.createdAt).toLocaleDateString($locale)}, {messageTime.format(result.createdAt)}
+                        {new Date(result.createdAt).toLocaleDateString($locale)}, {$messageTime.format(result.createdAt)}
                       </time>
                     </span>
                     <span class="dm-result-text">

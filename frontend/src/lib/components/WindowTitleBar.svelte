@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { Copy, Minus, Square, X } from "@lucide/svelte";
   import { onMount } from "svelte";
@@ -21,15 +22,21 @@
 <header class="title-bar">
   <div class="drag" aria-hidden="true"></div>
   <div class="controls">
-    <button type="button" class="button" aria-label={$_("window.minimize")} title={$_("window.minimize")} onclick={() => windowControl("minimize")}>
-      <Minus size={16} aria-hidden="true" />
-    </button>
-    <button type="button" class="button" aria-label={$_(maximized ? "window.restore" : "window.maximize")} title={$_(maximized ? "window.restore" : "window.maximize")} onclick={() => windowControl("maximize")}>
-      {#if maximized}<Copy size={13} aria-hidden="true" />{:else}<Square size={13} aria-hidden="true" />{/if}
-    </button>
-    <button type="button" class="button close" aria-label={$_("window.close")} title={$_("window.close")} onclick={() => windowControl("close")}>
-      <X size={17} aria-hidden="true" />
-    </button>
+    <Tooltip text={$_("window.minimize")} side="bottom">{#snippet child({ props })}
+      <button {...props} type="button" class="button" aria-label={$_("window.minimize")} onclick={() => windowControl("minimize")}>
+        <Minus size={16} aria-hidden="true" />
+      </button>
+    {/snippet}</Tooltip>
+    <Tooltip text={$_(maximized ? "window.restore" : "window.maximize")} side="bottom">{#snippet child({ props })}
+      <button {...props} type="button" class="button" aria-label={$_(maximized ? "window.restore" : "window.maximize")} onclick={() => windowControl("maximize")}>
+        {#if maximized}<Copy size={13} aria-hidden="true" />{:else}<Square size={13} aria-hidden="true" />{/if}
+      </button>
+    {/snippet}</Tooltip>
+    <Tooltip text={$_("window.close")} side="bottom">{#snippet child({ props })}
+      <button {...props} type="button" class="button close" aria-label={$_("window.close")} onclick={() => windowControl("close")}>
+        <X size={17} aria-hidden="true" />
+      </button>
+    {/snippet}</Tooltip>
   </div>
 </header>
 

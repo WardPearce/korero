@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { AtSign, Check, CornerUpLeft, Paperclip, Pencil, Send, Smile, Users, X } from "@lucide/svelte";
   import type { TipexEditor } from "@friendofsvelte/tipex";
@@ -179,6 +180,26 @@
     await tick();
     field?.focus();
     field?.setSelectionRange(range.from + inserted.length, range.from + inserted.length);
+  }
+
+  /** Inserts a mention at the caret, as when someone's name in the chat is clicked. */
+  export async function insertMention(candidate: MentionCandidate) {
+    if (direct || !enabled || busy) return;
+    mention = null;
+    if (editor) {
+      const { from } = editor.state.selection;
+      const before = from > 1 ? editor.state.doc.textBetween(from - 1, from, undefined, "\ufffc") : "";
+      editor.chain().focus().insertContent([
+        ...(before && !/\s/.test(before) ? [{ type: "text", text: " " }] : []),
+        { type: "mention", attrs: { mention: `${candidate.kind}:${candidate.target}`, label: candidate.label } },
+        { type: "text", text: " " },
+      ]).run();
+      return;
+    }
+    const start = field?.selectionStart ?? message.length;
+    const before = message.slice(0, start);
+    await insertText(`${before && !/\s$/.test(before) ? " " : ""}@${candidate.label} `);
+    plainMentions = [...plainMentions, candidate];
   }
 
   /** Handles suggestion navigation; returns true when the key was used. */
@@ -426,10 +447,12 @@
   {/if}
   <TimestampPicker disabled={!enabled || busy} oninsert={insertTimestamp}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
-  <Button type="submit" class="send-button" variant="default" aria-label={sendLabel} title={sendLabel}
-    disabled={!enabled || (!message.trim() && !files.length && !editing?.attachment) || busy || draftTooLong}>
-    {#if editing}<Check size={17} />{:else}<Send size={17} />{/if}
-  </Button>
+  <Tooltip text={sendLabel}>{#snippet child({ props })}
+    <Button {...props} type="submit" class="send-button" variant="default" aria-label={sendLabel}
+      disabled={!enabled || (!message.trim() && !files.length && !editing?.attachment) || busy || draftTooLong}>
+      {#if editing}<Check size={17} />{:else}<Send size={17} />{/if}
+    </Button>
+  {/snippet}</Tooltip>
 {/snippet}
 
 <form bind:this={form} class="composer" class:formatted={rich} class:replying={Boolean(replyTo || editing)} onsubmit={send} onpastecapture={pasteFiles}>
@@ -438,8 +461,10 @@
       <Pencil size={14} aria-hidden="true" />
       <span class="reply-draft-label"><span class="reply-draft-heading"><strong>{$_("chat.composer.editing")}</strong></span>
         <span class="reply-draft-text">{$_("chat.composer.editingHint")}</span></span>
-      <button type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelEdit")} title={$_("chat.composer.cancelEditEsc")} disabled={busy}
-        onclick={() => oncanceledit?.()}><X size={14} aria-hidden="true" /></button>
+      <Tooltip text={$_("chat.composer.cancelEditEsc")}>{#snippet child({ props })}
+        <button {...props} type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelEdit")} disabled={busy}
+          onclick={() => oncanceledit?.()}><X size={14} aria-hidden="true" /></button>
+      {/snippet}</Tooltip>
     </div>
   {:else if replyTo}
     <div class="reply-draft" role="status">
@@ -448,8 +473,10 @@
         <span class="reply-draft-heading">{$_("chat.composer.replyingTo")} <strong>{replyTo.name}</strong></span>
         {#if replyTo.text}<span class="reply-draft-text">{replyTo.text}</span>{/if}
       </span>
-      <button type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelReply")} title={$_("chat.composer.cancelReplyEsc")} disabled={busy}
-        onclick={() => oncancelreply?.()}><X size={14} aria-hidden="true" /></button>
+      <Tooltip text={$_("chat.composer.cancelReplyEsc")}>{#snippet child({ props })}
+        <button {...props} type="button" class="reply-draft-cancel" aria-label={$_("chat.composer.cancelReply")} disabled={busy}
+          onclick={() => oncancelreply?.()}><X size={14} aria-hidden="true" /></button>
+      {/snippet}</Tooltip>
     </div>
   {/if}
   {#if candidates.length}

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
+  import { messageTime, timeOptions } from "#lib/time-format";
   import { ChevronRight, CircleAlert, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
@@ -16,7 +18,7 @@
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { downloadAttachment } from "#lib/chat/chat-attachments";
-  import { channelMessageContext, channelPins, channelSearch, loadOlderChannelMessages, messageFrom, messageTime, type Channel, type Message, type MessageSearchPage,
+  import { channelMessageContext, channelPins, channelSearch, loadOlderChannelMessages, messageFrom, type Channel, type Message, type MessageSearchPage,
     type PinCursor, type PinnedMessagePage, type SearchCursor } from "#lib/connection/client";
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
@@ -370,6 +372,18 @@
     focusComposer();
   }
 
+  /** The sender's live connection and its channel, for their member menu. Offline senders have neither. */
+  function sender(accountId: string) {
+    const disabled = view.phase !== "online" || Boolean(workspace.pending);
+    if (!snapshot) return { disabled };
+    const rosters = { ...snapshot.channelMembers, ...(snapshot.channelId ? { [snapshot.channelId]: snapshot.members } : {}) };
+    for (const [channelId, members] of Object.entries(rosters)) {
+      const member = members.find((person) => person.accountId === accountId);
+      if (member) return { member, channel: snapshot.channels.find(({ id }) => id === channelId), disabled };
+    }
+    return { disabled };
+  }
+
   function authorName({ senderId, senderName }: Pick<Message, "senderId" | "senderName">) {
     if (senderId === me?.id) return me.displayName;
     return snapshot?.presence.find((person) => person.accountId === senderId)?.displayName
@@ -383,15 +397,19 @@
     <div class="breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
     <h2 class="truncate">{currentChannel?.name ?? $_("chat.view.chats")}</h2>
     {#if currentChannel?.description?.trim()}
-      <p class="channel-description" title={currentChannel.description}>{currentChannel.description}</p>
+      <Tooltip text={currentChannel.description} side="bottom">{#snippet child({ props })}
+        <p {...props} class="channel-description">{currentChannel.description}</p>
+      {/snippet}</Tooltip>
     {/if}
   </div>
   {#if chatScope && supportsSearch}
     <Popover.Root bind:open={() => searchOpen, setSearchOpen}>
-      <Popover.Trigger aria-label={$_("chat.view.search")} title={$_("chat.view.search")} aria-pressed={searchOpen}
-        class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
-        <Search size={18} aria-hidden="true" />
-      </Popover.Trigger>
+      <Tooltip text={$_("chat.view.search")}>{#snippet child({ props })}
+        <Popover.Trigger {...props} aria-label={$_("chat.view.search")} aria-pressed={searchOpen}
+          class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
+          <Search size={18} aria-hidden="true" />
+        </Popover.Trigger>
+      {/snippet}</Tooltip>
       <Popover.Content side="bottom" align="end" class="pins-popover" aria-label={$_("chat.view.search")}>
         {@render searchResults()}
       </Popover.Content>
@@ -399,10 +417,12 @@
   {/if}
   {#if chatScope && supportsPins}
     <Popover.Root bind:open={() => pinsOpen, setPinsOpen}>
-      <Popover.Trigger aria-label={$_("chat.view.pinned")} title={$_("chat.view.pinned")} aria-pressed={pinsOpen}
-        class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
-        <Pin size={18} aria-hidden="true" />
-      </Popover.Trigger>
+      <Tooltip text={$_("chat.view.pinned")}>{#snippet child({ props })}
+        <Popover.Trigger {...props} aria-label={$_("chat.view.pinned")} aria-pressed={pinsOpen}
+          class={[buttonVariants({ variant: "outline", size: "icon" }), "icon-button"]}>
+          <Pin size={18} aria-hidden="true" />
+        </Popover.Trigger>
+      {/snippet}</Tooltip>
       <Popover.Content side="bottom" align="end" class="pins-popover" aria-label={$_("chat.view.pinned")}>
         {@render pinnedMessages()}
       </Popover.Content>
@@ -476,6 +496,8 @@
               void run("message-react", "react_message", { channelId: entry.channelId, messageId: entry.id, emoji, reacted });
             } : undefined}
             onreply={canChat ? () => startReply(entry) : undefined}
+            sender={sender(entry.senderId)}
+            onmention={canChat ? () => void composer?.insertMention({ kind: "account", target: entry.senderId, label: authorName(entry) }) : undefined}
             previous={displayedMessages[index - 1]} name={authorName(entry)}
             editing={editDraft?.id === entry.id}
             onedit={own && canChat && !entry.stickerId ? () => startEdit(entry) : undefined}
@@ -537,9 +559,11 @@
             <div class="min-w-0">
               <div class="pin-meta">
                 <strong class="wrap-anywhere">{name}</strong>
-                <time datetime={new Date(result.createdAt).toISOString()} title={new Date(result.createdAt).toLocaleString($locale)}>
-                  {new Date(result.createdAt).toLocaleDateString($locale)}, {messageTime.format(result.createdAt)}
-                </time>
+                <Tooltip text={new Date(result.createdAt).toLocaleString($locale, $timeOptions)}>{#snippet child({ props })}
+                  <time {...props} datetime={new Date(result.createdAt).toISOString()}>
+                    {new Date(result.createdAt).toLocaleDateString($locale)}, {$messageTime.format(result.createdAt)}
+                  </time>
+                {/snippet}</Tooltip>
               </div>
               <p class="pin-body search-body">
                 {#each matchParts(result.text, searchedQuery) as part, index (index)}
@@ -592,9 +616,11 @@
             <div class="min-w-0">
               <div class="pin-meta">
                 <strong class="wrap-anywhere">{name}</strong>
-                <time datetime={new Date(pin.createdAt).toISOString()} title={new Date(pin.createdAt).toLocaleString($locale)}>
-                  {new Date(pin.createdAt).toLocaleDateString($locale)}, {messageTime.format(pin.createdAt)}
-                </time>
+                <Tooltip text={new Date(pin.createdAt).toLocaleString($locale, $timeOptions)}>{#snippet child({ props })}
+                  <time {...props} datetime={new Date(pin.createdAt).toISOString()}>
+                    {new Date(pin.createdAt).toLocaleDateString($locale)}, {$messageTime.format(pin.createdAt)}
+                  </time>
+                {/snippet}</Tooltip>
               </div>
               {#if pin.text}<div class="pin-body"><RichMessage text={pin.text} /></div>{/if}
               {#if pin.attachmentName}
@@ -606,10 +632,12 @@
                 {jumpingTo === pin.id ? $_("chat.view.opening") : $_("chat.view.jump")}
               </Button>
               {#if currentChannel?.canPinMessages}
-                <Button size="icon-sm" variant="secondary" aria-label={$_("chat.message.unpin")} title={$_("chat.message.unpin")} disabled={Boolean(pending)}
-                  onclick={() => run("message-pin", "pin_message", { channelId: currentChannel.id, messageId: pin.id, pinned: false })}>
-                  <X size={14} aria-hidden="true" />
-                </Button>
+                <Tooltip text={$_("chat.message.unpin")}>{#snippet child({ props })}
+                  <Button {...props} size="icon-sm" variant="secondary" aria-label={$_("chat.message.unpin")} disabled={Boolean(pending)}
+                    onclick={() => run("message-pin", "pin_message", { channelId: currentChannel.id, messageId: pin.id, pinned: false })}>
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                {/snippet}</Tooltip>
               {/if}
             </div>
           </li>

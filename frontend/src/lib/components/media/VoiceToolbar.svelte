@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { ChevronDown, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Speaker } from "@lucide/svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
@@ -78,11 +79,13 @@
     </IconButton>
   {/if}
   <div class="voice-afk" role="group" aria-label={$_("voice.afk")}>
-    <Button variant="outline" type="button" class="afk-main" disabled={!canSetAfk}
-      aria-pressed={Boolean(ownMember?.afk)} title={ownMember?.afk ? $_("voice.returnFromAfk") : $_("voice.markAfk")}
-      onclick={() => workspace.setVoicePresence("afk")}>
-      {ownMember?.afk ? $_("voice.afkAway") : $_("voice.afk")}
-    </Button>
+    <Tooltip text={ownMember?.afk ? $_("voice.returnFromAfk") : $_("voice.markAfk")}>{#snippet child({ props })}
+      <Button {...props} variant="outline" type="button" class="afk-main" disabled={!canSetAfk}
+        aria-pressed={Boolean(ownMember?.afk)}
+        onclick={() => workspace.setVoicePresence("afk")}>
+        {ownMember?.afk ? $_("voice.afkAway") : $_("voice.afk")}
+      </Button>
+    {/snippet}</Tooltip>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger disabled={!canSetAfk} aria-label={$_("voice.afkOptions")} class="afk-menu {buttonVariants({ variant: "outline", size: "icon" })}">
         <ChevronDown aria-hidden="true" />

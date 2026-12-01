@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { Sticker } from "@lucide/svelte";
   import type { CustomEmoji } from "korero-chat/source";
@@ -22,9 +23,11 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger type="button" aria-label={$_("chat.chooseSticker")} title={$_("chat.chooseSticker")} {disabled} class={triggerClass}>
-    <Sticker size={17} />
-  </Popover.Trigger>
+  <Tooltip text={$_("chat.chooseSticker")}>{#snippet child({ props })}
+    <Popover.Trigger {...props} type="button" aria-label={$_("chat.chooseSticker")} {disabled} class={triggerClass}>
+      <Sticker size={17} />
+    </Popover.Trigger>
+  {/snippet}</Tooltip>
   <Popover.Content side="top" align="end" collisionPadding={8} class="w-auto p-0" aria-label={$_("chat.stickers")}>
     {#if open}
       <div class="stickers">

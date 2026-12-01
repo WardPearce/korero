@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import type { Snippet } from "svelte";
   import type { Picker } from "emoji-picker-element";
@@ -78,9 +79,11 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger type="button" aria-label={label ?? $_("emoji.choose")} title={label ?? $_("emoji.choose")} {disabled} class={triggerClass}>
-    {@render children()}
-  </Popover.Trigger>
+  <Tooltip text={label ?? $_("emoji.choose")}>{#snippet child({ props })}
+    <Popover.Trigger {...props} type="button" aria-label={label ?? $_("emoji.choose")} {disabled} class={triggerClass}>
+      {@render children()}
+    </Popover.Trigger>
+  {/snippet}</Tooltip>
   <Popover.Content {side} {align} class="w-auto p-0" aria-label={$_("emoji.picker")}>
     {#if open && serverEmojis.length > 0}
       <div class="tabs" role="group" aria-label={$_("emoji.picker")}>
@@ -95,7 +98,7 @@
     {:else if open}
       <div class="picker" {@attach mountPicker}></div>
       {#if recent.length > 0}
-        <div class="recent" role="group" aria-label={$_("emoji.recent")} title={$_("emoji.recent")}>
+        <div class="recent" role="group" aria-label={$_("emoji.recent")}>
           {#each recent as emoji (emoji)}
             <button type="button" class="recent-emoji" aria-label={emoji} onclick={() => pick(emoji)}>{emoji}</button>
           {/each}

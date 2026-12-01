@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
   import type { CustomEmoji, CustomEmojiKind } from "korero-chat/source";
   import { ImagePlus, Pencil, Trash, X } from "@lucide/svelte";
@@ -249,8 +250,10 @@
       {#if items.length}
         <ul class={["grid", view]}>
           {#each items as item (item.id)}
-            <li class="tile" title={details(item)}>
-              <span class="preview"><CustomEmojiImage id={item.id} alt={item.name} /></span>
+            <li class="tile">
+              <Tooltip text={details(item)}>{#snippet child({ props })}
+                <span {...props} class="preview"><CustomEmojiImage id={item.id} alt={item.name} /></span>
+              {/snippet}</Tooltip>
               {#if renaming?.id === item.id}
                 <form class="rename" onsubmit={saveRename}>
                   <Input bind:value={renaming.name} aria-label={$_("admin.emojis.newName", { name: item.name })} required minlength={2} maxlength={32}

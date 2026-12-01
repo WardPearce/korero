@@ -16,7 +16,7 @@ Korero.chat is a self-hosted, voice-first server with public-key accounts, hiera
 
 ## Positioning
 
-The product combines direct-IP HTTPS and WebSocket signalling, a WebRTC SFU, public-key accounts, and encrypted direct messages. The server relays encrypted messages and holds them for offline delivery only when persistence is enabled. Before a device can read or send messages in a conversation, both accounts compare safety codes in person or over a trusted channel. The v1 protocol is open to independent clients.
+The product combines direct-IP HTTPS and WebSocket signalling, a WebRTC SFU, public-key accounts, and encrypted direct messages. The server relays encrypted messages and holds them for offline delivery only when persistence is enabled. Before a device can read or send messages in a conversation, both accounts compare safety codes in person or over a trusted channel. The v2 protocol is open to independent clients.
 
 ## Operating Context
 
@@ -25,7 +25,7 @@ Members open direct messages from the channel sidebar or a member's menu. Both a
 ## Capabilities and Constraints
 
 - Frontend: SvelteKit, Svelte 5, Electron, Capacitor, Tailwind CSS 4, bits-ui, Lucide icons, TypeScript.
-- Backend: Bun and Elysia, with an open v1 protocol and Drizzle persistence.
+- Backend: Bun and Elysia, with an open v2 protocol and Drizzle persistence.
 - User-confirmed redesign priorities: add a person by user ID, find people on the server, and share the current user's ID.
 - User-confirmed success: DM home shows the current user's ID with one-click copy, an add-by-ID field, and a member picker, so sharing and adding both happen in seconds.
 - User-confirmed scope: redesign the direct-messaging surface only. Keep the existing app identity, navigation elsewhere, and working security behavior.
@@ -39,7 +39,7 @@ The product is called Korero.chat; the repository and server package are named k
 ## Evidence on Hand
 
 - `README.md`: product overview, sharing/chat workflow, security verification, development commands.
-- `docs/protocol.md`: open v1 protocol.
+- `docs/protocol.md`: open v2 protocol.
 - `frontend/package.json` and `backend/package.json`: stack, scripts, and product naming.
 
 ## Product Principles

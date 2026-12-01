@@ -90,8 +90,3 @@ export function initials(name: string) {
 export function shortHost(origin: string) {
   return origin.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
-
-export const messageTime = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-});

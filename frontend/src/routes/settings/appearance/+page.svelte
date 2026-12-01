@@ -11,7 +11,7 @@
   import { getWorkspace } from "#lib/workspace";
   import { framelessDesktopWindow } from "#lib/connection/platform";
   import {
-    applyAppearance, builtInThemes, colorFields, contrast, defaultTheme, parseTheme, playfulThemes,
+    applyAppearance, builtInThemes, colorFields, contrast, defaultTheme, glassIntensityRange, parseTheme, playfulThemes,
     swatchColors, themeFor, themeStyle, type Appearance, type SavedTheme, type Theme,
   } from "#lib/theme";
 
@@ -99,6 +99,24 @@
 
   function toggleGlassmorphism(glassmorphism: boolean) {
     void updateAppearance((current) => ({ ...current, glassmorphism }), "");
+  }
+
+  let glassPreview = $state<number>();
+
+  function glassIntensityValue(event: Event & { currentTarget: HTMLInputElement }) {
+    return Number(event.currentTarget.value);
+  }
+
+  function previewGlassIntensity(event: Event & { currentTarget: HTMLInputElement }) {
+    glassPreview = glassIntensityValue(event);
+    applyAppearance({ ...appearance, glassIntensity: glassPreview }, previewInApp ? draft : undefined);
+  }
+
+  async function saveGlassIntensity(event: Event & { currentTarget: HTMLInputElement }) {
+    const glassIntensity = glassIntensityValue(event);
+    const saved = await updateAppearance((current) => ({ ...current, glassIntensity }), "");
+    glassPreview = undefined;
+    if (!saved) applyAppearance(appearance, previewInApp ? draft : undefined);
   }
 
   function toggleNativeTitleBar(nativeTitleBar: boolean) {
@@ -313,6 +331,13 @@
           <Button variant="ghost" aria-label={$_("settings.appearance.exportSelected")} onclick={exportTheme}><Download /> {$_("settings.appearance.export")}</Button>
         </div>
         <Checkbox label={$_("settings.appearance.frostedGlass")} disabled={saving} bind:checked={() => appearance.glassmorphism, toggleGlassmorphism} />
+        {#if appearance.glassmorphism}
+          <label class="editor-field glass-intensity">
+            <span class="range-label">{$_("settings.appearance.glassIntensity")} <output>{glassPreview ?? appearance.glassIntensity}%</output></span>
+            <input type="range" min={glassIntensityRange.min} max={glassIntensityRange.max} step="5" value={appearance.glassIntensity}
+              disabled={saving} oninput={previewGlassIntensity} onchange={saveGlassIntensity} />
+          </label>
+        {/if}
         {#if framelessDesktopWindow()}
           <Checkbox label={$_("settings.appearance.nativeTitleBar")} disabled={saving} bind:checked={() => appearance.nativeTitleBar, toggleNativeTitleBar} />
         {/if}
@@ -554,6 +579,7 @@
   .editor-options, .color-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
   .editor-field { display: grid; gap: .25rem; min-width: 0; }
   .editor-field input[type="range"] { width: 100%; min-height: var(--control-height); accent-color: var(--primary); }
+  .glass-intensity { width: min(100%, 18rem); }
   .range-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .3rem; }
   output, .color-field small { color: var(--muted-foreground); font-size: var(--type-caption); }
   legend { margin-bottom: .5rem; }

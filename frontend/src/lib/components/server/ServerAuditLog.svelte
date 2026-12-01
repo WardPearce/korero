@@ -1,5 +1,6 @@
 <script lang="ts">
   import { _, locale } from "#lib/i18n";
+  import { timeOptions } from "#lib/time-format";
   import { onMount } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -43,7 +44,7 @@
   let filters = $state.raw({ category: "all", actorId: "" });
   let busy = $state(false);
   let error = $state("");
-  const formatTime = $derived(new Intl.DateTimeFormat($locale, { dateStyle: "medium", timeStyle: "medium" }));
+  const formatTime = $derived(new Intl.DateTimeFormat($locale, { dateStyle: "medium", timeStyle: "medium", ...$timeOptions }));
 
   onMount(() => { void load([undefined], filters); });
 

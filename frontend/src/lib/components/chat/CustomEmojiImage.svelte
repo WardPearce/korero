@@ -19,7 +19,7 @@
   {@render fallback?.()}
 {:then source}
   {#if source}
-    <img class={className} src={source} {alt} title={alt} draggable="false" />
+    <img class={className} src={source} {alt} draggable="false" />
   {:else}
     {@render fallback?.()}
   {/if}

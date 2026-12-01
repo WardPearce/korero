@@ -5,6 +5,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
   import { _, locale } from "#lib/i18n";
+  import { timeOptions } from "#lib/time-format";
 
   let { origin, serverName }: { origin: string; serverName: string } = $props();
   let sessions = $state.raw<AccountSession[]>([]);
@@ -14,7 +15,7 @@
   let revoking = $state(false);
   let revokeError = $state("");
   let revoked = $state(false);
-  const dateTime = $derived(new Intl.DateTimeFormat($locale, { dateStyle: "medium", timeStyle: "medium" }));
+  const dateTime = $derived(new Intl.DateTimeFormat($locale, { dateStyle: "medium", timeStyle: "medium", ...$timeOptions }));
 
   async function load() {
     loading = true;

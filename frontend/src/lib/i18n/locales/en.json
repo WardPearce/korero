@@ -22,6 +22,13 @@
       "languageLabel": "Display language",
       "systemLanguage": "System default",
       "languageError": "Could not change the language.",
+      "timeFormatHeading": "Time format",
+      "timeFormatHint": "Choose how times are shown on chat messages and elsewhere in Korero.chat.",
+      "timeFormatLabel": "Clock",
+      "timeFormatSystem": "System default",
+      "timeFormat12": "12-hour (2:30 PM)",
+      "timeFormat24": "24-hour (14:30)",
+      "timeFormatError": "Time format applied, but it could not be saved for next time.",
       "startupHeading": "Startup",
       "startupHint": "Launch Korero.chat automatically when you sign in to this computer.",
       "startOnBoot": "Start Korero.chat on boot",
@@ -233,6 +240,7 @@
       "exportSelected": "Export selected theme",
       "export": "Export",
       "frostedGlass": "Frosted glass",
+      "glassIntensity": "Glass strength",
       "nativeTitleBar": "Use native title bar",
       "createCustom": "Create a custom theme",
       "themeName": "Theme name",
@@ -570,6 +578,7 @@
     },
     "message": {
       "attachmentLower": "attachment",
+      "mention": "Mention {{name}}",
       "replyLabel": "Replying to {{name}}: {{text}}. Open original message",
       "attachment": "Attachment",
       "replyMissing": "Original message unavailable",
@@ -1499,7 +1508,6 @@
     }
   },
   "member": {
-    "role": "Role: {{role}}",
     "directMessage": "Direct message",
     "poke": "Poke",
     "pokeWait": "Poke (wait {{seconds}}s)",

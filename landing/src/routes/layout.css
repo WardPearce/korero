@@ -2,19 +2,21 @@
 
 :root {
 	color-scheme: dark;
-	--background: #0c1218;
-	--foreground: #f2f6fa;
-	--card: #18232d;
-	--muted: #111a22;
-	--muted-foreground: #aabac8;
-	--primary: #5ce0cc;
-	--primary-foreground: #0c1218;
-	--accent: #b7acf3;
-	--success: #6fd5a0;
-	--secondary: #8ea5bc;
-	--info: #83d3ee;
-	--border: #2b3a48;
-	--input: #627c90;
+	--background: #0b1116;
+	--foreground: #eef5f7;
+	--card: #19262e;
+	--muted: #111c22;
+	--muted-foreground: #a6b8c2;
+	--primary: #5fe3c8;
+	--primary-foreground: #0b1116;
+	--accent: #efc56b;
+	--success: #74d69b;
+	--secondary: #86bddb;
+	--info: #7fcdf0;
+	--warning: #f7a462;
+	--destructive: #ff8f96;
+	--border: #253640;
+	--input: #66808e;
 	--radius: 10px;
 }
 
@@ -30,6 +32,8 @@
 	--color-success: var(--success);
 	--color-secondary: var(--secondary);
 	--color-info: var(--info);
+	--color-warning: var(--warning);
+	--color-destructive: var(--destructive);
 	--color-border: var(--border);
 	--color-input: var(--input);
 }

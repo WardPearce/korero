@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { ChevronDown, LockKeyhole, MessageCircle } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -60,9 +61,11 @@
 
       <div class="sheet-actions">
         <Button class="sheet-join" {disabled} onclick={() => onjoin(channel)}>{$_("channel.joinVoice")}</Button>
-        <Button variant="outline" class="sheet-chat" aria-label={$_("channel.openChat")} title={$_("channel.openChat")} onclick={() => onchat(channel)}>
-          <MessageCircle size={20} aria-hidden="true" />
-        </Button>
+        <Tooltip text={$_("channel.openChat")}>{#snippet child({ props })}
+          <Button {...props} variant="outline" class="sheet-chat" aria-label={$_("channel.openChat")} onclick={() => onchat(channel)}>
+            <MessageCircle size={20} aria-hidden="true" />
+          </Button>
+        {/snippet}</Tooltip>
       </div>
     </div>
   {/if}

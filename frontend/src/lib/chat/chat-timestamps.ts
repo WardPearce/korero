@@ -1,6 +1,8 @@
 import dayjs from "dayjs";
 import localizedFormat from "dayjs/plugin/localizedFormat";
 import relativeTime from "dayjs/plugin/relativeTime";
+import { get } from "svelte/store";
+import { dayjsTimeFormat, timeFormat, type TimeFormat } from "#lib/time-format";
 
 dayjs.extend(localizedFormat);
 dayjs.extend(relativeTime);
@@ -28,15 +30,17 @@ export function timestampToken(unixSeconds: number, style: TimestampStyle = defa
   return style === defaultStyle ? `<t:${seconds}>` : `<t:${seconds}:${style}>`;
 }
 
-export function formatTimestamp(unixSeconds: number, style: TimestampStyle = defaultStyle, now = Date.now()) {
+/** `clock` defaults to the saved preference; pass `$timeFormat` from components so they re-render when it changes. */
+export function formatTimestamp(unixSeconds: number, style: TimestampStyle = defaultStyle, now = Date.now(), clock: TimeFormat = get(timeFormat)) {
   const time = dayjs.unix(unixSeconds);
   if (style === "R") return time.from(now);
-  return time.format(timestampStyles.find((entry) => entry.style === style)?.format);
+  const format = timestampStyles.find((entry) => entry.style === style)?.format;
+  return time.format(format && dayjsTimeFormat(format, clock));
 }
 
-/** Full local date, time and zone, used as the hover title of rendered timestamps. */
-export function describeTimestamp(unixSeconds: number) {
-  return `${dayjs.unix(unixSeconds).format("dddd, LL LTS")} (${localTimeZone()})`;
+/** Full local date, time and zone, used as the hover tooltip of rendered timestamps. */
+export function describeTimestamp(unixSeconds: number, clock: TimeFormat = get(timeFormat)) {
+  return `${dayjs.unix(unixSeconds).format(dayjsTimeFormat("dddd, LL LTS", clock))} (${localTimeZone()})`;
 }
 
 export function localTimeZone() {
@@ -63,7 +67,7 @@ export function parseTimestamps(text: string) {
 }
 
 /** Replaces timestamp tokens in text nodes, outside code, with `<time>` elements in the viewer's time zone. */
-export function renderTimestamps(root: ParentNode) {
+export function renderTimestamps(root: ParentNode, clock: TimeFormat = get(timeFormat)) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   while (walker.nextNode()) {
@@ -82,8 +86,8 @@ export function renderTimestamps(root: ParentNode) {
       time.dateTime = dayjs.unix(part.seconds).toISOString();
       time.dataset.seconds = String(part.seconds);
       time.dataset.style = part.style;
-      time.title = describeTimestamp(part.seconds);
-      time.textContent = formatTimestamp(part.seconds, part.style);
+      time.dataset.tooltip = describeTimestamp(part.seconds, clock);
+      time.textContent = formatTimestamp(part.seconds, part.style, Date.now(), clock);
       replacement.append(time);
     }
     node.replaceWith(replacement);

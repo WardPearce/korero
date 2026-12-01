@@ -38,25 +38,39 @@
 
 - **Voice**
   - WebRTC SFU with Opus, configurable per server and per channel
-  - Push-to-talk and toggle-to-talk, with optional system-wide shortcuts
+  - Automatic voice activation, push-to-talk or toggle-to-talk, with optional system-wide shortcuts
+  - Noise suppression (DeepFilterNet3 on desktop) and a noise gate
   - Whisper to another channel while staying in your room
 - **Video**
   - Screenshare with resolution, frame rate, bitrate and source audio options
-  - Camera video alongside screenshare
+  - Share audio from selected applications on Windows 11 and Linux, with live per-app volume and mute
+  - Camera video alongside screenshare, and pop-out windows for shared screens
 - **Chat**
-  - Rich-text composer, emoji and file attachments
+  - Rich-text composer with replies, reactions, mentions, pins, search and message editing
+  - Custom emojis and stickers, managed per server
+  - Up to 10 file attachments per message
+  - Link previews and rich embeds, including X/Twitter posts
+  - Typing indicators, pokes and custom notification sounds
+  - Chat in any channel you can read, without joining it
   - End-to-end encrypted direct messages with safety codes
-  - Offline delivery and optional message persistence
+  - Offline delivery and optional message persistence with paged history
 - **Accounts and identity**
   - Public-key (Ed25519) accounts and persistent device sessions
-  - Optional hosted account with an encrypted identity and server backup
+  - Optional hosted account with an encrypted identity, server backup and recovery codes
+  - Review and revoke your sessions on each server
   - Link a phone by scanning a QR code
 - **Server administration**
-  - Hierarchical channels with passwords and bitrate overrides
-  - Roles, moderation, message of the day and an audit log
+  - Hierarchical channels with passwords, bitrate overrides and drag-and-drop ordering
+  - Multiple roles per member, with per-channel permission overrides
+  - Rename any role, including built-in ones, and choose which roles show as badges
+  - Moderation, invitations, message of the day and an audit log
+  - Live metrics for connections, bandwidth and storage
   - Direct-IP HTTPS and WebSocket signalling with TLS fingerprint verification
+- **Desktop and mobile**
+  - Electron app for Windows, macOS and Linux with automatic updates and start on boot
+  - Capacitor app for Android, with an iOS project you can build yourself
 - **Open**
-  - The [v1 protocol](docs/protocol.md) and [TypeScript SDK](sdk/) support independent clients and bots
+  - The [v2 protocol](docs/protocol.md) and [TypeScript SDK](sdk/) support independent clients and bots
   - Bun/Elysia server in [`backend/`](backend/), SvelteKit client for Electron, Capacitor and browsers in [`frontend/`](frontend/)
 
 # Quick deploy
@@ -153,8 +167,10 @@ instructions.
 # Manage a server
 
 Right-click a connected server and choose **Server settings** to set the message of the day,
-default role, default Opus bitrate, roles and permissions, and to browse the audit log.
-Right-click a channel to change its password or bitrate.
+default role, default Opus bitrate, attachment limit, roles and permissions, custom emojis and
+stickers, and to browse the audit log and live server metrics. Any role can be renamed, and a role
+can be hidden from member badges. Right-click a channel to change its password, bitrate or
+per-role permissions.
 
 To use `--config ./server.toml`, start the server from `backend/`. Host-side TOML changes apply
 after a restart, and environment overrides take precedence. To administer from a browser, serve the
@@ -162,7 +178,7 @@ frontend over HTTPS or localhost and add its origin to `server.origins`.
 
 # Share and chat
 
-- **Files:** attach files up to 4 MiB by default; admins can set 1 to 32 MiB in **Server settings → Overview**.
+- **Files:** attach up to 10 files per message, each up to 4 MiB by default; admins can set 1 to 32 MiB in **Server settings → Overview**.
 - **Direct messages:** compare safety codes with your contact before reading or sending. Without persistence, the server deletes each message once delivered, or after `messaging.offline_delivery_hours`.
 - **Screenshare and camera:** choose **Screenshare** or **Turn on camera**, adjust quality and start when ready. Available sources depend on your browser and OS.
   On Windows 11 and Linux desktop, choose **Selected applications** under **Screen share audio** to include individual apps and set the volume viewers hear for each. Start playback in each app so it appears in the list. Linux requires `pactl` and `parec` (in `pulseaudio-utils` on Debian and Fedora), plus PulseAudio or PipeWire’s PulseAudio service.
@@ -193,7 +209,7 @@ Use `bun run db:generate --name=NAME` in `backend/` to generate a Drizzle migrat
 - [Authentication](docs/authentication.md)
 - [Server identity and desktop trust](docs/server-identity.md)
 - [Deployment and backups](docs/deployment.md)
-- [Security](docs/security.md)
+- [Security](docs/SECURITY.md)
 - [Compatibility and measurements](docs/compatibility.md)
 - [Client architecture and build](docs/frontend-architecture.md)
 - [Releasing](docs/releasing.md)
@@ -205,6 +221,7 @@ Contributions are welcome. Start with these guides:
 
 - [Architecture](docs/architecture.md)
 - [Client architecture and build](docs/frontend-architecture.md)
+- [Security](docs/SECURITY.md)
 
 # License
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { getWorkspace } from "#lib/workspace";
   import MediaViewer from "./embeds/MediaViewer.svelte";
@@ -16,9 +17,11 @@
   <div class="sticker-message sticker-loading" aria-hidden="true"></div>
 {:then source}
   {#if source && sticker}
-    <button type="button" class="sticker-message" aria-label={$_("chat.viewSticker", { name: sticker.name })} onclick={() => { viewing = true; }}>
-      <img src={source} alt={sticker.name} title={sticker.name} draggable="false" />
-    </button>
+    <Tooltip text={sticker.name}>{#snippet child({ props })}
+      <button {...props} type="button" class="sticker-message" aria-label={$_("chat.viewSticker", { name: sticker.name })} onclick={() => { viewing = true; }}>
+        <img src={source} alt={sticker.name} draggable="false" />
+      </button>
+    {/snippet}</Tooltip>
     <MediaViewer bind:open={viewing} src={source} alt={sticker.name} />
   {:else}
     <p class="sticker-deleted">{$_("chat.stickerDeleted")}</p>

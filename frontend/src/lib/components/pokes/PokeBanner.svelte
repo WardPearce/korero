@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { BellOff, BellRing, Check, CircleAlert, MessageCircle, PhoneIncoming, X } from "@lucide/svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -48,19 +49,23 @@
             <Button size="sm" onclick={() => onreply(poke)}><MessageCircle aria-hidden="true" /> {$_("pokes.banner.reply")}</Button>
             {#if canPokeBack(poke)}
               {@const wait = pokes.cooldown(poke.origin)}
-              <Button size="sm" variant="outline" disabled={wait > 0 || pokes.isSending({ origin: poke.origin, accountId: poke.senderId })}
-                title={wait ? $_("pokes.banner.tryAgainIn", { seconds: wait }) : undefined} onclick={() => onpokeback(poke)}>
-                <BellRing aria-hidden="true" /> {wait ? $_("pokes.banner.pokeBackWait", { seconds: wait }) : $_("pokes.banner.pokeBack")}
-              </Button>
+              <Tooltip text={wait ? $_("pokes.banner.tryAgainIn", { seconds: wait }) : undefined}>{#snippet child({ props })}
+                <Button {...props} size="sm" variant="outline" disabled={wait > 0 || pokes.isSending({ origin: poke.origin, accountId: poke.senderId })}
+                  onclick={() => onpokeback(poke)}>
+                  <BellRing aria-hidden="true" /> {wait ? $_("pokes.banner.pokeBackWait", { seconds: wait }) : $_("pokes.banner.pokeBack")}
+                </Button>
+              {/snippet}</Tooltip>
             {/if}
             {#if channel}
               <Button size="sm" variant="outline" onclick={() => onjoin(poke)}><PhoneIncoming aria-hidden="true" /> {$_("pokes.banner.join", { channel: channel.name })}</Button>
             {/if}
             {#if poke.serverId}
-              <Button size="sm" variant="ghost" title={$_("pokes.banner.muteHint", { name: poke.senderName })}
-                onclick={() => pokes.mute(poke.serverId, poke.senderId, poke.senderName)}>
-                <BellOff aria-hidden="true" /> {$_("pokes.banner.mute")}
-              </Button>
+              <Tooltip text={$_("pokes.banner.muteHint", { name: poke.senderName })}>{#snippet child({ props })}
+                <Button {...props} size="sm" variant="ghost"
+                  onclick={() => pokes.mute(poke.serverId, poke.senderId, poke.senderName)}>
+                  <BellOff aria-hidden="true" /> {$_("pokes.banner.mute")}
+                </Button>
+              {/snippet}</Tooltip>
             {/if}
           </div>
         </div>

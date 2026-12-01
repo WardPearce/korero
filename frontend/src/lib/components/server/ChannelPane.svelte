@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
   import { ChevronDown, LockKeyhole, Mail, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -111,6 +112,12 @@
     workspace.selectedChannelId = channel.id;
     workspace.mobilePane = "room";
     workspace.actionError = "";
+  }
+
+  /** Double-clicking joins a channel, or leaves it when it's the one you're already in. */
+  function toggleVoice(channel: Channel) {
+    if (channel.id !== activeChannel?.id) onjoin(channel);
+    else if (online && !pending) void workspace.run("leave", "leave_channel");
   }
 
   // On mobile, a tap asks whether to join voice or only read the chat, since double-tap isn't discoverable.
@@ -415,17 +422,20 @@
             {/if}
             <button {...props} type="button" class="channel-target" data-leaf={expandable ? undefined : ""}
               aria-current={isSelected ? "true" : undefined}
-              onclick={() => tapChannel(channel)} ondblclick={() => onjoin(channel)} draggable={canReorder && channel.canEdit === true}
+              onclick={() => tapChannel(channel)} ondblclick={() => toggleVoice(channel)} draggable={canReorder && channel.canEdit === true}
               ondragstart={(event) => startDrag(event, channel)} ondragend={endDrag}>
               {#if channel.icon}<span class="channel-icon" aria-hidden="true">{channel.icon}</span>{/if}
-              <span class="truncate" title={channel.name}>{channel.name}</span>
+              <Tooltip text={channel.name}>{#snippet child({ props })}<span {...props} class="truncate">{channel.name}</span>{/snippet}</Tooltip>
               {#if channel.passwordRequired}
-                <span class="channel-access access-lock" title={$_("channel.passwordProtected")}>
-                  <LockKeyhole size={14} aria-hidden="true" /><span class="sr-only">{$_("channel.passwordProtected")}</span>
-                </span>
+                <Tooltip text={$_("channel.passwordProtected")}>{#snippet child({ props })}
+                  <span {...props} class="channel-access access-lock">
+                    <LockKeyhole size={14} aria-hidden="true" /><span class="sr-only">{$_("channel.passwordProtected")}</span>
+                  </span>
+                {/snippet}</Tooltip>
               {/if}
               {#if hiddenMembers.length}
-                <span class="channel-presence" title={hiddenMembers.map((member) => member.displayName).join(", ")}>
+                <Tooltip text={hiddenMembers.map((member) => member.displayName).join(", ")}>{#snippet child({ props })}
+                <span {...props} class="channel-presence">
                   <span class="channel-presence-avatars">
                     {#each hiddenMembers.slice(0, collapsedPreviewLimit) as member (member.connectionId)}
                       <Avatar name={member.displayName} accountId={member.accountId} small speaking={memberSpeaking(member)} />
@@ -436,6 +446,7 @@
                   {/if}
                   <span class="sr-only">{$_("channelPane.users", { count: hiddenMembers.length })}</span>
                 </span>
+                {/snippet}</Tooltip>
               {/if}
             </button>
           </div>
@@ -475,10 +486,12 @@
       <h1 class="truncate">{workspace.serverTitle}</h1>
     </div>
     {#if workspace.canAdminister}
-      <button type="button" class="server-settings-button" aria-label={$_("channelPane.serverSettings")} title={$_("channelPane.serverSettings")}
-        disabled={Boolean(pending)} onclick={workspace.showServerSettings}>
-        <Settings2 size={18} aria-hidden="true" />
-      </button>
+      <Tooltip text={$_("channelPane.serverSettings")}>{#snippet child({ props })}
+        <button {...props} type="button" class="server-settings-button" aria-label={$_("channelPane.serverSettings")}
+          disabled={Boolean(pending)} onclick={workspace.showServerSettings}>
+          <Settings2 size={18} aria-hidden="true" />
+        </button>
+      {/snippet}</Tooltip>
     {/if}
   </div>
   {#if online && snapshot}
@@ -533,9 +546,11 @@
   </div>
   <div class="channel-footer" {@attach onfooter}>
     {#if canCreate}
-      <Button variant="outline" title={$_("channelForm.create")} disabled={!online || Boolean(pending)} onclick={oncreate}>
-        <Plus size={18} aria-hidden="true" /> {$_("channelPane.channel")}
-      </Button>
+      <Tooltip text={$_("channelForm.create")}>{#snippet child({ props })}
+        <Button {...props} variant="outline" disabled={!online || Boolean(pending)} onclick={oncreate}>
+          <Plus size={18} aria-hidden="true" /> {$_("channelPane.channel")}
+        </Button>
+      {/snippet}</Tooltip>
     {/if}
     <div class="contents" bind:this={workspace.screenShareControlsTarget}></div>
   </div>

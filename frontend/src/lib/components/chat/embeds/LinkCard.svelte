@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { describeTimestamp, formatTimestamp } from "#lib/chat/chat-timestamps";
+  import { timeFormat } from "#lib/time-format";
   import { previewSeconds, type LinkPreview } from "#lib/chat/link-previews";
   import ImageEmbed from "./ImageEmbed.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
@@ -36,7 +38,9 @@
     {/if}
     {#if preview.description}<p class="chat-link-description">{preview.description}</p>{/if}
     {#if published !== undefined}
-      <time class="chat-link-date" datetime={preview.publishedAt} title={describeTimestamp(published)}>{formatTimestamp(published, "D")}</time>
+      <Tooltip text={describeTimestamp(published, $timeFormat)}>{#snippet child({ props })}
+        <time {...props} class="chat-link-date" datetime={preview.publishedAt}>{formatTimestamp(published, "D", Date.now(), $timeFormat)}</time>
+      {/snippet}</Tooltip>
     {/if}
   </div>
   {#if video}

@@ -15,7 +15,7 @@
 	import { siteName, siteUrl } from '#lib/seo.js';
 
 	const description =
-		'Kōrero protocol v1: HTTPS routes, WebSocket envelopes, application requests, encrypted direct messages, WebRTC negotiation, events and error codes.';
+		'Kōrero protocol v2: HTTPS routes, WebSocket envelopes, application requests, encrypted direct messages, WebRTC negotiation, events and error codes.';
 	const canonicalUrl = `${siteUrl}/protocol`;
 	const structuredData = {
 		'@context': 'https://schema.org',
@@ -23,7 +23,7 @@
 			{
 				'@type': 'TechArticle',
 				'@id': `${canonicalUrl}#article`,
-				headline: 'Kōrero protocol v1',
+				headline: 'Kōrero protocol v2',
 				description,
 				url: canonicalUrl,
 				inLanguage: 'en-NZ',
@@ -107,7 +107,7 @@
 </script>
 
 <Seo
-	title="Protocol v1: Kōrero client and server API"
+	title="Protocol v2: Kōrero client and server API"
 	{description}
 	type="article"
 	jsonLd={structuredData}
@@ -118,7 +118,7 @@
 <section class="protocol-hero border-b border-border">
 	<div class="mx-auto max-w-7xl px-6 py-16 lg:py-20">
 		<p class="text-sm text-muted-foreground">
-			<span class="font-semibold text-primary">Protocol v1</span>, stable wire format
+			<span class="font-semibold text-primary">Protocol v2</span>, stable wire format
 		</p>
 		<h1 class="mt-4 max-w-3xl text-4xl leading-[1.05] font-semibold sm:text-5xl">
 			Build on the Kōrero protocol
@@ -132,7 +132,7 @@
 				<Braces size={16} /> TypeScript SDK
 			</a>
 			<a
-				href="{repo}/protocol-v1.schema.json"
+				href="{repo}/protocol-v2.schema.json"
 				target="_blank"
 				rel="noopener noreferrer"
 				class="hero-button primary"
@@ -213,6 +213,13 @@
 					</dd>
 				</div>
 				<div>
+					<dt>Roles</dt>
+					<dd>
+						New in v2: every role has a stable ID, and its name is an editable label. Everything
+						refers to roles by ID, and the snapshot's <code>roles</code> catalog maps IDs to names.
+					</dd>
+				</div>
+				<div>
 					<dt>Request IDs</dt>
 					<dd>A positive, increasing integer in each WebSocket envelope.</dd>
 				</div>
@@ -224,7 +231,7 @@
 					<dt>Schemas</dt>
 					<dd>
 						Every request is in the
-						<a href="{repo}/protocol-v1.schema.json" target="_blank" rel="noopener noreferrer">
+						<a href="{repo}/protocol-v2.schema.json" target="_blank" rel="noopener noreferrer">
 							JSON Schema
 						</a>. Select one with a reference such as <code>#/$defs/websocketRequest</code>.
 					</dd>
@@ -477,23 +484,37 @@
 							</code>
 						</td>
 						<td><code>manageRoles</code></td>
-						<td>Query <code>after?</code> account ID</td>
+						<td>
+							Query <code>after?</code> account ID, <code>search?</code>, <code>role?</code> role
+							ID,
+							<code>status?</code>
+						</td>
 						<td>
 							<code>
-								accounts, next, roles, canDefineRoles, builtInRoles, customRoles,
+								accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles,
 								assignablePermissions, defaultRole, registrationPermissions
 							</code>
 						</td>
 					</tr>
 					<tr>
 						<td class="method">
-							<span class="verb PATCH">PATCH</span><code>
-								/<wbr />api/<wbr />v1/<wbr />admin/<wbr />roles
+							<span class="verb POST">POST</span><code>
+								/<wbr />api/<wbr />v1/<wbr />admin/<wbr />accounts/<wbr />roles
 							</code>
 						</td>
 						<td><code>manageRoles</code></td>
-						<td><code>accountId, role</code></td>
-						<td><code>&#123;role&#125;</code></td>
+						<td><code>accountId, role</code> (role ID)</td>
+						<td><code>&#123;roles&#125;</code> after adding the role</td>
+					</tr>
+					<tr>
+						<td class="method">
+							<span class="verb DELETE">DELETE</span><code>
+								/<wbr />api/<wbr />v1/<wbr />admin/<wbr />accounts/<wbr />roles
+							</code>
+						</td>
+						<td><code>manageRoles</code></td>
+						<td><code>accountId, role</code> (role ID)</td>
+						<td><code>&#123;roles&#125;</code> after removing the role</td>
 					</tr>
 					<tr>
 						<td class="method">
@@ -512,8 +533,8 @@
 							</code>
 						</td>
 						<td>Administrator or Owner</td>
-						<td><code>name, permissions</code></td>
-						<td><code>&#123;name, permissions&#125;</code></td>
+						<td><code>name, permissions, mentionable?, badgeHidden?</code></td>
+						<td><code>&#123;id, name, permissions, mentionable, badgeHidden&#125;</code></td>
 					</tr>
 					<tr>
 						<td class="method">
@@ -522,8 +543,8 @@
 							</code>
 						</td>
 						<td>Administrator or Owner</td>
-						<td><code>name, permissions</code></td>
-						<td><code>&#123;name, permissions&#125;</code></td>
+						<td><code>id, name?, permissions?, mentionable?, badgeHidden?</code></td>
+						<td><code>&#123;id, name, permissions, mentionable, badgeHidden&#125;</code></td>
 					</tr>
 					<tr>
 						<td class="method">
@@ -532,7 +553,7 @@
 							</code>
 						</td>
 						<td>Administrator or Owner</td>
-						<td><code>name</code></td>
+						<td><code>id</code></td>
 						<td><code>&#123;&#125;</code></td>
 					</tr>
 					<tr>
@@ -663,9 +684,11 @@
 			<a href="#accounts-and-sessions" class="heading-link">Accounts and sessions</a>
 		</h3>
 		<p>
-			An Account object has <code>id, displayName, role, createdAt, badge</code>. Session responses
-			have <code>sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt</code> at
-			the top level alongside <code>account</code> for sign-in and account creation. Session
+			An Account object has <code>id, displayName, role, roles, createdAt, badge</code>.
+			<code>roles</code> lists the ID of every role the account holds, highest rank first, and
+			<code>role</code> is the first of them. Session responses have
+			<code>sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt</code>
+			at the top level alongside <code>account</code> for sign-in and account creation. Session
 			listings contain no token values. The capability response supplies ICE server settings only to
 			authenticated callers. Native requests may omit the Origin header. Cross-origin browser
 			requests require an exact match in <code>server.origins</code>.
@@ -700,17 +723,36 @@
 		<p>
 			Administrators and the Owner can update the grants for Guest, Member, Moderator, and custom
 			roles through <code>PATCH /api/v1/admin/roles/definition</code>. Each
-			<code>builtInRoles</code>
-			entry has <code>name, permissions, editable, defaultPermissions</code>. Role grants apply to
-			connected accounts immediately and trigger <code>state.invalidated</code>.
+			<code>builtInRoles</code> entry has
+			<code>
+				id, name, permissions, mentionable, badgeHidden, editable, renamable, defaultPermissions
+			</code>, and each <code>customRoles</code> entry has
+			<code>id, name, permissions, mentionable, badgeHidden, renamable</code>. Account roles,
+			<code>defaultRole</code> and <code>defaultRoles</code> are role IDs. Create a role with its
+			<code>name</code>; edit or delete it by <code>id</code>. Role grants apply to connected
+			accounts immediately and trigger <code>state.invalidated</code>.
 		</p>
 		<p>
-			Role changes require the actor to rank above both the account’s current role and its new role
-			and to hold both roles’ server-wide and effective channel permissions. Editing or deleting a
-			role requires a higher rank and the role’s existing grants. New role grants must stay within
-			the actor’s permissions at every scope where they apply. Custom roles share a rank between
-			Moderator and Administrator. Channel ordering requires permission to see and edit both
-			channels.
+			Sending <code>name</code> to the edit endpoint renames the role. The Owner may rename every
+			role, including Owner, and other administrators may rename roles they manage. Names are 1–80
+			characters and must be unique ignoring case, or the request fails with <code>CONFLICT</code>.
+			<code>mentionable</code> controls whether channel messages may mention the role.
+			<code>badgeHidden</code> asks clients to leave the role out of member badges and show the
+			member's highest role that is still displayed. Renames and display changes are audited as
+			<code>role.renamed</code> and <code>role.display_changed</code>.
+		</p>
+		<p>
+			An account holds 1–25 roles and always keeps Guest or Member. Permissions combine across held
+			roles: in a channel, the first level up the tree where any held role has an override decides,
+			and an allow from any role wins there. Without an override, a permission is allowed when any
+			held role grants it.
+		</p>
+		<p>
+			Adding or removing a role requires a higher rank than the account and than the role, and the
+			role’s server-wide and effective channel permissions. Editing or deleting a role requires a
+			higher rank and the role’s existing grants. New role grants must stay within the actor’s
+			permissions at every scope where they apply. Custom roles share a rank between Moderator and
+			Administrator. Channel ordering requires permission to see and edit both channels.
 			<code>inside</code> appends the moved channel and its subtree to the target's children.
 			<code>before</code> and <code>after</code> order siblings. To use either across levels, send
 			the target's <code>parentId</code>, using <code>null</code> for the top level. A move to a new
@@ -748,7 +790,7 @@
 			<a href="#websocket" class="heading-link">WebSocket connection and envelopes</a>
 		</h2>
 		<ol class="steps">
-			<li>Check that discovery lists v1. Obtain a fresh ticket through the HTTP API.</li>
+			<li>Check that discovery lists version 2. Obtain a fresh ticket through the HTTP API.</li>
 			<li>
 				Open <code>wss://&lt;host&gt;:&lt;port&gt;/api/v1/ws</code> with the same certificate trust decision.
 			</li>
@@ -769,7 +811,7 @@
 		<CodeBlock
 			lang="json"
 			label="connection.authenticate"
-			code={`{"version":1,"id":1,"type":"connection.authenticate","payload":{"ticket":"<43-character token>","versions":[1]}}`}
+			code={`{"version":1,"id":1,"type":"connection.authenticate","payload":{"ticket":"<43-character token>","versions":[2]}}`}
 		/>
 		<CodeBlock
 			lang="json"
@@ -810,15 +852,19 @@
 		<p>
 			A successful snapshot has <code>
 				connectionId, account, channelId, channels, totalUsers, presence, members,
-				serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels
-			</code>. <code>totalUsers</code> counts registered accounts, including offline accounts. Each
-			presence entry represents one online account, even when that account has multiple connected
-			devices. Extended administration adds <code>motd</code>, <code>motdHtml</code> when the
-			message has formatting, and the effective server
+				serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels, roles
+			</code>. <code>roles</code> is the role catalog: every role as
+			<code>&#123;id, name, mentionable, badgeHidden, builtIn&#125;</code>, highest rank first.
+			Every other role field is an ID, so resolve labels through the catalog.
+			<code>totalUsers</code>
+			counts registered accounts, including offline accounts. Each presence entry represents one online
+			account, even when that account has multiple connected devices. Extended administration adds
+			<code>motd</code>, <code>motdHtml</code> when the message has formatting, and the effective
+			server
 			<code>targetAudioBitrate</code> in bits per second. Changes to either value trigger
 			<code>state.invalidated</code>. <code>lowerRoles</code> lists roles below the caller in the
 			server hierarchy. <code>assignableRoles</code> lists roles the caller can assign to a
-			subordinate account. The channel list has
+			subordinate account. Both hold role IDs. The channel list has
 			<code>
 				id, parentId, name, description, position, capacity, temporary, passwordRequired, canChat,
 				canAttachFiles, canMute, canReparent, canDelete
@@ -827,7 +873,7 @@
 			older servers that omit <code>canChat</code>, clients use chat in the joined channel only.
 			Invisible parents are represented as null. Members have
 			<code>
-				connectionId, accountId, displayName, role, badge, muted, deafened, adminMuted,
+				connectionId, accountId, displayName, role, roles, badge, muted, deafened, adminMuted,
 				adminDeafened
 			</code>
 			and cover the socket's current channel. Presence entries have
@@ -945,13 +991,18 @@
 						<td>Member</td>
 					</tr>
 					<tr>
-						<td><code>role.set</code></td>
-						<td><code>accountId, role</code></td>
-						<td><code>&#123;&#125;</code></td>
+						<td><code>role.add</code></td>
+						<td><code>accountId, role</code> (role ID)</td>
+						<td><code>&#123;roles&#125;</code></td>
+					</tr>
+					<tr>
+						<td><code>role.remove</code></td>
+						<td><code>accountId, role</code> (role ID)</td>
+						<td><code>&#123;roles&#125;</code></td>
 					</tr>
 					<tr>
 						<td><code>channel.override</code></td>
-						<td><code>channelId, role, permission, allow</code></td>
+						<td><code>channelId, role</code> (role ID), <code>permission, allow</code></td>
 						<td><code>&#123;&#125;</code></td>
 					</tr>
 					<tr>
@@ -1564,7 +1615,7 @@
 		</div>
 
 		<div class="doc-footer">
-			<p>Protocol v1, from the Kōrero source documentation.</p>
+			<p>Protocol v2, from the Kōrero source documentation.</p>
 			<div class="doc-footer-links">
 				<a href="{repo}/protocol.md" target="_blank" rel="noopener noreferrer">Edit this page</a>
 				<a href={resolve('/host')}>Deploy a server <ArrowRight size={15} /></a>
@@ -1881,14 +1932,14 @@
 		color: var(--info);
 	}
 	.verb.PATCH {
-		border-color: color-mix(in srgb, #ffd166 35%, transparent);
-		background: color-mix(in srgb, #ffd166 12%, transparent);
-		color: #ffd166;
+		border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+		background: color-mix(in srgb, var(--warning) 12%, transparent);
+		color: var(--warning);
 	}
 	.verb.DELETE {
-		border-color: color-mix(in srgb, #ff9b9b 35%, transparent);
-		background: color-mix(in srgb, #ff9b9b 12%, transparent);
-		color: #ff9b9b;
+		border-color: color-mix(in srgb, var(--destructive) 35%, transparent);
+		background: color-mix(in srgb, var(--destructive) 12%, transparent);
+		color: var(--destructive);
 	}
 	.request-table td:first-child code,
 	.media-table td:first-child code,

@@ -15,10 +15,10 @@ const response = {
 };
 const spec = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  title: "Voice server protocol v1",
+  title: "Kōrero protocol v2",
   $defs: { websocketRequest: { oneOf: inbound }, websocketResponse: response,
     websocketEvent: { type: "object", additionalProperties: false, required: ["version", "type", "payload"],
       properties: { version: { const: 1 }, type: { type: "string", pattern: "^[a-z]+\\.[a-zA-Z]+$" }, payload: {} } },
     ...httpBodies },
 };
-await Bun.write(new URL("../../docs/protocol-v1.schema.json", import.meta.url).pathname, JSON.stringify(spec, null, 2) + "\n");
+await Bun.write(new URL("../../docs/protocol-v2.schema.json", import.meta.url).pathname, JSON.stringify(spec, null, 2) + "\n");

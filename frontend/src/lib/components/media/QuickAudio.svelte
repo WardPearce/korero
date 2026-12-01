@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { resolve } from "$app/paths";
   import { ChevronDown, Settings2 } from "@lucide/svelte";
@@ -15,10 +16,12 @@
 
 <span class="quick-audio">
   <Popover.Root>
-    <Popover.Trigger aria-label={label} title={label}
-      class={buttonVariants({ variant: "outline", size: "icon", class: "h-(--control-height) w-8 rounded-s-none" })}>
-      <ChevronDown size={14} aria-hidden="true" />
-    </Popover.Trigger>
+    <Tooltip text={label}>{#snippet child({ props })}
+      <Popover.Trigger {...props} aria-label={label}
+        class={buttonVariants({ variant: "outline", size: "icon", class: "h-(--control-height) w-8 rounded-s-none" })}>
+        <ChevronDown size={14} aria-hidden="true" />
+      </Popover.Trigger>
+    {/snippet}</Tooltip>
     <Popover.Content aria-label={label} align="start"
       class="w-64 max-w-[calc(100vw-1.5rem)] max-h-[min(24rem,var(--bits-popover-content-available-height))] overflow-auto"
       {@attach () => { void untrack(() => audio.refreshDevices()); }}>
