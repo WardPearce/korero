@@ -1,14 +1,19 @@
 <script lang="ts">
-  import { AtSign, Bell, BellRing, MessageCircle } from "@lucide/svelte";
+  import { AtSign, Bell, BellRing, MessageCircle, Play, Volume2 } from "@lucide/svelte";
   import { onMount } from "svelte";
-  import CustomSounds from "#lib/components/CustomSounds.svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
+  import SliderField from "#lib/components/fields/SliderField.svelte";
+  import SoundRow from "#lib/components/sounds/SoundRow.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { desktopApp } from "#lib/connection/platform";
   import type { KindPreferences, NotificationKind, NotificationPreferences } from "#lib/notifications/notification-preferences";
   import { getNotifications, systemNotificationsSupported } from "#lib/notifications/notifications.svelte";
   import { getPokes } from "#lib/pokes/pokes.svelte";
   import { _ } from "#lib/i18n";
+  import type { Sound } from "#lib/custom-sounds";
+  import { SoundPreferences } from "#lib/sound-preferences.svelte";
+  import { volumeRange } from "#lib/sound-settings";
+  import { previewSound } from "#lib/ui-sounds";
 
   const notifications = getNotifications();
   const pokes = getPokes();
@@ -21,10 +26,20 @@
 
   /** Each kind's title, label and hint live at `settings.notifications.<kind>Title`, `…Label` and `…Hint`. */
   const kinds = [
-    { kind: "pokes", icon: BellRing },
-    { kind: "mentions", icon: AtSign },
-    { kind: "directMessages", icon: MessageCircle },
+    { kind: "pokes", icon: BellRing, sound: "poke" },
+    { kind: "mentions", icon: AtSign, sound: "mention" },
+    { kind: "directMessages", icon: MessageCircle, sound: "directMessage" },
   ] as const;
+
+  /** Every other sound, grouped; group titles live at `settings.notifications.appSounds.<group>`. */
+  const soundGroups: { group: string; title: string; sounds: Sound[] }[] = [
+    { group: "chat", title: "settings.notifications.appSounds.chat", sounds: ["message"] },
+    { group: "voice", title: "settings.notifications.appSounds.voice", sounds: ["connect", "disconnect", "channel", "memberJoined", "memberLeft"] },
+    { group: "status", title: "settings.notifications.appSounds.status", sounds: ["mute", "unmute", "deafen", "undeafen", "afk", "back"] },
+    { group: "video", title: "settings.notifications.appSounds.video", sounds: ["screenShareStart", "screenShareStop", "cameraStart", "cameraStop"] },
+  ];
+
+  const sounds = new SoundPreferences();
 
   onMount(() => {
     // Permission may have changed in the browser's site settings since the app started.
@@ -97,7 +112,22 @@
       {/if}
     </section>
 
-    {#each kinds as { kind, icon: Icon } (kind)}
+    <section class="settings-card" aria-labelledby="volume-heading">
+      <div class="settings-heading">
+        <h2 id="volume-heading" class="flex items-center gap-2"><Volume2 size={17} aria-hidden="true" /> {$_("settings.notifications.volumeHeading")}</h2>
+        <p class="field-hint">{$_("settings.notifications.volumeHint")}</p>
+      </div>
+      <div class="volume">
+        <SliderField label={$_("settings.notifications.volume")} unit="%" min={volumeRange.min} max={volumeRange.max} step={5}
+          bind:value={() => sounds.settings.volume, (volume) => sounds.setVolume(volume)} />
+        <Button variant="outline" onclick={() => previewSound("message")}><Play size={15} aria-hidden="true" /> {$_("settings.notifications.testVolume")}</Button>
+      </div>
+      {#if !sounds.saved}
+        <p class="form-error" role="alert">{$_("settings.notifications.soundsSaveError")}</p>
+      {/if}
+    </section>
+
+    {#each kinds as { kind, icon: Icon, sound: kindSound } (kind)}
       {@const settings = preferences[kind]}
       {@const active = preferences.enabled && settings.enabled}
       <section class="settings-card" aria-labelledby="{kind}-heading">
@@ -110,7 +140,8 @@
               bind:checked={() => settings.enabled, (enabled) => updateKind(kind, { enabled })} />
             <p class="field-hint">{$_(`settings.notifications.${kind}Hint`)}</p>
           </div>
-          <Checkbox label={$_("settings.notifications.sound")} disabled={!active} bind:checked={() => settings.sound, (sound) => updateKind(kind, { sound })} />
+          <SoundRow sound={kindSound} store={sounds} label={$_("settings.notifications.sound")} disabled={!active}
+            enabled={settings.sound} onEnabledChange={(sound) => updateKind(kind, { sound })} />
           {#if systemNotificationsSupported}
             <Checkbox label={$_("settings.notifications.system")} disabled={!active || blocked || requesting}
               bind:checked={() => settings.system && notifications.systemAvailable, (system) => { void setSystem(kind, system); }} />
@@ -136,11 +167,28 @@
       </section>
     {/each}
 
-    <CustomSounds />
+    <section class="settings-card" aria-labelledby="app-sounds-heading">
+      <div class="settings-heading">
+        <h2 id="app-sounds-heading">{$_("settings.notifications.appSounds.title")}</h2>
+        <p class="field-hint">{$_("settings.notifications.appSounds.hint")}</p>
+      </div>
+      {#each soundGroups as { group, title, sounds: groupSounds } (group)}
+        <div class="sound-group" role="group" aria-labelledby="sounds-{group}">
+          <h3 id="sounds-{group}" class="group-title">{$_(title)}</h3>
+          {#each groupSounds as sound (sound)}
+            <SoundRow {sound} store={sounds} />
+          {/each}
+        </div>
+      {/each}
+    </section>
   </div>
 </main>
 
 <style>
   .controls { display: grid; gap: .65rem; }
   .permission { display: grid; justify-items: start; gap: .4rem; }
+  .volume { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
+  .volume > :global(:first-child) { flex: 1 1 14rem; }
+  .sound-group { display: grid; margin-top: .75rem; }
+  .group-title { font-size: var(--type-small); font-weight: 600; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
 </style>

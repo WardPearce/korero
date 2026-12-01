@@ -282,6 +282,11 @@
       "permissionBlocked": "Your browser blocks notifications from this site. Allow them in the site settings to use system notifications.",
       "systemUnavailable": "System notifications aren't available here. Sounds and in-app alerts still work.",
       "saveError": "Notification settings could not be saved. Changes apply until you reload the app.",
+      "volumeHeading": "Sound volume",
+      "volumeHint": "Sets how loud every sound on this page plays, including custom cues and audio files. Go above 100% to make them louder than usual.",
+      "volume": "Notification volume",
+      "testVolume": "Test",
+      "soundsSaveError": "Sound settings could not be saved. Changes apply until you reload the app.",
       "sound": "Play a sound",
       "system": "Show a system notification when Korero.chat is in the background",
       "pokesTitle": "Pokes",
@@ -297,10 +302,6 @@
       "unmute": "Unmute",
       "noMuted": "Nobody. Mute someone from a poke, or from their menu in the channel list.",
       "customSounds": {
-        "title": "Custom sounds (advanced)",
-        "hint": "Replace any of the app's sounds with your own Tone.js phrase, written as JSON. Custom sounds are kept on this device.",
-        "sound": "Sound",
-        "customised": "{{sound}} (custom)",
         "source": "Cue JSON",
         "format": "Each note is [instrument, pitch, start, length, velocity]: pitch is a note name such as \"C5\" or a frequency in Hz, start and length are in seconds, and velocity runs from 0 to 1. Use the built-in instruments bell, pluck, pad and knock, or declare up to four of your own under \"instruments\" as {\"synth\": \"FMSynth\", \"options\": {…}} with any Tone.js options. Synths: {{synths}}. Add \"swish\": \"up\" or \"down\" for a sweep of noise.",
         "preview": "Preview",
@@ -309,7 +310,6 @@
         "saved": "Saved. This sound now plays your cue.",
         "reset": "Use default",
         "restored": "Restored the default sound.",
-        "saveError": "Custom sounds could not be saved. Changes apply until you reload the app.",
         "sounds": {
           "message": "Channel message",
           "directMessage": "Direct message",
@@ -351,6 +351,40 @@
           "end": "Note {{position}} ends too late. Every note must finish within {{max}} seconds.",
           "velocity": "Note {{position}} needs a velocity from 0 to 1.",
           "swish": "\"swish\" must be \"up\" or \"down\"."
+        },
+        "formatHeading": "How to write a cue"
+      },
+      "appSounds": {
+        "title": "App sounds",
+        "hint": "Sounds for what happens in chat and voice. Turn any of them off, or replace it with your own Tone.js cue or MP3 file.",
+        "chat": "Chat",
+        "voice": "Voice channels",
+        "status": "Your status",
+        "video": "Screens and cameras"
+      },
+      "soundSource": {
+        "label": "Sound for {{sound}}",
+        "builtIn": "Built-in sound",
+        "tone": "Custom Tone.js cue",
+        "file": "MP3 file",
+        "preview": "Play the sound for {{sound}}",
+        "previewError": "This sound couldn't play.",
+        "toneSaved": "Playing your custom cue.",
+        "toneUnsaved": "Playing the built-in cue until you save your own.",
+        "editCue": "Edit cue",
+        "closeEditor": "Close editor"
+      },
+      "soundFile": {
+        "none": "No file chosen yet. The built-in sound plays until you choose one.",
+        "choose": "Choose MP3",
+        "replace": "Replace",
+        "remove": "Remove",
+        "hint": "Up to {{megabytes}} MB and {{seconds}} seconds. The file is kept on this device.",
+        "errors": {
+          "tooLarge": "That file is too large. Choose one up to {{megabytes}} MB.",
+          "tooLong": "That sound is too long. Choose one up to {{seconds}} seconds.",
+          "unreadable": "That file couldn't be played. Choose an MP3 file.",
+          "saveFailed": "The file could not be saved on this device."
         }
       }
     },
