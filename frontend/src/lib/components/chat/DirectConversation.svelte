@@ -446,7 +446,7 @@
         {@const previous = item.previous}
         {#if content}
           <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
-            editing={editing?.message.id === message.id}
+            editing={editing?.message.id === message.id} speechText={content.stickerId ? undefined : content.text}
             onedit={own && canSendDirectMessages && !content.stickerId
               ? () => { editing = { message, text: content.text, html: content.html, attachments: content.attachments }; } : undefined}
             ondelete={own ? () => remove(message) : undefined}>

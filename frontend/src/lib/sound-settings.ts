@@ -5,8 +5,9 @@ import { sounds, type Sound } from "./custom-sounds";
  * - `builtIn` plays the app's own Tone.js cue.
  * - `tone` plays the user's custom Tone.js cue, or the built-in one until they save a cue.
  * - `file` plays an uploaded audio file, or the built-in cue until they choose one.
+ * - `speech` says what happened with Kokoro text-to-speech, or plays the built-in cue while speech is off.
  */
-export const soundSources = ["builtIn", "tone", "file"] as const;
+export const soundSources = ["builtIn", "tone", "file", "speech"] as const;
 export type SoundSource = typeof soundSources[number];
 
 export interface SoundSettings {
@@ -15,12 +16,15 @@ export interface SoundSettings {
   /** Sounds turned off on this device. Pokes, mentions and direct messages use their notification settings instead. */
   disabled: Sound[];
   sources: Partial<Record<Sound, SoundSource>>;
+  /** Optional spoken text per event. Missing or blank phrases use the built-in event phrase. */
+  speechPhrases: Partial<Record<Sound, string>>;
 }
 
 export const volumeRange = { min: 0, max: 200, default: 100 } as const;
+export const maxSpeechPhraseLength = 160;
 
 export function defaultSoundSettings(): SoundSettings {
-  return { volume: volumeRange.default, disabled: [], sources: {} };
+  return { volume: volumeRange.default, disabled: [], sources: {}, speechPhrases: {} };
 }
 
 const storageKey = "korero:sound-settings";
@@ -41,7 +45,13 @@ export function readSoundSettings(storage: Pick<Storage, "getItem"> = localStora
         if (isSound(sound) && (soundSources as readonly unknown[]).includes(source)) sources[sound] = source as SoundSource;
       }
     }
-    return { volume, disabled, sources };
+    const speechPhrases: SoundSettings["speechPhrases"] = {};
+    if (saved.speechPhrases && typeof saved.speechPhrases === "object") {
+      for (const [sound, phrase] of Object.entries(saved.speechPhrases)) {
+        if (isSound(sound) && typeof phrase === "string") speechPhrases[sound] = phrase.slice(0, maxSpeechPhraseLength);
+      }
+    }
+    return { volume, disabled, sources, speechPhrases };
   } catch {
     return defaultSoundSettings();
   }

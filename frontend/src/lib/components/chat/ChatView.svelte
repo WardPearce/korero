@@ -468,7 +468,7 @@
               void run("message-react", "react_message", { channelId: entry.channelId, messageId: entry.id, emoji, reacted });
             } : undefined}
             onreply={canChat ? () => startReply(entry) : undefined}
-            sender={sender(entry.senderId)}
+            sender={sender(entry.senderId)} speechText={entry.stickerId ? undefined : entry.text}
             onmention={canChat ? () => void composer?.insertMention({ kind: "account", target: entry.senderId, label: authorName(entry) }) : undefined}
             previous={displayedMessages[index - 1]} name={authorName(entry)}
             editing={editDraft?.id === entry.id}

@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { FileMusic, Pencil, Play, Upload, X } from "@lucide/svelte";
+  import { FileMusic, Pencil, Play, RotateCcw, Upload, X } from "@lucide/svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
   import type { Sound } from "#lib/custom-sounds";
   import { _ } from "#lib/i18n";
   import type { SoundFileError, SoundPreferences } from "#lib/sound-preferences.svelte";
-  import { fileLimits, soundSources, type SoundSource } from "#lib/sound-settings";
+  import { fileLimits, maxSpeechPhraseLength, soundSources, type SoundSource } from "#lib/sound-settings";
+  import { speech } from "#lib/speech/speech.svelte";
   import { previewSound } from "#lib/ui-sounds";
   import ToneCueEditor from "./ToneCueEditor.svelte";
 
@@ -26,13 +28,21 @@
     builtIn: "settings.notifications.soundSource.builtIn",
     tone: "settings.notifications.soundSource.tone",
     file: "settings.notifications.soundSource.file",
+    speech: "settings.notifications.soundSource.speech",
   };
 
   const name = $derived($_(`settings.notifications.customSounds.sounds.${sound}`));
   const on = $derived(enabled ?? store.enabled(sound));
   const source = $derived(store.source(sound));
   const fileName = $derived(store.fileNames[sound]);
-  const options = $derived(soundSources.map((value) => ({ value, label: $_(sourceLabels[value]) })));
+  const defaultSpeechPhrase = $derived($_(`speech.events.${sound}`));
+  const customSpeechPhrase = $derived(store.settings.speechPhrases[sound]);
+  const speechPhrase = $derived(customSpeechPhrase ?? defaultSpeechPhrase);
+  const options = $derived(soundSources.map((value) => ({
+    value,
+    label: $_(sourceLabels[value]),
+    disabled: value === "speech" && !speech.settings.enabled,
+  })));
 
   let editing = $state(false);
   let busy = $state(false);
@@ -123,6 +133,26 @@
           {$_(`settings.notifications.soundFile.errors.${fileError}`, { megabytes: fileLimits.bytes / 1024 / 1024, seconds: fileLimits.seconds })}
         </p>
       {/if}
+    </div>
+  {:else if source === "speech"}
+    <div class="detail">
+      <div class="detail-line">
+        <div class="min-w-0 flex-1">
+          <Input aria-label={$_("settings.notifications.soundSource.speechTextLabel", { sound: name })}
+            maxlength={maxSpeechPhraseLength}
+            bind:value={() => speechPhrase, (phrase) => store.setSpeechPhrase(sound, phrase)} />
+        </div>
+        {#if customSpeechPhrase !== undefined}
+          <Button variant="ghost" size="sm" onclick={() => store.resetSpeechPhrase(sound)}>
+            <RotateCcw aria-hidden="true" /> {$_("settings.notifications.customSounds.reset")}
+          </Button>
+        {/if}
+      </div>
+      <p class="field-hint">
+        {speech.settings.enabled
+          ? $_("settings.notifications.soundSource.speechTextHint", { max: maxSpeechPhraseLength })
+          : $_("settings.notifications.soundSource.speechOff")}
+      </p>
     </div>
   {/if}
   {#if previewFailed}<p class="form-error" role="alert">{$_("settings.notifications.soundSource.previewError")}</p>{/if}

@@ -1,6 +1,6 @@
 import { readCustomSounds, saveCustomSounds, sounds, type Sound } from "./custom-sounds";
 import { getSoundFile, removeSoundFile, saveSoundFile } from "./preferences";
-import { fileLimits, readSoundSettings, saveSoundSettings, sourceFor, type SoundSettings, type SoundSource } from "./sound-settings";
+import { fileLimits, maxSpeechPhraseLength, readSoundSettings, saveSoundSettings, sourceFor, type SoundSettings, type SoundSource } from "./sound-settings";
 import { decodeSoundFile, forgetSoundFile, setCustomSounds, setSoundSettings } from "./ui-sounds";
 
 /** `key` names a message at `settings.notifications.soundFile.errors.<key>`. */
@@ -45,6 +45,15 @@ export class SoundPreferences {
 
   setSource(sound: Sound, source: SoundSource) {
     this.update({ sources: { ...this.settings.sources, [sound]: source } });
+  }
+
+  setSpeechPhrase(sound: Sound, phrase: string) {
+    this.update({ speechPhrases: { ...this.settings.speechPhrases, [sound]: phrase.slice(0, maxSpeechPhraseLength) } });
+  }
+
+  resetSpeechPhrase(sound: Sound) {
+    const { [sound]: _removed, ...speechPhrases } = this.settings.speechPhrases;
+    this.update({ speechPhrases });
   }
 
   private storeCues(next: Partial<Record<Sound, string>>) {

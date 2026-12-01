@@ -224,10 +224,21 @@ function playBuffer(buffer: AudioBuffer, { master }: Voices) {
   setTimeout(() => player.dispose(), (seconds + 0.5) * 1000);
 }
 
+/** Says a sound's event aloud; resolves false when speech is off or fails, so the built-in cue plays instead. */
+type SoundSpeaker = (sound: Sound, phrase?: string) => Promise<boolean>;
+let speaker: SoundSpeaker | undefined;
+
+/** Lets the speech engine announce sounds set to `speech` without this module loading it. */
+export function setSoundSpeaker(next: SoundSpeaker) {
+  speaker = next;
+}
+
 /** Plays whatever `sound` is set to on this device, falling back to the built-in cue when that can't play. */
-async function play(sound: Sound) {
+async function play(sound: Sound, allowSpeech = true) {
+  const configuredSource = sourceFor(currentSettings(), customSources, sound);
+  const source = !allowSpeech && configuredSource === "speech" ? "builtIn" : configuredSource;
+  if (allowSpeech && source === "speech" && await speaker?.(sound, currentSettings().speechPhrases[sound]).catch(() => false)) return;
   const voices = await loadVoices();
-  const source = sourceFor(currentSettings(), customSources, sound);
   if (source === "file") {
     const buffer = await fileBuffer(sound);
     if (buffer) {
@@ -243,6 +254,41 @@ async function play(sound: Sound) {
     if (cue !== cues[sound]) schedule(cues[sound], voices);
   }
 }
+
+/** A scheduled piece of speech; `end` is when it finishes on Tone's clock. */
+export interface SpeechPlayback { end: number; stop(): void }
+
+/**
+ * Plays generated speech through the master volume, starting at `at` on Tone's clock or as soon as possible,
+ * so consecutive sentences can be queued back to back.
+ */
+export async function playSpeech(samples: Float32Array, sampleRate: number, at = 0): Promise<SpeechPlayback> {
+  const { master } = await loadVoices();
+  const buffer = Tone.getContext().createBuffer(1, samples.length, sampleRate);
+  buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+  const player = new Tone.Player(buffer).connect(master);
+  const start = Math.max(Tone.now() + 0.02, at);
+  player.start(start);
+  const end = start + buffer.duration;
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    player.dispose();
+  };
+  const timer = setTimeout(dispose, (end - Tone.now() + 0.5) * 1000);
+  return {
+    end,
+    stop() {
+      clearTimeout(timer);
+      if (!disposed) player.stop();
+      dispose();
+    },
+  };
+}
+
+/** Tone's current time, for queueing speech. */
+export const audioNow = () => Tone.now();
 
 /** Plays `cue` straight away, for the custom sound editor. Resolves false if Tone rejects it. */
 export async function previewCue(cue: Cue) {
@@ -264,8 +310,11 @@ export async function previewSound(sound: Sound) {
   }
 }
 
-/** Plays a short UI cue unless the user turned it off; Tone's audio context starts on the user's gesture. */
-export function playUiSound(sound: Sound) {
+/**
+ * Plays a short UI cue unless the user turned it off; Tone's audio context starts on the user's gesture.
+ * `allowSpeech: false` is used after a spoken alert fails, so its fallback cannot start the same speech again.
+ */
+export function playUiSound(sound: Sound, allowSpeech = true) {
   const now = performance.now();
   if (now - (lastPlayed.get(sound) ?? -Infinity) < repeatWindowMs) return;
   lastPlayed.set(sound, now);
@@ -273,7 +322,7 @@ export function playUiSound(sound: Sound) {
   try {
     if (currentSettings().disabled.includes(sound)) return;
     // Audio cues are optional and must never interrupt an app action.
-    void play(sound).catch(() => {});
+    void play(sound, allowSpeech).catch(() => {});
   } catch {
     // Same as above.
   }

@@ -6,12 +6,13 @@
       "account": "Account",
       "appearance": "Appearance",
       "chat": "Chat",
-      "audio": "Audio",
+      "audio": "Voice",
       "shortcuts": "Shortcuts",
       "identity": "Identity",
       "general": "General",
       "update": "Update",
       "notifications": "Notifications",
+      "speech": "Speech",
       "github": "GitHub"
     },
     "general": {
@@ -356,7 +357,7 @@
       },
       "appSounds": {
         "title": "App sounds",
-        "hint": "Sounds for what happens in chat and voice. Turn any of them off, or replace it with your own Tone.js cue or MP3 file.",
+        "hint": "Sounds for what happens in chat and voice. Turn any of them off, replace one with your own Tone.js cue or MP3 file, or have Kokoro say what happened.",
         "chat": "Chat",
         "voice": "Voice channels",
         "status": "Your status",
@@ -367,6 +368,10 @@
         "builtIn": "Built-in sound",
         "tone": "Custom Tone.js cue",
         "file": "MP3 file",
+        "speech": "Spoken event (Kokoro)",
+        "speechTextLabel": "Spoken text for {{sound}}",
+        "speechTextHint": "Leave blank to use the default phrase. Up to {{max}} characters.",
+        "speechOff": "Speech is off, so the built-in sound plays instead. Enable Kokoro in Speech settings to hear the event spoken.",
         "preview": "Play the sound for {{sound}}",
         "previewError": "This sound couldn't play.",
         "toneSaved": "Playing your custom cue.",
@@ -386,6 +391,34 @@
           "unreadable": "That file couldn't be played. Choose an MP3 file.",
           "saveFailed": "The file could not be saved on this device."
         }
+      }
+    },
+    "speech": {
+      "pageTitle": "Speech · Korero.chat",
+      "title": "Speech",
+      "heading": "Kokoro text-to-speech",
+      "hint": "Kokoro generates speech on this device in a background worker. Enabling it downloads the model from Hugging Face into persistent on-device cache, so it is not downloaded again on later restarts. Each voice is cached after its first use. Your message text is not sent to a speech service.",
+      "enable": "Enable text-to-speech",
+      "enableHint": "Off by default. Turning this on starts the model download and lets you read messages aloud and use spoken event notifications. Later launches use the cached model.",
+      "voice": "Voice",
+      "speed": "Speaking speed",
+      "preview": "Preview voice",
+      "previewPhrase": "Hello from Korero. This is how spoken messages and notifications will sound.",
+      "stop": "Stop reading",
+      "loading": "Loading the Kokoro speech model… {{percent}}%",
+      "readyWebgpu": "Kokoro is ready using WebGPU acceleration.",
+      "readyWasm": "Kokoro is ready using the WASM CPU fallback.",
+      "processing": "Generating speech with Kokoro…",
+      "error": "Speech could not play: {{message}}",
+      "saveError": "Speech settings could not be saved. Changes apply until you reload the app.",
+      "pokesHeading": "Automatic poke reading",
+      "readPokes": "Read pokes aloud automatically",
+      "readPokesHint": "Off by default. Hear who poked you and their message when a poke arrives. Poke notifications must also be enabled; their separate Play a sound switch does not need to be on.",
+      "messagesHeading": "Read chat messages",
+      "messagesHint": "While speech is on, right-click or long-press a channel or direct message and choose Read aloud. Links, Markdown and timestamps are simplified for speech.",
+      "accents": {
+        "us": "American English",
+        "uk": "British English"
       }
     },
     "chat": {
@@ -540,6 +573,33 @@
       "placeholder": "Leave blank to hide the message"
     }
   },
+  "speech": {
+    "message": "{{name}} says: {{text}}",
+    "emptyMessage": "{{name}} sent a message with no readable text.",
+    "poke": "You've been poked by {{name}}.",
+    "pokeWithMessage": "You've been poked by {{name}}. They said: {{message}}",
+    "events": {
+      "message": "New channel message",
+      "directMessage": "New direct message",
+      "mention": "You were mentioned",
+      "poke": "You've been poked",
+      "connect": "Connected to server",
+      "disconnect": "Disconnected from server",
+      "channel": "Joined voice channel",
+      "memberJoined": "User connected",
+      "memberLeft": "User disconnected",
+      "mute": "Microphone muted",
+      "unmute": "Microphone unmuted",
+      "deafen": "Audio deafened",
+      "undeafen": "Audio undeafened",
+      "afk": "You are away",
+      "back": "You are back",
+      "screenShareStart": "Screen share started",
+      "screenShareStop": "Screen share stopped",
+      "cameraStart": "Camera started",
+      "cameraStop": "Camera stopped"
+    }
+  },
   "window": {
     "minimize": "Minimize",
     "maximize": "Maximize",
@@ -624,6 +684,8 @@
       "reactions": "Reactions",
       "addReaction": "Add reaction",
       "reply": "Reply",
+      "readAloud": "Read aloud",
+      "stopReading": "Stop reading",
       "edit": "Edit message",
       "unpin": "Unpin message",
       "pin": "Pin message",

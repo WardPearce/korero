@@ -2,6 +2,7 @@ import { createContext } from "svelte";
 import { messageFrom, type Poke, type Snapshot } from "#lib/connection/client";
 import { t } from "#lib/i18n";
 import { windowActive, type NotificationCenter } from "#lib/notifications/notifications.svelte";
+import { speakableText } from "#lib/speech/speech-settings";
 import { logPoke } from "./poke-log";
 
 /** One sender's pokes on one server, merged so repeated pokes stack instead of replacing each other. */
@@ -97,9 +98,13 @@ export class PokeCenter {
     if (entry.away) this.clearTimer(key);
     else this.schedule(key, visibleDuration);
     const title = t("pokes.pokedYou", { name: entry.senderName, count: entry.count });
+    const spokenMessage = poke.message ? speakableText(poke.message) : "";
     // A poke's message is its whole point, so it shows even with message previews off.
     this.notifications.alert("pokes", {
       sound: "poke", title, body: entry.message ?? this.hooks.serverName(entry.origin), tag: `poke:${key}`,
+      speech: spokenMessage
+        ? t("speech.pokeWithMessage", { name: entry.senderName, message: spokenMessage })
+        : t("speech.poke", { name: entry.senderName }),
       onclick: () => this.hooks.activate(entry),
     });
   }
