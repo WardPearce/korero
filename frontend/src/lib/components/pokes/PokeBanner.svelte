@@ -1,6 +1,8 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
-  import { BellOff, BellRing, Check, CircleAlert, MessageCircle, PhoneIncoming, X } from "@lucide/svelte";
+  import { BellOff, BellRing, Check, CircleAlert, ExternalLink, MessageCircle, PhoneIncoming, X } from "@lucide/svelte";
+  import Modal from "#lib/components/Modal.svelte";
+  import LinkedText from "#lib/components/chat/LinkedText.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { IncomingPoke, PokeCenter } from "#lib/pokes/pokes.svelte";
@@ -20,6 +22,13 @@
   } = $props();
 
   const latest = $derived(pokes.incoming.at(-1));
+  /** A link from a poke message waiting for the user to confirm it. */
+  let externalUrl = $state("");
+
+  function openLink() {
+    window.open(externalUrl, "_blank", "noopener,noreferrer");
+    externalUrl = "";
+  }
 </script>
 
 <div class="sr-only" role="status">
@@ -44,7 +53,7 @@
             {/if}
           </p>
           {#if showServer}<p class="text-xs text-muted-foreground">{serverName(poke.origin)}</p>{/if}
-          {#if poke.message}<p class="mt-0.5 text-sm">{poke.message}</p>{/if}
+          {#if poke.message}<p class="mt-0.5 text-sm"><LinkedText text={poke.message} onlink={(url) => { externalUrl = url; }} /></p>{/if}
           <div class="mt-2 flex flex-wrap gap-1.5">
             <Button size="sm" onclick={() => onreply(poke)}><MessageCircle aria-hidden="true" /> {$_("pokes.banner.reply")}</Button>
             {#if canPokeBack(poke)}
@@ -75,6 +84,16 @@
   </ol>
 {/if}
 
+<Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title={$_("dm.conversation.externalTitle")}
+  description={$_("dm.conversation.externalDescription")}>
+  {#snippet icon()}<ExternalLink size={20} aria-hidden="true" />{/snippet}
+  <div class="key-display mb-3"><code dir="ltr">{externalUrl}</code></div>
+  <div class="dialog-actions">
+    <Button variant="outline" onclick={() => { externalUrl = ""; }}>{$_("common.cancel")}</Button>
+    <Button onclick={openLink}>{$_("dm.conversation.openInBrowser")}</Button>
+  </div>
+</Modal>
+
 {#if pokes.status}
   {#key pokes.status.id}
     <div class="poke-status fixed inset-x-3 bottom-[max(5rem,calc(var(--safe-area-inset-bottom)+5rem))] z-50 mx-auto flex w-fit max-w-md items-center gap-2 rounded-lg border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg"
@@ -90,6 +109,8 @@
 {/if}
 
 <style>
+  /* Banners overlap the desktop title bar, whose drag region would otherwise swallow their clicks. */
+  .poke-card, .poke-status { -webkit-app-region: no-drag; }
   .poke-card { animation: poke-in 180ms ease-out; }
   .poke-status { animation: poke-in 160ms ease-out; }
   .poke-card :global(.poke-bell) { animation: poke-ring 600ms ease-in-out 1; transform-origin: 50% 10%; }
