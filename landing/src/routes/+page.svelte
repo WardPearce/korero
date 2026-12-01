@@ -97,9 +97,9 @@
 	];
 
 	const mockServers = [
-		{ name: 'Whānau Hangout', active: true, online: true },
-		{ name: 'Friday Night Games', active: false, online: true },
-		{ name: 'Studio Crew', active: false, online: false }
+		{ name: 'Whānau Hangout', active: true },
+		{ name: 'Friday Night Games', active: false },
+		{ name: 'Studio Crew', active: false }
 	];
 
 	const mockChannels = [
@@ -261,11 +261,6 @@
 											: ''}"
 									>
 										<span class="truncate">{srv.name}</span>
-										<span
-											class="ml-auto size-1.5 shrink-0 rounded-full {srv.online
-												? 'bg-success'
-												: 'bg-border'}"
-										></span>
 									</span>
 									{#if srv.active}
 										<span class="grid w-9 place-items-center border-l border-border">
@@ -285,7 +280,7 @@
 						<span class="min-w-0 text-sm leading-tight">
 							<b class="block truncate">wardybara</b>
 							<span class="text-xs text-muted-foreground">
-								<span class="mr-1 inline-block size-1.5 rounded-full bg-success"></span>Connected
+								Connected
 							</span>
 						</span>
 						<span
@@ -347,9 +342,6 @@
 								>
 									{#if ch.active}<ChevronDown size={14} />{/if}
 									{ch.name}
-									{#if ch.active}
-										<span class="ml-auto size-1.5 rounded-full bg-success"></span>
-									{/if}
 								</div>
 								{#each ch.users as u (u.n)}
 									<div class="flex items-center gap-2 py-0.5 pr-2 pl-4 text-sm">
