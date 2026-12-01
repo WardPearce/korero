@@ -357,6 +357,26 @@ try {
   await directLog(bob).getByText("SDK private edited", { exact: true }).waitFor({ state: "hidden" });
   console.log("PASS direct-peer lookup, safety-code verification, encrypted send/edit/delete");
 
+  const secret = "Encrypted direct attachment round trip";
+  // Dropped on the conversation rather than picked, so the drop zone is covered too.
+  const dropped = await alice.evaluateHandle((text) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([text], "direct-e2e.txt", { type: "text/plain" }));
+    return transfer;
+  }, secret);
+  const pane = alice.getByRole("region", { name: "Direct conversation" });
+  await pane.dispatchEvent("dragover", { dataTransfer: dropped });
+  await alice.getByText("Drop files to send encrypted to Bobby SDK", { exact: true }).waitFor();
+  await pane.dispatchEvent("drop", { dataTransfer: dropped });
+  await alice.getByRole("list", { name: "1 file to send", exact: true }).waitFor();
+  await exactButton(alice, "Send direct message").click();
+  const directDownload = bob.waitForEvent("download");
+  await directLog(bob).getByRole("button", { name: "direct-e2e.txt", exact: true }).click();
+  const directFile = await directDownload;
+  assert.equal(directFile.suggestedFilename(), "direct-e2e.txt");
+  assert.equal(await Bun.file((await directFile.path())!).text(), secret);
+  console.log("PASS encrypted direct message attachment round trip");
+
   for (let index = 1; index <= 51; index++) await send(alice, `Direct history ${index}`, true);
   await directLog(bob).getByText("Direct history 51", { exact: true }).waitFor();
   const oldestDirectMessage = directLog(bob).getByText("Direct history 1", { exact: true });

@@ -23,7 +23,13 @@
   import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
   import { getWorkspace } from "#lib/workspace";
 
-  type DirectComposer = { busy: boolean; maxBytes: number; send: (text: string, html?: string, stickerId?: string) => Promise<boolean> };
+  type DirectComposer = {
+    busy: boolean;
+    maxBytes: number;
+    /** Whether files can be attached; they are encrypted before they leave the device. */
+    canAttach: boolean;
+    send: (text: string, html?: string, stickerId?: string, files?: File[]) => Promise<boolean>;
+  };
   type ReplyDraft = { id: string; name: string; text: string };
   /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
   type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
@@ -53,10 +59,10 @@
   let field = $state<HTMLInputElement | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let pickerOpen = $state(false);
-  let formattingError = $state("");
+  let draftError = $state("");
   const channel = $derived(direct ? undefined : workspace.view.snapshot?.channels.find(({ id }) => id === channelId));
-  const attaching = $derived(!direct && workspace.maxAttachmentBytes > 0 &&
-    (channel?.canAttachFiles ?? workspace.view.snapshot?.canAttachFiles) !== false);
+  const attaching = $derived(workspace.maxAttachmentBytes > 0 && (direct ? direct.canAttach
+    : (channel?.canAttachFiles ?? workspace.view.snapshot?.canAttachFiles) !== false));
   const busy = $derived(direct ? direct.busy : Boolean(workspace.pending));
   const rich = $derived(Boolean(direct) || workspace.richChat);
   const label = $derived(direct ? $_("chat.composer.encrypted") : $_("chat.composer.channel"));
@@ -103,7 +109,7 @@
         files = previous?.files ?? [];
       }
       mention = null;
-      formattingError = "";
+      draftError = "";
       void tick().then(focusComposer);
     });
   });
@@ -247,19 +253,25 @@
   }
 
   /** Adds files to the draft, up to the per-message limit; reports files that are skipped. */
+  /** Shows a problem with the draft: under the editor in a direct conversation, which has no channel notice. */
+  function reportDraft(problem: string) {
+    if (direct) draftError = problem;
+    else workspace.actionError = problem;
+  }
+
   function attachFiles(picked: Iterable<File>) {
     const next = [...picked];
     if (!next.length || !enabled || !attaching || busy) return;
-    workspace.actionError = "";
+    reportDraft("");
     const valid = next.filter(validAttachment);
     const room = maxAttachmentsPerMessage - files.length;
-    if (valid.length > room) workspace.actionError = $_("chat.composer.tooManyFiles", { count: maxAttachmentsPerMessage });
+    if (valid.length > room) reportDraft($_("chat.composer.tooManyFiles", { count: maxAttachmentsPerMessage }));
     if (room > 0 && valid.length) files = [...files, ...valid.slice(0, room)];
   }
 
   function validAttachment(attachment: File) {
     if (!attachment.size || attachment.size > workspace.maxAttachmentBytes) {
-      workspace.actionError = $_("chat.composer.fileSize", { size: workspace.maxAttachmentBytes / 1048576 });
+      reportDraft($_("chat.composer.fileSize", { size: workspace.maxAttachmentBytes / 1048576 }));
       return false;
     }
     return true;
@@ -267,7 +279,7 @@
 
   /** Whether files dropped on the chat pane can join this draft now. */
   export function acceptsFiles() {
-    return !direct && !editing && enabled && attaching && !busy && files.length < maxAttachmentsPerMessage;
+    return !editing && enabled && attaching && !busy && files.length < maxAttachmentsPerMessage;
   }
 
   /** Adds files dropped on the chat pane to the draft. */
@@ -279,7 +291,7 @@
 
   /** Pasted files, such as a copied screenshot, join the draft instead of the text. */
   function pasteFiles(event: ClipboardEvent) {
-    if (direct || editing || !attaching || !event.clipboardData?.files.length) return;
+    if (editing || !attaching || !event.clipboardData?.files.length) return;
     // Caught on the way down so the editor does not also paste the clipboard's text or markup.
     event.preventDefault();
     event.stopPropagation();
@@ -348,8 +360,7 @@
     const typed = rich && text && !markup ? replaceTypedShortcodes(text, workspace.customEmojis)?.html : undefined;
     const html = markup ? sanitizeChatHtml(markup) || undefined : typed;
     if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
-    if (direct) formattingError = $_("chat.composer.tooMuchFormatting");
-    else workspace.actionError = $_("chat.composer.tooMuchFormatting");
+    reportDraft($_("chat.composer.tooMuchFormatting"));
     return null;
   }
 
@@ -368,7 +379,7 @@
         return;
       }
     }
-    formattingError = "";
+    draftError = "";
     if (await onsaveedit(text, html, mentions)) oncanceledit?.();
   }
 
@@ -383,11 +394,18 @@
     const html = draftHtml(text);
     if (html === null) return;
     if (direct) {
-      formattingError = "";
+      const attachments = files;
+      if (attachments.length && !attaching) {
+        reportDraft($_("chat.composer.noUpload"));
+        return;
+      }
+      if (!attachments.every(validAttachment)) return;
+      draftError = "";
       refocus = true;
-      if (await direct.send(text, html)) {
+      if (await direct.send(text, html, undefined, attachments.length ? attachments : undefined)) {
         editor?.commands.clearContent();
         message = "";
+        files = [];
       }
       return;
     }
@@ -500,10 +518,10 @@
     <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} extensions={[MentionNode, customEmojiNode]}
       onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
         message = editorText(draft);
-        formattingError = "";
+        draftError = "";
         trackEditorMention(draft);
       }} />
-    {#if formattingError}<p class="draft-limit" role="alert">{formattingError}</p>{/if}
+    {#if draftError}<p class="draft-limit" role="alert">{draftError}</p>{/if}
     {#if draftTooLong}<p class="draft-limit" role="status">Messages can contain up to {textLimit} characters.</p>{/if}
   {:else}
     <Input aria-label={label} {placeholder} disabled={!enabled || busy} maxlength={maxChatTextLength}
@@ -551,6 +569,11 @@
   .reply-draft-cancel:not(:disabled):hover { background: var(--control-hover); color: var(--foreground); }
   .reply-draft-cancel:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
   .composer { position: relative; }
+  /* The composer is its own surface: a card that sits above the chat log rather than a footer panel. */
+  .composer :global(.rich-editor) { background: var(--card); }
+  .composer :global([data-slot="input"]) { background: var(--card); }
+  /* The card's background defines its edge, so drop the outlined border around it. */
+  .composer :global(.rich-editor), .composer :global(.tipex-editor) { border: 0; }
   .mention-suggestions {
     position: absolute;
     inset-inline: 0;

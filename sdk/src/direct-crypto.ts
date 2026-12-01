@@ -7,32 +7,95 @@ export type DirectPeer = { accountId: string; displayName: string; publicKey: st
 export type DirectPacket = Pick<DirectMessage, "id" | "nonce" | "ciphertext" | "signature"> & { accountId: string };
 export type DirectCursor = Pick<DirectMessage, "id" | "createdAt">;
 export type DirectPage = { messages: DirectMessage[]; next: DirectCursor | null };
+/**
+ * A file sent with a direct message. The server holds only its ciphertext, which `key` decrypts. The list travels
+ * inside the signed, encrypted message, so the server never sees names or keys.
+ */
+export type DirectAttachment = { name: string; size: number; key: string };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const transcript = (fields: unknown[]) => encoder.encode(JSON.stringify(fields));
 const richMessagePrefix = "\0korero-rich-message-v1\n";
 const stickerUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const attachmentKey = /^[A-Za-z0-9_-]{43}$/;
+/** Files one direct message can carry, as for channel messages. */
+export const maxDirectAttachments = 10;
+const attachmentContext = encoder.encode("korero-direct-attachment-v1");
 
-export function encodeDirectContent(text: string, html?: string, stickerId?: string) {
-  if (stickerId !== undefined && !stickerUuid.test(stickerId)) throw new Error("Invalid sticker ID.");
-  return html || stickerId ? richMessagePrefix + JSON.stringify({ text, html: html ?? "", stickerId }) : text;
+const unsafeNameCharacters = /[\u0000-\u001f\u007f/:\\]/g;
+
+/** A file name that a direct message can carry: no control or path characters, at most 255 characters. */
+export function directAttachmentName(name: string) {
+  let safe = "";
+  for (const character of name.replace(unsafeNameCharacters, "_")) {
+    if (safe.length + character.length > 255) break;
+    safe += character;
+  }
+  return safe || "file";
 }
 
-export function decodeDirectContent(value: string): { text: string; html?: string; stickerId?: string } {
+function validAttachment(value: unknown): value is DirectAttachment {
+  if (!value || typeof value !== "object") return false;
+  const { name, size, key } = value as Record<string, unknown>;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && !name.match(unsafeNameCharacters) &&
+    typeof size === "number" && Number.isSafeInteger(size) && size > 0 && typeof key === "string" && attachmentKey.test(key);
+}
+
+export type DirectContent = { text: string; html?: string; stickerId?: string; attachments?: DirectAttachment[] };
+
+export function encodeDirectContent(text: string, html?: string, stickerId?: string, attachments: DirectAttachment[] = []) {
+  if (stickerId !== undefined && !stickerUuid.test(stickerId)) throw new Error("Invalid sticker ID.");
+  if (attachments.length > maxDirectAttachments || !attachments.every(validAttachment) || (stickerId && attachments.length)) {
+    throw new Error("Invalid attachments.");
+  }
+  const files = attachments.length ? { attachments: attachments.map(({ name, size, key }) => ({ name, size, key })) } : {};
+  return html || stickerId || attachments.length ? richMessagePrefix + JSON.stringify({ text, html: html ?? "", stickerId, ...files }) : text;
+}
+
+export function decodeDirectContent(value: string): DirectContent {
   if (value.startsWith(richMessagePrefix)) {
     try {
       const content = JSON.parse(value.slice(richMessagePrefix.length));
       if (typeof content?.text === "string") {
         const stickerId = typeof content.stickerId === "string" && stickerUuid.test(content.stickerId) ? content.stickerId : undefined;
         if (stickerId) return { text: content.text, ...(content.html && typeof content.html === "string" ? { html: content.html } : {}), stickerId };
-        if (typeof content.html === "string") return { text: content.text, html: content.html };
+        const attachments = Array.isArray(content.attachments)
+          ? (content.attachments as unknown[]).slice(0, maxDirectAttachments).filter(validAttachment)
+            .map(({ name, size, key }) => ({ name, size, key }))
+          : [];
+        if (typeof content.html === "string") return { text: content.text, html: content.html, ...(attachments.length ? { attachments } : {}) };
       }
     } catch {
       // An unrecognized payload can still be displayed as plain text.
     }
   }
   return { text: value };
+}
+
+/**
+ * Encrypts a file for a direct message under a fresh key. The result is the nonce followed by the AES-GCM
+ * ciphertext; the key goes into the message with `encodeDirectContent`.
+ */
+export async function encryptDirectAttachment(file: Uint8Array<ArrayBuffer>) {
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: attachmentContext }, key, file));
+  const data = new Uint8Array(iv.length + ciphertext.length);
+  data.set(iv);
+  data.set(ciphertext, iv.length);
+  const encoded = encodeBase64Url(raw);
+  raw.fill(0);
+  return { key: encoded, data };
+}
+
+/** Decrypts a file from `encryptDirectAttachment`; fails if the ciphertext was changed. */
+export async function decryptDirectAttachment(key: string, data: Uint8Array<ArrayBuffer>) {
+  if (!attachmentKey.test(key) || data.length <= 28) throw new Error("Invalid attachment.");
+  const imported = await crypto.subtle.importKey("raw", decodeBase64Url(key), "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, 12), additionalData: attachmentContext },
+    imported, data.subarray(12)));
 }
 
 function publicKey(value: string) {

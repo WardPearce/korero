@@ -1,12 +1,24 @@
-import { eq, inArray, isNotNull, lt, sum } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sum } from "drizzle-orm";
 import type { Config } from "../config";
 import type { Queries, Store } from "../database";
-import { attachments, directMessages, messages, storedMessageUsage } from "../database/schema";
+import { attachments, directAttachments, directMessages, messages, storedMessageUsage } from "../database/schema";
 import { bytesPerMiB, maxSupportedAttachmentMiB } from "../protocol";
 import { fail } from "../security/errors";
 
 const rowsPerSweep = 1000;
 const attachmentBytesPerSweep = maxSupportedAttachmentMiB * bytesPerMiB;
+
+/** Bytes of stored channel and direct message files, in total and sent by `senderId`. */
+export function attachmentUsage(db: Queries, senderId: string) {
+  const total = (size: unknown) => Number(size ?? 0);
+  return {
+    total: total(db.select({ size: sum(attachments.size) }).from(attachments).get()?.size) +
+      total(db.select({ size: sum(directAttachments.size) }).from(directAttachments).get()?.size),
+    account: total(db.select({ size: sum(attachments.size) }).from(messages)
+      .innerJoin(attachments, eq(attachments.messageId, messages.id)).where(eq(messages.senderId, senderId)).get()?.size) +
+      total(db.select({ size: sum(directAttachments.size) }).from(directAttachments).where(eq(directAttachments.senderId, senderId)).get()?.size),
+  };
+}
 
 export class MessageStorage {
   constructor(private readonly db: Store, private readonly config: Config["messaging"]) {}
@@ -43,6 +55,17 @@ export class MessageStorage {
       ids.push(id);
     }
     if (ids.length) this.db.delete(messages).where(inArray(messages.id, ids)).run();
+
+    const files = this.db.select({ messageId: directAttachments.messageId, position: directAttachments.position, size: directAttachments.size })
+      .from(directAttachments).where(lt(directAttachments.createdAt, this.directCutoff(now)))
+      .orderBy(directAttachments.createdAt).limit(rowsPerSweep).all();
+    let fileBytes = 0;
+    for (const [index, file] of files.entries()) {
+      fileBytes += file.size;
+      if (index && fileBytes > attachmentBytesPerSweep) break;
+      this.db.delete(directAttachments)
+        .where(and(eq(directAttachments.messageId, file.messageId), eq(directAttachments.position, file.position))).run();
+    }
 
     const { id, createdAt, deliveredAt } = directMessages;
     const stale = this.db.select({ id }).from(directMessages)

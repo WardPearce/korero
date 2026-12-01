@@ -109,6 +109,8 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const hostedWritesPerSource = Math.max(1, Math.floor(hostedWriteLimit / 4));
   let hostedWritesInProgress = 0;
   const attachmentPath = "/api/v1/chat/attachments";
+  const directAttachmentPath = "/api/v1/direct/attachments";
+  const uploadPaths = new Set([attachmentPath, directAttachmentPath]);
   const picturePath = "/api/v1/account/picture";
   const emojiPath = "/api/v1/emojis";
   const customEmojiInfo = { customEmojis: true, customEmojiLimits: {
@@ -190,14 +192,14 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
         if (path === hostedRegisterPath) hostedAccounts.requireOpenRegistration();
         limit(request, path === hostedRegisterPath);
       }
-      if ((path !== attachmentPath || request.method !== "POST") && (path !== emojiPath || request.method !== "POST") &&
+      if ((!uploadPaths.has(path) || request.method !== "POST") && (path !== emojiPath || request.method !== "POST") &&
           Number(request.headers.get("content-length")) > jsonBodyLimit(path, request.method)) fail("LIMIT");
     })
     // Bound every body by bytes read, not by the client's content-length, before it is parsed.
     // Attachment and profile picture routes authenticate first and apply their own limits.
     .onParse(async ({ request }) => {
       const path = new URL(request.url).pathname.replace(/\/$/, "");
-      if ((path === attachmentPath && request.method === "POST") || (path === picturePath && request.method === "PATCH") ||
+      if ((uploadPaths.has(path) && request.method === "POST") || (path === picturePath && request.method === "PATCH") ||
           (path === emojiPath && request.method === "POST")) return;
       const bodyLimit = jsonBodyLimit(path, request.method);
       if (!hostedWrite(path, request.method)) return readBoundedJson(request, bodyLimit, () => fail("LIMIT"), true);
@@ -314,6 +316,10 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       body: httpBodies.attachmentUpload,
       parse: parseAttachment,
     })
+    .post(directAttachmentPath, ({ request, body }) => realtime.uploadDirectAttachment(bearer(request), body), {
+      body: httpBodies.directAttachmentUpload,
+      parse: parseAttachment,
+    })
     .post(emojiPath, ({ request, body }) => realtime.uploadCustomEmoji(bearer(request), body), {
       body: httpBodies.customEmojiUpload,
       parse: ({ request }) => {
@@ -334,6 +340,12 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
       const session = bearer(request);
       attachmentDownloads.take(session.accountId);
       return realtime.downloadAttachment(session, query.connectionId, params.messageId, query.index ?? 0);
+    }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id,
+      index: t.Optional(t.Numeric({ minimum: 0, maximum: maxAttachmentsPerMessage - 1, multipleOf: 1 })) }) })
+    .get(directAttachmentPath + "/:messageId", ({ request, params, query }) => {
+      const session = bearer(request);
+      attachmentDownloads.take(session.accountId);
+      return realtime.downloadDirectAttachment(session, query.connectionId, params.messageId, query.index ?? 0);
     }, { params: t.Object({ messageId: id }), query: t.Object({ connectionId: id,
       index: t.Optional(t.Numeric({ minimum: 0, maximum: maxAttachmentsPerMessage - 1, multipleOf: 1 })) }) })
     .get("/api/v1/chat/link-preview", async ({ request, query }) => {

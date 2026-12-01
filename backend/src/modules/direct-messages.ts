@@ -1,18 +1,20 @@
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max, or } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import type { Config } from "../config";
-import type { Store } from "../database";
-import { accountIdentities, accounts, directMessages } from "../database/schema";
+import type { Queries, Store } from "../database";
+import { accountIdentities, accounts, directAttachments, directMessages } from "../database/schema";
 import type { Request } from "../protocol";
 import { fail } from "../security/errors";
 import { LiveMessageIndex } from "./live-message-index";
-import { MessageStorage } from "./message-storage";
+import { attachmentUsage, MessageStorage } from "./message-storage";
 
 type Send = Extract<Request, { type: "direct.send" }>["payload"];
 type Edit = Extract<Request, { type: "direct.edit" }>["payload"];
 type Cursor = Extract<Request, { type: "direct.history" }>["payload"]["before"];
 type EncryptedPacket = Pick<Send, "nonce" | "ciphertext" | "signature">;
 type DeliveredMessage = Pick<typeof directMessages.$inferSelect, "id" | "senderId" | "recipientId" | "createdAt">;
+/** A file the sender encrypted. The server sees only its size. */
+export type EncryptedFile = { size: number; data: Buffer };
 
 const pageSize = 10;
 const pendingPageSize = 100;
@@ -87,7 +89,7 @@ export class DirectMessages {
    * receives `direct.created` immediately. Otherwise the server queues the packet
    * until a recipient device fetches and acknowledges it.
    */
-  send(senderId: string, { accountId: recipientId, ...packet }: Send, delivered: boolean) {
+  send(senderId: string, { accountId: recipientId, ...packet }: Send, delivered: boolean, files: EncryptedFile[] = []) {
     this.validate(packet);
     const createdAt = Date.now();
     const message = { ...packet, senderId, recipientId, createdAt };
@@ -99,6 +101,7 @@ export class DirectMessages {
       }
       if (delivered) {
         if (this.checkStoredRetry(message)) return null;
+        if (files.length) this.storage.write((tx) => this.storeFiles(tx, message, files));
         this.remember(message);
         return message;
       }
@@ -112,14 +115,48 @@ export class DirectMessages {
         .where(and(eq(directMessages.senderId, senderId), eq(directMessages.recipientId, recipientId), isNull(directMessages.deliveredAt))).get()!;
       if (fromSender >= this.config.messaging.offline_delivery_per_sender) fail("LIMIT");
     }
-    const inserted = this.storage.write((tx) =>
-      tx.insert(directMessages).values({ ...message, deliveredAt: delivered ? createdAt : null })
-        .onConflictDoNothing().returning({ id: directMessages.id }).get());
+    const inserted = this.storage.write((tx) => {
+      const row = tx.insert(directMessages).values({ ...message, deliveredAt: delivered ? createdAt : null })
+        .onConflictDoNothing().returning({ id: directMessages.id }).get();
+      if (row && files.length) this.storeFiles(tx, message, files);
+      return row;
+    });
     if (!inserted) {
       if (!this.checkStoredRetry(message)) fail("CONFLICT");
       return null;
     }
     return message;
+  }
+
+  /** Stores a new message's files. A retry finds them already stored by the same sender for the same recipient. */
+  private storeFiles(tx: Queries, { id: messageId, senderId, recipientId, createdAt }: DeliveredMessage, files: EncryptedFile[]) {
+    const existing = tx.select({ senderId: directAttachments.senderId, recipientId: directAttachments.recipientId })
+      .from(directAttachments).where(eq(directAttachments.messageId, messageId)).get();
+    if (existing) {
+      if (existing.senderId !== senderId || existing.recipientId !== recipientId) fail("CONFLICT");
+      return;
+    }
+    const bytes = files.reduce((total, { size }) => total + size, 0);
+    const usage = attachmentUsage(tx, senderId);
+    if (usage.total + bytes > this.config.limits.stored_attachment_bytes ||
+        usage.account + bytes > this.config.limits.stored_attachment_bytes_per_account) fail("LIMIT");
+    tx.insert(directAttachments).values(files.map(({ size, data }, position) =>
+      ({ messageId, position, senderId, recipientId, createdAt, size, data }))).run();
+  }
+
+  /** The size of a file in a conversation the actor takes part in, or NOT_FOUND. */
+  attachmentSize(actorId: string, messageId: string, position: number) {
+    const { senderId, recipientId, createdAt } = directAttachments;
+    return this.db.select({ size: directAttachments.size }).from(directAttachments)
+      .where(and(eq(directAttachments.messageId, messageId), eq(directAttachments.position, position),
+        or(eq(senderId, actorId), eq(recipientId, actorId)), gte(createdAt, this.storage.directCutoff())))
+      .get()?.size ?? fail("NOT_FOUND");
+  }
+
+  /** The encrypted bytes of a file found with `attachmentSize`. */
+  attachmentData(messageId: string, position: number) {
+    return this.db.select({ data: directAttachments.data }).from(directAttachments)
+      .where(and(eq(directAttachments.messageId, messageId), eq(directAttachments.position, position))).get()?.data ?? fail("NOT_FOUND");
   }
 
   private checkStoredRetry(message: DeliveredMessage & EncryptedPacket) {
@@ -168,9 +205,15 @@ export class DirectMessages {
 
   /** Removes a packet the actor sent. Without persistence, `relay` lets the delete reach a recipient that already holds it. */
   delete(senderId: string, recipientId: string, id: string, relay: boolean) {
+    const files = this.db.delete(directAttachments).where(and(eq(directAttachments.messageId, id), eq(directAttachments.senderId, senderId),
+      eq(directAttachments.recipientId, recipientId))).returning({ position: directAttachments.position }).all();
     const removed = this.db.delete(directMessages).where(and(eq(directMessages.id, id), eq(directMessages.senderId, senderId),
       eq(directMessages.recipientId, recipientId))).returning({ id: directMessages.id }).get();
     if (removed) return;
+    if (files.length) {
+      this.live.delete(id);
+      return;
+    }
     this.liveMessage(senderId, recipientId, id, relay);
     this.live.delete(id);
   }

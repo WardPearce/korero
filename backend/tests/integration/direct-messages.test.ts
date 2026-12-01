@@ -200,3 +200,63 @@ test("senders edit and delete their own direct messages", async () => {
     expect(await recipient.rpc<Page>("direct.history", { accountId: alice.account.id })).toEqual({ messages: [], next: null });
   } finally { await server.cleanup(); }
 });
+
+for (const persistence of ["true", "false"]) {
+  test(`encrypted direct message files reach only the two accounts (persistence ${persistence})`, async () => {
+    const server = await fixture({ environment: { VOICE_MESSAGING_PERSISTENCE: persistence } });
+    try {
+      const alice = await server.owner();
+      const bob = await server.register("Bobby", testIdentity());
+      const carol = await server.register("Carol");
+      const sender = await server.ws(alice);
+      const recipient = await server.ws(bob);
+      const bystander = await server.ws(carol);
+      expect((sender.state as { directMessages?: unknown }).directMessages).toMatchObject({ canAttachFiles: true });
+      const accountId = bob.account.id;
+      const packet = envelope(accountId);
+      const first = randomBytes(40).toString("base64");
+      const second = randomBytes(29).toString("base64");
+      const upload = (body: object, access = alice.accessToken) => server.call<Receipt>("/api/v1/direct/attachments",
+        { connectionId: sender.state.connectionId, ...packet, files: [{ data: first }, { data: second }], ...body }, access);
+
+      // Each file must at least hold the nonce and tag around one byte.
+      expect((await upload({ files: [{ data: randomBytes(28).toString("base64") }] })).response.status).toBe(400);
+      const sent = await upload({});
+      expect(sent.response.status).toBe(200);
+      expect(sent.payload).toEqual({ messageId: packet.id, queued: false });
+      const event = await until(() => recipient.received.find(({ type }) => type === "direct.created"), Boolean);
+      expect(event?.payload).toMatchObject({ id: packet.id, ciphertext: packet.ciphertext });
+      // A retry with the same packet does not deliver or store it again.
+      expect((await upload({})).response.status).toBe(200);
+      await expect(sender.rpc("direct.send", { ...envelope(accountId), id: packet.id })).rejects.toThrow("CONFLICT");
+
+      const path = (socket: typeof sender, index = 0) =>
+        `/api/v1/direct/attachments/${packet.id}?connectionId=${socket.state.connectionId}&index=${index}`;
+      expect((await server.call<{ data: string }>(path(recipient, 1), undefined, bob.accessToken)).payload.data).toBe(second);
+      expect((await server.call<{ data: string }>(path(sender), undefined, alice.accessToken)).payload.data).toBe(first);
+      expect((await server.fail(path(recipient, 2), undefined, bob.accessToken)).status).toBe(404);
+      expect((await server.fail(path(bystander), undefined, carol.accessToken)).status).toBe(404);
+      // A connection belongs to its own session.
+      expect((await server.fail(path(sender), undefined, bob.accessToken)).status).toBe(403);
+
+      await sender.rpc("direct.delete", { accountId, id: packet.id });
+      expect((await server.fail(path(recipient), undefined, bob.accessToken)).status).toBe(404);
+    } finally { await server.cleanup(); }
+  });
+}
+
+test("direct message files need the attach files permission", async () => {
+  const server = await fixture();
+  try {
+    const owner = await server.owner();
+    const alice = await server.register("Alice");
+    const bob = await server.register("Bobby");
+    const permissions = { id: server.roleId("Member"), permissions: ["join", "text", "sendDirectMessages"] };
+    expect((await server.call("/api/v1/admin/roles/definition", permissions, owner.accessToken, "PATCH")).response.status).toBe(200);
+    const sender = await server.ws(alice);
+    expect((sender.state as { directMessages?: unknown }).directMessages).toMatchObject({ canSend: true, canAttachFiles: false });
+    const upload = await server.call("/api/v1/direct/attachments", { connectionId: sender.state.connectionId, ...envelope(bob.account.id),
+      files: [{ data: randomBytes(40).toString("base64") }] }, alice.accessToken);
+    expect(upload.response.status).toBe(403);
+  } finally { await server.cleanup(); }
+});

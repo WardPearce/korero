@@ -4,20 +4,23 @@
   import { onMount, tick, untrack } from "svelte";
   import ChatMessage from "./ChatMessage.svelte";
   import ChatComposer from "./ChatComposer.svelte";
-  import MessageEmbeds from "./embeds/MessageEmbeds.svelte";
+  import MessageMedia from "./MessageMedia.svelte";
+  import FileDropZone from "./FileDropZone.svelte";
+  import { directAttachments, downloadAttachment, sealAttachments, uploadDirectAttachments, type AttachmentRef, type SealedAttachments } from "#lib/chat/chat-attachments";
   import { followEmbeds } from "#lib/chat/follow-embeds";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
+  import LinkedText from "#lib/components/chat/LinkedText.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { directRequest, isSameDirectMessage, messageFrom, type DirectMessage, type DirectMessageChange,
     type DirectMessageReference } from "#lib/connection/client";
   import { archiveMessages, countSince, openConversation, watchConversation, withoutDeleted,
     type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
-  import { encodeDirectContent, type DirectCursor, type DirectPacket, type DirectPage, type DirectPeer } from "#lib/chat/direct-crypto";
+  import { encodeDirectContent, type DirectAttachment, type DirectCursor, type DirectPacket, type DirectPage, type DirectPeer } from "#lib/chat/direct-crypto";
   import { preferences } from "#lib/preferences";
   import { getWorkspace } from "#lib/workspace";
   import { watchPokes, type LoggedPoke } from "#lib/pokes/poke-log";
@@ -38,6 +41,7 @@
   const online = $derived(snapshot.presence.some((peer) => peer.accountId === accountId));
   const canSendDirectMessages = $derived(policy.canSend ?? snapshot.serverPermissions.includes("text"));
   const canSend = $derived(canSendDirectMessages && (online || policy.persistent || policy.offlineDelivery === true));
+  const canAttach = $derived(policy.canAttachFiles === true);
   let peer = $state.raw<DirectPeer>();
   let conversation = $state.raw<OpenedConversation["conversation"]>();
   let mode = $state<"loading" | "unverified" | "verified" | "error">("loading");
@@ -46,12 +50,14 @@
   let confirmation = $state("");
   let verificationError = $state("");
   let verificationPending = $state(false);
-  let retry: { content: string; packet: DirectPacket } | undefined;
+  type Draft = { text: string; html?: string; stickerId?: string; files: readonly File[] };
+  /** The last draft that failed to send, encrypted once so a retry sends the same packet and files. */
+  let retry: { draft: Draft; packet: DirectPacket; sealed?: SealedAttachments } | undefined;
   let externalUrl = $state("");
   let pending = $state(false);
   let error = $state("");
   /** The sent message loaded into the composer for editing. */
-  let editing = $state.raw<{ message: DirectMessageReference; text: string; html?: string } | null>(null);
+  let editing = $state.raw<{ message: DirectMessageReference; text: string; html?: string; attachments?: DirectAttachment[] } | null>(null);
   let historyLoaded = $state(false);
   let historyReady = $state(false);
   let changesDuringHistory: DirectMessageChange[] | undefined;
@@ -66,6 +72,7 @@
   /** Packets that failed verification or decryption. They are shown but never archived. */
   let failed = $state.raw<DirectMessage[]>([]);
   let highlighted = $state<string | null>(null);
+  let composer = $state<ReturnType<typeof ChatComposer>>();
   const ownId = $derived(snapshot.account.id);
   // The conversation belongs to the session it opened in. A reconnect remounts it.
   const scope = untrack(() => ({ serverId: workspace.serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId }));
@@ -302,13 +309,23 @@
     externalUrl = "";
   }
 
+  async function downloadFile(file: AttachmentRef) {
+    error = "";
+    try {
+      await downloadAttachment(file);
+    } catch (cause) {
+      error = messageFrom(cause);
+    }
+  }
+
   function fits(content: string) {
     return new TextEncoder().encode(content).length <= policy.maxBytes;
   }
 
-  async function edit(message: DirectMessageReference, text: string, html?: string) {
+  async function edit(message: DirectMessageReference, text: string, html?: string, attachments?: DirectAttachment[]) {
     if (!conversation || !canSend || pending) return false;
-    const content = encodeDirectContent(text, html);
+    // The files stay; only the text changes.
+    const content = encodeDirectContent(text, html, undefined, attachments);
     if (!fits(content)) {
       error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
       return false;
@@ -330,19 +347,35 @@
     await directRequest(scope.connectionId, "direct.delete", { accountId, id: message.id });
   }
 
-  async function send(text: string, html?: string, stickerId?: string) {
-    if ((mode !== "verified" && mode !== "unverified") || !conversation || !canSend || pending || (!text && !stickerId)) return false;
-    const content = encodeDirectContent(text, html, stickerId);
-    if (!fits(content)) {
+  function sameDraft(a: Draft, b: Draft) {
+    return a.text === b.text && a.html === b.html && a.stickerId === b.stickerId &&
+      a.files.length === b.files.length && a.files.every((file, index) => file === b.files[index]);
+  }
+
+  async function send(text: string, html?: string, stickerId?: string, files: File[] = []) {
+    if ((mode !== "verified" && mode !== "unverified") || !conversation || !canSend || pending || (!text && !stickerId && !files.length)) return false;
+    if (files.length && !canAttach) return false;
+    const draft: Draft = { text, html, stickerId, files };
+    if (!files.length && !fits(encodeDirectContent(text, html, stickerId))) {
       error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
       return false;
     }
     pending = true;
     error = "";
     try {
-      const packet = retry?.content === content ? retry.packet : await conversation.encrypt(content);
-      retry = { content, packet };
-      await directRequest(scope.connectionId, "direct.send", packet);
+      let prepared = retry && sameDraft(retry.draft, draft) ? retry : undefined;
+      if (!prepared) {
+        const sealed = files.length ? await sealAttachments(files) : undefined;
+        const content = encodeDirectContent(text, html, stickerId, sealed?.attachments);
+        if (!fits(content)) {
+          error = t("dm.conversation.tooLong", { bytes: policy.maxBytes });
+          return false;
+        }
+        prepared = { draft, packet: await conversation.encrypt(content), sealed };
+        retry = prepared;
+      }
+      if (prepared.sealed) await uploadDirectAttachments(workspace.serverOrigin, scope.connectionId, prepared.packet, prepared.sealed.data);
+      else await directRequest(scope.connectionId, "direct.send", prepared.packet);
       retry = undefined;
       highlighted = null;
       await scrollToBottom();
@@ -384,7 +417,9 @@
 </header>
 
 {#if (mode === "verified" || mode === "unverified") && conversation}
-  <section class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}>
+  <FileDropZone class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}
+    label={$_("dm.conversation.dropFiles", { name: peerName })}
+    accepts={() => composer?.acceptsFiles() ?? false} ondropfiles={(files) => composer?.dropFiles(files)}>
     <div class="chat-log" data-infinite-wrapper {@attach attachLog} role="log" aria-label={$_("dm.conversation.log")}>
       {#if historyReady}
         <OlderMessages available={hasOlder || !archiveReady || (policy.persistent && !historyLoaded)} load={loadOlder} />
@@ -396,7 +431,11 @@
           <p class="poke-line">
             <BellRing size={14} aria-hidden="true" />
             <span class="min-w-0 wrap-anywhere">
-              {poke.message ? $_("dm.conversation.pokeMessage", { text: pokeText, message: poke.message }) : pokeText}
+              {#if poke.message}
+                <!-- The message goes in as a marker so its links stay clickable inside the translated wording. -->
+                {@const [before, after = ""] = $_("dm.conversation.pokeMessage", { text: pokeText, message: "\u0000" }).split("\u0000")}
+                {before}<LinkedText text={poke.message} onlink={confirmLink} />{after}
+              {:else}{pokeText}{/if}
             </span>
             <time datetime={new Date(poke.createdAt).toISOString()}>{$messageTime.format(poke.createdAt)}</time>
           </p>
@@ -408,14 +447,21 @@
         {#if content}
           <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
             editing={editing?.message.id === message.id}
-            onedit={own && canSendDirectMessages && !content.stickerId ? () => { editing = { message, text: content.text, html: content.html }; } : undefined}
+            onedit={own && canSendDirectMessages && !content.stickerId
+              ? () => { editing = { message, text: content.text, html: content.html, attachments: content.attachments }; } : undefined}
             ondelete={own ? () => remove(message) : undefined}>
             {#if content.stickerId}
               <StickerMessage stickerId={content.stickerId} />
             {:else}
               <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
             {/if}
-            <MessageEmbeds text={content.text} html={content.html} origin={workspace.serverOrigin} onlink={confirmLink} />
+            <MessageMedia text={content.text} html={content.html} origin={workspace.serverOrigin} onlink={confirmLink}
+              attachments={content.attachments?.length ? {
+                source: directAttachments(workspace.serverOrigin, scope.connectionId, message.id, content.attachments),
+                names: content.attachments.map(({ name }) => name),
+                disabled: false,
+                ondownload: (file) => void downloadFile(file),
+              } : undefined} />
           </ChatMessage>
         {:else}
           <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>
@@ -438,11 +484,11 @@
     {:else if !online}
       <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineQueued")}</p>
     {/if}
-    <ChatComposer enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, send }} autofocus={!focus}
-      editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html } : undefined}
+    <ChatComposer bind:this={composer} enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, canAttach, send }} autofocus={!focus}
+      editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html, attachment: Boolean(editing.attachments?.length) } : undefined}
       oncanceledit={() => { editing = null; }}
-      onsaveedit={(text, html) => editing ? edit(editing.message, text, html) : Promise.resolve(false)} />
-  </section>
+      onsaveedit={(text, html) => editing ? edit(editing.message, text, html, editing.attachments) : Promise.resolve(false)} />
+  </FileDropZone>
   <Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title={$_("dm.conversation.externalTitle")}
     description={$_("dm.conversation.externalDescription")}>
     {#snippet icon()}<ExternalLink size={20} aria-hidden="true" />{/snippet}

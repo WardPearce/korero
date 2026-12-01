@@ -141,6 +141,25 @@ export const directMessages = sqliteTable("direct_messages", {
   index("direct_messages_retention").on(table.createdAt),
   index("direct_messages_delivered").on(table.deliveredAt).where(sql`${table.deliveredAt} IS NOT NULL`),
 ]);
+/**
+ * Encrypted files sent with a direct message. Only the sender and recipient hold the keys, which travel inside the
+ * message ciphertext. Rows outlive a delivered packet when the server does not persist messages, so they are not tied
+ * to `direct_messages` and are removed with the message or at the direct message cutoff.
+ */
+export const directAttachments = sqliteTable("direct_attachments", {
+  messageId: text("message_id").notNull(),
+  /** The file's place in its message, from 0. */
+  position: integer().notNull(),
+  senderId: text("sender_id").notNull().references(() => accounts.id),
+  recipientId: text("recipient_id").notNull().references(() => accounts.id),
+  createdAt: integer("created_at").notNull(),
+  size: integer().notNull(),
+  data: blob({ mode: "buffer" }).notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.messageId, table.position] }),
+  index("direct_attachments_sender").on(table.senderId),
+  index("direct_attachments_retention").on(table.createdAt),
+]);
 export const auditEvents = sqliteTable("audit", {
   id: integer().primaryKey(), actorId: text("actor_id").references(() => accounts.id), action: text().notNull(),
   targetId: text("target_id"), createdAt: integer("created_at").notNull(),

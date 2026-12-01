@@ -1347,6 +1347,7 @@
     "peopleCount_other": "people",
     "conversation": {
       "contact": "Contact",
+      "dropFiles": "Drop files to send encrypted to {{name}}",
       "conversation": "Conversation",
       "pokeOffline": "{{name}} is offline, so they can't be poked",
       "pokeWait": "Poke again in {{seconds}}s",

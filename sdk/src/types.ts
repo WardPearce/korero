@@ -107,7 +107,8 @@ export interface Snapshot {
   customEmojis?: CustomEmoji[];
   canSendText?: boolean;
   canAttachFiles?: boolean;
-  directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; canSend?: boolean };
+  /** `canAttachFiles` is absent on servers without encrypted direct message files. */
+  directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; canSend?: boolean; canAttachFiles?: boolean };
   /** The server accepts a message ID alongside a history timestamp. */
   messageHistoryCursor?: boolean;
   pokeMaxLength?: number;

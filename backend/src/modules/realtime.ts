@@ -7,17 +7,17 @@ import { audit, builtInRoleIds, channelPermissions, defaultPermissions, DEFAULT_
 import { accountRoleIds } from "./auth";
 import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions,
   hostedAccounts, hostedAccountUsage, storedMessageUsage } from "../database/schema";
-import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAfkTimeoutMinutes, defaultAttachmentMiB, maxAfkTimeoutMinutes, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request, version } from "../protocol";
+import { attachmentDataLength, bytesPerMiB, customReaction, directAttachmentOverhead, decode, defaultAfkTimeoutMinutes, defaultAttachmentMiB, maxAfkTimeoutMinutes, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request, version } from "../protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "../security/errors";
 import { sanitizeChatHtml } from "../security/html";
 import { PasswordWork } from "../security/work";
 import { Auth, banExpiry, isBanned, type Account, type Session } from "./auth";
 import { CustomEmojis } from "./custom-emojis";
-import { DirectMessages } from "./direct-messages";
+import { DirectMessages, type EncryptedFile } from "./direct-messages";
 import { LiveMessageIndex, liveMessageLifetime } from "./live-message-index";
 import { Media, type VideoSource, type WhisperRoute } from "./media";
 import { MessageSearch } from "./message-search";
-import { MessageStorage } from "./message-storage";
+import { attachmentUsage, MessageStorage } from "./message-storage";
 
 type Channel = typeof channels.$inferSelect;
 type Socket = { sendText(data: string): number; ping(data: Buffer): number; close(code?: number, reason?: string): unknown; terminate(): unknown };
@@ -909,7 +909,7 @@ export class Realtime {
     const { limits, messaging, server } = this.config;
     const bytes = (value: unknown) => Number(value ?? 0);
     const messageBytes = this.db.select({ bytes: storedMessageUsage.bytes }).from(storedMessageUsage).get()?.bytes ?? 0;
-    const attachmentBytes = bytes(this.db.select({ size: sum(attachments.size) }).from(attachments).get()?.size);
+    const attachmentBytes = attachmentUsage(this.db, "").total;
     const hostedBytes = this.db.select({ bytes: hostedAccountUsage.bytes }).from(hostedAccountUsage).get()?.bytes ?? 0;
     const hosted = this.db.select({ total: count() }).from(hostedAccounts).get()?.total ?? 0;
     const [[databaseBytes] = []] = this.db.values<[number]>(sql`select page_count * page_size from pragma_page_count(), pragma_page_size()`);
@@ -988,7 +988,8 @@ export class Realtime {
       canSendText,
       canAttachFiles: canSendText && this.allowed(account, "attachFiles", joinedChannel),
       directMessages: { maxBytes: this.directMessages.maxBytes, persistent: this.config.messaging.persistence,
-        offlineDelivery: true, canSend: this.allowed(account, "sendDirectMessages") },
+        offlineDelivery: true, canSend: this.allowed(account, "sendDirectMessages"),
+        canAttachFiles: this.allowed(account, "sendDirectMessages") && this.allowed(account, "attachFiles") },
       pokeMaxLength,
       canShareScreen: canSpeak && this.allowed(account, "shareScreen", joinedChannel),
       canUseCamera: canSpeak && this.allowed(account, "useCamera", joinedChannel),
@@ -1669,11 +1670,9 @@ export class Realtime {
     if (this.config.messaging.persistence) {
       this.messageStorage.write((tx) => {
         if (files.length) {
-          const used = Number(tx.select({ size: sum(attachments.size) }).from(attachments).get()?.size ?? 0);
-          if (used + fileBytes > this.config.limits.stored_attachment_bytes) fail("LIMIT");
-          const usedByAccount = Number(tx.select({ size: sum(attachments.size) }).from(messages)
-            .innerJoin(attachments, eq(attachments.messageId, messages.id)).where(eq(messages.senderId, senderId)).get()?.size ?? 0);
-          if (usedByAccount + fileBytes > this.config.limits.stored_attachment_bytes_per_account) fail("LIMIT");
+          const used = attachmentUsage(tx, senderId);
+          if (used.total + fileBytes > this.config.limits.stored_attachment_bytes) fail("LIMIT");
+          if (used.account + fileBytes > this.config.limits.stored_attachment_bytes_per_account) fail("LIMIT");
         }
         tx.insert(messages).values(message).run();
         if (files.length) tx.insert(attachments).values(files.map((file, position) => ({ messageId: message.id, position, ...file }))).run();
@@ -1719,6 +1718,41 @@ export class Realtime {
       if (!data.length || data.toString("base64") !== encoded || !name.trim()) fail("INVALID_REQUEST");
       return { name, size: data.length, data };
     }));
+  }
+
+  private sendDirect(actor: Account, payload: Extract<Request, { type: "direct.send" }>["payload"], files: EncryptedFile[] = []) {
+    const { accountId, id } = payload;
+    this.require(actor, "sendDirectMessages");
+    if (files.length) this.require(actor, "attachFiles");
+    this.messageRate.take(actor.id);
+    this.directMessages.peer(actor.id, accountId);
+    if (isBanned(this.db, accountId)) fail("NOT_FOUND");
+    const recipients = this.activeDevices(accountId);
+    const message = this.directMessages.send(actor.id, payload, recipients.length > 0, files);
+    if (message) this.broadcast([...this.activeDevices(actor.id), ...recipients], "direct.created", message);
+    return { messageId: id, queued: !recipients.length };
+  }
+
+  /** Sends a direct message packet with files the sender encrypted. Each file may exceed the plaintext limit by the encryption overhead. */
+  uploadDirectAttachment(session: Session, payload: typeof httpBodies.directAttachmentUpload.static) {
+    const peer = this.attachmentPeer(session, payload.connectionId);
+    const maxBytes = this.maxAttachmentBytes + directAttachmentOverhead;
+    const { files, connectionId: _, ...packet } = payload;
+    if (files.some(({ data }) => data.length > attachmentDataLength(maxBytes))) this.attachmentTooLarge();
+    return this.sendDirect(peer.account!, packet, files.map(({ data: encoded }) => {
+      const data = Buffer.from(encoded, "base64");
+      if (data.length > maxBytes) this.attachmentTooLarge();
+      if (data.length <= directAttachmentOverhead || data.toString("base64") !== encoded) fail("INVALID_REQUEST");
+      return { size: data.length, data };
+    }));
+  }
+
+  /** An encrypted direct message file, for the sender or recipient. */
+  downloadDirectAttachment(session: Session, connectionId: string, messageId: string, index = 0) {
+    this.attachmentPeer(session, connectionId);
+    const size = this.directMessages.attachmentSize(session.accountId, messageId, index);
+    this.attachmentDownloadRate.take(session.accountId, size);
+    return { data: this.directMessages.attachmentData(messageId, index).toString("base64") };
   }
 
   attachmentTooLarge(): never {
@@ -2071,17 +2105,7 @@ export class Realtime {
       case "direct.peer": return this.directMessages.identities(actor.id, request.payload.accountId);
       case "direct.inbox": return this.directMessages.inbox(actor.id);
       case "direct.history": return this.directMessages.history(actor.id, request.payload.accountId, request.payload.before);
-      case "direct.send": {
-        const { accountId, id } = request.payload;
-        this.require(actor, "sendDirectMessages");
-        this.messageRate.take(actor.id);
-        this.directMessages.peer(actor.id, accountId);
-        if (isBanned(this.db, accountId)) fail("NOT_FOUND");
-        const recipients = this.activeDevices(accountId);
-        const message = this.directMessages.send(actor.id, request.payload, recipients.length > 0);
-        if (message) this.broadcast([...this.activeDevices(actor.id), ...recipients], "direct.created", message);
-        return { messageId: id, queued: !recipients.length };
-      }
+      case "direct.send": return this.sendDirect(actor, request.payload);
       case "direct.edit": {
         const { accountId } = request.payload;
         this.require(actor, "sendDirectMessages");
