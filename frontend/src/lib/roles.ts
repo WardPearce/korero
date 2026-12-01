@@ -24,6 +24,18 @@ export function roleName(catalog: readonly RoleSummary[] | undefined, id: string
  * nor marked "Do not display". Undefined when no held role qualifies.
  */
 export function displayedRole(catalog: readonly RoleSummary[] | undefined, member: { role?: string; roles?: readonly string[] }) {
-  const held = member.roles ?? (member.role ? [member.role] : []);
-  return held.find((id) => !isBaseRole(id) && !catalog?.find((role) => role.id === id)?.badgeHidden);
+  return heldRoles(member).find((id) => !isBaseRole(id) && !isHidden(catalog, id));
+}
+
+/** The IDs of every role the member holds, highest rank first, leaving out roles marked "Do not display". */
+export function visibleRoles(catalog: readonly RoleSummary[] | undefined, member: { role?: string; roles?: readonly string[] }) {
+  return heldRoles(member).filter((id) => !isHidden(catalog, id));
+}
+
+function heldRoles(member: { role?: string; roles?: readonly string[] }) {
+  return member.roles ?? (member.role ? [member.role] : []);
+}
+
+function isHidden(catalog: readonly RoleSummary[] | undefined, id: string) {
+  return Boolean(catalog?.find((role) => role.id === id)?.badgeHidden);
 }

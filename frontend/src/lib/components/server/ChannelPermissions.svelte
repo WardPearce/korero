@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { onMount } from "svelte";
   import { Check, Lock, RotateCcw, X } from "@lucide/svelte";
@@ -115,8 +116,8 @@
         <Button type="button" size="sm" variant="outline" aria-pressed={entry.id === selectedRole}
           onclick={() => { selectedRole = entry.id; }}>
           {entry.name}
-          {#if count}<span class="override-count" title={$_("channelPermissions.changedCount", { count })}>{count}</span>{/if}
-          {#if hasUnsaved(entry.id)}<span class="unsaved-dot" title={$_("channelPermissions.unsaved")}><span class="sr-only">{$_("channelPermissions.unsaved")}</span></span>{/if}
+          {#if count}<Tooltip text={$_("channelPermissions.changedCount", { count })}>{#snippet child({ props })}<span {...props} class="override-count">{count}</span>{/snippet}</Tooltip>{/if}
+          {#if hasUnsaved(entry.id)}<Tooltip text={$_("channelPermissions.unsaved")}>{#snippet child({ props })}<span {...props} class="unsaved-dot"><span class="sr-only">{$_("channelPermissions.unsaved")}</span></span>{/snippet}</Tooltip>{/if}
         </Button>
       {/each}
     </div>

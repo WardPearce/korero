@@ -3,7 +3,7 @@
 The SvelteKit client builds to `frontend/dist`. Electron packages those assets for
 desktop. Capacitor copies the same build into the Android and iOS projects.
 The client connects to a separately deployed Bun/Elysia and mediasoup server
-using the [v1 protocol](protocol.md).
+using the [v2 protocol](protocol.md).
 
 The [TypeScript SDK](../sdk/) provides the HTTP client, identity and direct-message
 cryptography, and browser and mobile sessions. The Svelte client subscribes to SDK

@@ -45,7 +45,7 @@ export const CustomEmojiNode = Node.create<CustomEmojiNodeOptions>({
         const image = document.createElement("img");
         image.src = source;
         image.alt = label;
-        image.title = label;
+        image.dataset.tooltip = label;
         image.draggable = false;
         dom.replaceChildren(image);
       });

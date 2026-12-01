@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
+  import { messageTime } from "#lib/time-format";
   import { CornerUpLeft, Pin, SmilePlus } from "@lucide/svelte";
   import { swipeable, type SwipeEndEventDetail } from "@svelte-put/swipeable";
   import type { Snippet } from "svelte";
@@ -9,7 +11,8 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
-  import { messageFrom, messageTime, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
+  import MemberMenu from "#lib/components/server/MemberMenu.svelte";
+  import { messageFrom, type Channel, type Member, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
   import { parseCustomReaction } from "#lib/chat/custom-emojis";
   import { getWorkspace } from "#lib/workspace";
   import CustomEmojiImage from "./CustomEmojiImage.svelte";
@@ -17,7 +20,7 @@
   type MessageHeader = { senderId: string; createdAt: number; editedAt?: number | null };
 
   let { message, messageId, highlighted = false, mentioned = false, pinned = false, previous, name, showProfilePicture = true, editing = false,
-    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, children }: {
+    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, onmention, sender, children }: {
     message: MessageHeader;
     messageId?: string;
     highlighted?: boolean;
@@ -41,6 +44,13 @@
     onedit?: () => void;
     ondelete?: () => Promise<void>;
     onpin?: () => void;
+    /** Inserts a mention of the sender into the composer; the name is plain text without it. */
+    onmention?: () => void;
+    /**
+     * Right-clicking the sender's name opens their member menu when set. `member` and `channel` are their live
+     * connection and its channel, when they are connected.
+     */
+    sender?: { member?: Member; channel?: Channel; disabled?: boolean };
     children: Snippet;
   } = $props();
 
@@ -147,12 +157,27 @@
     {/if}
     <div class="chat-content">
       <div class={["chat-meta", { "sr-only": grouped && !display.value.showTimestamps && !pinned }]}>
-        <strong class={grouped ? "sr-only" : undefined}>{name}</strong>
+        {#if sender && !grouped}
+          <!-- Keeps a touch long-press on the name from also opening the message menu. -->
+          <div class="chat-author-menu" role="presentation" onpointerdown={(event) => event.stopPropagation()}>
+            <MemberMenu accountId={message.senderId} displayName={name} member={sender.member} channel={sender.channel} disabled={sender.disabled}>
+              {#snippet trigger(props)}
+                <button {...props} type="button" class="chat-author" aria-haspopup="menu"
+                  aria-label={onmention ? $_("chat.message.mention", { name }) : undefined}
+                  onclick={onmention}><strong>{name}</strong></button>
+              {/snippet}
+            </MemberMenu>
+          </div>
+        {:else if onmention && !grouped}
+          <button type="button" class="chat-author" aria-label={$_("chat.message.mention", { name })} onclick={onmention}><strong>{name}</strong></button>
+        {:else}
+          <strong class={grouped ? "sr-only" : undefined}>{name}</strong>
+        {/if}
         {#if pinned}
           <span class="chat-pin-tag"><Pin size={11} strokeWidth={2.5} aria-hidden="true" />{$_("chat.message.pinned")}</span>
         {/if}
         {#if display.value.showTimestamps}
-          <time datetime={new Date(message.createdAt).toISOString()}>{messageTime.format(message.createdAt)}</time>
+          <time datetime={new Date(message.createdAt).toISOString()}>{$messageTime.format(message.createdAt)}</time>
         {/if}
       </div>
       <div class="chat-body">
@@ -163,7 +188,8 @@
           {#each reactions as reaction (reaction.emoji)}
             {@const customId = parseCustomReaction(reaction.emoji)}
             {@const label = reactionLabel(reaction.emoji)}
-            <button type="button" class="chat-reaction" aria-pressed={reaction.me} disabled={!onreact}
+            <Tooltip text={label}>{#snippet child({ props })}
+            <button {...props} type="button" class="chat-reaction" aria-pressed={reaction.me} disabled={!onreact}
               aria-label={$_(reaction.me ? "chat.message.reactionMine" : "chat.message.reaction", { emoji: label, count: reaction.count })}
               onclick={() => toggleReaction(reaction.emoji)}>
               {#if customId}
@@ -177,6 +203,7 @@
               {/if}
               <span aria-hidden="true">{reaction.count}</span>
             </button>
+            {/snippet}</Tooltip>
           {/each}
           {#if onreact}
             <EmojiPicker bind:open={reactionPickerOpen} label={$_("chat.message.addReaction")} side="top" align="start" triggerClass="chat-reaction add-reaction"
@@ -347,6 +374,9 @@
   }
   .chat-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
   .chat-meta strong, .chat-body :global(p) { overflow-wrap: anywhere; }
+  .chat-author { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+  .chat-author:hover strong { text-decoration: underline; }
+  .chat-author-menu { display: contents; }
   .chat-meta time { color: var(--muted-foreground); font-size: var(--type-small); }
   .chat-body { min-width: 0; }
   .chat-body :global(p) { white-space: pre-wrap; }

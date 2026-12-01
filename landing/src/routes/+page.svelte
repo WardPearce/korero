@@ -37,13 +37,13 @@
 	const pillars = [
 		{
 			title: 'Voice that feels like the same room',
-			body: 'Hop between channels and just talk. Use an open mic, push-to-talk or toggle-to-talk, with shortcuts that keep working while you are in a game. Whisper to another channel without leaving your own.',
-			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel.'
+			body: 'Hop between channels and just talk. Let automatic voice activation decide when you are speaking, or use push-to-talk or toggle-to-talk with shortcuts that keep working while you are in a game. Noise suppression keeps the fan and the keyboard out of it. Whisper to another channel without leaving your own.',
+			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. DeepFilterNet3 noise suppression on desktop.'
 		},
 		{
 			title: 'Show your screen and your face',
-			body: 'Share a window or your whole display with its sound, and turn your camera on at the same time. Check the preview first, then go live when you are ready.',
-			tech: 'Screenshare up to 1440p with source audio, VP8 camera up to 6 Mbit/s.'
+			body: 'Share a window or your whole display with its sound, or pick just the apps you want heard and set how loud each one is. Turn your camera on at the same time, and pop a stream out into its own window to watch.',
+			tech: 'Screenshare up to 1440p with source audio, per-app audio on Windows 11 and Linux, VP8 camera up to 6 Mbit/s.'
 		},
 		{
 			title: 'Private messages stay private',
@@ -55,7 +55,7 @@
 	const extras: { title: string; body: string; tech?: string }[] = [
 		{
 			title: 'No sign-up, no password',
-			body: 'Your identity is created on your device. Back it up with an optional account, or link your phone by scanning a QR code.',
+			body: 'Your identity is created on your device. Back it up with an optional account and a recovery code, or link your phone by scanning a QR code. See every signed-in device and sign out the ones you do not recognise.',
 			tech: 'An Ed25519 key pair per identity.'
 		},
 		{
@@ -63,12 +63,12 @@
 			body: 'Nest channels, lock them with a password, and drag yourself between them. Set who can do what, per role and per channel.'
 		},
 		{
-			title: 'Moderation with a paper trail',
-			body: 'Guest, Member and Moderator roles, plus your own. Mute, move, kick and ban, and see every change in the audit log.'
+			title: 'Roles that fit your crowd',
+			body: 'Give people as many roles as they need, rename any of them, even the built-in ones, and choose which show up as badges. Mute, move, kick and ban, and see every change in the audit log.'
 		},
 		{
-			title: 'Chat with formatting and files',
-			body: 'Bold, quotes, code blocks, emoji and attachments. You decide how big files can be and how much space they take.',
+			title: 'Chat that keeps up',
+			body: 'Formatting, replies, reactions, mentions, pins and search. Links unfurl into previews, including posts from X. Send up to ten files at once, and you decide how big they can be.',
 			tech: 'Up to 32 MiB per file, with storage limits per server and per account.'
 		},
 		{
@@ -76,8 +76,8 @@
 			body: 'Keep messages for a week, a year, or not at all. Everything lives in one folder on your machine, so backups are a copy away.'
 		},
 		{
-			title: 'Away when you need a minute',
-			body: 'Go AFK with a short note so people know when you will be back.'
+			title: 'Make it yours',
+			body: 'Upload your own emojis and stickers for the server, compose your own app sounds, and go AFK with a short note so people know when you will be back.'
 		}
 	];
 

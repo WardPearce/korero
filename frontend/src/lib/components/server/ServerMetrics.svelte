@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
+  import { timeOptions } from "#lib/time-format";
   import { onMount } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
@@ -12,7 +14,7 @@
   let metrics = $state.raw<Metrics | null>(null);
   let loading = false;
   let error = $state("");
-  const formatTime = $derived(new Intl.DateTimeFormat($locale, { timeStyle: "medium" }));
+  const formatTime = $derived(new Intl.DateTimeFormat($locale, { timeStyle: "medium", ...$timeOptions }));
 
   onMount(() => {
     void load();
@@ -121,7 +123,9 @@
     <section class="admin-panel">
       <div class="panel-heading">
         <div><h3>{$_("metrics.storage")}</h3><p class="field-hint">{$_("metrics.storageHint")}</p></div>
-        <span class="panel-count" title={$_("metrics.databaseHint")}>{$_("metrics.database", { size: formatBytes(storage.database.bytes) })}</span>
+        <Tooltip text={$_("metrics.databaseHint")}>{#snippet child({ props })}
+          <span {...props} class="panel-count">{$_("metrics.database", { size: formatBytes(storage.database.bytes) })}</span>
+        {/snippet}</Tooltip>
       </div>
       <div class="meter-list">
         {#each budgets as budget (budget.label)}

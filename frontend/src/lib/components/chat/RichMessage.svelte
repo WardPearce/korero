@@ -1,5 +1,6 @@
 <script lang="ts">
   import { _, locale } from "#lib/i18n";
+  import { timeFormat, timeOptions } from "#lib/time-format";
   import { chatLinkUrl, sanitizeChatMarkup } from "#lib/chat/rich-chat";
   import { hasTimestamps, refreshRelativeTimestamps, renderTimestamps } from "#lib/chat/chat-timestamps";
   import { parseMention, type MentionKind } from "#lib/chat/mentions";
@@ -19,14 +20,14 @@
   const timestamps = $derived(hasTimestamps(text));
   const links = $derived(/\b(?:https?:\/\/|www\.)/i.test(text));
   const workspace = getWorkspace();
-  const editedTitle = $derived(edited ? $_("chat.edited", { date: new Date(edited).toLocaleString($locale) }) : "");
+  const editedTitle = $derived(edited ? $_("chat.edited", { date: new Date(edited).toLocaleString($locale, $timeOptions) }) : "");
 
   /** Puts the label in the last paragraph or list item so it flows after the text; after a code block it sits below. */
   function appendEditedLabel(fragment: DocumentFragment, inline: boolean) {
     if (!editedTitle) return;
     const label = document.createElement("span");
     label.className = "chat-edited";
-    label.title = editedTitle;
+    label.dataset.tooltip = editedTitle;
     let target: Element | null = fragment.lastElementChild;
     while (target?.lastElementChild && /^(UL|OL|LI|BLOCKQUOTE)$/.test(target.tagName)) target = target.lastElementChild;
     if (!inline && target && /^(P|LI)$/.test(target.tagName)) target.append(label);
@@ -83,7 +84,7 @@
         image.className = "custom-emoji";
         image.src = source;
         image.alt = span.textContent ?? "";
-        image.title = image.alt;
+        image.dataset.tooltip = image.alt;
         image.draggable = false;
         span.replaceChildren(image);
       });
@@ -102,7 +103,7 @@
   function renderMessage(element: HTMLElement) {
     const fragment = formatted ? formatted.cloneNode(true) as DocumentFragment : document.createDocumentFragment();
     if (!formatted) fragment.append(text);
-    renderTimestamps(fragment);
+    renderTimestamps(fragment, $timeFormat);
     const hasCustomEmojis = renderCustomEmojis(fragment);
     element.classList.toggle("emoji-only", hasCustomEmojis && emojiOnly(fragment));
     appendEditedLabel(fragment, !formatted);
@@ -138,9 +139,9 @@
 {:else if (links || timestamps) && text}
   <p class="rich-message" {@attach renderMessage}></p>
 {:else if text}
-  <p>{text}{#if edited}<span class="chat-edited" title={editedTitle}></span>{/if}</p>
+  <p>{text}{#if edited}<span class="chat-edited" data-tooltip={editedTitle}></span>{/if}</p>
 {:else if edited}
-  <p><span class="chat-edited" title={editedTitle}></span></p>
+  <p><span class="chat-edited" data-tooltip={editedTitle}></span></p>
 {/if}
 
 <style>

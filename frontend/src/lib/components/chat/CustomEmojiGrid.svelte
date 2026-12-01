@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import type { CustomEmoji } from "korero-chat/source";
   import { SvelteSet } from "svelte/reactivity";
   import CustomEmojiImage from "./CustomEmojiImage.svelte";
@@ -31,7 +32,8 @@
 <div class={["custom-grid", size]}>
   {#each items as item (item.id)}
     {@const name = label(item)}
-    <button type="button" class="custom-item" aria-label={name} title={name} onclick={() => onpick(item)} {@attach reveal(item.id)}>
+    <Tooltip text={name}>{#snippet child({ props })}
+    <button {...props} type="button" class="custom-item" aria-label={name} onclick={() => onpick(item)} {@attach reveal(item.id)}>
       {#if visible.has(item.id)}
         <CustomEmojiImage id={item.id} alt={name}>
           {#snippet fallback()}<span class="custom-placeholder" aria-hidden="true"></span>{/snippet}
@@ -40,6 +42,7 @@
         <span class="custom-placeholder" aria-hidden="true"></span>
       {/if}
     </button>
+    {/snippet}</Tooltip>
   {/each}
 </div>
 

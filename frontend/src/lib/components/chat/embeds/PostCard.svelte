@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { Heart, MessageCircle, Repeat2 } from "@lucide/svelte";
   import { _, locale } from "#lib/i18n";
+  import { timeFormat } from "#lib/time-format";
   import { describeTimestamp, formatTimestamp } from "#lib/chat/chat-timestamps";
   import { compactCount, previewSeconds, type LinkPreviewPost } from "#lib/chat/link-previews";
   import ImageEmbed from "./ImageEmbed.svelte";
@@ -72,14 +74,18 @@
   {#if counts.length || published !== undefined}
     <footer class="chat-post-footer">
       {#each counts as entry (entry.label)}
-        <span class="chat-post-count" title={$_(entry.label, { count: entry.value })}>
-          <entry.icon size={14} aria-hidden="true" />
-          <span aria-hidden="true">{compactCount(entry.value, $locale)}</span>
-          <span class="sr-only">{$_(entry.label, { count: entry.value })}</span>
-        </span>
+        <Tooltip text={$_(entry.label, { count: entry.value })}>{#snippet child({ props })}
+          <span {...props} class="chat-post-count">
+            <entry.icon size={14} aria-hidden="true" />
+            <span aria-hidden="true">{compactCount(entry.value, $locale)}</span>
+            <span class="sr-only">{$_(entry.label, { count: entry.value })}</span>
+          </span>
+        {/snippet}</Tooltip>
       {/each}
       {#if published !== undefined}
-        <time class="chat-post-date" datetime={post.publishedAt} title={describeTimestamp(published)}>{formatTimestamp(published, "f")}</time>
+        <Tooltip text={describeTimestamp(published, $timeFormat)}>{#snippet child({ props })}
+          <time {...props} class="chat-post-date" datetime={post.publishedAt}>{formatTimestamp(published, "f", Date.now(), $timeFormat)}</time>
+        {/snippet}</Tooltip>
       {/if}
     </footer>
   {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { Plus, Settings2, X } from "@lucide/svelte";
   import { onDestroy, tick } from "svelte";
@@ -171,10 +172,10 @@
               data-dragging={draggedOrigin === entry.origin ? "" : undefined}
               data-drop={dropTarget?.origin === entry.origin ? (dropTarget.after ? "after" : "before") : undefined}>
               {#snippet serverButton(props: { onkeydown?: (event: KeyboardEvent) => void })}
-                <button {...props} type="button" class="rail-server" aria-current={entry.focused ? "true" : undefined}
+                <Tooltip text={entry.attention || (servers.length > 1 ? $_("rail.reorder") : undefined)} side="right">{#snippet child({ props: tooltip })}
+                <button {...tooltip} {...props} type="button" class="rail-server" aria-current={entry.focused ? "true" : undefined}
                   aria-keyshortcuts={servers.length > 1 ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                   data-reorderable={servers.length > 1 ? "" : undefined}
-                  title={entry.attention || (servers.length > 1 ? $_("rail.reorder") : undefined)}
                   {@attach preventDragScroll}
                   onclick={(event) => {
                     if (event.detail && suppressClick) { suppressClick = false; return; }
@@ -194,16 +195,19 @@
                     <span class="rail-unread">{entry.unread}<span class="sr-only">{entry.unread === 1 ? " unread message" : " unread messages"}</span></span>
                   {/if}
                 </button>
+                {/snippet}</Tooltip>
               {/snippet}
               <ContextActions actions={entry.actions} disabled={connectBusy || Boolean(pending)}>
                 {#snippet trigger(props)}
                   {#if entry.connected}
                     <div class="active-server" data-focused={entry.focused}>
                       {@render serverButton(props)}
-                      <button type="button" class="disconnect-server" aria-label={$_("rail.disconnectFrom", { name: entry.name })} title={$_("settings.account.disconnect")}
-                        disabled={connectBusy || Boolean(pending)} onclick={() => ondisconnect(entry.origin)}>
-                        <X size={16} aria-hidden="true" />
-                      </button>
+                      <Tooltip text={$_("settings.account.disconnect")}>{#snippet child({ props: tooltip })}
+                        <button {...tooltip} type="button" class="disconnect-server" aria-label={$_("rail.disconnectFrom", { name: entry.name })}
+                          disabled={connectBusy || Boolean(pending)} onclick={() => ondisconnect(entry.origin)}>
+                          <X size={16} aria-hidden="true" />
+                        </button>
+                      {/snippet}</Tooltip>
                     </div>
                   {:else}
                     {@render serverButton(props)}
@@ -220,15 +224,19 @@
   </div>
   <div class="rail-bottom">
     <div class="account-line">
-      <a class="account-profile" href={resolve("/settings")} title={$_("rail.accountSettings")}>
+      <Tooltip text={$_("rail.accountSettings")}>{#snippet child({ props })}
+      <a {...props} class="account-profile" href={resolve("/settings")}>
         <Avatar name={me?.displayName ?? username} accountId={me?.id} />
         <div class="flex-content">
           <strong class="truncate">{me?.displayName ?? (username || $_("rail.guest"))}</strong>
           <span class="account-status"><span class="connection-dot" data-online={online}></span>{status}</span>
         </div>
       </a>
+      {/snippet}</Tooltip>
 
-      <a class="icon-button rail-icon" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined} title={$_("rail.accountSettings")}><Settings2 size={17} /></a>
+      <Tooltip text={$_("rail.accountSettings")}>{#snippet child({ props })}
+        <a {...props} class="icon-button rail-icon" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined}><Settings2 size={17} /></a>
+      {/snippet}</Tooltip>
     </div>
   </div>
   {#if draggedServer && preview}

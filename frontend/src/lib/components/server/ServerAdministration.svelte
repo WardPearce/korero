@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
+  import { timeOptions } from "#lib/time-format";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
@@ -732,7 +734,7 @@
               <div class="panel-heading">
                 <h3>{$_("channelForm.roles")}</h3>
                 <div class="panel-heading-actions">
-                  <span class="panel-count" title={$_("channelForm.roles")}>{roleRows.length}</span>
+                  <Tooltip text={$_("channelForm.roles")}>{#snippet child({ props })}<span {...props} class="panel-count">{roleRows.length}</span>{/snippet}</Tooltip>
                   <Button variant="outline" disabled={busy} onclick={() => editRole()}>{$_("admin.createRole")}</Button>
                 </div>
               </div>
@@ -745,7 +747,7 @@
                     <li>
                       <div class="shrinkable role-summary">
                         <div class="role-title">
-                          <strong class="truncate" title={role.name}>{role.name}</strong>
+                          <Tooltip text={role.name}>{#snippet child({ props })}<strong {...props} class="truncate">{role.name}</strong>{/snippet}</Tooltip>
                           <span class="member-badge">{role.builtIn ? $_("admin.builtIn") : $_("admin.custom")}</span>
                           {#if members.defaultRole === role.id}<span class="member-badge member-role">{$_("admin.default")}</span>{/if}
                         </div>
@@ -793,7 +795,7 @@
         <div class="panel-heading">
           <div class="users-heading">
             <h3>{$_("admin.tabs.users")}</h3>
-            {#if members}<span class="panel-count" title={$_("admin.usersOnPage")}>{members.accounts.length}{members.next ? "+" : ""}</span>{/if}
+            {#if members}<Tooltip text={$_("admin.usersOnPage")}>{#snippet child({ props })}<span {...props} class="panel-count">{members?.accounts.length}{members?.next ? "+" : ""}</span>{/snippet}</Tooltip>{/if}
           </div>
           {#if usersFiltered}
             <Button variant="ghost" onclick={clearUserFilters}>{$_("admin.clearFilters")}</Button>
@@ -827,9 +829,11 @@
                         <strong>{account.displayName}</strong>
                         {#if account.badge}<span class="member-badge">{account.badge}</span>{/if}
                         {#if account.banned}
-                          <span class="member-badge banned-tag" title={account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleString($locale) }) : $_("admin.bannedForever")}>
-                            {account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleDateString($locale) }) : $_("admin.banned")}
-                          </span>
+                          <Tooltip text={account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleString($locale, $timeOptions) }) : $_("admin.bannedForever")}>{#snippet child({ props })}
+                            <span {...props} class="member-badge banned-tag">
+                              {account.bannedUntil ? $_("admin.bannedUntil", { date: new Date(account.bannedUntil).toLocaleDateString($locale) }) : $_("admin.banned")}
+                            </span>
+                          {/snippet}</Tooltip>
                         {/if}
                       </div>
                       <small class="field-hint account-id">{account.id}</small>
@@ -840,9 +844,11 @@
                       <span class="member-badge member-role role-chip">
                         {nameOf(role)}
                         {#if removable(account, role)}
-                          <button type="button" class="role-chip-remove" disabled={busy}
-                            aria-label={$_("admin.removeRoleFrom", { role: nameOf(role), name: account.displayName })} title={$_("admin.removeRole", { role: nameOf(role) })}
-                            onclick={() => void changeRole(account, role, false)}><X /></button>
+                          <Tooltip text={$_("admin.removeRole", { role: nameOf(role) })}>{#snippet child({ props })}
+                            <button {...props} type="button" class="role-chip-remove" disabled={busy}
+                              aria-label={$_("admin.removeRoleFrom", { role: nameOf(role), name: account.displayName })}
+                              onclick={() => void changeRole(account, role, false)}><X /></button>
+                          {/snippet}</Tooltip>
                         {/if}
                       </span>
                     {/each}
@@ -964,7 +970,7 @@
                 <p class="field-hint">
                   {invitationStatus(invitation)} · {$_("admin.joined", { count: invitation.uses })}
                   · {invitation.usesLeft === null ? $_("admin.unlimitedUses") : $_("admin.remaining", { count: invitation.usesLeft })}
-                  · {invitation.expiresAt === null ? $_("admin.noExpiration") : new Date(invitation.expiresAt).toLocaleString($locale)}
+                  · {invitation.expiresAt === null ? $_("admin.noExpiration") : new Date(invitation.expiresAt).toLocaleString($locale, $timeOptions)}
                 </p>
                 {#if inviterNames.has(invitation.createdBy)}
                   <p class="field-hint">{$_("admin.createdBy", { name: inviterNames.get(invitation.createdBy) })}</p>
@@ -1025,9 +1031,9 @@
                       <span class="join-avatar" aria-hidden="true">{Array.from(joined.displayName)[0]?.toUpperCase()}</span>
                       <div>
                         <strong>{joined.displayName}</strong>
-                        <span class="field-hint" title={$_("admin.invitation", { id: joined.invitationId.slice(0, 8) })}>{$_("admin.via", { name: joined.invitedByName })}</span>
+                        <Tooltip text={$_("admin.invitation", { id: joined.invitationId.slice(0, 8) })}>{#snippet child({ props })}<span {...props} class="field-hint">{$_("admin.via", { name: joined.invitedByName })}</span>{/snippet}</Tooltip>
                       </div>
-                      <time class="field-hint" datetime={when.toISOString()} title={when.toLocaleString($locale)}>{when.toLocaleDateString($locale)}</time>
+                      <Tooltip text={when.toLocaleString($locale, $timeOptions)}>{#snippet child({ props })}<time {...props} class="field-hint" datetime={when.toISOString()}>{when.toLocaleDateString($locale)}</time>{/snippet}</Tooltip>
                     </li>
                   {/each}
                 </ul>

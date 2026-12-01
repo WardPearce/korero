@@ -1,6 +1,6 @@
 # Korero.chat TypeScript SDK
 
-Build clients and bots for the [Korero v1 protocol](../docs/protocol.md). The SDK runs in modern browsers with Web Crypto, Bun, and Node.js 22+. Each `KoreroClient` owns a connection to one server.
+Build clients and bots for the [Korero v2 protocol](../docs/protocol.md). The SDK runs in modern browsers with Web Crypto, Bun, and Node.js 22+. Each `KoreroClient` owns a connection to one server.
 
 ## Install
 

@@ -1003,7 +1003,8 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 :root[data-glass] .pane-divider:is(:hover, :focus-visible) { background-color: var(--foreground); }
 
 :root[data-glass] :is(.app-dialog, [data-slot="popover-content"], [data-slot="select-content"],
-  [data-slot^="dropdown-menu-"][data-slot$="-content"], [data-slot^="context-menu-"][data-slot$="-content"]) {
+  [data-slot^="dropdown-menu-"][data-slot$="-content"], [data-slot^="context-menu-"][data-slot$="-content"],
+  [data-slot="tooltip-content"]) {
   background-color: var(--glass-overlay, var(--popover));
   -webkit-backdrop-filter: var(--glass-blur, none);
   backdrop-filter: var(--glass-blur, none);

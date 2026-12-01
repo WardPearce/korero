@@ -1,6 +1,8 @@
 <script lang="ts">
   import { playUiSound } from "#lib/ui-sounds";
   import { Button } from "#lib/components/ui/button/index.js";
+  import * as Tooltip from "#lib/components/ui/tooltip/index.js";
+  import TooltipHost from "#lib/components/TooltipHost.svelte";
   import "../app.css";
 
   import { goto } from "$app/navigation";
@@ -1401,6 +1403,7 @@
 <svelte:window bind:innerWidth={viewport} onkeydown={handleShortcut} onkeyup={audio.talkKeyUp} onblur={audio.talkWindowBlur}
   onfocus={refreshHostedAccount} />
 
+<Tooltip.Provider delayDuration={400}>
 {#if import.meta.env.DEV && !(pictureInPicture && voiceConnection)}
   <div class="dev-banner" role="note">{$_("app.devBuild")}</div>
 {/if}
@@ -1490,6 +1493,9 @@
 {#if desktopApp()}
   <UpdatePrompt deferred={!identityReady || setup !== null || connectOpen} />
 {/if}
+
+<TooltipHost />
+</Tooltip.Provider>
 
 {#snippet serverSettings()}
   {#if serverInfo}

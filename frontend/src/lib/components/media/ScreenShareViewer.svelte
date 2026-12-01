@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
   import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
@@ -451,44 +452,58 @@
       <article class="share-tile" aria-label={tile.title}>
         <header class="tile-header">
           {#if tile.live}<span class="live-dot" aria-label={$_("screen.viewer.live")} role="img"></span>{/if}
-          <span class="tile-name truncate" title={tile.title}>{tile.title}</span>
+          <Tooltip text={tile.title} side="bottom">{#snippet child({ props })}
+            <span {...props} class="tile-name truncate">{tile.title}</span>
+          {/snippet}</Tooltip>
           {#if canFocus && !compact}
-            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.hideNamed", { name: tile.title })} title={$_("screen.viewer.hide")}
-              onclick={() => hideShare(id)}>
-              <EyeOff aria-hidden="true" />
-            </Button>
+            <Tooltip text={$_("screen.viewer.hide")} side="bottom">{#snippet child({ props })}
+              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.hideNamed", { name: tile.title })}
+                onclick={() => hideShare(id)}>
+                <EyeOff aria-hidden="true" />
+              </Button>
+            {/snippet}</Tooltip>
           {/if}
           {#if compact}
             <!-- Thumbnails keep only the title; the context menu still has every control. -->
           {:else if tile.stream && !popup}
             {#if canFocus}
-              <Button size="icon-sm" variant="ghost" data-fullscreen={tile.id}
-                aria-label={$_("screen.viewer.fullscreenNamed", { name: tile.title })} title={$_("screen.viewer.fullscreenInApp")} onclick={() => focusShare(id)}>
-                <Maximize aria-hidden="true" />
-              </Button>
+              <Tooltip text={$_("screen.viewer.fullscreenInApp")} side="bottom">{#snippet child({ props })}
+                <Button {...props} size="icon-sm" variant="ghost" data-fullscreen={tile.id}
+                  aria-label={$_("screen.viewer.fullscreenNamed", { name: tile.title })} onclick={() => focusShare(id)}>
+                  <Maximize aria-hidden="true" />
+                </Button>
+              {/snippet}</Tooltip>
             {/if}
-            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.popOutNamed", { name: tile.title })} title={$_("screen.viewer.separateWindow")}
-              onclick={() => popOut(tile)}>
-              <ExternalLink aria-hidden="true" />
-            </Button>
+            <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
+              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.popOutNamed", { name: tile.title })}
+                onclick={() => popOut(tile)}>
+                <ExternalLink aria-hidden="true" />
+              </Button>
+            {/snippet}</Tooltip>
           {/if}
           {#if compact}
             <!-- See above. -->
           {:else if tile.own}
             {#if tile.own.audio}
               {@const audio = tile.own.audio}
-              <Button size="icon-sm" variant="ghost" aria-pressed={audio.muted}
-                aria-label={audio.muted ? $_("screen.viewer.unmuteShareAudioNamed", { name: tile.title }) : $_("screen.viewer.muteShareAudioNamed", { name: tile.title })}
-                title={audio.muted ? $_("screen.viewer.unmuteShareAudio") : $_("screen.viewer.muteShareAudio")} onclick={audio.toggleMute}>
-                {#if audio.muted}<VolumeX aria-hidden="true" />{:else}<Volume2 aria-hidden="true" />{/if}
-              </Button>
+              <Tooltip text={audio.muted ? $_("screen.viewer.unmuteShareAudio") : $_("screen.viewer.muteShareAudio")} side="bottom">{#snippet child({ props })}
+                <Button {...props} size="icon-sm" variant="ghost" aria-pressed={audio.muted}
+                  aria-label={audio.muted ? $_("screen.viewer.unmuteShareAudioNamed", { name: tile.title }) : $_("screen.viewer.muteShareAudioNamed", { name: tile.title })}
+                  onclick={audio.toggleMute}>
+                  {#if audio.muted}<VolumeX aria-hidden="true" />{:else}<Volume2 aria-hidden="true" />{/if}
+                </Button>
+              {/snippet}</Tooltip>
             {/if}
-            <Button size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} title={$_("screen.viewer.edit")} onclick={tile.own.edit}>
-              <Pencil aria-hidden="true" />
-            </Button>
-            <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.stopSharingNamed", { name: tile.title })} title={$_("screen.viewer.stopSharing")} onclick={tile.own.stop}>
-              <Square aria-hidden="true" />
-            </Button>
+            <Tooltip text={$_("screen.viewer.edit")} side="bottom">{#snippet child({ props })}
+              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} onclick={() => tile.own?.edit()}>
+                <Pencil aria-hidden="true" />
+              </Button>
+            {/snippet}</Tooltip>
+            <Tooltip text={$_("screen.viewer.stopSharing")} side="bottom">{#snippet child({ props })}
+              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.stopSharingNamed", { name: tile.title })} onclick={() => tile.own?.stop()}>
+                <Square aria-hidden="true" />
+              </Button>
+            {/snippet}</Tooltip>
           {:else if tile.share && (tile.stream || tile.share.loading)}
             <Button size="sm" variant="ghost" aria-label={$_("screen.viewer.stopWatchingNamed", { name: tile.title })}
               onclick={tile.share.stop}>
@@ -656,9 +671,11 @@
             <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
           </Button>
         {/if}
-        <Button size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} title={$_("screen.viewer.separateWindow")} onclick={popOutGrid}>
-          <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
-        </Button>
+        <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
+          <Button {...props} size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} onclick={popOutGrid}>
+            <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
+          </Button>
+        {/snippet}</Tooltip>
       {/if}
       <Button size="sm" variant="outline" data-exit-fullscreen onclick={exitFullscreen}>
         <Minimize aria-hidden="true" /> {$_("screen.viewer.exitFullscreen")}
@@ -687,10 +704,12 @@
       <header class="viewer-header" onpointerdown={startFloatingDrag} onpointermove={moveFloatingDrag}
         onlostpointercapture={endFloatingDrag}>
         {#if !visible}
-          <button type="button" class="floating-grip" data-floating-grip aria-label={$_("screen.viewer.move")}
-            title={$_("screen.viewer.moveHint")} onkeydown={floatingKey}>
-            <GripVertical size={16} aria-hidden="true" />
-          </button>
+          <Tooltip text={$_("screen.viewer.moveHint")}>{#snippet child({ props })}
+            <button {...props} type="button" class="floating-grip" data-floating-grip aria-label={$_("screen.viewer.move")}
+              onkeydown={floatingKey}>
+              <GripVertical size={16} aria-hidden="true" />
+            </button>
+          {/snippet}</Tooltip>
         {/if}
         <h2>{$_("screen.viewer.title")}</h2>
         {#if !gridPopout}{@render hiddenMenu(gridHidden)}{/if}
@@ -705,15 +724,19 @@
           </Button>
         {/if}
         {#if inlinePlaying.length && !gridPopout}
-          <Button size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} title={$_("screen.viewer.separateWindow")} onclick={popOutGrid}>
-            <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
-          </Button>
+          <Tooltip text={$_("screen.viewer.separateWindow")}>{#snippet child({ props })}
+            <Button {...props} size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} onclick={popOutGrid}>
+              <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
+            </Button>
+          {/snippet}</Tooltip>
         {/if}
         {#if !visible}
-          <Button size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.close")} title={$_("window.close")}
-            onclick={() => floatingDismissed = true}>
-            <X aria-hidden="true" />
-          </Button>
+          <Tooltip text={$_("window.close")}>{#snippet child({ props })}
+            <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.close")}
+              onclick={() => floatingDismissed = true}>
+              <X aria-hidden="true" />
+            </Button>
+          {/snippet}</Tooltip>
         {/if}
       </header>
       {#if gridPopout}

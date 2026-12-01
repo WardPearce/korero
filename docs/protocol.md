@@ -1,4 +1,4 @@
-# Protocol v1
+# Protocol v2
 
 Signalling uses HTTPS and text JSON WebSocket frames. Media uses standard WebRTC
 ICE, DTLS-SRTP, RTP and RTCP. The HTTPS and WebSocket APIs may be implemented in any
@@ -9,8 +9,15 @@ All times are Unix milliseconds. Durations whose names end in `Seconds` are seco
 Object IDs are opaque lowercase UUID-formatted strings. Clients generate direct
 message IDs and use a positive integer request ID in each WebSocket envelope. Clients should
 preserve unknown fields in extensible media data and ignore unknown events.
-Request schemas are available as [JSON Schema](protocol-v1.schema.json). References
+Request schemas are available as [JSON Schema](protocol-v2.schema.json). References
 such as `#/$defs/websocketRequest` select individual schemas.
+
+Version 2 references roles by ID. Every role, including the five built-in roles, has a
+stable UUID, and its name is an editable label. Requests, responses, events, snapshots
+and stored message HTML carry role IDs, and the snapshot's `roles` catalog maps each ID
+to its current name. Servers that list only version 1 in `protocolVersions` predate role
+IDs, so version 2 clients should ask the user to update the server. The HTTP paths keep
+their `/api/v1` prefix, and the WebSocket envelope's outer `version` stays 1.
 
 ## HTTP
 
@@ -53,13 +60,13 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId`, `index?` (the file's position in the message, default 0) | `{data}` |
 | GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image`, `video` or `post`), `title, description, siteName, image, themeColor, author, publishedAt, icon, video, post`, each nullable, and `largeImage`, or `null` when the page has nothing to show |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
-| GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?`, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
-| POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after adding the role |
-| DELETE `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` | `{roles}` after removing the role |
+| GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?` role ID, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
+| POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after adding the role |
+| DELETE `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after removing the role |
 | PATCH `/api/v1/admin/badges` | `manageRoles` | `accountId, badge` | `{badge}` |
 | POST `/api/v1/admin/roles` | Administrator or Owner | `name, permissions, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
 | PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `id, name?, permissions?, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
-| DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `name` | `{}` |
+| DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `id` | `{}` |
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
 | GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment, hosted-account and custom emoji (with `count` and `countLimit`) storage budgets plus the database file size |
 | GET `/api/v1/admin/preferences` | `manageSettings` | — | Server preferences and allowed default roles |
@@ -70,12 +77,12 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | DELETE `/api/v1/admin/invitations/:id` | `manageInvitations` | — | `{}` |
 | PATCH `/api/v1/admin/banner` | `manageSettings` | `bannerImageUrl` as an HTTPS URL (from `server.image_hosts` when set) or `null` | `{bannerImageUrl}` |
 | GET `/api/v1/channels/:id/permissions` | `manageRoles` and `editChannels` | — | `editable, roles` |
-| PATCH `/api/v1/channels/:id/permissions` | `manageRoles` and `editChannels` | `changes`, 1–512 entries of `role, permission, allow` | `editable, roles` after the changes |
+| PATCH `/api/v1/channels/:id/permissions` | `manageRoles` and `editChannels` | `changes`, 1–512 entries of `role` (role ID), `permission, allow` | `editable, roles` after the changes |
 | PATCH `/api/v1/channels/order` | `editChannels` | `channelId, targetId, placement` as `before`, `after`, or `inside`, with optional `parentId` | `{}` |
 | GET `/api/v1/admin/password` | `manageSettings` | — | `{passwordRequired, passwordLocked}` |
 | PATCH `/api/v1/admin/password` | `manageSettings` when `VOICE_SERVER_PASSWORD` is unset | `password` or `null` to remove it | `{passwordRequired}` |
 
-An Account object has `id, displayName, role, roles, createdAt, badge`. `roles` lists every
+An Account object has `id, displayName, role, roles, createdAt, badge`. `roles` lists the ID of every
 role the account holds, highest rank first, and `role` is the first of them (the display role). Session responses have
 `sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt` at the top
 level alongside `account` for sign-in and account creation. Session listings
@@ -102,12 +109,21 @@ unassigned from all accounts and replaced as the default, if selected.
 
 Administrators and the Owner can update the grants for Guest, Member, Moderator,
 and custom roles through `PATCH /api/v1/admin/roles/definition`. Each `builtInRoles`
-entry has `name, permissions, mentionable, badgeHidden, editable, defaultPermissions`, and each
-`customRoles` entry has `name, permissions, mentionable, badgeHidden`. Role grants apply to
+entry has `id, name, permissions, mentionable, badgeHidden, editable, renamable, defaultPermissions`,
+and each `customRoles` entry has `id, name, permissions, mentionable, badgeHidden, renamable`.
+`roles` and `allRoles` in the account listing, `role` and `roles` on each account,
+`defaultRole`, and `defaultRoles` in server preferences are role IDs. Create a role with
+its `name`; edit or delete it by `id`. Omitted edit fields keep their current value. Role grants apply to
 connected accounts immediately and trigger `state.invalidated`.
 `mentionable` controls whether channel messages may mention the role. Every role starts
 unmentionable, Administrator and Owner cannot be made mentionable, and omitting the field
 keeps the current setting. Snapshots list the current set as `mentionableRoles`.
+Sending `name` to the edit endpoint renames the role. The Owner may rename every role,
+including Owner. Other administrators may rename roles they manage. A rename changes only
+the label, never which grants are editable. Names are 1–80 characters without `/` or control
+characters, and must be unique ignoring case, or the request fails with `CONFLICT`.
+Renames are audited as `role.renamed` with `details.previousName` and `details.name`, and
+trigger `state.invalidated`.
 `badgeHidden` ("Do not display") asks clients to leave the role out of member badges and
 show the member's highest held role that is not hidden instead. Every role starts displayed.
 Changing it follows the rename rule: the Owner may change any role, and other
@@ -172,7 +188,7 @@ matches the enrolled origin. A valid login proof for an unregistered key returns
 
 ## WebSocket connection and envelopes
 
-1. Check that discovery lists v1. Obtain a fresh ticket through the HTTP API.
+1. Check that discovery lists version 2. Obtain a fresh ticket through the HTTP API.
 2. Open `wss://<host>:<port>/api/v1/ws` with the same certificate trust decision.
 3. Within five seconds send the authentication request. The outer version identifies
    the handshake format and `versions` lists the versions the client can use.
@@ -183,7 +199,7 @@ matches the enrolled origin. A valid login proof for an unregistered key returns
    `state.get` recovers a snapshot whenever an event is missed or state is invalidated.
 
 ```json
-{"version":1,"id":1,"type":"connection.authenticate","payload":{"ticket":"<43-character token>","versions":[1]}}
+{"version":1,"id":1,"type":"connection.authenticate","payload":{"ticket":"<43-character token>","versions":[2]}}
 ```
 
 ```json
@@ -212,7 +228,11 @@ ID receives an error with ID zero if the socket remains writable. A reconnect do
 not replay mutations. Reconcile state before retrying operations across connections.
 
 A successful snapshot has `connectionId, account, channelId, channels, totalUsers, presence,
-members, serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels`.
+members, serverPermissions, lowerRoles, assignableRoles, bannerImageUrl, canReorderChannels, roles`.
+`roles` is the role catalog: every role as `{id, name, mentionable, badgeHidden, builtIn}`,
+highest rank first. Every other role field is an ID, so resolve labels through the
+catalog and show a neutral label for an ID it does not contain, such as a deleted role
+in an old mention.
 `totalUsers` counts registered accounts, including offline accounts. Each presence entry
 represents one online account, even when that account has multiple connected devices.
 Extended administration adds `motd` and the effective server `targetAudioBitrate`
@@ -221,7 +241,7 @@ in bits per second. Changes to either value trigger `state.invalidated`.
 also get `accountsRevision`, which increases whenever any account's roles change. Those
 callers receive `state.invalidated` on each change, so they can reload account listings.
 `lowerRoles` lists roles below the caller in the server hierarchy. `assignableRoles`
-lists roles the caller can assign to a subordinate account. The channel list has
+lists roles the caller can assign to a subordinate account. Both hold role IDs. The channel list has
 `id, parentId, name, description, position, capacity, temporary, passwordRequired, canDeleteMessages, canChat, canAttachFiles, canMute, canMove, canReparent, canDelete, canManagePermissions`.
 `canChat` reports whether the caller can read and send the channel's messages, joined or not.
 `canAttachFiles` adds the `attachFiles` permission. Clients that find `canChat` missing
@@ -270,9 +290,9 @@ password or permission-override fields.
 | `channel.move` | `channelId` and either `connectionId` or `connectionIds` | `{}` |
 | `presence.set` | `muted?, deafened?, afk?, afkMessage?` | Member |
 | `chat.typing` | `channelId` or `accountId` | `{}` |
-| `role.add` | `accountId, role` | `{roles}` |
-| `role.remove` | `accountId, role` | `{roles}` |
-| `channel.override` | `channelId, role, permission, allow` | `{}` |
+| `role.add` | `accountId, role` (role ID) | `{roles}` |
+| `role.remove` | `accountId, role` (role ID) | `{roles}` |
+| `channel.override` | `channelId, role` (role ID), `permission, allow` | `{}` |
 | `moderation.mute` | `connectionId, muted` | `{}` |
 | `moderation.deafen` | `connectionId, deafened` | `{}` |
 | `moderation.kick` | `accountId` | `{}` |
@@ -320,7 +340,7 @@ role that carries a channel deny can let the account's other roles' grants apply
 
 The channel permissions endpoints need `manageRoles` and `editChannels` at server
 scope, plus `join` in the channel. `roles` lists each role below the caller whose
-server grants the caller holds. Each role maps every channel
+server grants the caller holds, as `id, name, permissions`. `permissions` maps every channel
 permission to `allow`, the channel's own override (`true`, `false` or `null`), and
 `inherited`, the grant the role would have without that override. `editable` lists
 the channel permissions the caller holds at server and channel scope. PATCH applies
@@ -391,7 +411,7 @@ request fails with `INVALID_REQUEST`. Messages that reply carry `replyTo: {id, s
 senderName, text, attachmentName?}` with up to 120 characters of the original, or
 `replyTo: {id, missing: true}` once the original is deleted or expires. Edits cannot
 change `replyTo`.
-`mentions` lists up to 20 account IDs and 5 role names. Each account must exist and each
+`mentions` lists up to 20 account IDs and 5 role IDs. Each account must exist and each
 role must be in `mentionableRoles`, or the request fails with `INVALID_REQUEST`.
 Duplicates are removed. Messages with mentions carry `mentions: {accounts, roles}`.
 Passing `mentions` to `message.edit` replaces them, and `message.edited` then includes
@@ -399,7 +419,7 @@ the new `mentions`. On send, the server delivers `message.mentioned` to every co
 of a mentioned account, or of an account holding a mentioned role, that can read the
 channel, whether or not it follows the channel. The sender never receives it, and edits
 do not send it. In `html`, render a mention as `<span data-mention="account:ID">@Name</span>`
-or `<span data-mention="role:Name">@Name</span>`, and keep `@Name` in `text`.
+or `<span data-mention="role:ID">@Name</span>`, and keep `@Name` in `text`.
 When `messageReactions` is true on a channel in the snapshot, anyone who can read its chat
 can toggle a reaction with `message.react`. `emoji` must be a single Unicode emoji
 (including ZWJ sequences, flags and skin tones), or `custom:<id>` naming an existing custom

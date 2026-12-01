@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   let { level, threshold, active = false, label }: {
     level: number;
@@ -24,7 +25,9 @@
 >
   <div class="audio-meter-track"><div class="audio-meter-fill"></div></div>
   {#if clampedThreshold !== undefined}
-    <div class="audio-meter-cutoff" title={$_("audio.meter.cutoff", { value: clampedThreshold })}></div>
+    <Tooltip text={$_("audio.meter.cutoff", { value: clampedThreshold })}>{#snippet child({ props })}
+      <div {...props} class="audio-meter-cutoff"></div>
+    {/snippet}</Tooltip>
   {/if}
 </div>
 

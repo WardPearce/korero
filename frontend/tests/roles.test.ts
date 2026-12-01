@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { displayedRole, isBaseRole, roleIds, roleName } from "../src/lib/roles";
+import { displayedRole, isBaseRole, roleIds, roleName, visibleRoles } from "../src/lib/roles";
 
 test("role names come from the catalog, with a fallback for roles that no longer exist", () => {
   const catalog = [{ id: "a", name: "Crew", mentionable: false, badgeHidden: false, builtIn: false }];
@@ -29,4 +29,16 @@ test("the displayed role is the highest held role that is neither a base role no
   expect(displayedRole(catalog, {})).toBeUndefined();
   // A role missing from the catalog is still shown, under the caller's fallback name.
   expect(displayedRole(catalog, { roles: ["gone"] })).toBe("gone");
+});
+
+test("visible roles are every held role except those marked hidden, in rank order", () => {
+  const catalog = [
+    { id: "lead", name: "Lead", mentionable: false, badgeHidden: true, builtIn: false },
+    { id: "crew", name: "Crew", mentionable: false, badgeHidden: false, builtIn: false },
+  ];
+  expect(visibleRoles(catalog, { role: "lead", roles: ["lead", "crew", roleIds.Member] })).toEqual(["crew", roleIds.Member]);
+  expect(visibleRoles(catalog, { role: "lead" })).toEqual([]);
+  expect(visibleRoles(catalog, { role: "crew" })).toEqual(["crew"]);
+  expect(visibleRoles(catalog, {})).toEqual([]);
+  expect(visibleRoles(undefined, { roles: ["lead", "gone"] })).toEqual(["lead", "gone"]);
 });

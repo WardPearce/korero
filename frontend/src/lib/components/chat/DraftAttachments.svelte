@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { FileText, Play, X } from "@lucide/svelte";
   import { mediaKind, type MediaKind } from "#lib/chat/embeds";
@@ -57,12 +58,16 @@
       {:else}
         <div class="draft-thumbnail draft-file" aria-hidden="true"><FileText size={22} /></div>
       {/if}
-      <span class="draft-name truncate" title={draft.file.name}>{draft.file.name}</span>
+      <Tooltip text={draft.file.name}>{#snippet child({ props })}
+        <span {...props} class="draft-name truncate">{draft.file.name}</span>
+      {/snippet}</Tooltip>
       <span class="draft-size">{size(draft.file.size)}</span>
-      <button type="button" class="draft-remove" {disabled} onclick={() => onremove(draft.file)}
-        aria-label={$_("chat.composer.removeNamedAttachment", { name: draft.file.name })} title={$_("chat.composer.removeAttachment")}>
-        <X size={13} aria-hidden="true" />
-      </button>
+      <Tooltip text={$_("chat.composer.removeAttachment")}>{#snippet child({ props })}
+        <button {...props} type="button" class="draft-remove" {disabled} onclick={() => onremove(draft.file)}
+          aria-label={$_("chat.composer.removeNamedAttachment", { name: draft.file.name })}>
+          <X size={13} aria-hidden="true" />
+        </button>
+      {/snippet}</Tooltip>
     </li>
   {/each}
 </ul>

@@ -5,6 +5,7 @@
   import SelectField from "#lib/components/fields/SelectField.svelte";
   import { desktopApp, getOpenAtLogin, setOpenAtLogin } from "#lib/connection/platform";
   import { _, localePreference, locales, setLocalePreference, type LocaleCode, type LocalePreference } from "#lib/i18n";
+  import { setTimeFormat, timeFormat, type TimeFormat } from "#lib/time-format";
   import { defaultScreenFullscreen, getScreenFullscreen, saveScreenFullscreen, type ScreenFullscreenMode } from "#lib/preferences";
 
   let openAtLogin = $state(false);
@@ -13,6 +14,7 @@
   let status = $state("");
   let error = $state("");
   let languageError = $state("");
+  let timeFormatError = $state("");
   let screenFullscreen = $state<ScreenFullscreenMode>(defaultScreenFullscreen);
   let screenFullscreenStatus = $state("");
   let screenFullscreenError = $state("");
@@ -20,6 +22,12 @@
   const screenFullscreenOptions = $derived([
     { value: "screen" as ScreenFullscreenMode, label: $_("settings.general.screenFullscreenScreen") },
     { value: "window" as ScreenFullscreenMode, label: $_("settings.general.screenFullscreenWindow") },
+  ]);
+
+  const timeFormatOptions = $derived([
+    { value: "system" as TimeFormat, label: $_("settings.general.timeFormatSystem") },
+    { value: "12h" as TimeFormat, label: $_("settings.general.timeFormat12") },
+    { value: "24h" as TimeFormat, label: $_("settings.general.timeFormat24") },
   ]);
 
   const languageOptions = $derived([
@@ -45,6 +53,10 @@
     } catch (cause) {
       languageError = cause instanceof Error ? cause.message : $_("settings.general.languageError");
     }
+  }
+
+  function changeTimeFormat(format: TimeFormat) {
+    timeFormatError = setTimeFormat(format) ? "" : $_("settings.general.timeFormatError");
   }
 
   async function changeScreenFullscreen(mode: ScreenFullscreenMode) {
@@ -91,6 +103,15 @@
       <SelectField label={$_("settings.general.languageLabel")} options={languageOptions}
         bind:value={() => $localePreference, changeLanguage} />
       {#if languageError}<p class="form-error" role="alert">{languageError}</p>{/if}
+    </section>
+    <section class="settings-card" aria-labelledby="time-format-heading">
+      <div class="settings-heading">
+        <h2 id="time-format-heading">{$_("settings.general.timeFormatHeading")}</h2>
+        <p class="field-hint">{$_("settings.general.timeFormatHint")}</p>
+      </div>
+      <SelectField label={$_("settings.general.timeFormatLabel")} options={timeFormatOptions}
+        bind:value={() => $timeFormat, changeTimeFormat} />
+      {#if timeFormatError}<p class="form-error" role="alert">{timeFormatError}</p>{/if}
     </section>
     <section class="settings-card" aria-labelledby="screen-fullscreen-heading">
       <div class="settings-heading">

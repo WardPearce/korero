@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { ArrowLeft, BellRing, ExternalLink, LockKeyhole } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
   import ChatMessage from "./ChatMessage.svelte";
@@ -12,7 +13,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { directRequest, isSameDirectMessage, messageFrom, messageTime, type DirectMessage, type DirectMessageChange,
+  import { directRequest, isSameDirectMessage, messageFrom, type DirectMessage, type DirectMessageChange,
     type DirectMessageReference } from "#lib/connection/client";
   import { archiveMessages, countSince, openConversation, watchConversation, withoutDeleted,
     type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
@@ -22,6 +23,7 @@
   import { watchPokes, type LoggedPoke } from "#lib/pokes/poke-log";
   import { getPokes, pokeAvailability } from "#lib/pokes/pokes.svelte";
   import { _, t } from "#lib/i18n";
+  import { messageTime } from "#lib/time-format";
 
   const pageSize = 50;
   let { accountId, focus, onback }: {
@@ -362,12 +364,14 @@
   </div>
   {#if pokeState !== "unavailable"}
     <!-- The wrapper keeps the explanation visible on hover while the button is disabled. -->
-    <span title={pokeLabel}>
-      <IconButton label={pokeLabel} disabled={pokeState !== "available" || pokeWait > 0}
+    <Tooltip text={pokeLabel}>{#snippet child({ props })}
+    <span {...props}>
+      <IconButton label={pokeLabel} tooltip={false} disabled={pokeState !== "available" || pokeWait > 0}
         onclick={() => workspace.showPoke({ accountId, displayName: peerName })}>
         <BellRing size={18} aria-hidden="true" />
       </IconButton>
     </span>
+    {/snippet}</Tooltip>
   {/if}
   {#if mode === "unverified" || mode === "verified"}
     <Button variant="outline" aria-haspopup="dialog" onclick={showVerification}>
@@ -394,7 +398,7 @@
             <span class="min-w-0 wrap-anywhere">
               {poke.message ? $_("dm.conversation.pokeMessage", { text: pokeText, message: poke.message }) : pokeText}
             </span>
-            <time datetime={new Date(poke.createdAt).toISOString()}>{messageTime.format(poke.createdAt)}</time>
+            <time datetime={new Date(poke.createdAt).toISOString()}>{$messageTime.format(poke.createdAt)}</time>
           </p>
         {:else}
         {@const { message, content } = item.entry}
