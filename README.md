@@ -117,7 +117,7 @@ See [Compatibility](docs/compatibility.md) for verified host requirements.
 Set the announced address to a host IP that clients can reach.
 
 ```sh
-VOICE_MEDIA_ANNOUNCED_ADDRESS=192.168.1.100 docker compose up -d --build
+docker compose up -d --build
 ```
 
 To keep the full `server.toml` in Compose, set `VOICE_CONFIG` to the TOML document itself
