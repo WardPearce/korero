@@ -114,6 +114,12 @@
     workspace.actionError = "";
   }
 
+  /** Double-clicking joins a channel, or leaves it when it's the one you're already in. */
+  function toggleVoice(channel: Channel) {
+    if (channel.id !== activeChannel?.id) onjoin(channel);
+    else if (online && !pending) void workspace.run("leave", "leave_channel");
+  }
+
   // On mobile, a tap asks whether to join voice or only read the chat, since double-tap isn't discoverable.
   let sheetChannelId = $state<string | null>(null);
   const sheetChannel = $derived(sheetChannelId && workspace.mobileVoice ? channelsById.get(sheetChannelId) ?? null : null);
@@ -416,7 +422,7 @@
             {/if}
             <button {...props} type="button" class="channel-target" data-leaf={expandable ? undefined : ""}
               aria-current={isSelected ? "true" : undefined}
-              onclick={() => tapChannel(channel)} ondblclick={() => onjoin(channel)} draggable={canReorder && channel.canEdit === true}
+              onclick={() => tapChannel(channel)} ondblclick={() => toggleVoice(channel)} draggable={canReorder && channel.canEdit === true}
               ondragstart={(event) => startDrag(event, channel)} ondragend={endDrag}>
               {#if channel.icon}<span class="channel-icon" aria-hidden="true">{channel.icon}</span>{/if}
               <Tooltip text={channel.name}>{#snippet child({ props })}<span {...props} class="truncate">{channel.name}</span>{/snippet}</Tooltip>

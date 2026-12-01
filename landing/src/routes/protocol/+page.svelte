@@ -1932,14 +1932,14 @@
 		color: var(--info);
 	}
 	.verb.PATCH {
-		border-color: color-mix(in srgb, #ffd166 35%, transparent);
-		background: color-mix(in srgb, #ffd166 12%, transparent);
-		color: #ffd166;
+		border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+		background: color-mix(in srgb, var(--warning) 12%, transparent);
+		color: var(--warning);
 	}
 	.verb.DELETE {
-		border-color: color-mix(in srgb, #ff9b9b 35%, transparent);
-		background: color-mix(in srgb, #ff9b9b 12%, transparent);
-		color: #ff9b9b;
+		border-color: color-mix(in srgb, var(--destructive) 35%, transparent);
+		background: color-mix(in srgb, var(--destructive) 12%, transparent);
+		color: var(--destructive);
 	}
 	.request-table td:first-child code,
 	.media-table td:first-child code,

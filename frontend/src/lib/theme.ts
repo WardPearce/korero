@@ -46,8 +46,8 @@ function preset(id: string, name: string, scheme: Theme["scheme"], surfaces: Sur
 }
 
 export const defaultTheme = preset("korero", "Kōrero", "dark",
-  ["#0c1218", "#111a22", "#18232d", "#2b3a48", "#627c90", "#f2f6fa", "#aabac8"],
-  ["#5ce0cc", "#8ea5bc", "#b7acf3", "#6fd5a0", "#ff929b", "#f6bf74", "#83d3ee"]);
+  ["#0b1116", "#111c22", "#19262e", "#253640", "#66808e", "#eef5f7", "#a6b8c2"],
+  ["#5fe3c8", "#86bddb", "#efc56b", "#74d69b", "#ff8f96", "#f7a462", "#7fcdf0"]);
 
 export const playfulThemes = [
   preset("arcade", "Arcade", "dark", ["#100d21", "#1a1232", "#241745", "#44316a", "#8062a8", "#fff2ff", "#cdbbe3"],

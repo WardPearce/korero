@@ -2,23 +2,23 @@ import type { ThemeRegistrationRaw } from 'shiki/core';
 
 // Colours come from the Kōrero default theme (frontend/src/app.css).
 const c = {
-	fg: '#f2f6fa',
-	muted: '#8ea5bc',
-	punct: '#aabac8',
-	primary: '#5ce0cc',
-	accent: '#b7acf3',
-	success: '#6fd5a0',
-	warning: '#f6bf74',
-	info: '#83d3ee',
-	destructive: '#ff929b'
+	fg: '#eef5f7',
+	muted: '#8fa4af',
+	punct: '#a6b8c2',
+	primary: '#5fe3c8',
+	accent: '#efc56b',
+	success: '#74d69b',
+	warning: '#f7a462',
+	info: '#7fcdf0',
+	destructive: '#ff8f96'
 };
 
 export const korero: ThemeRegistrationRaw = {
 	name: 'korero',
 	type: 'dark',
-	colors: { 'editor.background': '#111a22', 'editor.foreground': c.fg },
+	colors: { 'editor.background': '#111c22', 'editor.foreground': c.fg },
 	settings: [
-		{ settings: { foreground: c.fg, background: '#111a22' } },
+		{ settings: { foreground: c.fg, background: '#111c22' } },
 		{ scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: c.muted, fontStyle: 'italic' } },
 		{ scope: ['string', 'string.quoted'], settings: { foreground: c.success } },
 		{ scope: ['constant.numeric', 'constant.language', 'constant.language.boolean'], settings: { foreground: c.warning } },
