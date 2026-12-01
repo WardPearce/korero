@@ -1405,7 +1405,7 @@
 <svelte:window bind:innerWidth={viewport} onkeydown={handleShortcut} onkeyup={audio.talkKeyUp} onblur={audio.talkWindowBlur}
   onfocus={refreshHostedAccount} />
 
-<Tooltip.Provider delayDuration={400}>
+<Tooltip.Provider delayDuration={400} ignoreNonKeyboardFocus>
 {#if import.meta.env.DEV && !(pictureInPicture && voiceConnection)}
   <div class="dev-banner" role="note">{$_("app.devBuild")}</div>
 {/if}

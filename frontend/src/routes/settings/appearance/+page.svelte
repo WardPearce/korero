@@ -624,9 +624,6 @@
   .sample[data-image]:not([data-glass]) .sample-sidebar {
     background: color-mix(in srgb, var(--muted) 88%, transparent);
   }
-  .sample[data-image]:not([data-glass]) .sample-composer {
-    background: color-mix(in srgb, var(--card) 90%, transparent);
-  }
   /* Mirrors the real channel pane, chat header, message row and composer at preview scale. */
   .sample-sidebar, .sample-channel { display: flex; flex-direction: column; min-width: 0; }
   .sample-sidebar { border-inline-end: 1px solid var(--border); background: var(--glass-panel, var(--muted)); }
@@ -666,12 +663,10 @@
   }
   .sample-composer {
     display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .45em;
-    padding: calc(var(--ui-gap) * .6); border-top: 1px solid var(--border); background: var(--card);
   }
-  .sample[data-glass] .sample-composer { background: var(--glass-card, var(--card)); border-color: var(--glass-edge, var(--border)); }
   .sample-composer > span { display: flex; align-items: center; height: 2.4em; border-radius: var(--radius-md); }
   .sample-input {
-    min-width: 0; padding-inline: .65em; border: 1px solid var(--input); background: var(--background);
+    min-width: 0; padding-inline: .65em; border: 1px solid var(--input); background: var(--card);
     color: var(--muted-foreground); overflow: hidden; white-space: nowrap;
   }
   .sample-icon, .sample-send { justify-content: center; width: 2.4em; }
