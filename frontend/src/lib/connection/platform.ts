@@ -151,7 +151,10 @@ export function watchPopupState(callback: (state: { name: string; maximized: boo
   return bridge.listen("korero:popup-state", callback);
 }
 
-export function setNativeTitleBar(enabled: boolean) {
+export function setNativeTitleBar(enabled: boolean, preferencesRestored = true) {
+  // Device defaults are available before hosted-account preferences. Do not recreate the window
+  // for that transient value, since each new renderer would otherwise request the opposite frame.
+  if (!preferencesRestored) return Promise.resolve();
   return desktop()?.setNativeTitleBar(enabled) ?? Promise.resolve();
 }
 
