@@ -177,12 +177,13 @@
   let defaultRole = $state("");
   let voiceBitrate = $state<number | null>(null);
   let attachmentMiB = $state<number | undefined>();
+  let afkTimeoutMinutes = $state<number | undefined>();
   let defaultRoleOptions = $derived([...new Set([...(serverPreferences?.defaultRoles ?? []), serverPreferences?.defaultRole ?? ""])]
     .filter(Boolean).map((role) => ({ value: role, label: nameOf(role) })));
   let preferencesChanged = $derived(serverPreferences && (motd.trim() !== serverPreferences.motd ||
     (motdFormatting && motdHtml !== (serverPreferences.motdHtml ?? "")) ||
     defaultRole !== serverPreferences.defaultRole || voiceBitrate !== serverPreferences.defaultAudioBitrate ||
-    attachmentMiB !== serverPreferences.maxAttachmentMiB));
+    attachmentMiB !== serverPreferences.maxAttachmentMiB || afkTimeoutMinutes !== serverPreferences.afkTimeoutMinutes));
   let heading: HTMLHeadingElement;
 
   onMount(() => {
@@ -393,6 +394,7 @@
     defaultRole = preferences.defaultRole;
     voiceBitrate = preferences.defaultAudioBitrate;
     attachmentMiB = preferences.maxAttachmentMiB;
+    afkTimeoutMinutes = preferences.afkTimeoutMinutes;
   }
 
   function loadPreferences() {
@@ -423,6 +425,7 @@
           defaultRole: defaultRole === current.defaultRole ? undefined : defaultRole,
           defaultAudioBitrate: voiceBitrate === current.defaultAudioBitrate ? undefined : voiceBitrate,
           maxAttachmentMiB: attachmentMiB === current.maxAttachmentMiB ? undefined : attachmentMiB,
+          afkTimeoutMinutes: afkTimeoutMinutes === current.afkTimeoutMinutes ? undefined : afkTimeoutMinutes,
         });
         if (response.error) throw requestError(response.error);
         if (!response.data || !("motd" in response.data)) throw requestError({ value: response.data });
@@ -645,6 +648,13 @@
                   <Input type="number" min="1" max={serverPreferences.maxSupportedAttachmentMiB} step="1" required
                     disabled={busy} bind:value={attachmentMiB} />
                 </label>
+              {/if}
+              {#if serverPreferences.afkTimeoutMinutes !== undefined}
+                <label>{$_("admin.afkTimeout")}
+                  <Input type="number" min="0" max={serverPreferences.maxAfkTimeoutMinutes} step="1" required
+                    disabled={busy} bind:value={afkTimeoutMinutes} />
+                </label>
+                <p class="field-hint">{$_("admin.afkTimeoutHint")}</p>
               {/if}
             </section>
           {/if}

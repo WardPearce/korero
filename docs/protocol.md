@@ -70,7 +70,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
 | GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment, hosted-account and custom emoji (with `count` and `countLimit`) storage budgets plus the database file size |
 | GET `/api/v1/admin/preferences` | `manageSettings` | — | Server preferences and allowed default roles |
-| PATCH `/api/v1/admin/preferences` | `manageSettings` | `motd?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?` | Updated server preferences |
+| PATCH `/api/v1/admin/preferences` | `manageSettings` | `motd?, defaultRole?, defaultAudioBitrate?, maxAttachmentMiB?, afkTimeoutMinutes?` | Updated server preferences |
 | POST `/api/v1/admin/invitations` | `manageInvitations` | `expiresAt?, expiresInSeconds?, uses?` | `id, token, expiresAt, usesLeft` |
 | GET `/api/v1/admin/invitations` | `manageInvitations` | — | `invitations` with non-deleted records |
 | PATCH `/api/v1/admin/invitations/:id` | `manageInvitations` | `expiresAt?, usesLeft?` | Updated invitation record |
@@ -295,6 +295,7 @@ password or permission-override fields.
 | `channel.override` | `channelId, role` (role ID), `permission, allow` | `{}` |
 | `moderation.mute` | `connectionId, muted` | `{}` |
 | `moderation.deafen` | `connectionId, deafened` | `{}` |
+| `moderation.afk` | `connectionId` | `{}` |
 | `moderation.kick` | `accountId` | `{}` |
 | `moderation.ban` | `accountId, expiresInSeconds?` | `{}` |
 | `moderation.unban` | `accountId` | `{}` |
@@ -507,6 +508,16 @@ that connection. Setting `afk` to false restores its self-mute and self-deafen
 settings. Channel members include `afk` and `afkMessage` in snapshots and member
 events. Messages are single lines of up to 120 characters and are shared while
 AFK. An empty string clears the message.
+
+Someone else can also set a connection AFK; only that connection can clear it,
+with `presence.set` and `afk: false`. `moderation.afk` needs the same grants and
+rank as `moderation.mute`. The server also marks a connection in a voice channel
+AFK after `afkTimeoutMinutes` (default 15, 0 to turn it off, at most 1440) in
+which it has not spoken or sent `presence.set`, `channel.join`, `channel.leave`,
+`channel.view`, `chat.typing`, `message.send`, `message.edit`, `message.delete`,
+`message.react`, `message.pin`, `message.search`, `direct.send`, `direct.edit`,
+`direct.delete` or `direct.poke`. Both clear the AFK message. Changing the
+timeout restarts it for every connection.
 
 Typing indicators are ephemeral and never stored. Servers that support them
 advertise `typingIndicators` in server info. Clients send `chat.typing` at most

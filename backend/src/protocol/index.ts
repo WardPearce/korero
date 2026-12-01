@@ -26,6 +26,9 @@ const invitationExpiry = int(1, 8640000000000000);
 export const bytesPerMiB = 1024 * 1024;
 export const defaultAttachmentMiB = 4;
 export const maxSupportedAttachmentMiB = 32;
+/** Minutes without activity before the server marks a voice connection AFK. Zero turns the timer off. */
+export const defaultAfkTimeoutMinutes = 15;
+export const maxAfkTimeoutMinutes = 1440;
 export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
 /** Files one channel message can carry. */
 export const maxAttachmentsPerMessage = 10;
@@ -70,6 +73,7 @@ export const httpBodies = {
     defaultRole: optional(roleId),
     defaultAudioBitrate: optional(nullable(int(32000, 128000))),
     maxAttachmentMiB: optional(int(1, maxSupportedAttachmentMiB)),
+    afkTimeoutMinutes: optional(int(0, maxAfkTimeoutMinutes)),
   }),
   channelOrder: object({ channelId: id, targetId: id, placement: t.UnionEnum(["before", "after", "inside"]),
     parentId: optional(nullable(id)) }),
@@ -172,6 +176,7 @@ export const payloads = {
   "channel.override": object({ channelId: id, role: roleId, permission: t.UnionEnum([...channelPermissions]), allow: nullable(t.Boolean()) }),
   "moderation.mute": object({ connectionId: id, muted: t.Boolean() }),
   "moderation.deafen": object({ connectionId: id, deafened: t.Boolean() }),
+  "moderation.afk": object({ connectionId: id }),
   "moderation.kick": object({ accountId: id }),
   "moderation.ban": object({ accountId: id, expiresInSeconds: optional(int(1, 31536000)) }),
   "moderation.unban": object({ accountId: id }),

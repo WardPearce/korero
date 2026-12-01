@@ -98,6 +98,9 @@ export interface ServerPreferences {
   audioBitrateLocked: boolean;
   maxAttachmentMiB: number;
   maxSupportedAttachmentMiB: number;
+  /** Minutes without speaking or acting before the server marks a voice connection AFK. Zero turns it off. Absent on older servers. */
+  afkTimeoutMinutes?: number;
+  maxAfkTimeoutMinutes?: number;
 }
 
 export interface Invitation {
@@ -299,7 +302,7 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       metrics: { get: () => request<ServerMetrics>("GET", "admin/metrics") },
       preferences: {
         get: () => request<ServerPreferences>("GET", "admin/preferences"),
-        patch: (body: Partial<Pick<ServerPreferences, "motd" | "motdHtml" | "defaultRole" | "defaultAudioBitrate" | "maxAttachmentMiB">>) =>
+        patch: (body: Partial<Pick<ServerPreferences, "motd" | "motdHtml" | "defaultRole" | "defaultAudioBitrate" | "maxAttachmentMiB" | "afkTimeoutMinutes">>) =>
           request<ServerPreferences>("PATCH", "admin/preferences", body),
       },
       banner: { patch: (body: { bannerImageUrl: string | null }) => request<typeof body>("PATCH", "admin/banner", body) },

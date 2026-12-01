@@ -129,6 +129,8 @@ export type MemberRequest =
   | { kind: "channel.move"; payload: { channelId: string } & ({ connectionId: string } | { connectionIds: string[] }) }
   | { kind: "moderation.mute"; payload: { connectionId: string; muted: boolean } }
   | { kind: "moderation.deafen"; payload: { connectionId: string; deafened: boolean } }
+  /** Marks someone AFK. Only they can return from it. */
+  | { kind: "moderation.afk"; payload: { connectionId: string } }
   | { kind: "moderation.ban"; payload: { accountId: string; expiresInSeconds?: number } }
   | { kind: "moderation.kick" | "moderation.unban"; payload: { accountId: string } }
   | { kind: "role.add" | "role.remove"; payload: { accountId: string; role: string } };

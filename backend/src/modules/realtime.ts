@@ -7,7 +7,7 @@ import { audit, builtInRoleIds, channelPermissions, defaultPermissions, DEFAULT_
 import { accountRoleIds } from "./auth";
 import { accounts, accountRoles, attachments, auditEvents, bans, channelOverrides, channels, hearingRestrictions, messageMentions, messageReactions, messages, rolePermissions, rolesTable, settings, speakingRestrictions,
   hostedAccounts, hostedAccountUsage, storedMessageUsage } from "../database/schema";
-import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAttachmentMiB, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request, version } from "../protocol";
+import { attachmentDataLength, bytesPerMiB, customReaction, decode, defaultAfkTimeoutMinutes, defaultAttachmentMiB, maxAfkTimeoutMinutes, maxSupportedAttachmentMiB, pokeMaxLength, type httpBodies, type Request, version } from "../protocol";
 import { errorResponse, fail, ProtocolError, RateLimit } from "../security/errors";
 import { sanitizeChatHtml } from "../security/html";
 import { PasswordWork } from "../security/work";
@@ -26,6 +26,8 @@ type Peer = { id: string; socket: Socket; source: string; session: Session | nul
   viewChannelId: string | null;
   connectedAt: number; latencyMs: number | null; probe?: { token: Buffer; sentAt: number };
   afk: boolean; afkMessage: string;
+  /** `Date.now()` when the person last spoke or acted, for the server's AFK timer. */
+  lastActiveAt: number;
   muted: boolean; deafened: boolean; adminMuted: boolean; adminDeafened: boolean;
   /**
    * A channel a moderator moved this connection into without its own `join` or `speak` grant.
@@ -48,6 +50,10 @@ type Reaction = { emoji: string; count: number; me: boolean };
 type AttachmentInfo = { name: string; size: number };
 type StoredMessageRow = { message: typeof messages.$inferSelect; senderName: string };
 const replyPreviewLength = 120;
+/** Requests that only a person acting sends, so they restart the AFK timer. Background sync and media setup do not. */
+const activeRequests = new Set<Request["type"]>(["presence.set", "channel.join", "channel.leave", "channel.view", "chat.typing",
+  "message.send", "message.edit", "message.delete", "message.react", "message.pin", "message.search",
+  "direct.send", "direct.edit", "direct.delete", "direct.poke"]);
 /** Catalog items per `emoji.list` page, and the largest catalog sent inside a snapshot. */
 const customEmojiPage = 500;
 const maxReactionEmoji = 20;
@@ -127,6 +133,7 @@ export class Realtime {
   private defaultRole: Role;
   private defaultAudioBitrate: number | null;
   private maxAttachmentMiB: number;
+  private afkTimeoutMinutes: number;
   private banner: string | null;
 
   constructor(private readonly db: Store, private readonly auth: Auth, private readonly media: Media, private readonly config: Config) {
@@ -143,6 +150,9 @@ export class Realtime {
     const attachmentLimit = Number(db.select().from(settings).where(eq(settings.key, "maxAttachmentMiB")).get()?.value);
     this.maxAttachmentMiB = Number.isInteger(attachmentLimit) && attachmentLimit >= 1 && attachmentLimit <= maxSupportedAttachmentMiB
       ? attachmentLimit : defaultAttachmentMiB;
+    const afkTimeout = Number(db.select().from(settings).where(eq(settings.key, "afkTimeoutMinutes")).get()?.value ?? defaultAfkTimeoutMinutes);
+    this.afkTimeoutMinutes = Number.isInteger(afkTimeout) && afkTimeout >= 0 && afkTimeout <= maxAfkTimeoutMinutes
+      ? afkTimeout : defaultAfkTimeoutMinutes;
     db.delete(channels).where(eq(channels.temporary, true)).run();
     for (const channel of db.select().from(channels).all()) this.catalog.set(channel.id, channel);
     for (const { id, name, rank, mentionable, badgeHidden } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
@@ -176,7 +186,12 @@ export class Realtime {
     auth.onAccountChanged = (id) => this.accountChanged(id);
     auth.onAccountCreated = () => this.broadcastAll("state.invalidated", {});
     media.event = (channelId, type, payload) => {
-      if (type === "channel.voiceActivity") this.broadcastVisible(channelId, type, payload);
+      if (type === "channel.voiceActivity") {
+        const { connectionId, speaking } = payload as { connectionId: string; speaking: boolean };
+        const speaker = this.connected.get(connectionId);
+        if (speaking && speaker) speaker.lastActiveAt = Date.now();
+        this.broadcastVisible(channelId, type, payload);
+      }
       else this.broadcast(this.memberships.get(channelId), type, payload);
     };
     media.peerEvent = (peerId, type, payload) => {
@@ -195,7 +210,7 @@ export class Realtime {
     this.pendingByIp.set(source, pendingFromSource + 1);
     this.peers.set(id, { id: randomUUID(), socket, source, session: null, account: null, channelId: null, membershipEpoch: 0, viewChannelId: null,
       connectedAt: 0, latencyMs: null,
-      afk: false, afkMessage: "",
+      afk: false, afkMessage: "", lastActiveAt: Date.now(),
       muted: false, deafened: false, adminMuted: false, adminDeafened: false, placedChannelId: null, placementMuted: false, deadline: Date.now() + 5000, closed: false,
       pending: 0, queue: Promise.resolve(), latest: 0, replayBytes: 0, replies: new Map() });
   }
@@ -268,6 +283,7 @@ export class Realtime {
           if (peer.probe) peer.latencyMs = null;
           else this.probeConnection(peer);
         }
+        if (this.tick % 5 === 0) this.checkIdle(peer, now);
       }
     }
     this.tick++;
@@ -284,6 +300,27 @@ export class Realtime {
       }
       for (const [accountId, until] of this.kicked) if (until <= now) this.kicked.delete(accountId);
     }
+  }
+  /** Marks a voice connection AFK once it has neither spoken nor acted for the server's AFK timeout. */
+  private checkIdle(peer: Peer, now: number) {
+    if (!this.afkTimeoutMinutes || peer.afk || !peer.channelId) return;
+    if (this.media.isSpeaking(peer.channelId, peer.id)) peer.lastActiveAt = now;
+    else if (now - peer.lastActiveAt >= this.afkTimeoutMinutes * 60000) this.markAfk(peer);
+  }
+  /** Sets AFK on someone else's behalf. They clear it themselves with `presence.set`. */
+  private markAfk(peer: Peer) {
+    peer.afk = true;
+    peer.afkMessage = "";
+    this.applyPresence(peer);
+  }
+  /** Stops the media a connection's mute, deafen and AFK state no longer allows, and tells the channel. */
+  private applyPresence(peer: Peer) {
+    const member = this.member(peer);
+    if (member.deafened) this.media.stopSending(peer.id);
+    else if (member.muted) this.media.stopSending(peer.id, "audio");
+    if (member.deafened) this.media.stopReceiving(peer.id);
+    this.memberChanged(peer);
+    return member;
   }
   async close() {
     clearInterval(this.timer);
@@ -774,7 +811,8 @@ export class Realtime {
       defaultRoles: canSetDefaultRole ? this.registrationRoles().filter((role) => this.canManageRole(actor, role)) : [],
       defaultAudioBitrate: this.defaultAudioBitrate, configuredAudioBitrate: this.config.media.target_audio_bitrate,
       audioBitrateLocked: process.env.VOICE_MEDIA_TARGET_AUDIO_BITRATE !== undefined,
-      maxAttachmentMiB: this.maxAttachmentMiB, maxSupportedAttachmentMiB };
+      maxAttachmentMiB: this.maxAttachmentMiB, maxSupportedAttachmentMiB,
+      afkTimeoutMinutes: this.afkTimeoutMinutes, maxAfkTimeoutMinutes };
   }
   saveServerPreferences(accountId: string, changes: typeof httpBodies.serverPreferences.static) {
     const actor = this.authorize(accountId, "manageSettings");
@@ -785,6 +823,7 @@ export class Realtime {
     const defaultRole = changes.defaultRole?.trim() ?? this.defaultRole;
     const bitrate = changes.defaultAudioBitrate === undefined ? this.defaultAudioBitrate : changes.defaultAudioBitrate;
     const attachmentMiB = changes.maxAttachmentMiB ?? this.maxAttachmentMiB;
+    const afkTimeoutMinutes = changes.afkTimeoutMinutes ?? this.afkTimeoutMinutes;
     if (defaultRole !== this.defaultRole) {
       this.require(actor, "manageRoles");
       if (!this.registrationRoles().includes(defaultRole) || !this.canManageRole(actor, defaultRole)) fail("FORBIDDEN");
@@ -821,6 +860,14 @@ export class Realtime {
           previousMaxAttachmentMiB: this.maxAttachmentMiB, maxAttachmentMiB: attachmentMiB,
         });
       }
+      if (afkTimeoutMinutes !== this.afkTimeoutMinutes) {
+        const key = "afkTimeoutMinutes";
+        tx.insert(settings).values({ key, value: String(afkTimeoutMinutes) })
+          .onConflictDoUpdate({ target: settings.key, set: { value: String(afkTimeoutMinutes) } }).run();
+        audit(tx, actor.id, "server.afk_timeout_changed", null, {
+          previousAfkTimeoutMinutes: this.afkTimeoutMinutes, afkTimeoutMinutes,
+        });
+      }
     }, { behavior: "immediate" });
     const updateSnapshot = motd !== this.motd || motdHtml !== this.motdHtml || bitrate !== this.defaultAudioBitrate || attachmentMiB !== this.maxAttachmentMiB;
     this.motd = motd;
@@ -828,6 +875,12 @@ export class Realtime {
     this.defaultRole = defaultRole;
     this.defaultAudioBitrate = bitrate;
     this.maxAttachmentMiB = attachmentMiB;
+    if (afkTimeoutMinutes !== this.afkTimeoutMinutes) {
+      // A new timeout counts from now, so lowering it does not sweep everyone into AFK at once.
+      const now = Date.now();
+      for (const connection of this.connected.values()) connection.lastActiveAt = now;
+      this.afkTimeoutMinutes = afkTimeoutMinutes;
+    }
     if (updateSnapshot) this.broadcastAll("state.invalidated", {});
     return this.serverPreferences(accountId);
   }
@@ -1768,6 +1821,7 @@ export class Realtime {
       return this.snapshot(peer);
     }
     const actor = this.verify(peer);
+    if (activeRequests.has(request.type)) peer.lastActiveAt = Date.now();
     if (request.type.startsWith("media.")) {
       this.mediaRate.take(actor.id);
       if (request.type === "media.ice.restart") this.iceRate.take(actor.id);
@@ -1866,12 +1920,19 @@ export class Realtime {
         peer.deafened = deafened ?? peer.deafened;
         peer.afk = afk ?? peer.afk;
         if (afkMessage !== undefined) peer.afkMessage = afkMessage.trim();
-        const member = this.member(peer);
-        if (member.deafened) this.media.stopSending(peer.id);
-        else if (member.muted) this.media.stopSending(peer.id, "audio");
-        if (member.deafened) this.media.stopReceiving(peer.id);
-        this.memberChanged(peer);
-        return member;
+        return this.applyPresence(peer);
+      }
+      case "moderation.afk": {
+        const target = this.peer(request.payload.connectionId);
+        const channel = this.channelMember(target);
+        this.require(actor, "mute");
+        this.require(actor, "mute", channel);
+        this.subordinate(actor, target.account!);
+        if (!target.afk) {
+          audit(this.db, actor.id, "account.marked_afk", target.account!.id, { connectionId: target.id });
+          this.markAfk(target);
+        }
+        break;
       }
       case "role.add": return this.addRole(actor, request.payload.accountId, request.payload.role);
       case "role.remove": return this.removeRole(actor, request.payload.accountId, request.payload.role);

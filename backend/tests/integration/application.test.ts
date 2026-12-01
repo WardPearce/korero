@@ -563,6 +563,56 @@ test("server deafen follows the moderation hierarchy and survives reconnects", a
   }
 });
 
+test("moderators can mark a member AFK and only the member can return", async () => {
+  const server = await fixture();
+  const sockets: Awaited<ReturnType<typeof server.ws>>[] = [];
+  const connect = async (device: Parameters<typeof server.ws>[0]) => {
+    const socket = await server.ws(device);
+    sockets.push(socket);
+    return socket;
+  };
+  try {
+    const ownerDevice = await server.owner();
+    const owner = await connect(ownerDevice);
+    const moderator = await server.register("Moderator");
+    await owner.rpc("role.add", { accountId: moderator.account.id, role: roleIds.Moderator });
+    const moderatorWs = await connect(moderator);
+    const listenerDevice = await server.register("Listener");
+    const listener = await connect(listenerDevice);
+    for (const socket of [owner, moderatorWs, listener]) await socket.rpc("channel.join", { channelId: LOBBY });
+    const target = { connectionId: listener.state.connectionId };
+    await expect(listener.rpc("moderation.afk", { connectionId: owner.state.connectionId })).rejects.toThrow("FORBIDDEN");
+    await expect(moderatorWs.rpc("moderation.afk", { connectionId: owner.state.connectionId })).rejects.toThrow("FORBIDDEN");
+    await listener.rpc("presence.set", { afkMessage: "Lunch" });
+    await moderatorWs.rpc("moderation.afk", target);
+    await moderatorWs.rpc("moderation.afk", target);
+    expect(await listener.rpc("presence.set")).toMatchObject({ afk: true, afkMessage: "", muted: true, deafened: true });
+    await expect(listener.rpc("media.consumer.resume", { consumerId: crypto.randomUUID() })).rejects.toThrow("FORBIDDEN");
+    expect(await listener.rpc("presence.set", { afk: false })).toMatchObject({ afk: false, muted: false, deafened: false });
+    type AuditPage = { events: { action: string; actorId: string; targetId: string | null; details: Record<string, unknown> | null }[] };
+    const audit = async (prefix: string) =>
+      (await server.call<AuditPage>("/api/v1/admin/audit?prefix=" + prefix, undefined, ownerDevice.accessToken)).payload.events;
+    expect((await audit("account")).filter(({ action }) => action === "account.marked_afk")).toEqual([
+      expect.objectContaining({ actorId: moderator.account.id, targetId: listenerDevice.account.id }),
+    ]);
+
+    const preferences = "/api/v1/admin/preferences";
+    expect((await server.call<{ afkTimeoutMinutes: number }>(preferences, undefined, ownerDevice.accessToken)).payload)
+      .toMatchObject({ afkTimeoutMinutes: 15, maxAfkTimeoutMinutes: 1440 });
+    expect((await server.fail(preferences, { afkTimeoutMinutes: 1441 }, ownerDevice.accessToken, "PATCH")).status).toBe(400);
+    expect((await server.fail(preferences, { afkTimeoutMinutes: 5 }, moderator.accessToken, "PATCH")).status).toBe(403);
+    const saved = await server.call<{ afkTimeoutMinutes: number }>(preferences, { afkTimeoutMinutes: 0 }, ownerDevice.accessToken, "PATCH");
+    expect(saved.payload.afkTimeoutMinutes).toBe(0);
+    expect(await audit("server")).toContainEqual(expect.objectContaining({ action: "server.afk_timeout_changed",
+      details: { previousAfkTimeoutMinutes: 15, afkTimeoutMinutes: 0 },
+    }));
+  } finally {
+    for (const socket of sockets) socket.close();
+    await Promise.all(sockets.map((socket) => socket.closed));
+    await server.cleanup();
+  }
+});
+
 test("a receiving connection has one audio consumer per producer and can replace it after closing", async () => {
   const server = await fixture();
   try {
