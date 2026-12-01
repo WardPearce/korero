@@ -128,6 +128,7 @@
   let hostedAccount = $state.raw<HostedAccount>();
   let deviceAppearance = readAppearance();
   let appearance = $state.raw(deviceAppearance);
+  let appearanceRestored = $state(false);
   let username = $state("");
   let identityReady = $derived(Boolean(username));
   let setup = $state<"hosted" | "local" | "link" | "transfer" | null>(null);
@@ -337,7 +338,7 @@
 
   // Keep the desktop window's frame in step with the appearance preference.
   $effect(() => {
-    if (desktopApp()) void setNativeTitleBar(appearance.nativeTitleBar === true).catch(() => {});
+    if (desktopApp()) void setNativeTitleBar(appearance.nativeTitleBar === true, appearanceRestored).catch(() => {});
   });
 
   onMount(() => {
@@ -419,6 +420,7 @@
         if (profile) return useLocalIdentity(profile);
       }
     } catch (error) { actionError = messageFrom(error); }
+    finally { appearanceRestored = true; }
     setup = "hosted";
   }
 
