@@ -961,36 +961,88 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   .workspace:not(.chat-workspace) { padding-bottom: calc(var(--ui-gap) + var(--safe-area-inset-bottom)); }
 }
 
+/* Frosted glass. Surface opacities and blur come from the appearance's glass intensity
+   (`glassProperties` in theme.ts); the fallbacks below match the default intensity. */
 [data-glass] {
+  /* Glows come only from the theme's identity colours (primary and secondary); accent and info
+     are status colours that can clash with the theme, e.g. Catppuccin Mocha's teal accent. */
+  --glass-glow-blend: color-mix(in oklab, var(--primary) 60%, var(--secondary));
   --glass-backdrop:
-    radial-gradient(ellipse at 14% 0%, color-mix(in srgb, var(--primary) 32%, transparent), transparent 64%),
-    radial-gradient(ellipse at 96% 40%, color-mix(in srgb, var(--accent) 25%, transparent), transparent 66%),
-    radial-gradient(ellipse at 48% 105%, color-mix(in srgb, var(--info) 19%, transparent), transparent 62%);
-  --glass-panel: color-mix(in srgb, var(--muted) 58%, transparent);
-  --glass-card: color-mix(in srgb, var(--card) 68%, transparent);
-  --glass-overlay: color-mix(in srgb, var(--popover) 88%, transparent);
-  --glass-edge: color-mix(in srgb, var(--border) 84%, var(--foreground));
-  --glass-highlight: inset 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
-  --glass-blur: blur(18px) saturate(130%);
+    radial-gradient(ellipse at 14% 0%, color-mix(in srgb, var(--primary) 30%, transparent), transparent 64%),
+    radial-gradient(ellipse at 96% 40%, color-mix(in srgb, var(--glass-glow-blend) 22%, transparent), transparent 66%),
+    radial-gradient(ellipse at 48% 105%, color-mix(in srgb, var(--secondary) 16%, transparent), transparent 62%);
+  /* Fine grain hides gradient banding and gives the surfaces a frosted texture. */
+  --glass-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .035'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --glass-panel: color-mix(in srgb, var(--muted) var(--glass-panel-mix, 63%), transparent);
+  --glass-card: color-mix(in srgb, var(--card) var(--glass-card-mix, 69%), transparent);
+  --glass-field-base: color-mix(in srgb, var(--background) var(--glass-field-mix, 61%), transparent);
+  --glass-field-card: color-mix(in srgb, var(--card) var(--glass-field-mix, 61%), transparent);
+  --glass-field-muted: color-mix(in srgb, var(--muted) var(--glass-field-mix, 61%), transparent);
+  --glass-overlay: color-mix(in srgb, var(--popover) var(--glass-overlay-mix, 77%), transparent);
+  /* Tooltips carry short text over anything, so they stay closer to opaque. */
+  --glass-tooltip: color-mix(in srgb, var(--popover) 92%, transparent);
+  /* Edges and sheen are lit from above with white, so they read as highlights in light and dark schemes. */
+  --glass-edge: color-mix(in srgb, var(--border) 78%, white);
+  --glass-sheen: rgb(255 255 255 / 9%);
+  --glass-highlight: inset 0 1px var(--glass-sheen);
+  --glass-inline-end: -1px;
+  --glass-blur: blur(var(--glass-blur-radius, 20px)) saturate(170%);
+  --control-hover: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
+:root:not(.dark)[data-glass] {
+  --glass-edge: color-mix(in srgb, var(--border) 62%, white);
+  --glass-sheen: rgb(255 255 255 / 60%);
+}
+[data-glass]:dir(rtl) { --glass-inline-end: 1px; }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  [data-glass] {
+  [data-glass], :root:not(.dark)[data-glass] {
     --glass-backdrop: initial;
+    --glass-noise: initial;
     --glass-panel: initial;
     --glass-card: initial;
+    --glass-field-base: initial;
+    --glass-field-card: initial;
+    --glass-field-muted: initial;
     --glass-overlay: initial;
+    --glass-tooltip: initial;
     --glass-edge: initial;
+    --glass-sheen: initial;
     --glass-highlight: initial;
     --glass-blur: initial;
   }
 }
 
-:root[data-glass] body { background-image: var(--glass-backdrop, none); }
+/* One fixed backdrop layer behind the whole UI: the glass gradients, or the theme image.
+   Being fixed, it stays put when a dialog makes the body scroll. */
+:root:is([data-glass], [data-image]) body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--glass-backdrop, none);
+  transition: filter 240ms ease;
+}
+:root[data-image] body::before {
+  background-image: var(--theme-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+:root[data-glass] body {
+  background-color: transparent;
+  background-image: var(--glass-noise, none);
+}
+
+/* Panes */
 :root[data-glass] :is(.server-rail, .channel-pane, .settings-nav, .mobile-voice, .mobile-nav) {
   background-color: var(--glass-panel, var(--muted));
 }
-:root[data-glass] :is(.workspace-header, .channel-top, .channel-footer, .rail-bottom, .voice-toolbar) {
+:root[data-glass] :is(.server-rail, .channel-pane, .settings-nav) {
+  box-shadow: var(--glass-highlight, 0 0 #0000), inset var(--glass-inline-end) 0 var(--glass-sheen, #0000);
+}
+:root[data-glass] :is(.workspace-header, .channel-top, .channel-footer, .rail-bottom, .voice-toolbar, .settings-voice) {
   background-color: var(--glass-card, transparent);
   border-color: var(--glass-edge, var(--border));
   box-shadow: var(--glass-highlight, none);
@@ -998,31 +1050,31 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 :root[data-glass] :is(.composer, .settings-card, [data-slot="card"]) {
   background-color: var(--glass-card, var(--card));
   border-color: var(--glass-edge, var(--border));
+  box-shadow: var(--glass-highlight, none);
 }
 :root[data-glass] .pane-divider { background-color: var(--glass-edge, var(--border)); }
 :root[data-glass] .pane-divider:is(:hover, :focus-visible) { background-color: var(--foreground); }
 
+/* Small surfaces inside the panes. Zero-specificity root so hover, selected and nested
+   rules keep winning. */
+:where(:root[data-glass]) :is(.rail-server, .active-server) { background-color: var(--glass-field-base, var(--background)); }
+:where(:root[data-glass]) :is(.rail-tile, .server-tile, .heading-icon, .channel-row) { background-color: var(--glass-field-card, var(--card)); }
+:where(:root[data-glass]) :is(.member-badge, .notice, .form-error) { background-color: var(--glass-field-muted, var(--muted)); }
+
+/* Floating layers */
 :root[data-glass] :is(.app-dialog, [data-slot="popover-content"], [data-slot="select-content"],
   [data-slot^="dropdown-menu-"][data-slot$="-content"], [data-slot^="context-menu-"][data-slot$="-content"],
   [data-slot="tooltip-content"]) {
   background-color: var(--glass-overlay, var(--popover));
+  border-color: var(--glass-edge, var(--border));
+  box-shadow: var(--glass-highlight, 0 0 #0000), var(--shadow-floating);
   -webkit-backdrop-filter: var(--glass-blur, none);
   backdrop-filter: var(--glass-blur, none);
 }
+:root[data-glass] [data-slot="tooltip-content"] { background-color: var(--glass-tooltip, var(--popover)); }
 
 /* Theme background image: the background colour is slightly transparent so the image shows
    through the whole UI, and the sidebars/cards become translucent to match. */
-:root[data-image] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background-image: var(--theme-image);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  transition: filter 240ms ease;
-}
 :root[data-image] body { background-color: color-mix(in srgb, var(--background) 90%, transparent); }
 :root[data-image]:not([data-glass]) :is(.server-rail, .channel-pane, .settings-nav, .mobile-voice, .mobile-nav) {
   background-color: color-mix(in srgb, var(--muted) 88%, transparent);
@@ -1031,9 +1083,8 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   background-color: color-mix(in srgb, var(--card) 90%, transparent);
 }
 :root[data-image][data-glass] body::before {
-  filter: blur(18px) saturate(130%);
+  filter: blur(var(--glass-blur-radius, 20px)) saturate(140%);
 }
-:root[data-image][data-glass] body { background-image: none; }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   :root[data-image][data-glass] body::before { filter: none; }

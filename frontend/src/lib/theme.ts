@@ -23,7 +23,34 @@ export type Theme = {
   image: string;
 };
 export type SavedTheme = Theme & { id: string };
-export type Appearance = { active: string; custom: SavedTheme[]; glassmorphism: boolean; nativeTitleBar: boolean };
+export type Appearance = {
+  active: string;
+  custom: SavedTheme[];
+  glassmorphism: boolean;
+  /** Frosted glass strength, from `glassIntensityRange.min` (subtle) to `.max` (most see-through). */
+  glassIntensity: number;
+  nativeTitleBar: boolean;
+};
+
+export const glassIntensityRange = { min: 10, max: 100, default: 60 } as const;
+
+function glassIntensity(value: unknown) {
+  const { min, max } = glassIntensityRange;
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : glassIntensityRange.default;
+}
+
+/** Surface opacities and blur for frosted glass. Opacity floors keep muted text readable at full strength. */
+export function glassProperties(intensity: number) {
+  const strength = (glassIntensity(intensity) - glassIntensityRange.min) / (glassIntensityRange.max - glassIntensityRange.min);
+  const mix = (opaque: number, clear: number) => Math.round(opaque - (opaque - clear) * strength) + "%";
+  return {
+    "--glass-panel-mix": mix(84, 46),
+    "--glass-card-mix": mix(88, 54),
+    "--glass-field-mix": mix(82, 44),
+    "--glass-overlay-mix": mix(90, 66),
+    "--glass-blur-radius": Math.round(10 + 18 * strength) + "px",
+  };
+}
 
 export const swatchColors = ["primary", "secondary", "accent", "success", "danger", "warning", "info"] as const;
 
@@ -191,7 +218,7 @@ export function parseAppearance(value: unknown): Appearance | undefined {
     const theme = parseTheme(entry);
     if (theme && typeof id === "string" && /^custom-[\da-f-]{36}$/.test(id)) custom.set(id, { ...theme, id });
   }
-  const appearance = { active: data.active, custom: [...custom.values()], glassmorphism: data.glassmorphism === true, nativeTitleBar: data.nativeTitleBar === true };
+  const appearance = { active: data.active, custom: [...custom.values()], glassmorphism: data.glassmorphism === true, glassIntensity: glassIntensity(data.glassIntensity), nativeTitleBar: data.nativeTitleBar === true };
   return { ...appearance, active: themeFor(appearance).id };
 }
 
@@ -209,13 +236,14 @@ export function readAppearance(): Appearance {
         active: legacyThemes.get(localStorage.getItem(legacyKey) ?? "") ?? defaultTheme.id,
         custom: [],
         glassmorphism: false,
+        glassIntensity: glassIntensityRange.default,
         nativeTitleBar: false,
       };
     } catch {
       // An unavailable or damaged preference store falls back to the default appearance.
     }
   }
-  return { active: defaultTheme.id, custom: [], glassmorphism: false, nativeTitleBar: false };
+  return { active: defaultTheme.id, custom: [], glassmorphism: false, glassIntensity: glassIntensityRange.default, nativeTitleBar: false };
 }
 
 function luminance(color: string) {
@@ -229,6 +257,28 @@ function luminance(color: string) {
 export function contrast(first: string, second: string) {
   const [a, b] = [luminance(first), luminance(second)];
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function blend(top: string, bottom: string, amount: number) {
+  return "#" + [1, 3, 5].map((start) => {
+    const channel = (color: string) => Number.parseInt(color.slice(start, start + 2), 16);
+    return Math.round(channel(top) * amount + channel(bottom) * (1 - amount)).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+/** Muted text moved toward the main text colour until it keeps its contrast (up to 4.5:1) on a
+    see-through panel over the brightest part of the glass backdrop. */
+function glassMutedText({ colors }: Theme, intensity: number) {
+  const panelOpacity = Number.parseInt(glassProperties(intensity)["--glass-panel-mix"]) / 100;
+  // Mirrors --glass-backdrop in app.css (its oklab blend is approximated in sRGB).
+  const glows = [[colors.primary, 0.3], [blend(colors.primary, colors.secondary, 0.6), 0.22], [colors.secondary, 0.16]] as const;
+  const panels = glows.map(([glow, amount]) => blend(colors.panel, blend(glow, colors.background, amount), panelOpacity));
+  const target = Math.min(4.5, contrast(colors.mutedText, colors.panel));
+  for (let step = 0; step < 10; step++) {
+    const candidate = blend(colors.text, colors.mutedText, step / 10);
+    if (panels.every((panel) => contrast(candidate, panel) >= target)) return candidate;
+  }
+  return colors.text;
 }
 
 function onColor(color: string) {
@@ -275,7 +325,11 @@ export function applyAppearance(appearance: Appearance, theme: Theme = themeFor(
   root.classList.toggle("dark", theme.scheme === "dark");
   root.toggleAttribute("data-glass", appearance.glassmorphism);
   root.toggleAttribute("data-image", Boolean(theme.image));
-  for (const [key, value] of Object.entries(properties(theme))) root.style.setProperty(key, value);
+  const glass = appearance.glassmorphism
+    ? { ...glassProperties(appearance.glassIntensity), "--muted-foreground": glassMutedText(theme, appearance.glassIntensity) }
+    : {};
+  for (const [key, value] of Object.entries({ ...properties(theme), ...glass })) root.style.setProperty(key, value);
+  if (!appearance.glassmorphism) for (const key of Object.keys(glassProperties(0))) root.style.removeProperty(key);
 
   applySystemBars(theme.scheme);
 
