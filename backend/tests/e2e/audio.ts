@@ -29,7 +29,7 @@ try {
       "--ignore-certificate-errors-spki-list=" + fingerprintValue] });
   try {
     const owner = await server.owner();
-    if (!owner.account || owner.account.role !== "Owner") throw new Error("Could not bootstrap the owner");
+    if (!owner.account || owner.account.role !== server.roleId("Owner")) throw new Error("Could not bootstrap the owner");
     const moderator = await server.ws(owner);
     const { channelId } = await moderator.rpc<{ channelId: string }>("channel.create", { name: "Other channel" });
     const pages = await Promise.all([browser.newPage(), browser.newPage()]);

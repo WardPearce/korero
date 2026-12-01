@@ -3,14 +3,20 @@ const settlingSeconds = 0.03;
 const maximumBackgroundLevel = 0.025;
 const minimumOpenLevel = 0.004;
 const minimumCloseLevel = 0.0025;
+// Matches the server's audio level observer, so the local indicator agrees with what others see.
+const speakingLevel = 10 ** (-55 / 20);
+const speakingHoldSeconds = 0.3;
 
 class VoiceProcessor extends AudioWorkletProcessor {
-  /** @param {{ processorOptions: { profile: import("../preferences").AudioPreferences; whisper: boolean; reportActivity?: boolean } }} options */
-  constructor({ processorOptions: { profile, whisper, reportActivity } }) {
+  /** @param {{ processorOptions: { profile: import("../preferences").AudioPreferences; whisper: boolean; reportActivity?: boolean; reportSpeaking?: boolean } }} options */
+  constructor({ processorOptions: { profile, whisper, reportActivity, reportSpeaking } }) {
     super();
     this.profile = profile;
     this.whisper = whisper;
     this.reportActivity = reportActivity;
+    this.reportSpeaking = reportSpeaking;
+    this.speaking = false;
+    this.speakingUntil = 0;
     this.activityUntil = 0;
     this.automaticActive = false;
     this.automaticLevel = 0;
@@ -75,6 +81,22 @@ class VoiceProcessor extends AudioWorkletProcessor {
     return this.automaticLevel >= threshold;
   }
 
+  /** @param {boolean} speaking */
+  setSpeaking(speaking) {
+    if (!this.reportSpeaking || speaking === this.speaking) return;
+    this.speaking = speaking;
+    this.port.postMessage({ speaking });
+  }
+
+  /** @param {Float32Array} output */
+  detectSpeaking(output) {
+    if (!this.reportSpeaking) return;
+    let power = 0;
+    for (const sample of output) power += sample * sample;
+    if (Math.sqrt(power / output.length) >= speakingLevel) this.speakingUntil = currentTime + speakingHoldSeconds;
+    this.setSpeaking(currentTime < this.speakingUntil);
+  }
+
   /** @param {Float32Array[][]} inputs @param {Float32Array[][]} outputs */
   process(inputs, outputs) {
     const input = inputs[0][0];
@@ -87,6 +109,8 @@ class VoiceProcessor extends AudioWorkletProcessor {
     if (needsTalk && currentTime >= this.talkUntil) {
       this.gain = 0;
       output.fill(0);
+      this.speakingUntil = 0;
+      this.setSpeaking(false);
       return true;
     }
 
@@ -122,6 +146,7 @@ class VoiceProcessor extends AudioWorkletProcessor {
       output[i] = input[i] * level * (this.gain + step * (i + 1));
     }
     this.gain = gain;
+    this.detectSpeaking(output);
     return true;
   }
 }

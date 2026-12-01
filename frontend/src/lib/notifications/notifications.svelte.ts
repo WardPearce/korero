@@ -1,5 +1,6 @@
 import { createContext } from "svelte";
 import { windowControl } from "#lib/connection/platform";
+import { speech } from "#lib/speech/speech.svelte";
 import { playUiSound, type Sound } from "#lib/ui-sounds";
 import {
   isMutedPoker, readNotificationPreferences, saveNotificationPreferences,
@@ -16,6 +17,8 @@ export interface Alert {
    * once while the text is still being decrypted.
    */
   preview?: string | Promise<string | undefined>;
+  /** Read aloud instead of playing `sound` when the user has chosen to hear this kind read out. */
+  speech?: string;
   /** Alerts with the same tag replace each other instead of piling up. */
   tag: string;
   /** Runs when the user clicks the system notification, after the window comes forward. */
@@ -67,10 +70,18 @@ export class NotificationCenter {
   alert(kind: NotificationKind, alert: Alert) {
     if (!this.allows(kind)) return;
     const preferences = this.preferences[kind];
-    if (preferences.sound) playUiSound(alert.sound);
+    if (alert.speech && this.readsAloud(kind)) {
+      // Spoken pokes replace the cue; if speech can't play, the cue still gets the user's attention.
+      void speech.speak(alert.speech).then((spoken) => { if (!spoken && preferences.sound) playUiSound(alert.sound, false); });
+    } else if (preferences.sound) playUiSound(alert.sound);
     if (windowActive()) return;
     windowControl("attention");
     if (preferences.system) void this.show(alert);
+  }
+
+  /** Only pokes can be read aloud, and only once the user turns that on. */
+  private readsAloud(kind: NotificationKind) {
+    return kind === "pokes" && speech.settings.enabled && speech.settings.readPokes;
   }
 
   isMuted(serverId: string, accountId: string) {

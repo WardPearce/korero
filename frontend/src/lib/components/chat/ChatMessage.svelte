@@ -14,13 +14,14 @@
   import MemberMenu from "#lib/components/server/MemberMenu.svelte";
   import { messageFrom, type Channel, type Member, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
   import { parseCustomReaction } from "#lib/chat/custom-emojis";
+  import { speech } from "#lib/speech/speech.svelte";
   import { getWorkspace } from "#lib/workspace";
   import CustomEmojiImage from "./CustomEmojiImage.svelte";
 
   type MessageHeader = { senderId: string; createdAt: number; editedAt?: number | null };
 
   let { message, messageId, highlighted = false, mentioned = false, pinned = false, previous, name, showProfilePicture = true, editing = false,
-    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, onmention, sender, children }: {
+    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, onmention, sender, speechText, children }: {
     message: MessageHeader;
     messageId?: string;
     highlighted?: boolean;
@@ -51,6 +52,8 @@
      * connection and its channel, when they are connected.
      */
     sender?: { member?: Member; channel?: Channel; disabled?: boolean };
+    /** The message's text, offered as "Read aloud" while speech is turned on. */
+    speechText?: string;
     children: Snippet;
   } = $props();
 
@@ -58,7 +61,8 @@
   let busy = $state(false);
   let error = $state("");
   let reactionPickerOpen = $state(false);
-    const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact));
+  const canReadAloud = $derived(speech.settings.enabled && speechText !== undefined);
+  const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact) || canReadAloud);
   const missingReply = $derived(replyTo !== undefined && "missing" in replyTo);
   const reply = $derived(replyTo && !("missing" in replyTo) ? replyTo : undefined);
 
@@ -153,7 +157,23 @@
       </div>
     {/if}
     {#if display.value.showAvatars && !grouped}
-      <Avatar {name} accountId={showProfilePicture ? message.senderId : undefined} small={compact} />
+      {#snippet avatar()}<Avatar {name} accountId={showProfilePicture ? message.senderId : undefined} small={compact} />{/snippet}
+      {#if sender}
+        <!-- Same as the sender's name: click mentions, right-click opens their member menu. -->
+        <div class="chat-author-menu" role="presentation" onpointerdown={(event) => event.stopPropagation()}>
+          <MemberMenu accountId={message.senderId} displayName={name} member={sender.member} channel={sender.channel} disabled={sender.disabled}>
+            {#snippet trigger(props)}
+              <!-- The name button is the keyboard and screen reader path; this is its pointer twin. -->
+              <button {...props} type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true"
+                onclick={onmention}>{@render avatar()}</button>
+            {/snippet}
+          </MemberMenu>
+        </div>
+      {:else if onmention}
+        <button type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true" onclick={onmention}>{@render avatar()}</button>
+      {:else}
+        {@render avatar()}
+      {/if}
     {/if}
     <div class="chat-content">
       <div class={["chat-meta", { "sr-only": grouped && !display.value.showTimestamps && !pinned }]}>
@@ -226,6 +246,12 @@
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]">
       {#if onreply}<ContextMenu.Item onSelect={onreply}>{$_("chat.message.reply")}</ContextMenu.Item>{/if}
       {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>{$_("chat.message.addReaction")}</ContextMenu.Item>{/if}
+      {#if canReadAloud}
+        <ContextMenu.Item onSelect={() => void speech.readMessage(name, speechText ?? "")}>{$_("chat.message.readAloud")}</ContextMenu.Item>
+        {#if speech.speaking}
+          <ContextMenu.Item onSelect={() => speech.stop()}>{$_("chat.message.stopReading")}</ContextMenu.Item>
+        {/if}
+      {/if}
       {#if onedit}<ContextMenu.Item onSelect={onedit}>{$_("chat.message.edit")}</ContextMenu.Item>{/if}
       {#if onpin}
         <ContextMenu.Item disabled={busy} onSelect={onpin}>{pinned ? $_("chat.message.unpin") : $_("chat.message.pin")}</ContextMenu.Item>
@@ -377,6 +403,7 @@
   .chat-author { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
   .chat-author:hover strong { text-decoration: underline; }
   .chat-author-menu { display: contents; }
+  .chat-avatar-button { display: inline-flex; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; }
   .chat-meta time { color: var(--muted-foreground); font-size: var(--type-small); }
   .chat-body { min-width: 0; }
   .chat-body :global(p) { white-space: pre-wrap; }

@@ -9,23 +9,23 @@ interface Processor {
 }
 
 type ProcessorClass = new (options: {
-  processorOptions: { profile: AudioPreferences; whisper: boolean; reportActivity: boolean };
+  processorOptions: { profile: AudioPreferences; whisper: boolean; reportActivity: boolean; reportSpeaking?: boolean };
 }) => Processor;
 
 const worklet = readFileSync(new URL("../src/lib/media/voice-processor.js", import.meta.url), "utf8");
 
-function microphone(profile = defaultAudio, whisper = false, sampleRate = 48000) {
-  const events: boolean[] = [];
+function microphone(profile = defaultAudio, whisper = false, sampleRate = 48000, reportSpeaking = false) {
+  const events: (boolean | { speaking: boolean })[] = [];
   const globals = {
     currentTime: 0,
     sampleRate,
     AudioWorkletProcessor: class {
-      port = { postMessage: (active: boolean) => events.push(active) };
+      port = { postMessage: (event: boolean | { speaking: boolean }) => events.push(event) };
     },
     registerProcessor: (_name: string, Processor: ProcessorClass) => Processor,
   };
   const Processor = runInNewContext(worklet, globals) as ProcessorClass;
-  const processor = new Processor({ processorOptions: { profile, whisper, reportActivity: true } });
+  const processor = new Processor({ processorOptions: { profile, whisper, reportActivity: true, reportSpeaking } });
   const input = new Float32Array(128);
   const output = new Float32Array(128);
 
@@ -115,4 +115,37 @@ test("changing modes clears automatic activation without gating an open mic or w
   expect(whisper.run(0.003, 30)).not.toContain(true);
   whisper.send(true);
   expect(whisper.run(0.003, 30)).not.toContain(false);
+});
+
+function speakingReports(events: (boolean | { speaking: boolean })[]) {
+  return events.flatMap((event) => typeof event === "object" ? [event.speaking] : []);
+}
+
+test("reports local speaking from the transmitted signal and holds it briefly", () => {
+  const mic = microphone({ ...defaultAudio, transmitMode: "open" }, false, 48000, true);
+  mic.run(0.0005, 300);
+  expect(speakingReports(mic.events)).toEqual([]);
+  mic.run(0.05, 100);
+  expect(speakingReports(mic.events)).toEqual([true]);
+  mic.run(0, 200);
+  expect(speakingReports(mic.events)).toEqual([true]);
+  mic.run(0, 200);
+  expect(speakingReports(mic.events)).toEqual([true, false]);
+});
+
+test("reports speaking only while a push-to-talk key is held", () => {
+  const mic = microphone({ ...defaultAudio, transmitMode: "pushToTalk" }, false, 48000, true);
+  mic.run(0.05, 100);
+  expect(speakingReports(mic.events)).toEqual([]);
+  mic.send(true);
+  mic.run(0.05, 100);
+  mic.send(false);
+  mic.run(0.05, 20);
+  expect(speakingReports(mic.events)).toEqual([true, false]);
+});
+
+test("does not report speaking unless asked", () => {
+  const mic = microphone({ ...defaultAudio, transmitMode: "open" });
+  mic.run(0.05, 100);
+  expect(speakingReports(mic.events)).toEqual([]);
 });

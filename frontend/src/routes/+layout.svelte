@@ -55,6 +55,7 @@
   import { forgetAllPokes, forgetServerPokes } from "#lib/pokes/poke-log";
   import { PokeCenter, pokeAvailability, setPokes, type IncomingPoke, type PokeTarget } from "#lib/pokes/pokes.svelte";
   import { NotificationCenter, setNotifications } from "#lib/notifications/notifications.svelte";
+  import { warmUpSpeech } from "#lib/speech/speech.svelte";
   import { _, t } from "#lib/i18n";
 
   let { children } = $props();
@@ -346,6 +347,7 @@
     void audio.load();
     void shortcuts.load();
     void restoreIdentityMode();
+    warmUpSpeech();
     void preferences.local.bulkGet(["rail", "channel", "server-order"])
       .then(([rail, channel, order]) => {
         if (typeof rail?.value === "number") savedRailWidth = Math.max(180, Math.min(340, rail.value));
@@ -1405,7 +1407,7 @@
 <svelte:window bind:innerWidth={viewport} onkeydown={handleShortcut} onkeyup={audio.talkKeyUp} onblur={audio.talkWindowBlur}
   onfocus={refreshHostedAccount} />
 
-<Tooltip.Provider delayDuration={400}>
+<Tooltip.Provider delayDuration={400} ignoreNonKeyboardFocus>
 {#if import.meta.env.DEV && !(pictureInPicture && voiceConnection)}
   <div class="dev-banner" role="note">{$_("app.devBuild")}</div>
 {/if}

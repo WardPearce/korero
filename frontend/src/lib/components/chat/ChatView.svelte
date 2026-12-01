@@ -9,15 +9,15 @@
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
-  import MessageAttachments from "./MessageAttachments.svelte";
-  import MessageEmbeds from "./embeds/MessageEmbeds.svelte";
+  import MessageMedia from "./MessageMedia.svelte";
+  import FileDropZone from "./FileDropZone.svelte";
   import { followEmbeds } from "#lib/chat/follow-embeds";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
-  import { downloadAttachment } from "#lib/chat/chat-attachments";
+  import { channelAttachments, downloadAttachment } from "#lib/chat/chat-attachments";
   import { channelMessageContext, channelPins, channelSearch, loadOlderChannelMessages, messageFrom, type Channel, type Message, type MessageSearchPage,
     type PinCursor, type PinnedMessagePage, type SearchCursor } from "#lib/connection/client";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -38,29 +38,6 @@
   const voiceAvailable = voiceApp();
   const { run } = workspace;
   let composer = $state<ReturnType<typeof ChatComposer>>();
-  /** Whether files are being dragged over the pane and the composer can take them. */
-  let dropping = $state(false);
-
-  const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
-
-  function paneDragOver(event: DragEvent) {
-    if (!carriesFiles(event)) return;
-    // Always cancelled, so a file dropped where it cannot attach is not opened in place of the app.
-    event.preventDefault();
-    dropping = composer?.acceptsFiles() ?? false;
-    event.dataTransfer!.dropEffect = dropping ? "copy" : "none";
-  }
-
-  function paneDragLeave(event: DragEvent & { currentTarget: HTMLElement }) {
-    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) dropping = false;
-  }
-
-  function paneDrop(event: DragEvent) {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    dropping = false;
-    composer?.dropFiles(event.dataTransfer!.files);
-  }
   const view = $derived(workspace.view);
   const pending = $derived(workspace.pending);
   const actionError = $derived(workspace.actionError);
@@ -459,14 +436,9 @@
     {/key}
   {/if}
   <div class="contents" bind:this={workspace.screenShareViewerTarget}></div>
-  <section class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}
-    ondragover={paneDragOver} ondragleave={paneDragLeave} ondrop={paneDrop}>
-    {#if dropping}
-      <div class="chat-drop-overlay" aria-hidden="true">
-        <Paperclip size={26} strokeWidth={1.5} />
-        <strong>{$_("chat.view.dropFiles", { name: currentChannel?.name ?? "" })}</strong>
-      </div>
-    {/if}
+  <FileDropZone class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}
+    label={$_("chat.view.dropFiles", { name: currentChannel?.name ?? "" })}
+    accepts={() => composer?.acceptsFiles() ?? false} ondropfiles={(files) => composer?.dropFiles(files)}>
     {#if showingHistory}
       <div class="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
         <span>{$_("chat.view.earlier")}</span>
@@ -496,7 +468,7 @@
               void run("message-react", "react_message", { channelId: entry.channelId, messageId: entry.id, emoji, reacted });
             } : undefined}
             onreply={canChat ? () => startReply(entry) : undefined}
-            sender={sender(entry.senderId)}
+            sender={sender(entry.senderId)} speechText={entry.stickerId ? undefined : entry.text}
             onmention={canChat ? () => void composer?.insertMention({ kind: "account", target: entry.senderId, label: authorName(entry) }) : undefined}
             previous={displayedMessages[index - 1]} name={authorName(entry)}
             editing={editDraft?.id === entry.id}
@@ -511,12 +483,13 @@
             {:else}
               <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
             {/if}
-            <MessageEmbeds text={entry.text} html={entry.html} origin={workspace.serverOrigin} />
-            {#if entry.attachments?.length && snapshot}
-              {@const connectionId = snapshot.connectionId}
-              <MessageAttachments origin={workspace.serverOrigin} {connectionId} message={entry} disabled={!canChat || Boolean(pending)}
-                ondownload={(file) => workspace.runAction("attachment-download", () => downloadAttachment(workspace.serverOrigin, connectionId, file))} />
-            {/if}
+            <MessageMedia text={entry.text} html={entry.html} origin={workspace.serverOrigin}
+              attachments={entry.attachments?.length && snapshot ? {
+                source: channelAttachments(workspace.serverOrigin, snapshot.connectionId, entry.id),
+                names: entry.attachments.map(({ name }) => name),
+                disabled: !canChat || Boolean(pending),
+                ondownload: (file) => workspace.runAction("attachment-download", () => downloadAttachment(file)),
+              } : undefined} />
           </ChatMessage>
         {/each}
       {:else}
@@ -538,7 +511,7 @@
         editing={editDraft} oncanceledit={() => { editingMessage = null; }}
         onsaveedit={(text, html, mentions) => editDraft ? saveEdit(editDraft.id, text, html, mentions) : Promise.resolve(false)} />
     {/key}
-  </section>
+  </FileDropZone>
 </div>
 
 {#snippet searchResults()}
@@ -660,22 +633,6 @@
 {/snippet}
 
 <style>
-  .chat-pane { position: relative; }
-  .chat-drop-overlay {
-    position: absolute;
-    inset: 8px;
-    z-index: 20;
-    display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 8px;
-    border: 2px dashed var(--primary);
-    border-radius: var(--radius-lg);
-    background: color-mix(in srgb, var(--background) 88%, transparent);
-    color: var(--foreground);
-    text-align: center;
-    pointer-events: none;
-  }
   .channel-description {
     margin: 0;
     overflow: hidden;

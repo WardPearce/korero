@@ -3,7 +3,7 @@
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
   import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
@@ -203,7 +203,10 @@
   }
 
   function attachStream(video: HTMLVideoElement, id: string, stream: MediaStream) {
-    const settings = playbackFor(id);
+    // Untracked: the attachment must re-run only when the stream changes. Tracking playback here
+    // would detach and reattach the video (a visible blink) on every mute or volume change, which
+    // applyPlayback already handles in place.
+    const settings = untrack(() => playbackFor(id));
     video.muted = settings.muted;
     video.volume = settings.volume;
     video.srcObject = stream;

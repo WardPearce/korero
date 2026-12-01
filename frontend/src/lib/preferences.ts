@@ -163,3 +163,20 @@ export function saveScreenFullscreen(value: ScreenFullscreenMode) {
 export function saveScreenPlayback(value: ScreenPlayback) {
   return preferences.local.put({ key: "screen-playback", value: { muted: value.muted, volume: value.volume } });
 }
+
+/** An audio file the user chose to play for one of the app's sounds. */
+export interface SoundFile { name: string; data: ArrayBuffer }
+
+export async function getSoundFile(sound: string): Promise<SoundFile | undefined> {
+  const { value } = await preferences.local.get(`sound-file:${sound}`) ?? {};
+  const file = value as Partial<SoundFile> | undefined;
+  return file && typeof file.name === "string" && file.data instanceof ArrayBuffer ? { name: file.name, data: file.data } : undefined;
+}
+
+export function saveSoundFile(sound: string, file: SoundFile) {
+  return preferences.local.put({ key: `sound-file:${sound}`, value: file });
+}
+
+export function removeSoundFile(sound: string) {
+  return preferences.local.delete(`sound-file:${sound}`);
+}

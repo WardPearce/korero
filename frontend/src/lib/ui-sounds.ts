@@ -1,5 +1,7 @@
 import * as Tone from "tone";
 import { parseCue, readCustomSounds, type BuiltInInstrument, type Cue, type Sound } from "./custom-sounds";
+import { getSoundFile } from "./preferences";
+import { defaultSoundSettings, fileLimits, readSoundSettings, sourceFor, type SoundSettings } from "./sound-settings";
 
 export type { Sound };
 
@@ -45,6 +47,8 @@ type Voices = {
   swishFilter: Tone.Filter;
   /** Where a custom cue's own synths connect, so they share the built-in filter, reverb and limiter. */
   input: Tone.Filter;
+  /** The master volume, which every sound and audio file passes through. */
+  master: Tone.Gain;
 };
 
 /** The built-in cue, for the custom sound editor to start from. */
@@ -53,17 +57,20 @@ export function defaultCue(sound: Sound): Cue {
 }
 
 let custom: Partial<Record<Sound, Cue>> | undefined;
+let customSources: Partial<Record<Sound, string>> = {};
+let settings: SoundSettings | undefined;
 
 /** Replaces the custom cues in use; `sources` is the saved JSON per sound. */
 export function setCustomSounds(sources: Partial<Record<Sound, string>>) {
   custom = {};
+  customSources = sources;
   for (const [sound, source] of Object.entries(sources) as [Sound, string][]) {
     const parsed = parseCue(source);
     if (parsed.ok) custom[sound] = parsed.cue;
   }
 }
 
-function cueFor(sound: Sound) {
+function customCue(sound: Sound) {
   if (!custom) {
     try {
       setCustomSounds(readCustomSounds());
@@ -71,7 +78,48 @@ function cueFor(sound: Sound) {
       custom = {};
     }
   }
-  return custom![sound] ?? cues[sound];
+  return custom![sound];
+}
+
+function currentSettings() {
+  if (!settings) {
+    try {
+      settings = readSoundSettings();
+    } catch {
+      settings = defaultSoundSettings();
+    }
+  }
+  return settings;
+}
+
+const gainFor = (volume: number) => Math.max(0, volume) / 100;
+
+/** Replaces the volume, enabled sounds and sources in use. */
+export function setSoundSettings(next: SoundSettings) {
+  settings = next;
+  void voicesReady?.then(({ master }) => { master.gain.rampTo(gainFor(next.volume), 0.03); }).catch(() => {});
+}
+
+/** Decoded audio files per sound, loaded on first use. */
+const fileBuffers = new Map<Sound, Promise<AudioBuffer | undefined>>();
+
+/** Drops the cached audio file for `sound` after it is replaced or removed. */
+export function forgetSoundFile(sound: Sound) {
+  fileBuffers.delete(sound);
+}
+
+/** Decodes an audio file; rejects if the browser can't play it. `data` is left intact. */
+export function decodeSoundFile(data: ArrayBuffer) {
+  return Tone.getContext().decodeAudioData(data.slice(0));
+}
+
+function fileBuffer(sound: Sound) {
+  let buffer = fileBuffers.get(sound);
+  if (!buffer) {
+    buffer = getSoundFile(sound).then((file) => file && decodeSoundFile(file.data)).catch(() => undefined);
+    fileBuffers.set(sound, buffer);
+  }
+  return buffer;
 }
 
 /** Repeats of one cue inside this window (e.g. several streams appearing at once) play only once. */
@@ -81,7 +129,10 @@ let voicesReady: Promise<Voices> | undefined;
 
 async function createVoices(): Promise<Voices> {
   await Tone.start();
-  const output = new Tone.Gain(0.55).toDestination();
+  // The master volume can go above 1, so a last limiter keeps loud cues and files from clipping.
+  const safety = new Tone.Limiter(-1).toDestination();
+  const master = new Tone.Gain(gainFor(currentSettings().volume)).connect(safety);
+  const output = new Tone.Gain(0.55).connect(master);
   const limiter = new Tone.Limiter(-8).connect(output);
   const reverb = new Tone.Reverb({ decay: 0.9, preDelay: 0.012, wet: 0.16 }).connect(limiter);
   const tone = new Tone.Filter({ type: "lowpass", frequency: 5200, rolloff: -12 }).connect(reverb);
@@ -122,7 +173,7 @@ async function createVoices(): Promise<Voices> {
     volume: -24,
   }).connect(swishFilter);
 
-  return { instruments, swish, swishFilter, input: tone };
+  return { instruments, swish, swishFilter, input: tone, master };
 }
 
 function loadVoices() {
@@ -166,6 +217,79 @@ function schedule(cue: Cue, { instruments, swish, swishFilter, input }: Voices) 
   }
 }
 
+function playBuffer(buffer: AudioBuffer, { master }: Voices) {
+  const player = new Tone.Player(buffer).connect(master);
+  const seconds = Math.min(buffer.duration, fileLimits.seconds);
+  player.start(Tone.now() + 0.01, 0, seconds);
+  setTimeout(() => player.dispose(), (seconds + 0.5) * 1000);
+}
+
+/** Says a sound's event aloud; resolves false when speech is off or fails, so the built-in cue plays instead. */
+type SoundSpeaker = (sound: Sound, phrase?: string) => Promise<boolean>;
+let speaker: SoundSpeaker | undefined;
+
+/** Lets the speech engine announce sounds set to `speech` without this module loading it. */
+export function setSoundSpeaker(next: SoundSpeaker) {
+  speaker = next;
+}
+
+/** Plays whatever `sound` is set to on this device, falling back to the built-in cue when that can't play. */
+async function play(sound: Sound, allowSpeech = true) {
+  const configuredSource = sourceFor(currentSettings(), customSources, sound);
+  const source = !allowSpeech && configuredSource === "speech" ? "builtIn" : configuredSource;
+  if (allowSpeech && source === "speech" && await speaker?.(sound, currentSettings().speechPhrases[sound]).catch(() => false)) return;
+  const voices = await loadVoices();
+  if (source === "file") {
+    const buffer = await fileBuffer(sound);
+    if (buffer) {
+      playBuffer(buffer, voices);
+      return;
+    }
+  }
+  const cue = source === "tone" ? customCue(sound) ?? cues[sound] : cues[sound];
+  try {
+    schedule(cue, voices);
+  } catch {
+    // A custom cue Tone rejects falls back to the built-in one.
+    if (cue !== cues[sound]) schedule(cues[sound], voices);
+  }
+}
+
+/** A scheduled piece of speech; `end` is when it finishes on Tone's clock. */
+export interface SpeechPlayback { end: number; stop(): void }
+
+/**
+ * Plays generated speech through the master volume, starting at `at` on Tone's clock or as soon as possible,
+ * so consecutive sentences can be queued back to back.
+ */
+export async function playSpeech(samples: Float32Array, sampleRate: number, at = 0): Promise<SpeechPlayback> {
+  const { master } = await loadVoices();
+  const buffer = Tone.getContext().createBuffer(1, samples.length, sampleRate);
+  buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+  const player = new Tone.Player(buffer).connect(master);
+  const start = Math.max(Tone.now() + 0.02, at);
+  player.start(start);
+  const end = start + buffer.duration;
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    player.dispose();
+  };
+  const timer = setTimeout(dispose, (end - Tone.now() + 0.5) * 1000);
+  return {
+    end,
+    stop() {
+      clearTimeout(timer);
+      if (!disposed) player.stop();
+      dispose();
+    },
+  };
+}
+
+/** Tone's current time, for queueing speech. */
+export const audioNow = () => Tone.now();
+
 /** Plays `cue` straight away, for the custom sound editor. Resolves false if Tone rejects it. */
 export async function previewCue(cue: Cue) {
   try {
@@ -176,23 +300,30 @@ export async function previewCue(cue: Cue) {
   }
 }
 
-/** Plays a short synthesized UI cue; Tone's audio context starts on the user's gesture. */
-export function playUiSound(sound: Sound) {
+/** Plays `sound` as it is set up now, even if it is turned off. Resolves false if it couldn't play. */
+export async function previewSound(sound: Sound) {
+  try {
+    await play(sound);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Plays a short UI cue unless the user turned it off; Tone's audio context starts on the user's gesture.
+ * `allowSpeech: false` is used after a spoken alert fails, so its fallback cannot start the same speech again.
+ */
+export function playUiSound(sound: Sound, allowSpeech = true) {
   const now = performance.now();
   if (now - (lastPlayed.get(sound) ?? -Infinity) < repeatWindowMs) return;
   lastPlayed.set(sound, now);
 
   try {
-    const cue = cueFor(sound);
-    void loadVoices().then((voices) => {
-      try {
-        schedule(cue, voices);
-      } catch {
-        // A custom cue Tone rejects falls back to the built-in one.
-        if (cue !== cues[sound]) schedule(cues[sound], voices);
-      }
-    }).catch(() => {});
-  } catch {
+    if (currentSettings().disabled.includes(sound)) return;
     // Audio cues are optional and must never interrupt an app action.
+    void play(sound, allowSpeech).catch(() => {});
+  } catch {
+    // Same as above.
   }
 }

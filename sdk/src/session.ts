@@ -242,7 +242,7 @@ export class KoreroClient {
       if (this.closed) throw new Error("The selected server changed.");
       headers.set("authorization", `Bearer ${token}`);
     }
-    const attachment = path === "/api/v1/chat/attachments" || path.startsWith("/api/v1/chat/attachments/");
+    const attachment = /^\/api\/v1\/(chat|direct)\/attachments(\/|$)/.test(path);
     return this.transport.fetch(request, { headers, timeout: attachment ? 120000 : 8000 });
   }
 

@@ -3,7 +3,7 @@ import Dexie, { liveQuery, type Table } from "dexie";
 import { directRequest, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference } from "../connection/client";
 import { getIdentity } from "../identity/identity";
 import { preferences } from "../preferences";
-import { decodeDirectContent, directConversation, type DirectPeer } from "./direct-crypto";
+import { decodeDirectContent, directConversation, type DirectAttachment, type DirectPeer } from "./direct-crypto";
 
 /**
  * A direct message this device decrypted and verified. The archive keeps plaintext so
@@ -25,6 +25,8 @@ export interface ArchivedDirectMessage extends DirectMessageReference {
   html?: string;
   /** A custom sticker sent on its own, with empty `text`. */
   stickerId?: string;
+  /** Files sent with the message, with the keys that decrypt them. */
+  attachments?: DirectAttachment[];
   /** Lowercased `text` for substring search. */
   folded: string;
 }
@@ -104,11 +106,12 @@ async function decrypt(scope: ArchiveScope, message: DirectMessage): Promise<Arc
   if (!identity || peerId === scope.ownerId) return undefined;
   try {
     const { peer, conversation } = await openConversation(scope, peerId);
-    const { text, html, stickerId } = decodeDirectContent(await conversation.decrypt(message));
+    const { text, html, stickerId, attachments } = decodeDirectContent(await conversation.decrypt(message));
     return {
       key: archiveKey(scope.serverId, message), serverId: scope.serverId, ownerId: scope.ownerId, identity: identity.publicKey,
       id: message.id, senderId: message.senderId, recipientId: message.recipientId, peerId, peerName: peer.displayName,
-      createdAt: message.createdAt, editedAt: message.editedAt ?? null, text, ...(html ? { html } : {}), ...(stickerId ? { stickerId } : {}), folded: text.toLocaleLowerCase(),
+      createdAt: message.createdAt, editedAt: message.editedAt ?? null, text, ...(html ? { html } : {}), ...(stickerId ? { stickerId } : {}),
+      ...(attachments?.length ? { attachments } : {}), folded: text.toLocaleLowerCase(),
     };
   } catch {
     // Unverifiable packets stay out of the archive. The conversation reports them.
@@ -144,9 +147,10 @@ export function archiveMessages(scope: ArchiveScope, messages: readonly DirectMe
   });
 }
 
-/** A message's decrypted text, once `archiveMessages` has stored it. */
+/** A message's decrypted text, or its first file's name when it has no text, once `archiveMessages` has stored it. */
 export async function archivedText(serverId: string, message: DirectMessageReference) {
-  return (await database.messages.get(archiveKey(serverId, message)))?.text;
+  const archived = await database.messages.get(archiveKey(serverId, message));
+  return archived?.text || archived?.attachments?.[0]?.name;
 }
 
 /** Applies a live edit or delete. An edit of a message missing from the archive needs its `createdAt`. */

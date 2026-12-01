@@ -22,6 +22,17 @@ export function mediaType(name: string) {
   return imageTypes[ext] ?? videoTypes[ext];
 }
 
+// Audio plays in its own player, never the video player, so `.webm` stays video and recorded memos use `.weba`.
+const audioTypes: Record<string, string> = {
+  weba: "audio/webm", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4", mp3: "audio/mpeg",
+  wav: "audio/wav", flac: "audio/flac",
+};
+
+/** The MIME type for an audio file name the client can play, or undefined. */
+export function audioType(name: string): string | undefined {
+  return audioTypes[extension(name)];
+}
+
 export function mediaKind(name: string): MediaKind | undefined {
   const type = mediaType(name);
   return type ? type.startsWith("image/") ? "image" : "video" : undefined;

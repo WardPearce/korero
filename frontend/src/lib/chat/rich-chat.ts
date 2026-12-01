@@ -18,6 +18,39 @@ export function chatLinkUrl(value: string) {
   }
 }
 
+export type TextLinkPart = { text: string; url?: string };
+
+/** Splits plain text around the web addresses in it, so they can be shown as links. */
+export function textLinkParts(text: string): TextLinkPart[] {
+  const parts: TextLinkPart[] = [];
+  const push = (part: string) => {
+    if (!part) return;
+    const last = parts.at(-1);
+    if (last && !last.url) last.text += part;
+    else parts.push({ text: part });
+  };
+  const pieces = text.split(/(\b(?:https?:\/\/|www\.)[^\s<>"']+)/gi);
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index];
+    if (index % 2 === 0) {
+      push(piece);
+      continue;
+    }
+    let label = piece.replace(/[.,!?;:]+$/, "");
+    for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]]) {
+      if (label.endsWith(close) && !label.includes(open)) label = label.slice(0, -1);
+    }
+    const url = chatLinkUrl(/^www\./i.test(label) ? `https://${label}` : label);
+    if (!url) {
+      push(piece);
+      continue;
+    }
+    parts.push({ text: label, url });
+    push(piece.slice(label.length));
+  }
+  return parts;
+}
+
 export function sanitizeChatMarkup(html: string) {
   if (!DOMPurify.isSupported || html.length > maxChatHtmlLength) return undefined;
   const fragment = DOMPurify.sanitize(html, {

@@ -4,6 +4,7 @@ import type { VoiceState } from "../connection/client";
 import { defaultAudio, type AudioPreferences } from "../preferences";
 import { selectPlaybackDevice } from "./desktop-audio";
 import { MobileCallAudio } from "./mobile-call-audio";
+import { reportOwnVoice } from "./own-voice.svelte";
 import { WebVoice, type VoiceEvent } from "./web-voice";
 
 export interface DesktopMediaEvent {
@@ -41,8 +42,12 @@ export class DesktopVoice {
         (kind, payload) => call("media_request", { connectionId, channelId, kind, payload }),
         () => {
           if (this.room?.voice === voice) this.changed(origin);
+        },
+        (speaking) => {
+          if (this.room?.voice === voice) reportOwnVoice({ connectionId, speaking });
         }, volumes, this.profile);
       this.room = { origin, voice };
+      reportOwnVoice({ connectionId, speaking: false });
       if (previous && previous !== origin) this.changed(previous);
     }
     this.room.voice.update(snapshot);
@@ -89,6 +94,7 @@ export class DesktopVoice {
     if (this.room?.origin !== origin) return;
     this.room.voice.close();
     this.room = undefined;
+    reportOwnVoice(null);
   }
 
   close() {

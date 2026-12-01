@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { directMediaKind, mediaKind, mediaType, messageLinks, trimLink, youtubeVideo } from "../src/lib/chat/embeds";
+import { audioType, directMediaKind, mediaKind, mediaType, messageLinks, trimLink, youtubeVideo } from "../src/lib/chat/embeds";
 
 test("previewable attachments are known image and video types, never SVG", () => {
   expect(mediaType("Photo.JPG")).toBe("image/jpeg");
@@ -34,4 +34,13 @@ test("collects up to three distinct links from plain text, skipping inline code"
     .toEqual(["https://example.com/a", "https://www.example.org/"]);
   expect(messageLinks("https://a.example/ https://b.example/ https://c.example/ https://d.example/")).toHaveLength(3);
   expect(messageLinks("no links here")).toEqual([]);
+});
+
+test("audio attachments are recognised without becoming video", () => {
+  expect(audioType("voice-memo.weba")).toBe("audio/webm");
+  expect(audioType("memo.OGG")).toBe("audio/ogg");
+  expect(audioType("memo.m4a")).toBe("audio/mp4");
+  expect(audioType("song.mp3")).toBe("audio/mpeg");
+  expect(audioType("clip.webm")).toBeUndefined();
+  expect(mediaKind("voice-memo.weba")).toBeUndefined();
 });

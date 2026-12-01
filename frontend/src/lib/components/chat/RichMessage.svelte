@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _, locale } from "#lib/i18n";
   import { timeFormat, timeOptions } from "#lib/time-format";
-  import { chatLinkUrl, sanitizeChatMarkup } from "#lib/chat/rich-chat";
+  import { sanitizeChatMarkup, textLinkParts } from "#lib/chat/rich-chat";
   import { hasTimestamps, refreshRelativeTimestamps, renderTimestamps } from "#lib/chat/chat-timestamps";
   import { parseMention, type MentionKind } from "#lib/chat/mentions";
   import { isCustomEmojiId } from "#lib/chat/custom-emojis";
@@ -42,30 +42,20 @@
       if (!node.parentElement?.closest("a, code, pre")) nodes.push(node);
     }
     for (const node of nodes) {
-      const parts = node.data.split(/(\b(?:https?:\/\/|www\.)[^\s<>"']+)/gi);
-      if (parts.length === 1) continue;
+      const parts = textLinkParts(node.data);
+      if (!parts.some((part) => part.url)) continue;
       const replacement = document.createDocumentFragment();
-      for (let index = 0; index < parts.length; index++) {
-        const part = parts[index];
-        if (index % 2 === 0) {
-          replacement.append(part);
-          continue;
-        }
-        let label = part.replace(/[.,!?;:]+$/, "");
-        for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]]) {
-          if (label.endsWith(close) && !label.includes(open)) label = label.slice(0, -1);
-        }
-        const destination = chatLinkUrl(/^www\./i.test(label) ? `https://${label}` : label);
-        if (!destination) {
-          replacement.append(part);
+      for (const part of parts) {
+        if (!part.url) {
+          replacement.append(part.text);
           continue;
         }
         const link = document.createElement("a");
-        link.href = destination;
+        link.href = part.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = label;
-        replacement.append(link, part.slice(label.length));
+        link.textContent = part.text;
+        replacement.append(link);
       }
       node.replaceWith(replacement);
     }

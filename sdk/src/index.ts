@@ -4,7 +4,7 @@ export { KoreroClient } from "./session.js";
 export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
 export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
 export type {
-  AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, ChannelOrder, ChannelPermission, ChannelPermissionTable,
+  AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, DirectAttachmentUpload, ChannelOrder, ChannelPermission, ChannelPermissionTable,
   ConnectionDetails, Invitation, InvitationAnalytics, Permission, RoleCreation, RoleDefinition, RoleEdit, ServerCapabilities, ServerMetrics, ServerPreferences, StorageBudget,
 } from "./http.js";
 export { serverOrigin, webTransport } from "./transport.js";
@@ -13,6 +13,7 @@ export { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from
 export { generateIdentity, importIdentity, exportIdentity, identityFromPrivateKey, encodeBase64Url, decodeBase64Url } from "./identity.js";
 export type { DeviceIdentity } from "./identity.js";
 export type { IdentityAction, IdentityAuthentication } from "./auth.js";
-export { directConversation, encodeDirectContent, decodeDirectContent } from "./direct-crypto.js";
-export type { DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
+export { directConversation, encodeDirectContent, decodeDirectContent, encryptDirectAttachment, decryptDirectAttachment,
+  directAttachmentName, maxDirectAttachments } from "./direct-crypto.js";
+export type { DirectAttachment, DirectContent, DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
 export * from "./types.js";

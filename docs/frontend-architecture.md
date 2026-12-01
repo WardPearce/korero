@@ -53,6 +53,22 @@ server deletes its archive, and signing out of a hosted account deletes the arch
 that identity. A packet that fails signature verification is shown as an error and is
 never archived. A message deleted while this device was offline stays in its archive.
 
+## On-device speech
+
+**Settings → Speech** enables Kokoro text-to-speech. Enabling it immediately downloads the
+Kokoro 82M model and tokenizer from Hugging Face into persistent Cache Storage. Devices with
+WebGPU use the recommended FP32 model for faster generation; other devices use the smaller
+quantized WASM model. Later app launches use the local copy instead of downloading it again. Each selected
+voice is also cached on first use. Disabling speech unloads its worker but keeps those files,
+and clearing the app's site/device storage clears the cache.
+
+Generation runs locally in a worker using the app's bundled ONNX WebAssembly assets. Message
+text, including decrypted direct messages, is not sent to a speech service. When speech is on,
+a message's context menu offers **Read aloud**. Notification sounds can use a default or
+custom spoken event phrase instead of a cue, and a separate default-off setting reads incoming
+pokes and their messages automatically. Custom phrases are stored on the device and blank
+phrases use the default event text. Spoken notification choices are disabled while speech is off.
+
 ## Electron desktop
 
 Electron serves the local app from a secure custom origin with a sandboxed

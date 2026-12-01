@@ -1,5 +1,6 @@
 import { serverOrigin, webTransport } from "./transport.js";
 import type { Account, CustomEmoji, CustomEmojiKind, CustomEmojiLimits, LinkPreview, ServerInfo } from "./types.js";
+import type { DirectPacket } from "./direct-crypto.js";
 
 type Query = Record<string, string | number | boolean | undefined>;
 type QueryOptions<T extends Query> = { query: T };
@@ -182,6 +183,13 @@ export interface AttachmentUpload {
   files: { name: string; data: string }[];
 }
 
+/** A direct message packet with its files, each encrypted with `encryptDirectAttachment`. */
+export interface DirectAttachmentUpload extends DirectPacket {
+  connectionId: string;
+  /** One to `maxAttachmentsPerMessage` encrypted files, each with standard padded base64 `data`, in the order the message lists them. */
+  files: { data: string }[];
+}
+
 /** Files one channel message can carry. */
 export const maxAttachmentsPerMessage = 10;
 
@@ -226,6 +234,14 @@ export function createApi(origin: string, send: Requester = (request) => webTran
         request<{ data: string }>("GET", "chat/attachments/" + encodeURIComponent(messageId), undefined, query),
     }),
     { post: (body: AttachmentUpload) => request<{ messageId: string }>("POST", "chat/attachments", body) },
+  );
+  const directAttachments = Object.assign(
+    ({ messageId }: { messageId: string }) => ({
+      /** `index` picks the message's file, from 0. The data is still encrypted. */
+      get: ({ query }: QueryOptions<{ connectionId: string; index?: number }>) =>
+        request<{ data: string }>("GET", "direct/attachments/" + encodeURIComponent(messageId), undefined, query),
+    }),
+    { post: (body: DirectAttachmentUpload) => request<{ messageId: string; queued: boolean }>("POST", "direct/attachments", body) },
   );
   const channels = Object.assign(
     ({ id }: { id: string }) => {
@@ -277,6 +293,7 @@ export function createApi(origin: string, send: Requester = (request) => webTran
       get: (id: string) => request<{ mime: string; data: string }>("GET", "emojis/" + encodeURIComponent(id)),
       post: (body: { kind: CustomEmojiKind; name: string; data: string }) => request<CustomEmoji>("POST", "emojis", body),
     },
+    direct: { attachments: directAttachments },
     chat: {
       attachments,
       linkPreview: { get: ({ query }: QueryOptions<{ url: string }>) => request<{ preview: LinkPreview | null }>("GET", "chat/link-preview", undefined, query) },

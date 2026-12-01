@@ -30,8 +30,10 @@ export const maxSupportedAttachmentMiB = 32;
 export const defaultAfkTimeoutMinutes = 15;
 export const maxAfkTimeoutMinutes = 1440;
 export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
-/** Files one channel message can carry. */
+/** Files one channel or direct message can carry. */
 export const maxAttachmentsPerMessage = 10;
+/** Bytes an encrypted direct message file adds to the plaintext: the AES-GCM nonce and tag. */
+export const directAttachmentOverhead = 28;
 /** Longest side, in pixels, of an uploaded custom emoji and custom sticker. */
 export const customEmojiMaxSide = 128;
 export const customStickerMaxSide = 320;
@@ -89,6 +91,17 @@ export const httpBodies = {
     files: list(object({
       name: t.String({ minLength: 1, maxLength: 255, pattern: "^[^\\u0000-\\u001f\\u007f/:\\\\]+$" }),
       data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+    }), maxAttachmentsPerMessage, 1),
+  }),
+  /** A direct message packet with its files, each encrypted by the sender. The file names travel inside the ciphertext. */
+  directAttachmentUpload: object({
+    connectionId: id, accountId: id, id,
+    nonce: t.String({ minLength: 16, maxLength: 16, pattern: "^[A-Za-z0-9_-]+$" }),
+    ciphertext: t.String({ minLength: 23, maxLength: 10944, pattern: "^[A-Za-z0-9_-]+$" }),
+    signature: t.String({ minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]+$" }),
+    files: list(object({
+      data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB + directAttachmentOverhead),
+        pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
     }), maxAttachmentsPerMessage, 1),
   }),
 };

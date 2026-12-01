@@ -9,12 +9,7 @@
   import MediaViewer from "./MediaViewer.svelte";
 
   /** Images and videos sent together in one message, shown as a grid that opens a viewer. */
-  let { origin, connectionId, messageId, files }: {
-    origin: string;
-    connectionId: string;
-    messageId: string;
-    files: (AttachmentRef & { kind: MediaKind })[];
-  } = $props();
+  let { files }: { files: (AttachmentRef & { kind: MediaKind })[] } = $props();
 
   const display = getChatDisplay();
   let requested = $state(false);
@@ -27,18 +22,19 @@
   let viewIndex = $state(0);
   const current = $derived(loaded[Math.min(viewIndex, loaded.length - 1)]);
 
-  // Keyed on the message ID: edits and reactions replace the message object without changing its files.
+  const sourceKey = $derived(files[0]?.source.key);
+
+  // Keyed on the message's source: edits and reactions replace the message object without changing its files.
   $effect(() => {
     if (!showing) return;
-    const id = messageId;
+    void sourceKey;
     const list = untrack(() => files);
-    const connection = untrack(() => connectionId);
     let active = true;
     const made: string[] = [];
     urls = {};
     failed = {};
     for (const file of list) {
-      attachmentPreview(origin, connection, { ...file, messageId: id }).then((blob) => {
+      attachmentPreview(file).then((blob) => {
         if (!active) return;
         const url = URL.createObjectURL(blob);
         made.push(url);

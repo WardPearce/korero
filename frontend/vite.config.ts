@@ -1,10 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { parse } from "smol-toml";
 import { defineConfig, searchForWorkspaceRoot } from "vite";
+
+/** ONNX Runtime's WebAssembly for Kokoro speech; the package's exports hide its `dist` folder. */
+const ortDist = dirname(fileURLToPath(import.meta.resolve("onnxruntime-web")));
+const ortAssets = [
+  { find: /^#ort-wasm(?=\?url$)/, replacement: resolve(ortDist, "ort-wasm-simd-threaded.jsep.wasm") },
+  { find: /^#ort-mjs(?=\?url$)/, replacement: resolve(ortDist, "ort-wasm-simd-threaded.jsep.mjs") },
+];
 
 function loadBackendConfig() {
   const backend = resolve(__dirname, "../backend");
@@ -28,6 +36,8 @@ export default defineConfig(({ command, isPreview }) => {
   return {
     plugins: [tailwindcss(), sveltekit()],
     clearScreen: false,
+    resolve: { alias: ortAssets },
+    worker: { format: "es" },
     // The SDK is imported from source; pre-bundling would cache a stale copy after SDK edits.
     optimizeDeps: { exclude: ["korero-chat"] },
     define: {

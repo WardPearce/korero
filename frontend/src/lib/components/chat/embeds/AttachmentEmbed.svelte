@@ -9,11 +9,7 @@
   import ImageEmbed from "./ImageEmbed.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
 
-  let { origin, connectionId, file }: {
-    origin: string;
-    connectionId: string;
-    file: AttachmentRef;
-  } = $props();
+  let { file }: { file: AttachmentRef } = $props();
 
   const display = getChatDisplay();
   const name = $derived(file.name);
@@ -23,17 +19,18 @@
   let failed = $state(false);
   const showing = $derived(Boolean(kind) && (display.value.previewMedia || requested));
 
-  const messageId = $derived(file.messageId);
+  const sourceKey = $derived(file.source.key);
   const index = $derived(file.index);
 
-  // Keyed on the message ID and index: edits and reactions replace the message object without changing the file.
+  // Keyed on the source and index: edits and reactions replace the message object without changing the file.
   $effect(() => {
     if (!showing) return;
-    const ref = { messageId, index, name: untrack(() => file.name) };
+    void sourceKey;
+    const ref = { source: untrack(() => file.source), index, name: untrack(() => file.name) };
     let current = true;
     let objectUrl: string | undefined;
     failed = false;
-    attachmentPreview(origin, untrack(() => connectionId), ref).then((blob) => {
+    attachmentPreview(ref).then((blob) => {
       if (!current) return;
       objectUrl = URL.createObjectURL(blob);
       url = objectUrl;

@@ -134,6 +134,11 @@ body {
 .shrinkable, .flex-content { min-width: 0; }
 .flex-content { flex: 1; }
 .truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/*
+ * Visually hidden elements are absolutely positioned, so without a positioned ancestor they sit at their
+ * in-flow spot relative to the page and stretch the document past the app shell, letting it scroll away.
+ * The shell and each scroll container below are positioned to keep them inside.
+ */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -144,6 +149,7 @@ body {
 }
 
 .shell {
+  position: relative;
   display: grid;
   grid-template-columns: var(--rail-width) 6px minmax(0, 1fr);
   height: 100dvh;
@@ -196,7 +202,7 @@ body {
 }
 
 .server-rail, .settings-nav { background: var(--muted); }
-.rail-top { flex: 1; overflow: auto; padding: 16px 12px; padding-top: calc(16px + var(--safe-area-inset-top)); }
+.rail-top { position: relative; flex: 1; overflow: auto; padding: 16px 12px; padding-top: calc(16px + var(--safe-area-inset-top)); }
 .brand {
   width: 7rem;
   margin: 0 0 20px;
@@ -382,7 +388,7 @@ body {
 .channel-row:has(.channel-background:not([hidden])) { color: white; }
 .channel-search { position: relative; margin: 12px; }
 .channel-search + .channel-search { margin-top: 0; }
-.channel-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+.channel-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
 .channel-list {
   --channel-gap: 10px;
   --channel-indent: clamp(17px, 6.5cqi, 22px);
@@ -623,12 +629,12 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 }
 .account-line .icon-button { width: max(34px, var(--control-height)); height: var(--control-height); }
 
-.workspace { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--ui-gap); padding: var(--ui-gap); }
+.workspace { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--ui-gap); padding: var(--ui-gap); }
 .chat-workspace { overflow: hidden; padding: 0; }
 .chat-workspace .notice { margin: 8px 8px 0; }
 .chat-workspace .notice svg { color: var(--warning); }
 .chat-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.chat-log { flex: 1; min-height: 0; overflow: auto; }
+.chat-log { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .chat-log[data-infinite-wrapper] { overflow-anchor: none; }
 .chat-empty { display: grid; place-content: center; justify-items: center; gap: 10px; height: 100%; padding: var(--ui-gap); text-align: center; }
 .chat-empty svg { color: var(--info); }
@@ -638,9 +644,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: var(--ui-gap);
-  border-top: 1px solid var(--border);
-  background: var(--card);
+  padding-bottom: var(--safe-area-inset-bottom);
 }
 [data-slot="button"].chat-attachment { max-width: 100%; margin-top: 4px; }
 [data-slot="button"].send-button { width: var(--control-height); height: var(--control-height); }
@@ -661,7 +665,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 }
 .app-dialog[open] { display: flex; flex-direction: column; }
 .app-dialog::backdrop { background: var(--depth-shadow); }
-.dialog-body { min-height: 0; overflow: auto; border-radius: inherit; padding: max(16px, var(--ui-gap)); }
+.dialog-body { position: relative; min-height: 0; overflow: auto; border-radius: inherit; padding: max(16px, var(--ui-gap)); }
 .dialog-body > .form-error { margin-bottom: .75rem; }
 .dialog-heading { display: flex; align-items: center; gap: 8px; }
 .dialog-heading h2 { flex: 1; font-size: 1.125rem; overflow-wrap: anywhere; }
@@ -705,7 +709,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 
 .server-admin, .role-settings { display: grid; gap: 8px; }
 .server-admin { grid-template-columns: minmax(0, 1fr); }
-.admin-members { max-height: 45vh; overflow: auto; }
+.admin-members { position: relative; max-height: 45vh; overflow: auto; }
 .admin-members li, .role-heading {
   display: flex;
   flex-wrap: wrap;
@@ -757,6 +761,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   padding: 12px 8px;
   border-inline-end: 1px solid var(--border);
   overflow-y: auto;
+  position: relative;
 }
 /* On desktop, connected settings have their own voice toolbar. */
 .shell[data-mobile-voice="false"] .settings-shell[data-connected] {
@@ -957,7 +962,6 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 @media (min-width: 761px) {
   .rail-bottom { padding-bottom: calc(10px + var(--safe-area-inset-bottom)); }
   .channel-footer { padding-bottom: calc(8px + var(--safe-area-inset-bottom)); }
-  .composer { padding-bottom: calc(var(--ui-gap) + var(--safe-area-inset-bottom)); }
   .workspace:not(.chat-workspace) { padding-bottom: calc(var(--ui-gap) + var(--safe-area-inset-bottom)); }
 }
 
@@ -1047,7 +1051,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   border-color: var(--glass-edge, var(--border));
   box-shadow: var(--glass-highlight, none);
 }
-:root[data-glass] :is(.composer, .settings-card, [data-slot="card"]) {
+:root[data-glass] :is(.settings-card, [data-slot="card"]) {
   background-color: var(--glass-card, var(--card));
   border-color: var(--glass-edge, var(--border));
   box-shadow: var(--glass-highlight, none);
@@ -1060,6 +1064,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 :where(:root[data-glass]) :is(.rail-server, .active-server) { background-color: var(--glass-field-base, var(--background)); }
 :where(:root[data-glass]) :is(.rail-tile, .server-tile, .heading-icon, .channel-row) { background-color: var(--glass-field-card, var(--card)); }
 :where(:root[data-glass]) :is(.member-badge, .notice, .form-error) { background-color: var(--glass-field-muted, var(--muted)); }
+:root[data-glass] .composer :is(.rich-editor, [data-slot="input"]) { background-color: var(--glass-field-card, var(--card)); }
 
 /* Floating layers */
 :root[data-glass] :is(.app-dialog, [data-slot="popover-content"], [data-slot="select-content"],
@@ -1079,9 +1084,10 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 :root[data-image]:not([data-glass]) :is(.server-rail, .channel-pane, .settings-nav, .mobile-voice, .mobile-nav) {
   background-color: color-mix(in srgb, var(--muted) 88%, transparent);
 }
-:root[data-image]:not([data-glass]) :is(.composer, .settings-card, [data-slot="card"]) {
+:root[data-image]:not([data-glass]) :is(.settings-card, [data-slot="card"]) {
   background-color: color-mix(in srgb, var(--card) 90%, transparent);
 }
+:root[data-image]:not([data-glass]) .composer :is(.rich-editor, [data-slot="input"]) { background-color: color-mix(in srgb, var(--card) 90%, transparent); }
 :root[data-image][data-glass] body::before {
   filter: blur(var(--glass-blur-radius, 20px)) saturate(140%);
 }
