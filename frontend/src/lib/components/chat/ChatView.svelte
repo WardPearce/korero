@@ -5,6 +5,8 @@
   import { ChevronRight, CircleAlert, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
+  import TypingIndicator from "#lib/components/chat/TypingIndicator.svelte";
+  import { createTypingThrottle } from "#lib/chat/typing";
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
@@ -62,6 +64,11 @@
   const origin = $derived(workspace.serverOrigin);
   const connectionId = $derived(snapshot?.connectionId);
   const channelId = $derived(currentChannel?.id);
+  /** Throttles typing pings separately for each channel. */
+  const pingTyping = $derived.by(() => {
+    const id = channelId;
+    return id ? createTypingThrottle(() => workspace.sendTyping({ channelId: id })) : undefined;
+  });
   const supportsPins = $derived(currentChannel?.messagePins === true);
   const supportsSearch = $derived(currentChannel?.messageSearch === true);
   const chatScope = $derived(canRead && (supportsPins || supportsSearch) && connectionId && channelId
@@ -504,12 +511,14 @@
         </div>
       {/if}
     </div>
+    {#if currentChannel && canRead}<TypingIndicator target={{ channelId: currentChannel.id }} />{/if}
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer bind:this={composer} channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}
         replyTo={replyDraft} oncancelreply={() => { replying = null; }}
         editing={editDraft} oncanceledit={() => { editingMessage = null; }}
-        onsaveedit={(text, html, mentions) => editDraft ? saveEdit(editDraft.id, text, html, mentions) : Promise.resolve(false)} />
+        onsaveedit={(text, html, mentions) => editDraft ? saveEdit(editDraft.id, text, html, mentions) : Promise.resolve(false)}
+        ontyping={pingTyping} />
     {/key}
   </FileDropZone>
 </div>

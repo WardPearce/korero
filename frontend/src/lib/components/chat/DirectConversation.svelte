@@ -7,6 +7,8 @@
   import MessageMedia from "./MessageMedia.svelte";
   import FileDropZone from "./FileDropZone.svelte";
   import { directAttachments, downloadAttachment, sealAttachments, uploadDirectAttachments, type AttachmentRef, type SealedAttachments } from "#lib/chat/chat-attachments";
+  import TypingIndicator from "./TypingIndicator.svelte";
+  import { createTypingThrottle } from "#lib/chat/typing";
   import { followEmbeds } from "#lib/chat/follow-embeds";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
@@ -42,6 +44,11 @@
   const canSendDirectMessages = $derived(policy.canSend ?? snapshot.serverPermissions.includes("text"));
   const canSend = $derived(canSendDirectMessages && (online || policy.persistent || policy.offlineDelivery === true));
   const canAttach = $derived(policy.canAttachFiles === true);
+  /** Throttles typing pings separately for each conversation. They are only sent while the partner is online. */
+  const pingTyping = $derived.by(() => {
+    const partner = accountId;
+    return createTypingThrottle(() => workspace.sendTyping({ accountId: partner }));
+  });
   let peer = $state.raw<DirectPeer>();
   let conversation = $state.raw<OpenedConversation["conversation"]>();
   let mode = $state<"loading" | "unverified" | "verified" | "error">("loading");
@@ -484,10 +491,12 @@
     {:else if !online}
       <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineQueued")}</p>
     {/if}
+    <TypingIndicator target={{ accountId }} />
     <ChatComposer bind:this={composer} enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, canAttach, send }} autofocus={!focus}
       editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html, attachment: Boolean(editing.attachments?.length) } : undefined}
       oncanceledit={() => { editing = null; }}
-      onsaveedit={(text, html) => editing ? edit(editing.message, text, html, editing.attachments) : Promise.resolve(false)} />
+      onsaveedit={(text, html) => editing ? edit(editing.message, text, html, editing.attachments) : Promise.resolve(false)}
+      ontyping={canSend && online ? pingTyping : undefined} />
   </FileDropZone>
   <Modal bind:open={() => Boolean(externalUrl), (open) => { if (!open) externalUrl = ""; }} title={$_("dm.conversation.externalTitle")}
     description={$_("dm.conversation.externalDescription")}>

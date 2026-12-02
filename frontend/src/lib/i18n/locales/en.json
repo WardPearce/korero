@@ -440,6 +440,9 @@
       "sampleOne": "Anyone joining voice later?",
       "sampleTwo": "I’ll be in the Lounge.",
       "sampleThree": "See you there!",
+      "privacyHeading": "Privacy",
+      "sendTypingIndicators": "Send typing indicators",
+      "sendTypingIndicatorsHint": "Lets others see when you’re writing a message. You still see when others are typing.",
       "saveError": "Chat settings could not be saved. Changes apply until you reload the app."
     }
   },
@@ -778,7 +781,12 @@
     "stickerDeleted": "Sticker deleted",
     "noStickers": "This server has no stickers yet.",
     "chooseSticker": "Choose a sticker",
-    "viewSticker": "View sticker {{name}}"
+    "viewSticker": "View sticker {{name}}",
+    "typing": {
+      "one": "{{name}} is typing…",
+      "two": "{{first}} and {{second}} are typing…",
+      "several": "Several people are typing…"
+    }
   },
   "ban": {
     "duration": {

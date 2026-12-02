@@ -23,6 +23,7 @@
   import { maxChatHtmlLength, maxChatTextLength, sanitizeChatHtml } from "#lib/chat/rich-chat";
   import { editorCharBefore, editorText, formattedHtml, paddedTimestamp, plainDocument, type RichEditor } from "#lib/chat/rich-editor";
   import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
+  import { shouldPing } from "#lib/chat/typing";
   import { getWorkspace } from "#lib/workspace";
 
   type DirectComposer = {
@@ -36,7 +37,7 @@
   /** A sent message loaded into the composer. `attachment` allows saving it with no text. */
   type EditDraft = { id: string; text: string; html?: string; attachment?: boolean };
   let { channelId, channelName, direct, enabled, disabledHint, replyTo, oncancelreply,
-    editing, oncanceledit, onsaveedit, autofocus = true }: {
+    editing, oncanceledit, onsaveedit, ontyping, autofocus = true }: {
     enabled: boolean;
     /** Placeholder shown while sending is unavailable. */
     disabledHint?: string;
@@ -48,6 +49,8 @@
     oncanceledit?: () => void;
     /** Saves the edit; resolves true when it was saved. */
     onsaveedit?: (text: string, html?: string, mentions?: MessageMentions) => Promise<boolean>;
+    /** Called as the person writes a new message, for typing indicators; the caller throttles it. */
+    ontyping?: () => void;
     /** Whether the composer takes focus when it first becomes usable; false when the view opens at another element. */
     autofocus?: boolean;
   } & (
@@ -93,6 +96,8 @@
   let autoFocused = false;
   /** Set while a send disables the composer, so focus is restored when it is usable again. */
   let refocus = false;
+  /** Set while `fill` replaces the draft, so the editor update it causes is not taken as typing. */
+  let filling = false;
 
   $effect(() => {
     const target = editing;
@@ -141,7 +146,8 @@
   /** Replaces the draft: editor JSON or HTML in the rich editor, plain text in the input. */
   function fill(content: JSONContent | string, mentions: MentionCandidate[]) {
     if (editor) {
-      editor.commands.setContent(content);
+      filling = true;
+      try { editor.commands.setContent(content); } finally { filling = false; }
       message = editorText(editor);
     } else {
       message = typeof content === "string" ? content : "";
@@ -162,6 +168,11 @@
     const query = mentionQuery(caret.parent.textBetween(0, caret.parentOffset, undefined, "\ufffc"));
     if (query !== mention?.query) activeCandidate = 0;
     mention = query === undefined ? null : { query, from: selection.from - query.length - 1, to: selection.from };
+  }
+
+  /** Announces typing for drafts the person writes, not for edits or a draft cleared after sending. */
+  function draftChanged() {
+    if (enabled && !filling && shouldPing(message, Boolean(editing))) ontyping?.();
   }
 
   function trackInputMention() {
@@ -564,12 +575,13 @@
         message = editorText(draft);
         draftError = "";
         trackEditorMention(draft);
+        draftChanged();
       }} />
     {#if draftError}<p class="draft-limit" role="alert">{draftError}</p>{/if}
     {#if draftTooLong}<p class="draft-limit" role="status">Messages can contain up to {textLimit} characters.</p>{/if}
   {:else}
     <Input aria-label={label} {placeholder} disabled={!enabled || busy} maxlength={maxChatTextLength}
-      bind:ref={field} bind:value={message} oninput={trackInputMention} onclick={trackInputMention}
+      bind:ref={field} bind:value={message} oninput={() => { trackInputMention(); draftChanged(); }} onclick={trackInputMention}
       onkeyup={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") trackInputMention(); }}
       onkeydown={(event) => { if (mentionKeys(event)) event.preventDefault(); }} onblur={() => { mention = null; }} />
     <div class="message-actions">{@render actions()}</div>

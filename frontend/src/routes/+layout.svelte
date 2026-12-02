@@ -34,7 +34,7 @@
   import ServerAdministration from "#lib/components/server/ServerAdministration.svelte";
   import ServerRail from "#lib/components/server/ServerRail.svelte";
   import {
-    apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, shortHost, startSession, watchDesktopSession,
+    apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession, watchDesktopSession,
     type DesktopSessionState, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
@@ -303,6 +303,12 @@
       const request = desktopApp() ? call("view_channel", { origin, connectionId, channelId })
         : browserSessions.session(origin).viewChannel(connectionId, channelId);
       void request.catch(() => {});
+    },
+    sendTyping(target) {
+      const origin = serverOrigin;
+      const connectionId = view.snapshot?.connectionId;
+      if (!origin || !online || !connectionId || serverInfo?.typingIndicators !== true || !chatDisplay.sendTypingIndicators) return;
+      void sendTyping(origin, connectionId, target).catch(() => {});
     },
     get mobilePane() { return mobilePane; },
     set mobilePane(value) { mobilePane = value; },
