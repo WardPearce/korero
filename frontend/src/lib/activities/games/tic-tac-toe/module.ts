@@ -2,7 +2,7 @@ import * as Phaser from "phaser";
 import { soundBank } from "../../audio/shared-sounds";
 import { bindScene, drawHighlights, fitGrid, GridBoard, InputLock, outcomeSound, turnArrived, type SceneData } from "../../phaser/board";
 import type { ActivityUpdate, SceneContext } from "../../phaser/bridge";
-import type { BoardTheme } from "../../phaser/theme";
+import { cssColor, type BoardTheme } from "../../phaser/theme";
 import { ticTacToeTurn, type TicTacToeAction, type TicTacToeView } from "./status";
 
 /**
@@ -20,21 +20,34 @@ export const sounds = soundBank({
 
 type View = TicTacToeView;
 type Context = SceneContext<View, TicTacToeAction>;
+type Mark = 0 | 1;
+type Drag = { pointerId: number; mark: Mark; origin: "dock" | "board"; startX: number; startY: number; moved: boolean; x: number; y: number };
 
 class TicTacToeScene extends Phaser.Scene {
   private context!: Context;
   private ratio = 1;
   private grid = new GridBoard(fitGrid({ x: 0, y: 0, width: 1, height: 1 }, 3, 3), 3, 3);
+  private dock = { x: 0, y: 0, width: 1, height: 1 };
   private lines!: Phaser.GameObjects.Graphics;
   private highlights!: Phaser.GameObjects.Graphics;
   private marks!: Phaser.GameObjects.Graphics;
   private winLine!: Phaser.GameObjects.Graphics;
+  private dockFrame!: Phaser.GameObjects.Graphics;
+  private nextMark!: Phaser.GameObjects.Graphics;
+  private ghost!: Phaser.GameObjects.Graphics;
+  private dockLabel!: Phaser.GameObjects.Text;
   private readonly lock = new InputLock();
-  /** A square tapped but not yet confirmed by the server, drawn faintly. */
+  /** A square tapped or dropped on but not yet confirmed by the server, drawn faintly. */
   private pending: number | null = null;
   private hover: number | null = null;
+  private selected: Mark | null = null;
+  private drag: Drag | null = null;
   /** How far the newest mark and the winning line have been drawn, 0-1, for their entrance animations. */
   private reveal = { cell: -1, mark: 1, line: 1 };
+  private previousTurn: number | null = null;
+  private boardRevision = -1;
+  private controlling: boolean | undefined;
+  private pointerId: number | null = null;
 
   constructor() { super("board"); }
 
@@ -48,11 +61,20 @@ class TicTacToeScene extends Phaser.Scene {
     this.highlights = this.add.graphics();
     this.marks = this.add.graphics();
     this.winLine = this.add.graphics();
+    this.dockFrame = this.add.graphics();
+    this.nextMark = this.add.graphics();
+    this.ghost = this.add.graphics().setDepth(5);
+    this.dockLabel = this.add.text(0, 0, "").setOrigin(0, 0.5).setDepth(2);
     const view = this.view;
     this.previousTurn = view ? ticTacToeTurn(view) : null;
+    this.boardRevision = this.context.detail().stateRevision;
+    this.controlling = this.context.detail().you.controlling;
     this.layout(this.scale.width, this.scale.height);
-    this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => this.tap(pointer));
-    this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => this.point(pointer));
+    this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => this.pointerDown(pointer));
+    this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => this.pointerMove(pointer));
+    this.input.on("pointerup", (pointer: Phaser.Input.Pointer) => this.pointerUp(pointer));
+    this.input.on("pointerupoutside", (pointer: Phaser.Input.Pointer) => this.cancelDrag(pointer));
+    this.input.on("pointercancel", (pointer: Phaser.Input.Pointer) => this.cancelDrag(pointer));
     this.input.on("gameout", () => { this.hover = null; this.render(); });
     bindScene(this, this.context, {
       update: (update) => this.receive(update),
@@ -71,7 +93,13 @@ class TicTacToeScene extends Phaser.Scene {
 
   private layout(width: number, height: number) {
     this.ratio = (this.registry.get("pixelRatio") as number | undefined) ?? this.ratio;
-    this.grid.layout = fitGrid({ x: 0, y: 0, width, height }, 3, 3, 16 * this.ratio);
+    // The dock is a real draggable next piece, not just an instruction to tap the grid.
+    const dockSpace = Math.min(80 * this.ratio, height * 0.18);
+    this.grid.layout = fitGrid({ x: 0, y: 0, width, height: height - dockSpace }, 3, 3, 12 * this.ratio);
+    const { x, y, width: boardWidth } = this.grid.layout;
+    const top = y + boardWidth + 10 * this.ratio;
+    const dockHeight = Math.max(36 * this.ratio, height - top - 8 * this.ratio);
+    this.dock = { x, y: top, width: boardWidth, height: dockHeight };
     this.render();
   }
 
@@ -80,20 +108,87 @@ class TicTacToeScene extends Phaser.Scene {
     return cell ? cell.row * 3 + cell.column : null;
   }
 
-  private point(pointer: Phaser.Input.Pointer) {
-    const cell = this.myTurn() ? this.cellAt(pointer) : null;
-    const next = cell !== null && this.view?.board[cell] === null ? cell : null;
+  private emptyAt(pointer: Phaser.Input.Pointer) {
+    const cell = this.cellAt(pointer);
+    return cell !== null && this.view?.board[cell] === null ? cell : null;
+  }
+
+  private onDock(pointer: Phaser.Input.Pointer) {
+    const { x, y, width, height } = this.dock;
+    const margin = 8 * this.ratio;
+    return pointer.x >= x - margin && pointer.x <= x + width + margin && pointer.y >= y - margin && pointer.y <= y + height + margin;
+  }
+
+  private startDrag(mark: Mark, origin: Drag["origin"], pointer: Phaser.Input.Pointer) {
+    this.context.sound("select");
+    this.pointerId = pointer.id;
+    this.drag = { pointerId: pointer.id, mark, origin, startX: pointer.x, startY: pointer.y, moved: false, x: pointer.x, y: pointer.y };
+    this.render();
+  }
+
+  private pointerDown(pointer: Phaser.Input.Pointer) {
+    const view = this.view;
+    if (!view || this.lock.locked || !this.myTurn() || this.pointerId !== null || !pointer.primaryDown) return;
+    const cell = this.emptyAt(pointer);
+    if (cell !== null && this.selected !== null) {
+      this.selected = null;
+      this.place(cell);
+      return;
+    }
+    if (cell !== null) {
+      this.startDrag(view.turn, "board", pointer);
+      return;
+    }
+    if (this.onDock(pointer)) {
+      this.startDrag(view.turn, "dock", pointer);
+      return;
+    }
+    this.selected = null;
+    this.render();
+  }
+
+  private pointerMove(pointer: Phaser.Input.Pointer) {
+    if (this.drag && this.drag.pointerId === pointer.id) {
+      const drag = this.drag;
+      drag.x = pointer.x;
+      drag.y = pointer.y;
+      if (Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) >= 6 * this.ratio) drag.moved = true;
+      this.hover = this.emptyAt(pointer);
+      this.render();
+      return;
+    }
+    const next = this.myTurn() ? this.emptyAt(pointer) : null;
     if (next === this.hover) return;
     this.hover = next;
     this.render();
   }
 
-  private tap(pointer: Phaser.Input.Pointer) {
-    const view = this.view;
-    const cell = this.cellAt(pointer);
-    if (!view || cell === null || this.lock.locked || !this.myTurn() || view.board[cell] !== null) return;
-    this.context.sound("select");
+  private pointerUp(pointer: Phaser.Input.Pointer) {
+    const drag = this.drag;
+    if (!drag || drag.pointerId !== pointer.id) return;
+    this.drag = null;
+    this.pointerId = null;
+    if (pointer.wasCanceled) { this.render(); return; }
+    const cell = this.emptyAt(pointer);
+    if (cell !== null && (drag.moved || drag.origin === "board")) {
+      this.selected = null;
+      this.place(cell);
+      return;
+    }
+    if (!drag.moved && drag.origin === "dock") {
+      // A dock tap selects the piece; the next tap on an empty square places it.
+      this.selected = drag.mark;
+    } else {
+      this.selected = null;
+      if (drag.moved) this.context.sound("invalid");
+    }
+    this.render();
+  }
+
+  private place(cell: number) {
+    if (this.lock.locked || !this.myTurn()) return;
     this.pending = cell;
+    this.hover = null;
     this.render();
     const release = this.lock.hold();
     void this.context.submit({ type: "place", cell }).finally(() => {
@@ -103,7 +198,20 @@ class TicTacToeScene extends Phaser.Scene {
     });
   }
 
+  private cancelDrag(pointer: Phaser.Input.Pointer) {
+    if (this.pointerId !== pointer.id) return;
+    this.drag = null;
+    this.pointerId = null;
+    this.render();
+  }
+
   private receive({ detail, events, live }: ActivityUpdate<View>) {
+    if (live && detail.stateRevision === this.boardRevision && detail.you.controlling === this.controlling && !events.length) return;
+    this.boardRevision = detail.stateRevision;
+    this.controlling = detail.you.controlling;
+    this.drag = null;
+    this.pointerId = null;
+    this.selected = null;
     const previousTurn = this.previousTurn;
     this.previousTurn = detail.view ? ticTacToeTurn(detail.view) : null;
     if (live) {
@@ -128,14 +236,20 @@ class TicTacToeScene extends Phaser.Scene {
     this.render();
   }
 
-  private previousTurn: number | null = null;
-
   private animate(part: "mark" | "line", cell = -1) {
     if (this.theme.reducedMotion) return;
     if (part === "mark") this.reveal.cell = cell;
     this.reveal[part] = 0;
     this.tweens.add({ targets: this.reveal, [part]: 1, duration: part === "mark" ? 180 : 320, ease: "Cubic.easeOut",
       onUpdate: () => this.render(), onComplete: () => this.render() });
+  }
+
+  private center(index: number) {
+    return this.grid.center(index % 3, Math.floor(index / 3));
+  }
+
+  private dockCenter() {
+    return { x: this.dock.x + this.dock.height / 2, y: this.dock.y + this.dock.height / 2 };
   }
 
   private render() {
@@ -158,9 +272,13 @@ class TicTacToeScene extends Phaser.Scene {
     view?.board.forEach((mark, index) => {
       if (mark === null) return;
       const progress = index === this.reveal.cell ? this.reveal.mark : 1;
-      this.drawMark(mark, index, progress, 1);
+      const centre = this.center(index);
+      this.drawSymbol(this.marks, mark, centre.x, centre.y, cell * 0.14, progress, 1);
     });
-    if (this.pending !== null && view && view.board[this.pending] === null) this.drawMark(view.turn, this.pending, 1, 0.4);
+    if (this.pending !== null && view && view.board[this.pending] === null) {
+      const centre = this.center(this.pending);
+      this.drawSymbol(this.marks, view.turn, centre.x, centre.y, cell * 0.14, 1, 0.4);
+    }
 
     this.winLine.clear();
     const line = view?.roundOver?.line;
@@ -171,28 +289,47 @@ class TicTacToeScene extends Phaser.Scene {
       this.winLine.lineStyle(Math.max(4, cell * 0.08), theme.success, 0.9)
         .lineBetween(from.x, from.y, from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress);
     }
+
+    this.dockFrame.clear();
+    if (view && !view.matchOver && !view.roundOver) {
+      const centre = this.dockCenter();
+      const enabled = this.myTurn();
+      this.dockFrame.fillStyle(theme.surface, enabled ? 0.85 : 0.4)
+        .fillRoundedRect(this.dock.x, this.dock.y, this.dock.width, this.dock.height, 8 * this.ratio)
+        .lineStyle(Math.max(2, 2 * this.ratio), this.selected !== null ? theme.primary : theme.border, 1)
+        .strokeRoundedRect(this.dock.x, this.dock.y, this.dock.width, this.dock.height, 8 * this.ratio);
+      this.nextMark.clear();
+      this.drawSymbol(this.nextMark, view.turn, centre.x, centre.y, this.dock.height * 0.12, 1, enabled ? 0.95 : 0.35);
+      const labelX = centre.x + this.dock.height * 0.55;
+      const wrapWidth = Math.max(40 * this.ratio, this.dock.x + this.dock.width - labelX - 8 * this.ratio);
+      this.dockLabel.setPosition(labelX, centre.y)
+        .setText(enabled ? `Drag ${view.turn === 0 ? "X" : "O"} or tap a square` : `${view.turn === 0 ? "X" : "O"} to play`)
+        .setFontFamily(theme.font).setFontSize(Math.max(4 * this.ratio, this.dock.height * 0.06))
+        .setWordWrapWidth(wrapWidth, true)
+        .setColor(cssColor(theme.mutedText)).setAlpha(enabled ? 1 : 0.6);
+    } else {
+      this.nextMark.clear();
+      this.dockLabel.setText("");
+    }
+
+    this.ghost.clear();
+    if (this.drag) this.drawSymbol(this.ghost, this.drag.mark, this.drag.x, this.drag.y, cell * 0.14, 1, 0.8);
   }
 
-  private center(index: number) {
-    return this.grid.center(index % 3, Math.floor(index / 3));
-  }
-
-  /** X is two strokes in the primary colour; O is a ring in the accent colour, so the marks differ by shape and colour. */
-  private drawMark(mark: 0 | 1, index: number, progress: number, alpha: number) {
-    const { x, y } = this.center(index);
-    const size = this.grid.layout.cell * 0.28;
-    const width = Math.max(4, this.grid.layout.cell * 0.1);
+  /** X is two strokes in the primary colour; O is a ring in the accent colour, so shape never depends on colour alone. */
+  private drawSymbol(graphics: Phaser.GameObjects.Graphics, mark: Mark, x: number, y: number, size: number, progress: number, alpha: number) {
+    const width = Math.max(4, size * 0.36);
     if (mark === 0) {
-      this.marks.lineStyle(width, this.theme.primary, alpha);
+      graphics.lineStyle(width, this.theme.primary, alpha);
       const first = Math.min(1, progress * 2);
       const second = Math.max(0, progress * 2 - 1);
-      this.marks.lineBetween(x - size, y - size, x - size + 2 * size * first, y - size + 2 * size * first);
-      if (second > 0) this.marks.lineBetween(x + size, y - size, x + size - 2 * size * second, y - size + 2 * size * second);
+      graphics.lineBetween(x - size, y - size, x - size + 2 * size * first, y - size + 2 * size * first);
+      if (second > 0) graphics.lineBetween(x + size, y - size, x + size - 2 * size * second, y - size + 2 * size * second);
     } else {
-      this.marks.lineStyle(width, this.theme.accent, alpha);
-      this.marks.beginPath();
-      this.marks.arc(x, y, size, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress, false);
-      this.marks.strokePath();
+      graphics.lineStyle(width, this.theme.accent, alpha);
+      graphics.beginPath();
+      graphics.arc(x, y, size, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress, false);
+      graphics.strokePath();
     }
   }
 }

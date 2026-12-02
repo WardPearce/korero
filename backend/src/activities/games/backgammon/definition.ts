@@ -60,27 +60,17 @@ function rollDie(context: GameContext) { return context.randomInt(1, 6); }
 /** Sets up a game: the opening roll decides who starts, and that player moves with both opening dice. */
 function newGame(base: Omit<BackgammonState, keyof Position | "turn" | "phase" | "dice" | "remaining" | "turnStart" | "moved" | "openingRoll" |
   "cube" | "lastGame" | "nextGameAt">, context: GameContext): BackgammonState {
-  let first = rollDie(context);
-  let second = rollDie(context);
-  while (first === second) {
-    context.emit({ type: "openingTie", dice: [first, second] });
-    first = rollDie(context);
-    second = rollDie(context);
-  }
-  const turn: Side = first > second ? 0 : 1;
-  const dice: [number, number] = [first, second];
-  context.emit({ type: "openingRoll", dice, starter: turn });
   const position = startingPosition();
-  const state: BackgammonState = { ...base, ...position, turn, phase: "move", dice, remaining: [first, second], turnStart: position, moved: [],
-    openingRoll: dice, cube: { value: 1, owner: null }, lastGame: null, nextGameAt: null };
-  return passIfStuck(state, context);
+  const state: BackgammonState = { ...base, ...position, turn: 0, phase: "roll", dice: null, remaining: [], turnStart: null, moved: [],
+    openingRoll: null, cube: { value: 1, owner: null }, lastGame: null, nextGameAt: null };
+  return state;
 }
 
-/** A player with no legal move forfeits the rest of the turn automatically. */
+/** Ends the turn as soon as no legal checker move remains, including when unplayable dice are left over. */
 function passIfStuck(state: BackgammonState, context: GameContext): BackgammonState {
   if (state.phase !== "move" || legalSteps(state, state.turn, state.remaining, state.dice!).length) return state;
-  if (state.moved.length) return state;
-  context.emit({ type: "noMoves", seat: state.turn, dice: state.dice });
+  if (state.moved.length) context.emit({ type: "turnEnded", seat: state.turn });
+  else context.emit({ type: "noMoves", seat: state.turn, dice: state.dice });
   return { ...state, phase: "roll", turn: other(state.turn), dice: null, remaining: [], turnStart: null, moved: [] };
 }
 
@@ -197,7 +187,7 @@ export const backgammon: GameDefinition<BackgammonState, BackgammonAction, Backg
           return endGame(moved, { winner: side, points: multiplier * state.cube.value, kind: (["single", "gammon", "backgammon"] as const)[multiplier - 1]! },
             context);
         }
-        return moved;
+        return passIfStuck(moved, context);
       }
       case "undo":
         if (state.phase !== "move" || !state.moved.length) throw new GameRuleError("There is nothing to undo.");

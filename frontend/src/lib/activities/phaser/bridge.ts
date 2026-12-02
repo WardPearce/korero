@@ -37,7 +37,7 @@ export interface SceneContext<View, Action> {
 }
 
 export interface BridgeOptions<Action> {
-  submit(action: Action, stateRevision: number): Promise<void>;
+  submit(action: Action, stateRevision: number): Promise<number>;
   /** Fetches the authoritative state after a rejected action. */
   resync(): Promise<void>;
   sounds: GameSounds;
@@ -113,8 +113,11 @@ export class ActivityBridge<View = unknown, Action = unknown> {
 
   private async submit(action: Action) {
     if (this.disposed) return false;
+    const targetRevision = this.current.revision;
     try {
-      await this.options.submit(action, this.current.stateRevision);
+      const result = await this.options.submit(action, this.current.stateRevision);
+      if (this.disposed) return false;
+      if (result > targetRevision) await this.waitForRevision(result);
       return true;
     } catch {
       if (this.disposed) return false;
@@ -124,6 +127,24 @@ export class ActivityBridge<View = unknown, Action = unknown> {
       if (!this.disposed) for (const listener of [...this.listeners]) listener({ detail: this.current, events: [], live: false });
       return false;
     }
+  }
+
+  private waitForRevision(target: number) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => resolve(), 1500);
+      const stop = this.context().subscribe(() => {
+        if (this.current.revision >= target) {
+          stop();
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      if (this.current.revision >= target) {
+        stop();
+        clearTimeout(timer);
+        resolve();
+      }
+    });
   }
 
   dispose() {

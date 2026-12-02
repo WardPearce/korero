@@ -12,7 +12,7 @@
     detail: ActivityDetail;
     load: () => Promise<GameModule>;
     label: string;
-    act: (action: unknown, stateRevision: number) => Promise<void>;
+    act: (action: unknown, stateRevision: number) => Promise<number>;
     resync: () => Promise<void>;
     announce: (message: string) => void;
   } = $props();
@@ -22,8 +22,12 @@
   let attempt = $state(0);
   let bridge: ActivityBridge | undefined;
 
-  // New authoritative states go to the scene; the bridge ignores repeats and older revisions.
-  $effect(() => { bridge?.push(detail); });
+  // New authoritative states go to the scene. Depending on the revision explicitly keeps the canvas in step
+  // with the same update that re-renders the Svelte header, including actions made by the other player.
+  $effect(() => {
+    const next = detail;
+    if (bridge && next.revision > bridge.detail.revision) bridge.push(next);
+  });
 
   /** How long a still board keeps rendering before the loop sleeps until the next input or update. */
   const idleMs = 2500;
@@ -89,6 +93,12 @@
     const ready = new Promise<void>((resolve) => game.events.once(Phaser.Core.Events.READY, () => resolve()));
     await ready;
     if (disposed()) {
+      activityBridge.dispose();
+      stopUpdates();
+      stopThemeWake();
+      stopTheme();
+      sounds.stopAll();
+      sounds.dispose();
       game.destroy(true);
       return () => {};
     }
@@ -111,6 +121,15 @@
     game.registry.set("pixelRatio", pixelRatio);
     const observer = new ResizeObserver(resize);
     observer.observe(container);
+    const windowListeners: Array<[EventTarget, string, EventListener]> = [];
+    const addWindow = (target: EventTarget, type: string, listener: EventListener) => {
+      target.addEventListener(type, listener, true);
+      windowListeners.push([target, type, listener]);
+    };
+    addWindow(container, "pointerdown", () => { try { game.scale?.updateBounds?.(); } catch {} wake(); });
+    addWindow(window, "scroll", () => { try { game.scale?.updateBounds?.(); } catch {} wake(); });
+    addWindow(window, "resize", () => { try { game.scale?.updateBounds?.(); } catch {} resize(); });
+    addWindow(window, "blur", () => { sounds.stopAll(); wake(); });
 
     // Background tabs and an idle board stop rendering; any input or new state wakes the loop.
     const visibility = () => {
@@ -124,16 +143,21 @@
     const inputEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     for (const type of inputEvents) container.addEventListener(type, wake, { capture: true, passive: true });
     container.addEventListener("pointerdown", unlock, { passive: true });
+    const dpr = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    const onDprChange = () => { resize(); dpr.addEventListener("change", onDprChange, { once: true }); };
+    dpr.addEventListener("change", onDprChange, { once: true });
     const idle = setInterval(() => {
       const scene = game.scene.getScene("board");
       if (!game.loop.running || !scene) return;
-      if (performance.now() - lastActivity > idleMs && !animating(scene)) game.loop.sleep();
+      if (performance.now() - lastActivity > idleMs && !animating(scene) && !game.input.pointers.some((pointer) => pointer.isDown)) game.loop.sleep();
       else if (animating(scene)) lastActivity = performance.now();
     }, 500);
 
     return () => {
       clearInterval(idle);
+      dpr.removeEventListener("change", onDprChange);
       observer.disconnect();
+      for (const [target, type, listener] of windowListeners) target.removeEventListener(type, listener, true);
       document.removeEventListener("visibilitychange", visibility);
       for (const type of inputEvents) container.removeEventListener(type, wake, { capture: true });
       container.removeEventListener("pointerdown", unlock);
@@ -165,8 +189,8 @@
 
 <style>
   .board-frame { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
-  .board-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; }
-  .board-host :global(canvas) { display: block; }
+  .board-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; cursor: pointer; }
+  .board-host :global(canvas) { display: block; cursor: pointer; }
   .board-status {
     position: absolute;
     inset: 0;

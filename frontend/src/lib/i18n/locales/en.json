@@ -333,7 +333,9 @@
           "screenShareStart": "Screen share started",
           "screenShareStop": "Screen share stopped",
           "cameraStart": "Camera started",
-          "cameraStop": "Camera stopped"
+          "cameraStop": "Camera stopped",
+          "activityStart": "An activity started",
+          "activityEnd": "An activity ended"
         },
         "errors": {
           "tooLong": "The cue is too long. Keep it under {{max}} characters.",
@@ -603,7 +605,9 @@
       "screenShareStart": "Screen share started",
       "screenShareStop": "Screen share stopped",
       "cameraStart": "Camera started",
-      "cameraStop": "Camera stopped"
+      "cameraStop": "Camera stopped",
+      "activityStart": "An activity started",
+      "activityEnd": "An activity ended"
     }
   },
   "window": {

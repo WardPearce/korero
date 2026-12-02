@@ -182,7 +182,7 @@ describe("game audio engine", () => {
 describe("activity bridge", () => {
   const options = (overrides: Partial<ConstructorParameters<typeof ActivityBridge>[1]> = {}) => {
     const played: string[] = [];
-    return { played, options: { submit: async () => {}, resync: async () => {}, sounds: { play: (sound: string) => { played.push(sound); }, stopAll() {} },
+    return { played, options: { submit: async () => 7, resync: async () => {}, sounds: { play: (sound: string) => { played.push(sound); }, stopAll() {} },
       theme, announce() {}, clock: () => 4_000, ...overrides } };
   };
 
@@ -216,7 +216,7 @@ describe("activity bridge", () => {
 
   test("actions carry the state revision and server time is estimated", async () => {
     const sent: number[] = [];
-    const bridge = new ActivityBridge(detail(7, { stateRevision: 6 }), options({ submit: async (_action, revision) => { sent.push(revision); } }).options);
+    const bridge = new ActivityBridge(detail(7, { stateRevision: 6 }), options({ submit: async (_action, revision) => { sent.push(revision); return 6; } }).options);
     expect(await bridge.context().submit({})).toBe(true);
     expect(sent).toEqual([6]);
     expect(bridge.context().serverNow()).toBe(10_000);

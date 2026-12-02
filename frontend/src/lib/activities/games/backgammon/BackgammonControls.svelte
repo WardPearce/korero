@@ -1,7 +1,6 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
-  import SelectField from "#lib/components/fields/SelectField.svelte";
   import type { ActivityDetail } from "#lib/connection/client";
   import { pointNumber, type BackgammonView, type Step } from "./status";
 
@@ -16,14 +15,6 @@
   const place = (value: number | "bar" | "off") => value === "bar" ? $_("activities.backgammon.bar") : value === "off" ? $_("activities.backgammon.off")
     : $_("activities.backgammon.point", { point: pointNumber(side, value) });
   const stepKey = (step: Step) => `${step.from}/${step.to}/${step.die}`;
-  let chosen = $state("");
-  const stepOptions = $derived((onTurn ? view?.legalSteps ?? [] : []).map((step) => ({ value: stepKey(step),
-    label: $_("activities.backgammon.stepLabel", { from: place(step.from), to: place(step.to), die: step.die }) })));
-
-  async function playChosen() {
-    const step = view?.legalSteps.find((entry) => stepKey(entry) === chosen);
-    if (step && await act({ type: "move", from: step.from, to: step.to, die: step.die })) chosen = "";
-  }
 </script>
 
 {#if view}
@@ -80,12 +71,7 @@
         {#if view.canUndo}<Button size="sm" variant="outline" disabled={busy} onclick={() => act({ type: "undo" })}>{$_("activities.backgammon.undo")}</Button>{/if}
         {#if view.canEndTurn}<Button size="sm" disabled={busy} onclick={() => act({ type: "endTurn" })}>{$_("activities.backgammon.endTurn")}</Button>{/if}
       </div>
-      {#if stepOptions.length}
-        <form class="keyboard-move" onsubmit={(event) => { event.preventDefault(); void playChosen(); }}>
-          <SelectField label={$_("activities.backgammon.moveList")} options={stepOptions} bind:value={chosen} />
-          <Button size="sm" type="submit" disabled={busy || !chosen}>{$_("activities.chess.play")}</Button>
-        </form>
-      {/if}
+      <p class="field-hint">{$_("activities.backgammon.moveList")}: drag a checker to play.</p>
     {/if}
     {#if controlling && view.phase !== "matchOver"}
       <Button size="sm" variant="outline" disabled={busy} onclick={() => act({ type: "resign" })}>{$_("activities.backgammon.resign")}</Button>
@@ -112,5 +98,4 @@
   .points { font-weight: 700; font-variant-numeric: tabular-nums; }
   .offer { display: grid; gap: .375rem; padding: .5rem; border: 1px solid var(--accent); border-radius: var(--radius-md); }
   .actions { display: flex; flex-wrap: wrap; gap: .375rem; }
-  .keyboard-move { display: grid; gap: .375rem; }
 </style>

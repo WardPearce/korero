@@ -54,7 +54,6 @@ async function startTicTacToe(alice: Socket, bob: Socket) {
   await bob.rpc<Detail>("activity.join", { activityId: created.id });
   await alice.rpc("activity.ready", { activityId: created.id, ready: true });
   await bob.rpc("activity.ready", { activityId: created.id, ready: true });
-  await alice.rpc("activity.start", { activityId: created.id });
   return until(() => latest(alice, created.id), (detail) => detail?.phase === "playing") as Promise<Detail>;
 }
 
@@ -188,11 +187,11 @@ test("leaving an activity forfeits and never leaves voice", () => session(async 
   const { alice, bob } = await table(server, connect);
   const playing = await startTicTacToe(alice, bob);
   await bob.rpc("activity.leave", { activityId: playing.id });
-  const finished = await until(() => latest(alice, playing.id), (detail) => detail?.phase === "finished");
-  expect(finished!.result).toMatchObject({ winners: [0], reason: "forfeit" });
+  const closed = await until(() => events(alice, "activity.closed"), (list) =>
+    list.some(({ payload }) => payload.activityId === playing.id && payload.reason === "ended"));
+  expect(closed.length).toBeGreaterThan(0);
   const state = await bob.rpc<{ channelId: string | null }>("state.get");
   expect(state.channelId).toBe(LOBBY);
-  await until(() => events(bob, "activity.left"), (list) => list.length > 0);
 }));
 
 test("activities can be turned off", () => session(async (server, connect) => {

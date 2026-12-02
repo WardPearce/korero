@@ -106,41 +106,61 @@ describe("backgammon rules", () => {
 });
 
 describe("backgammon game", () => {
-  test("the opening roll rerolls ties and the higher die starts with both dice", () => {
-    const context = createContext(0, dice(3, 3, 2, 5));
-    const state = backgammon.create({ matchLength: 1, cube: true }, players, context);
-    expect(state.turn).toBe(1);
-    expect(state.dice).toEqual([2, 5]);
-    expect(state.phase).toBe("move");
-    expect(context.events.map(({ type }) => type)).toEqual(["openingTie", "openingRoll"]);
-  });
-
-  test("moves are checked against the dice and turns need every playable die", () => {
-    let state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
+  test("moves are checked against the dice and the turn ends when every playable die is used", () => {
+    let state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    state = play(state, 0, { type: "roll" }, [6, 1]).state;
     expect(state.turn).toBe(0);
     expect(() => play(state, 0, { type: "move", from: 23, to: 20, die: 3 })).toThrow("not allowed");
     expect(() => play(state, 0, { type: "endTurn" })).toThrow("every die");
     state = play(state, 0, { type: "move", from: 12, to: 6, die: 6 }).state;
-    state = play(state, 0, { type: "move", from: 7, to: 6, die: 1 }).state;
+    expect(state).toMatchObject({ turn: 0, phase: "move", remaining: [1] });
+    expect(backgammon.getView(state, { kind: "player", seat: 0 })).toMatchObject({ canUndo: true, canEndTurn: false });
+    const completed = play(state, 0, { type: "move", from: 7, to: 6, die: 1 });
+    state = completed.state;
     expect(state.points[6]).toBe(2);
-    expect(backgammon.getView(state, { kind: "player", seat: 0 }).canEndTurn).toBe(true);
-    state = play(state, 0, { type: "endTurn" }).state;
-    expect(state).toMatchObject({ turn: 1, phase: "roll", dice: null });
+    expect(completed.events.map(({ type }) => type)).toEqual(["move", "turnEnded"]);
+    expect(state).toMatchObject({ turn: 1, phase: "roll", dice: null, remaining: [], moved: [], turnStart: null });
+    expect(backgammon.getView(state, { kind: "player", seat: 0 })).toMatchObject({ canUndo: false, canEndTurn: false });
+    expect(() => play(state, 0, { type: "undo" })).toThrow();
+  });
+
+  test("a turn also ends automatically when only unplayable dice remain", () => {
+    const base = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 2)));
+    const almost: BackgammonState = { ...base, ...position({ 24: 1 }, { 9: 2 }, { off: [14, 0] }), turn: 0, phase: "move", dice: [6, 2],
+      remaining: [6, 2] };
+    const { state, events } = play(almost, 0, { type: "move", from: 23, to: 17, die: 6 });
+    expect(events.map(({ type }) => type)).toEqual(["move", "turnEnded"]);
+    expect(state.points[17]).toBe(1);
+    expect(state).toMatchObject({ turn: 1, phase: "roll", dice: null, remaining: [], moved: [], turnStart: null });
+  });
+
+  test("doubles hand over immediately after the fourth legal move", () => {
+    const base = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(3, 1)));
+    let state: BackgammonState = { ...base, turn: 0, phase: "move", dice: [2, 2], remaining: [2, 2, 2, 2] };
+    for (let move = 1; move <= 4; move++) {
+      const [step] = backgammon.getView(state, { kind: "player", seat: 0 }).legalSteps;
+      expect(step).toBeDefined();
+      state = play(state, 0, { type: "move", from: step!.from, to: step!.to, die: step!.die }).state;
+      if (move < 4) expect(state).toMatchObject({ turn: 0, phase: "move", remaining: Array(4 - move).fill(2) });
+    }
+    expect(state).toMatchObject({ turn: 1, phase: "roll", dice: null, remaining: [], moved: [] });
   });
 
   test("undo restores the position at the start of the turn", () => {
-    const start = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
-    const moved = play(start, 0, { type: "move", from: 12, to: 6, die: 6 }).state;
+    const start = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    const rolled = play(start, 0, { type: "roll" }, [6, 1]).state;
+    const moved = play(rolled, 0, { type: "move", from: 12, to: 6, die: 6 }).state;
     const undone = play(moved, 0, { type: "undo" }).state;
     expect(undone.points).toEqual(start.points);
     expect(undone.remaining).toEqual([6, 1]);
   });
 
   test("spectators and the waiting player get no legal moves", () => {
-    const state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
-    expect(backgammon.getView(state, { kind: "spectator" }).legalSteps).toEqual([]);
-    expect(backgammon.getView(state, { kind: "player", seat: 1 }).legalSteps).toEqual([]);
-    expect(backgammon.getView(state, { kind: "player", seat: 0 }).legalSteps.length).toBeGreaterThan(0);
+    const state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    const rolled = play(state, 0, { type: "roll" }, [6, 1]).state;
+    expect(backgammon.getView(rolled, { kind: "spectator" }).legalSteps).toEqual([]);
+    expect(backgammon.getView(rolled, { kind: "player", seat: 1 }).legalSteps).toEqual([]);
+    expect(backgammon.getView(rolled, { kind: "player", seat: 0 }).legalSteps.length).toBeGreaterThan(0);
   });
 
   test("a roll with no legal moves passes the turn", () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
-  import { CircleAlert, Eye, Gamepad2, LogOut, MessageCircle, Square, UserPlus, Users } from "@lucide/svelte";
+  import { CircleAlert, Eye, Gamepad2, LogOut, MessageCircle, Square, Users } from "@lucide/svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -29,6 +29,25 @@
   const spectatorCount = $derived(detail?.spectatorCount ?? summary?.spectatorCount ?? 0);
   let acting = $state(false);
   let announcement = $state("");
+  let autoJoinAttempted = $state<string | null>(null);
+  let autoStartAttempted = $state<string | null>(null);
+  $effect(() => {
+    const id = summary?.id ?? null;
+    if (detail || !id || autoJoinAttempted === id || activities.busy) return;
+    autoJoinAttempted = id;
+    const s = summary!;
+    const canJoin = s.phase === "lobby" && scope?.channel.canJoinActivities === true &&
+      s.players.length < s.maxPlayers;
+    const canSpectate = scope?.channel.canSpectateActivities === true;
+    if (canJoin) void activities.join(id, "player");
+    else if (canSpectate) void activities.join(id, "spectator");
+  });
+  $effect(() => {
+    const id = detail?.id ?? null;
+    if (!detail || !detail.permissions.start || activities.busy || autoStartAttempted === id) return;
+    autoStartAttempted = id;
+    void activities.start();
+  });
 
   async function act(action: unknown) {
     if (acting) return false;
@@ -85,20 +104,21 @@
   {/if}
   {#if !detail}
     <section class="join-prompt">
-      <p>{$_("activities.lobby.notJoined", { game: name })}</p>
-      {#if summary?.phase !== "lobby"}<p class="field-hint">{$_("activities.lobby.inProgress")}</p>{/if}
-      <div class="actions">
-        {#if summary && summary.phase === "lobby" && scope?.channel.canJoinActivities && summary.players.length < summary.maxPlayers}
-          <Button disabled={Boolean(activities.busy)} onclick={() => { gameAudio.unlock(); void activities.join(summary.id, "player"); }}>
-            <UserPlus size={16} aria-hidden="true" /> {$_("activities.lobby.takeSeat")}
-          </Button>
-        {/if}
-        {#if summary && scope?.channel.canSpectateActivities}
+      {#if activities.busy}
+        <p class="field-hint">{$_("activities.browser.starting")}</p>
+      {:else if activities.error}
+        <p class="notice" role="alert">{activities.error}</p>
+      {:else}
+        <p>{$_("activities.lobby.notJoined", { game: name })}</p>
+        {#if summary?.phase !== "lobby"}<p class="field-hint">{$_("activities.lobby.inProgress")}</p>{/if}
+      {/if}
+      {#if summary && scope?.channel.canSpectateActivities && !(summary.phase === "lobby" && scope?.channel.canJoinActivities && summary.players.length < summary.maxPlayers)}
+        <div class="actions">
           <Button variant="outline" disabled={Boolean(activities.busy)} onclick={() => { gameAudio.unlock(); void activities.join(summary.id, "spectator"); }}>
             <Eye size={16} aria-hidden="true" /> {$_("activities.lobby.watch")}
           </Button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </section>
   {:else if detail.phase === "lobby"}
     <ActivityLobby {detail} {game} />
@@ -159,11 +179,15 @@
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
   .game-area { display: flex; flex: 1; flex-direction: column; gap: .75rem; min-height: 0; }
   .game-area > :global(.board-frame) { min-height: min(100cqi, 60vh); }
-  .game-panel { display: grid; align-content: start; gap: .75rem; min-width: 0; }
-  .game-panel :global(.game-side) { display: grid; gap: .625rem; }
-  @container activity (min-width: 44rem) {
-    .game-area { flex-direction: row; }
-    .game-area > :global(.board-frame) { min-height: 0; }
-    .game-panel { width: clamp(14rem, 30%, 20rem); overflow: auto; }
+  .game-panel {
+    display: grid;
+    align-content: start;
+    gap: .75rem;
+    min-width: 0;
+    max-height: 18rem;
+    overflow: auto;
+    padding-top: .75rem;
+    border-top: 1px solid var(--border);
   }
+  .game-panel :global(.game-side) { display: grid; gap: .625rem; }
 </style>
