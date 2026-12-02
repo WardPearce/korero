@@ -37,12 +37,15 @@ function freePort() {
   return port;
 }
 
+// Thrown inside `until` to stop waiting at once instead of retrying until the deadline.
+class ServerExited extends Error {}
+
 export async function until<T>(method: () => Promise<T> | T, predicate: (value: T) => boolean, milliseconds = 6000) {
   const deadline = performance.now() + milliseconds;
   let last: unknown;
   do {
     try { const value = await method(); if (predicate(value)) return value; }
-    catch (error) { last = error; }
+    catch (error) { if (error instanceof ServerExited) throw error; last = error; }
     await Bun.sleep(40);
   } while (performance.now() < deadline);
   throw new Error("Timed out waiting for condition", { cause: last });
@@ -56,9 +59,22 @@ export function trusted(ca: string, expected = fingerprint(ca)) {
   } };
 }
 
-export async function fixture(options: {
+type FixtureOptions = {
   host?: string; ip?: string; port?: number; environment?: Record<string, string>; binary?: string; directory?: string; cleanup?: boolean; dockerImage?: string;
-} = {}) {
+};
+
+// `freePort` releases each port before the server binds it, so a parallel test can take it first.
+// When the server exits before readiness on ports picked here, start again on fresh ones.
+export async function fixture(options: FixtureOptions = {}): ReturnType<typeof startFixture> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await startFixture(options); }
+    catch (error) {
+      if (!(error instanceof ServerExited) || options.port !== undefined || options.dockerImage || attempt >= 3) throw error;
+    }
+  }
+}
+
+async function startFixture(options: FixtureOptions) {
   const directory = options.directory ?? await mkdtemp(join(tmpdir(), "voice-test-"));
   const port = options.port ?? freePort();
   let mediaPort = freePort();
@@ -103,7 +119,7 @@ export async function fixture(options: {
   };
   try {
     const ca = await until<string>(async () => {
-      if (server.exitCode !== null) throw new Error("Server exited before readiness");
+      if (server.exitCode !== null) throw new ServerExited("Server exited before readiness");
       let pem: string;
       if (dockerArgs) {
         const child = Bun.spawn(["docker", "exec", name, "awk", "/BEGIN CERTIFICATE/{p=1}p", "/data/identity/tls.pem"],

@@ -57,6 +57,34 @@ async function serveApp(request) {
     : new Response(null, { status: 404 });
 }
 
+const hostedAccountActions = new Set(["register", "login", "update", "recovery/setup", "recovery/read", "recovery/reset"]);
+const hostedAccountSizeLimit = 4 * 1024 * 1024;
+
+// Account providers are third-party servers, and a missing CORS header must not stop the desktop app from
+// signing in or syncing. Requests go from the main process instead, where CORS does not apply. Certificates
+// are still verified, only HTTPS origins are reached, and redirects are refused like the browser path does.
+async function hostedAccountRequest(args) {
+  const { origin, action, body } = args;
+  const url = typeof origin === "string" ? URL.parse(origin) : null;
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.origin !== origin ||
+      typeof action !== "string" || !hostedAccountActions.has(action) ||
+      typeof body !== "string" || body.length > hostedAccountSizeLimit) {
+    throw new Error("Invalid hosted account request.");
+  }
+  const response = await net.fetch(`${origin}/api/v1/hosted-account/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  const text = await response.text();
+  if (text.length > hostedAccountSizeLimit) throw new Error("Hosted account response is too large.");
+  return { status: response.status, body: text };
+}
+
 function sendToWindow(event, payload) {
   if (window && !window.webContents.isDestroyed()) window.webContents.send(event, payload);
 }
@@ -287,6 +315,7 @@ else {
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
           case "deep_filter_model": return await readFile(deepFilterModel);
+          case "hosted_account_request": return await hostedAccountRequest(args);
           case "update_state": return updates.getState();
           case "update_check": return await updates.check();
           case "update_install": return await updates.install();
