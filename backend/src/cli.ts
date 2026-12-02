@@ -11,7 +11,7 @@ import { accounts, hostedAccounts, metadata, settings } from "./database/schema"
 import { Auth } from "./modules/auth";
 import { HostedAccounts } from "./modules/hosted-accounts";
 import { Media } from "./modules/media";
-import { Realtime } from "./modules/realtime";
+import { Realtime } from "./realtime";
 import { loadCredentials } from "./security/credentials";
 import { atomicWrite, extractWorker, privateDirectory, sha256, workerBuildPolicy } from "./security/files";
 import { identity, readPrivate } from "./security/tls";

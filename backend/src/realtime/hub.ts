@@ -1,0 +1,350 @@
+import { eq } from "drizzle-orm";
+import type { Config } from "../config";
+import { audit, type Permission, type Store } from "../database";
+import { channels } from "../database/schema";
+import { isBanned, type Auth, type Session } from "../modules/auth";
+import { CustomEmojis } from "../modules/custom-emojis";
+import { DirectMessages } from "../modules/direct-messages";
+import { LiveMessageIndex } from "../modules/live-message-index";
+import type { Media, WhisperRoute } from "../modules/media";
+import { MessageSearch } from "../modules/message-search";
+import { MessageStorage } from "../modules/message-storage";
+import { fail, RateLimit } from "../security/errors";
+import { PasswordWork } from "../security/work";
+import { ChannelCatalog } from "./catalog";
+import { Connections } from "./connections";
+import { videoPermissions } from "./constants";
+import { LiveAttachments } from "./live-attachments";
+import { Permissions } from "./permissions";
+import { ServerSettings } from "./settings";
+import type { Channel, MessageReference, Peer } from "./types";
+
+/**
+ * The state every realtime service shares, and the core operations on it: who is connected, which voice
+ * channel each connection is in, which chats it reads, and what it may see there.
+ */
+export class Hub {
+  readonly catalog = new ChannelCatalog();
+  readonly permissions: Permissions;
+  readonly settings: ServerSettings;
+  readonly connections: Connections;
+  readonly messageStorage: MessageStorage;
+  readonly messageSearch: MessageSearch;
+  readonly customEmojis: CustomEmojis;
+  readonly directMessages: DirectMessages;
+  /** Text messages kept in memory when channel history is not stored. */
+  readonly liveText = new LiveMessageIndex<MessageReference>();
+  readonly liveAttachments = new LiveAttachments();
+  /** Shared by channel and direct messages. */
+  readonly messageRate: RateLimit;
+  /** Bytes of attachments downloaded per account, shared by channel and direct messages. */
+  readonly attachmentDownloadRate: RateLimit;
+  /** Increases whenever any account's roles change, so role managers can refresh their account listings. */
+  accountsRevision = 0;
+  private readonly passwordWork = new PasswordWork();
+
+  constructor(readonly db: Store, readonly auth: Auth, readonly media: Media, readonly config: Config) {
+    this.messageStorage = new MessageStorage(db, config.messaging);
+    this.customEmojis = new CustomEmojis(db, config.limits);
+    this.messageSearch = new MessageSearch(config);
+    this.directMessages = new DirectMessages(db, config, this.messageStorage);
+    this.settings = new ServerSettings(db, config);
+    db.delete(channels).where(eq(channels.temporary, true)).run();
+    for (const channel of db.select().from(channels).all()) this.catalog.set(channel.id, channel);
+    this.permissions = new Permissions(db, this.catalog);
+    this.messageRate = new RateLimit(config.messaging.per_minute);
+    this.attachmentDownloadRate = new RateLimit(config.limits.attachment_download_bytes_per_minute);
+    this.connections = new Connections(config.limits, (peer) => {
+      this.disconnect(peer);
+      peer.socket.terminate();
+    });
+  }
+
+  /** Loads the account and requires the permission server-wide. */
+  authorize(accountId: string, permission: Permission) {
+    const account = this.auth.account(accountId);
+    this.permissions.require(account, permission);
+    return account;
+  }
+
+  /** Runs password hashing or checks one at a time per account. */
+  password<T>(accountId: string, run: () => Promise<T>) {
+    return this.passwordWork.run(accountId, run);
+  }
+
+  /** Confirms the connection's session is still valid and its account not banned, and returns the account. */
+  verify(peer: Peer) {
+    if (peer.closed || !peer.session || !peer.account) fail("AUTH_FAILED");
+    const session = this.auth.getSession(peer.session.id);
+    if (!session || isBanned(this.db, session.accountId)) {
+      this.disconnect(peer, 4401, "Session unavailable");
+      fail("AUTH_FAILED");
+    }
+    peer.session = session;
+    this.auth.touch(session);
+    return peer.account;
+  }
+
+  disconnect(peer: Peer, code?: number, reason?: string) {
+    if (peer.closed) return;
+    peer.closed = true;
+    if (peer.account) {
+      const { connected, online } = this.connections;
+      connected.delete(peer.id);
+      const group = online.get(peer.account.id)!;
+      group.delete(peer);
+      if (!group.size) online.delete(peer.account.id);
+      this.leave(peer);
+      this.unview(peer);
+      audit(this.db, peer.account.id, "connection.closed", null, { connectionId: peer.id });
+      if (!group.size) this.connections.broadcastAll("presence.offline", { accountId: peer.account.id });
+      else this.presenceAccount(peer.account.id);
+    } else this.connections.release(peer.source);
+    if (code) peer.socket.close(code, reason);
+  }
+
+  /** HTTP requests act through one of the caller's own WebSocket connections. */
+  sessionPeer(session: Session, connectionId: string) {
+    const peer = this.connections.find(connectionId);
+    if (peer.session?.id !== session.id) fail("FORBIDDEN");
+    this.verify(peer);
+    return peer;
+  }
+
+  /** An account's connections whose sessions are still valid. */
+  activeDevices(accountId: string) {
+    return this.connections.ofAccount(accountId).filter(({ session }) => session && this.auth.getSession(session.id));
+  }
+
+  // How a connection appears to others
+
+  member(peer: Peer) {
+    const { id, displayName, role, roles, badge } = peer.account!;
+    return { connectionId: peer.id, accountId: id, displayName, role, roles, badge,
+      afk: peer.afk, afkMessage: peer.afk ? peer.afkMessage : "",
+      muted: peer.muted || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
+      adminDeafened: peer.adminDeafened };
+  }
+
+  /** A member as listed in the channel tree, with whether they are speaking. */
+  treeMember(peer: Peer, channelId: string) {
+    return { ...this.member(peer), speaking: this.media.isSpeaking(channelId, peer.id) };
+  }
+
+  memberChanged(peer: Peer) {
+    if (!peer.channelId) return;
+    const channelId = peer.channelId;
+    this.connections.broadcast(this.connections.memberships.get(channelId), "channel.userChanged", { channelId, ...this.member(peer) });
+    this.broadcastVisible(channelId, "channel.member", { channelId, ...this.treeMember(peer, channelId) });
+  }
+
+  /** Sends to every account that can see the channel in its tree. */
+  broadcastVisible(channelId: string, type: string, payload: unknown) {
+    const channel = this.catalog.get(channelId);
+    if (!channel) return;
+    for (const peers of this.connections.online.values()) {
+      if ([...peers].some((peer) => this.canJoin(peer, channel))) this.connections.broadcast(peers, type, payload);
+    }
+  }
+
+  presenceAccount(accountId: string, except?: Peer) {
+    const members = this.connections.online.get(accountId);
+    if (!members?.size) return;
+    const { id, displayName, avatarId } = members.values().next().value!.account!;
+    this.connections.broadcastAll("presence.changed", { accountId: id, displayName, avatarId, connections: members.size }, except);
+  }
+
+  /** Reloads an account after its name, roles or badge change, and rechecks what its connections may do. */
+  accountChanged(id: string) {
+    const peers = this.connections.online.get(id);
+    if (!peers?.size) return;
+    const account = this.auth.account(id);
+    for (const peer of [...peers]) {
+      peer.account = account;
+      this.recheck(peer);
+      this.memberChanged(peer);
+    }
+    this.presenceAccount(id);
+    this.connections.broadcast(peers, "state.invalidated", {});
+  }
+
+  /** Stops the media a connection's mute, deafen and AFK state no longer allows, and tells the channel. */
+  applyPresence(peer: Peer) {
+    const member = this.member(peer);
+    if (member.deafened) this.media.stopSending(peer.id);
+    else if (member.muted) this.media.stopSending(peer.id, "audio");
+    if (member.deafened) this.media.stopReceiving(peer.id);
+    this.memberChanged(peer);
+    return member;
+  }
+
+  /** Sets AFK on someone else's behalf. They clear it themselves with `presence.set`. */
+  markAfk(peer: Peer) {
+    peer.afk = true;
+    peer.afkMessage = "";
+    this.applyPresence(peer);
+  }
+
+  // Access
+
+  private placed(peer: Peer, channel: Channel) {
+    return peer.channelId === channel.id && peer.placedChannelId === channel.id;
+  }
+
+  canJoin(peer: Peer, channel: Channel) {
+    return this.placed(peer, channel) || this.permissions.allowed(peer.account!, "join", channel);
+  }
+
+  canSpeak(peer: Peer, channel: Channel) {
+    return this.placed(peer, channel) || this.permissions.allowed(peer.account!, "speak", channel);
+  }
+
+  /**
+   * Members and outside readers share text access: anyone who may join and use text there,
+   * except that a password-protected channel is only readable from inside it.
+   */
+  canChat(peer: Peer, channel: Channel) {
+    const account = peer.account!;
+    return this.canJoin(peer, channel) && this.permissions.allowed(account, "text", channel) &&
+      (peer.channelId === channel.id || !channel.passwordHash);
+  }
+
+  canWhisper(peer: Peer, { channelId, passwordHash }: WhisperRoute) {
+    const channel = this.catalog.get(channelId);
+    const account = peer.account!;
+    const permissions = this.permissions;
+    return !!peer.channelId && !!channel && channel.id !== peer.channelId && channel.passwordHash === passwordHash &&
+      Boolean(this.connections.memberships.get(channelId)?.size) && permissions.allowed(account, "join", channel) &&
+      permissions.allowed(account, "speak", channel) && permissions.allowed(account, "whisper", channel) &&
+      permissions.allowed(account, "whisper", this.catalog.find(peer.channelId));
+  }
+
+  /** The voice channel the connection is in, or `FORBIDDEN` when it is in none. */
+  joinedChannel(peer: Peer) {
+    return peer.channelId ? this.catalog.find(peer.channelId) : fail("FORBIDDEN");
+  }
+
+  /** A channel whose chat the connection may read and write, or `FORBIDDEN`. */
+  textChannel(peer: Peer, channelId: string) {
+    const channel = this.catalog.find(channelId);
+    if (!this.canChat(peer, channel)) fail("FORBIDDEN");
+    return channel;
+  }
+
+  /** Connections that receive a channel's chat events: its members and its outside readers. */
+  chatAudience(channel: Channel) {
+    const { memberships, viewers } = this.connections;
+    const audience = new Set([...(memberships.get(channel.id) ?? []), ...(viewers.get(channel.id) ?? [])]);
+    return [...audience].filter((peer) => this.canChat(peer, channel));
+  }
+
+  // Voice membership
+
+  requireChannelCapacity(channel: Channel, incoming: number) {
+    if (incoming && (this.connections.memberships.get(channel.id)?.size ?? 0) + incoming >
+      Math.min(channel.capacity ?? Infinity, this.config.limits.users_per_channel)) fail("LIMIT");
+  }
+
+  join(peer: Peer, channel: Channel) {
+    if (peer.channelId === channel.id) return;
+    this.requireChannelCapacity(channel, 1);
+    const members = this.connections.memberships.get(channel.id) ?? new Set<Peer>();
+    this.leave(peer);
+    if (peer.closed || !this.catalog.has(channel.id)) fail("CONFLICT");
+    peer.channelId = channel.id;
+    peer.membershipEpoch++;
+    members.add(peer);
+    this.connections.memberships.set(channel.id, members);
+    audit(this.db, peer.account!.id, "voice.joined", channel.id, { channelName: channel.name });
+    this.broadcastVisible(channel.id, "channel.member", { channelId: channel.id, ...this.treeMember(peer, channel.id) });
+    this.connections.broadcast(members, "channel.userJoined", { channelId: channel.id, ...this.member(peer) }, peer);
+  }
+
+  leave(peer: Peer) {
+    const channelId = peer.channelId;
+    if (!channelId) return;
+    peer.channelId = null;
+    peer.placedChannelId = null;
+    peer.placementMuted = false;
+    peer.membershipEpoch++;
+    audit(this.db, peer.account!.id, "voice.left", channelId, { channelName: this.catalog.get(channelId)?.name ?? null });
+    const members = this.connections.memberships.get(channelId);
+    members?.delete(peer);
+    this.broadcastVisible(channelId, "channel.member", { channelId, connectionId: peer.id, left: true });
+    this.media.detach(peer.id);
+    this.connections.broadcast(members, "channel.userLeft", { channelId, connectionId: peer.id, accountId: peer.account!.id });
+    if (!members?.size) {
+      this.connections.memberships.delete(channelId);
+      this.media.releaseRoom(channelId);
+      if (this.catalog.get(channelId)?.temporary) this.removeChannel(channelId);
+    }
+    if (peer.viewChannelId === channelId && this.catalog.get(channelId)?.passwordHash) this.unview(peer, true);
+  }
+
+  // Following a channel's chat from outside
+
+  view(peer: Peer, channelId: string | null) {
+    if (channelId) this.textChannel(peer, channelId);
+    if (peer.viewChannelId === channelId) return;
+    this.unview(peer);
+    if (!channelId) return;
+    peer.viewChannelId = channelId;
+    const viewers = this.connections.viewers.get(channelId) ?? new Set<Peer>();
+    viewers.add(peer);
+    this.connections.viewers.set(channelId, viewers);
+  }
+
+  unview(peer: Peer, notify = false) {
+    const channelId = peer.viewChannelId;
+    if (!channelId) return;
+    peer.viewChannelId = null;
+    const viewers = this.connections.viewers.get(channelId);
+    viewers?.delete(peer);
+    if (!viewers?.size) this.connections.viewers.delete(channelId);
+    if (notify) this.connections.event(peer, "channel.viewEnded", { channelId });
+  }
+
+  // Keeping connections within their access after it changes
+
+  /** Removes a connection from channels and media it may no longer use. */
+  recheck(peer: Peer) {
+    const viewed = peer.viewChannelId ? this.catalog.get(peer.viewChannelId) : undefined;
+    if (peer.viewChannelId && (!viewed || !this.canChat(peer, viewed))) this.unview(peer, true);
+    if (!peer.channelId || peer.closed) return;
+    const channel = this.catalog.find(peer.channelId);
+    if (!this.canJoin(peer, channel)) {
+      this.leave(peer);
+      this.connections.event(peer, "channel.changed", { channelId: null });
+      return;
+    }
+    const account = peer.account!;
+    const canSpeak = this.canSpeak(peer, channel);
+    if (!canSpeak) this.media.stopSending(peer.id);
+    this.media.recheckVideo(peer.id, (source) => canSpeak && this.permissions.allowed(account, videoPermissions[source], channel));
+    if (canSpeak) this.media.recheckWhispers(peer.id, (whisper) => this.canWhisper(peer, whisper));
+  }
+
+  recheckAll() {
+    for (const group of this.connections.online.values()) for (const peer of [...group]) this.recheck(peer);
+    this.connections.invalidateAll();
+  }
+
+  removeChannel(id: string, actor?: string) {
+    const name = this.catalog.find(id).name;
+    this.db.transaction((tx) => {
+      tx.delete(channels).where(eq(channels.id, id)).run();
+      audit(tx, actor ?? null, "channel.deleted", id, { channelName: name });
+    }, { behavior: "immediate" });
+    this.catalog.delete(id);
+    this.permissions.forgetChannel(id);
+    for (const peer of [...(this.connections.memberships.get(id) ?? [])]) {
+      this.leave(peer);
+      this.connections.event(peer, "channel.changed", { channelId: null });
+    }
+    for (const peer of [...(this.connections.viewers.get(id) ?? [])]) this.unview(peer, true);
+    this.media.releaseRoom(id);
+    this.liveText.removeMatching((message) => message.channelId === id);
+    this.liveAttachments.removeChannel(id);
+    this.connections.invalidateAll();
+  }
+}

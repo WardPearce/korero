@@ -1,111 +1,36 @@
-import { and, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
-import { alias, integer, sqliteTable } from "drizzle-orm/sqlite-core";
+import { and, count, eq, gt, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
-import type { Config } from "../config";
-import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, roleIds, sortRoles, type Queries, type Role, type Store } from "../database";
-import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions, invitations, profilePictures, refreshHistory, rolesTable, sessions, settings, setup } from "../database/schema";
-import { maxProfilePictureBytes } from "../protocol";
-import { Credentials, equalDigest, randomToken } from "../security/credentials";
-import { fail, ProtocolError, RateLimit } from "../security/errors";
-import { PasswordWork } from "../security/work";
+import type { Config } from "../../config";
+import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, roleIds, type Queries, type Role, type Store } from "../../database";
+import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions, invitations, profilePictures, refreshHistory, sessions, settings, setup } from "../../database/schema";
+import { Credentials, equalDigest, randomToken } from "../../security/credentials";
+import { fail, ProtocolError, RateLimit } from "../../security/errors";
+import { PasswordWork } from "../../security/work";
+import { activeAt, findSession, getAccount, hasOwner, isBanned, sessionColumns, type Account, type Session } from "./accounts";
+import { Invitations } from "./invitations";
+import { decodeProfilePicture } from "./profile-picture";
 
-/** `roles` is ordered by rank, highest first, and `role` is the highest (display) role. */
-export type Account = typeof accounts.$inferSelect & { roles: Role[]; /** The highest-ranked held role, absent when the account holds none. */ role?: Role; avatarId: string | null };
-const { accessDigest: _, ...sessionColumns } = getTableColumns(sessions);
-export type Session = Omit<typeof sessions.$inferSelect, "accessDigest">;
+export { accountRoleIds, banExpiry, isBanned, type Account, type Session } from "./accounts";
+
 type IdentityOperation = "login" | "register" | "bootstrap";
 type IdentityProof = { id: string; signature: string };
 type IdentityChallenge = {
   publicKey: string; operation: IdentityOperation;
   deviceName: string; serverId: string; origin: string; expiresAt: number;
 };
+/** A single-use token that opens one WebSocket connection for a session. */
 type Ticket = { sessionId: string; accountId: string; expiresAt: number };
 type RevokedSession = { id: string };
 
-const invitationRow = sqliteTable("invitations", { rowId: integer("rowid") });
-const invitationDetails = {
-  id: invitations.id, createdBy: invitations.createdBy, expiresAt: invitations.expiresAt,
-  usesLeft: invitations.usesLeft, revokedAt: invitations.revokedAt,
-  uses: sql<number>`(SELECT count(*) FROM ${invitationRedemptions} WHERE ${invitationRedemptions.invitationId} = ${invitations.id})`.mapWith(Number),
-};
-const inviter = alias(accounts, "inviter");
-const maxAnalyticsRedemptions = 200;
 const passwordKey = "serverPasswordHash";
 const maxIdentityChallenges = 512;
 const maxIdentityChallengesPerSource = 16;
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
-const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function decodeProfilePicture(encoded: string) {
-  const image = Buffer.from(encoded, "base64");
-  const invalid = () => { throw new ProtocolError("INVALID_REQUEST", "Use a PNG profile picture up to 192 pixels per side."); };
-  if (image.length > maxProfilePictureBytes || image.length < 45 || image.toString("base64") !== encoded ||
-      !image.subarray(0, 8).equals(pngSignature) || image.readUInt32BE(8) !== 13 ||
-      image.toString("ascii", 12, 16) !== "IHDR") return invalid();
-  const width = image.readUInt32BE(16);
-  const height = image.readUInt32BE(20);
-  if (!width || !height || width > 192 || height > 192) return invalid();
-  let hasImageData = false;
-  for (let offset = 8; offset + 12 <= image.length;) {
-    const size = image.readUInt32BE(offset);
-    const end = offset + 8 + size;
-    if (end + 4 > image.length ||
-        Bun.hash.crc32(image.subarray(offset + 4, end)) !== image.readUInt32BE(end)) return invalid();
-    const type = image.toString("ascii", offset + 4, offset + 8);
-    if (type === "IDAT" && size > 0) hasImageData = true;
-    if (type === "IEND") return hasImageData && size === 0 && end + 4 === image.length ? image : invalid();
-    offset = end + 4;
-  }
-  return invalid();
-}
-
-function invitationScope(actor: Account) {
-  return isAdministrator(actor) ? undefined : eq(invitations.createdBy, actor.id);
-}
-
-function isAdministrator(account: Account) {
-  return account.roles.includes(roleIds.Administrator) || account.roles.includes(roleIds.Owner);
-}
-
-/** Returns the IDs of the roles each account holds, ordered by rank, highest first. */
-export function accountRoleIds(db: Queries, ids: readonly string[]) {
-  const held = new Map<string, { id: Role; rank: number }[]>(ids.map((id) => [id, []]));
-  if (!ids.length) return new Map<string, Role[]>();
-  for (const row of db.select({ accountId: accountRoles.accountId, id: rolesTable.id, rank: rolesTable.rank }).from(accountRoles)
-    .innerJoin(rolesTable, eq(accountRoles.role, rolesTable.id)).where(inArray(accountRoles.accountId, [...ids])).all()) {
-    held.get(row.accountId)?.push(row);
-  }
-  return new Map([...held].map(([id, rows]) => [id, sortRoles(rows)]));
-}
-
-function getAccount(db: Queries, id: string): Account {
-  const row = db.select({ ...getTableColumns(accounts), avatarId: profilePictures.revision })
-    .from(accounts).leftJoin(profilePictures, eq(accounts.id, profilePictures.accountId)).where(eq(accounts.id, id)).get();
-  const roles = row && accountRoleIds(db, [id]).get(id);
-  if (!row || !roles) fail("NOT_FOUND");
-  return { ...row, roles, role: roles[0] };
-}
-
-function hasOwner(db: Queries) {
-  return !!db.select({ id: accountRoles.accountId }).from(accountRoles).where(eq(accountRoles.role, roleIds.Owner)).limit(1).get();
-}
-
-function activeAt(now: number) { return and(isNull(sessions.revokedAt), gt(sessions.expiresAt, now)); }
-
-function findSession(db: Queries, condition: SQL, now = Date.now()) {
-  return db.select(sessionColumns).from(sessions).where(and(condition, activeAt(now))).get();
-}
-
-/** The active ban's expiry: `null` when permanent, `undefined` when the account is not banned. */
-export function banExpiry(db: Queries, accountId: string): number | null | undefined {
-  return db.select({ expiresAt: bans.expiresAt }).from(bans)
-    .where(and(eq(bans.accountId, accountId), or(isNull(bans.expiresAt), gt(bans.expiresAt, Date.now())))).get()?.expiresAt;
-}
-
-export function isBanned(db: Queries, accountId: string) {
-  return banExpiry(db, accountId) !== undefined;
-}
-
+/**
+ * Accounts, device identities, sessions and WebSocket tickets, the server password, first-owner setup
+ * and registration. Invitations live in `auth.invitations`.
+ */
 export class Auth {
   private readonly identityChallenges = new Map<string, IdentityChallenge & { source: string }>();
   private readonly tickets = new Map<string, Ticket>();
@@ -119,7 +44,10 @@ export class Auth {
   onRevoked: (sessionIds: Set<string>) => void = () => {};
   onAccountChanged: (accountId: string) => void = () => {};
   onAccountCreated: () => void = () => {};
+  readonly invitations: Invitations;
+
   constructor(private readonly db: Store, private readonly credentials: Credentials, private readonly config: Config) {
+    this.invitations = new Invitations(db, credentials, config);
     this.refreshRate = new RateLimit(Math.max(4, config.limits.auth_per_minute));
     this.ticketRate = new RateLimit(Math.max(config.limits.connections_per_account, config.limits.auth_per_minute));
     this.profileUpdateRate = new RateLimit(config.limits.profile_updates_per_minute);
@@ -516,87 +444,5 @@ export class Auth {
     const session = this.getSession(ticket.sessionId);
     if (!session || isBanned(this.db, session.accountId)) fail("AUTH_FAILED");
     return session;
-  }
-
-  invitation(actor: Account, expiresInSeconds?: number, uses?: number, expiresAt?: number) {
-    const adminOnly = isAdministrator(actor);
-    if (this.config.server.registration === "admin" && !adminOnly) fail("FORBIDDEN");
-    const now = Date.now();
-    if (expiresAt !== undefined && (expiresInSeconds !== undefined || expiresAt <= now)) {
-      throw new ProtocolError("INVALID_REQUEST", "Choose a future expiration date.");
-    }
-    const expiration = expiresAt ?? (expiresInSeconds ? now + expiresInSeconds * 1000 : null);
-    const token = randomToken();
-    const id = randomUUID();
-    this.db.transaction((tx) => {
-      tx.insert(invitations).values({
-        id, digest: this.credentials.digest("invitation", token), createdBy: actor.id,
-        expiresAt: expiration, usesLeft: uses ?? null, adminOnly,
-      }).run();
-      audit(tx, actor.id, "invitation.created", id);
-    }, { behavior: "immediate" });
-    return { id, token, expiresAt: expiration, usesLeft: uses ?? null };
-  }
-
-  invitations(actor: Account, includeRevoked = true) {
-    const query = this.db.select(invitationDetails).from(invitations)
-      .where(and(invitationScope(actor), includeRevoked ? undefined : isNull(invitations.revokedAt)))
-      .orderBy(desc(invitationRow.rowId));
-    return includeRevoked ? query.limit(100).all() : query.all();
-  }
-
-  /** Who invited whom. Administrators see every invitation, including revoked ones; others see their own. */
-  invitationAnalytics(actor: Account) {
-    const scope = invitationScope(actor);
-    const created = this.db.select({ accountId: invitations.createdBy, displayName: inviter.displayName, uses: invitationDetails.uses })
-      .from(invitations).innerJoin(inviter, eq(inviter.id, invitations.createdBy)).where(scope).all();
-    const inviters = new Map<string, { accountId: string; displayName: string; invitations: number; uses: number }>();
-    for (const row of created) {
-      const entry = inviters.get(row.accountId) ?? { accountId: row.accountId, displayName: row.displayName, invitations: 0, uses: 0 };
-      entry.invitations++;
-      entry.uses += row.uses;
-      inviters.set(row.accountId, entry);
-    }
-    const redemptions = this.db.select({
-      invitationId: invitationRedemptions.invitationId, redeemedAt: invitationRedemptions.redeemedAt,
-      accountId: accounts.id, displayName: accounts.displayName,
-      invitedBy: inviter.id, invitedByName: inviter.displayName,
-    }).from(invitationRedemptions)
-      .innerJoin(invitations, eq(invitations.id, invitationRedemptions.invitationId))
-      .innerJoin(accounts, eq(accounts.id, invitationRedemptions.accountId))
-      .innerJoin(inviter, eq(inviter.id, invitations.createdBy))
-      .where(scope)
-      .orderBy(desc(invitationRedemptions.redeemedAt), desc(invitationRedemptions.accountId))
-      .limit(maxAnalyticsRedemptions).all();
-    return {
-      inviters: [...inviters.values()].sort((a, b) => b.uses - a.uses || b.invitations - a.invitations || a.displayName.localeCompare(b.displayName)),
-      redemptions,
-    };
-  }
-
-  updateInvitation(actor: Account, id: string, changes: { expiresAt?: number | null; usesLeft?: number | null }) {
-    const { expiresAt, usesLeft } = changes;
-    if (expiresAt === undefined && usesLeft === undefined) fail("INVALID_REQUEST");
-    if (expiresAt != null && expiresAt <= Date.now()) {
-      throw new ProtocolError("INVALID_REQUEST", "Choose a future expiration date.");
-    }
-    return this.db.transaction((tx) => {
-      const updated = tx.update(invitations).set({ expiresAt, usesLeft })
-        .where(and(eq(invitations.id, id), isNull(invitations.revokedAt), invitationScope(actor)))
-        .returning(invitationDetails).get();
-      if (!updated) fail("NOT_FOUND");
-      audit(tx, actor.id, "invitation.updated", id);
-      return updated;
-    }, { behavior: "immediate" });
-  }
-
-  revokeInvitation(actor: Account, id: string) {
-    this.db.transaction((tx) => {
-      const revoked = tx.update(invitations).set({ revokedAt: Date.now() })
-        .where(and(eq(invitations.id, id), isNull(invitations.revokedAt), invitationScope(actor)))
-        .returning({ id: invitations.id }).get();
-      if (!revoked) fail("NOT_FOUND");
-      audit(tx, actor.id, "invitation.revoked", id);
-    }, { behavior: "immediate" });
   }
 }

@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { isBanned, type Account, type Session } from "../../modules/auth";
+import type { EncryptedFile } from "../../modules/direct-messages";
+import { attachmentDataLength, directAttachmentOverhead, type httpBodies } from "../../protocol";
+import { fail, ProtocolError, RateLimit } from "../../security/errors";
+import type { Hub } from "../hub";
+import type { RequestPayload } from "../types";
+
+/**
+ * Direct messages between two accounts. Message bodies are end-to-end encrypted by clients;
+ * the server stores and relays them, and delivers queued ones when the recipient comes online.
+ */
+export class Direct {
+  private readonly pokeRate = new RateLimit(6);
+
+  constructor(private readonly hub: Hub) {}
+
+  private get store() { return this.hub.directMessages; }
+
+  identities(actor: Account, accountId: string) { return this.store.identities(actor.id, accountId); }
+  inbox(actor: Account) { return this.store.inbox(actor.id); }
+  history(actor: Account, { accountId, before }: RequestPayload<"direct.history">) { return this.store.history(actor.id, accountId, before); }
+  pending(actor: Account) { return this.store.pending(actor.id); }
+  acknowledge(actor: Account, ids: string[]) { this.store.acknowledge(actor.id, ids); }
+
+  /** Sends an encrypted packet, with any files the sender encrypted. */
+  send(actor: Account, payload: RequestPayload<"direct.send">, files: EncryptedFile[] = []) {
+    const { accountId, id } = payload;
+    this.hub.permissions.require(actor, "sendDirectMessages");
+    if (files.length) this.hub.permissions.require(actor, "attachFiles");
+    this.hub.messageRate.take(actor.id);
+    this.store.peer(actor.id, accountId);
+    if (isBanned(this.hub.db, accountId)) fail("NOT_FOUND");
+    const recipients = this.hub.activeDevices(accountId);
+    const message = this.store.send(actor.id, payload, recipients.length > 0, files);
+    if (message) this.hub.connections.broadcast([...this.hub.activeDevices(actor.id), ...recipients], "direct.created", message);
+    return { messageId: id, queued: !recipients.length };
+  }
+
+  /** Sends a packet with files over HTTP. Each file may exceed the plaintext limit by the encryption overhead. */
+  uploadAttachment(session: Session, payload: typeof httpBodies.directAttachmentUpload.static) {
+    const { settings } = this.hub;
+    const peer = this.hub.sessionPeer(session, payload.connectionId);
+    const maxBytes = settings.maxAttachmentBytes + directAttachmentOverhead;
+    const { files, connectionId: _, ...packet } = payload;
+    if (files.some(({ data }) => data.length > attachmentDataLength(maxBytes))) settings.attachmentTooLarge();
+    return this.send(peer.account!, packet, files.map(({ data: encoded }) => {
+      const data = Buffer.from(encoded, "base64");
+      if (data.length > maxBytes) settings.attachmentTooLarge();
+      if (data.length <= directAttachmentOverhead || data.toString("base64") !== encoded) fail("INVALID_REQUEST");
+      return { size: data.length, data };
+    }));
+  }
+
+  /** An encrypted file of a direct message, for its sender or recipient. */
+  downloadAttachment(session: Session, connectionId: string, messageId: string, index = 0) {
+    this.hub.sessionPeer(session, connectionId);
+    const size = this.store.attachmentSize(session.accountId, messageId, index);
+    this.hub.attachmentDownloadRate.take(session.accountId, size);
+    return { data: this.store.attachmentData(messageId, index).toString("base64") };
+  }
+
+  edit(actor: Account, payload: RequestPayload<"direct.edit">) {
+    this.authorizeSend(actor);
+    const recipients = this.hub.activeDevices(payload.accountId);
+    const message = this.store.edit(actor.id, payload, recipients.length > 0);
+    this.hub.connections.broadcast([...this.hub.activeDevices(actor.id), ...recipients], "direct.edited", message);
+    return {};
+  }
+
+  delete(actor: Account, { accountId, id }: RequestPayload<"direct.delete">) {
+    this.authorizeSend(actor);
+    const recipients = this.hub.activeDevices(accountId);
+    this.store.delete(actor.id, accountId, id, recipients.length > 0);
+    this.hub.connections.broadcast([...this.hub.activeDevices(actor.id), ...recipients], "direct.deleted",
+      { id, senderId: actor.id, recipientId: accountId });
+    return {};
+  }
+
+  /** A short nudge to someone online. Not stored. */
+  poke(actor: Account, { accountId, message }: RequestPayload<"direct.poke">) {
+    this.hub.permissions.require(actor, "sendDirectMessages");
+    if (actor.id === accountId) fail("INVALID_REQUEST");
+    const recipients = this.hub.activeDevices(accountId);
+    if (!recipients.length || isBanned(this.hub.db, accountId)) {
+      throw new ProtocolError("CONFLICT", "The recipient is offline.");
+    }
+    // An undeliverable poke does not spend the sender's allowance.
+    try {
+      this.pokeRate.take(actor.id);
+    } catch (error) {
+      if (!(error instanceof ProtocolError) || error.code !== "RATE_LIMITED") throw error;
+      // Clients read the wait from this message to hold off sending until it passes.
+      const seconds = Math.max(1, Math.ceil(this.pokeRate.retryAfterMs(actor.id) / 1000));
+      throw new ProtocolError("RATE_LIMITED", `You're poking too fast. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`);
+    }
+    this.hub.connections.broadcast(recipients, "direct.poked", {
+      id: randomUUID(), senderId: actor.id, senderName: actor.displayName, recipientId: accountId,
+      message: message?.trim() || undefined,
+    });
+    return {};
+  }
+
+  private authorizeSend(actor: Account) {
+    this.hub.permissions.require(actor, "sendDirectMessages");
+    this.hub.messageRate.take(actor.id);
+  }
+}
