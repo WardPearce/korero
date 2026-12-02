@@ -10,11 +10,19 @@ process owns each data directory and the active connection map.
 | `src/config` | TOML defaults, environment overrides, networking validation |
 | `src/database` | Drizzle schema, applied migration history, SQLite lifecycle and backups |
 | `src/security` | Credential verifier key, generated TLS identity, filesystem integrity and rate limits |
-| `src/modules/auth.ts` | Account and device credentials, invitation, setup and WebSocket tickets |
-| `src/modules/realtime.ts` | Presence, channels, permission enforcement, messages and moderation |
+| `src/app.ts` | Composes the Elysia app from the request guards and route groups |
+| `src/http/guards.ts` | Per-request proxy and origin checks, CORS, body size limits and error responses |
+| `src/http/routes/` | One Elysia plugin per route group: server, auth, account, hosted accounts, chat, attachments, emojis, channels, admin, WebSocket |
+| `src/modules/auth/` | Accounts, device identities, sessions, WebSocket tickets, setup, server password and invitations |
+| `src/realtime/index.ts` | WebSocket lifecycle: authentication, ordered requests, retries, keepalive and the periodic sweep |
+| `src/realtime/hub.ts` | Shared realtime state: connections, voice membership, chat readers and access rechecks |
+| `src/realtime/permissions.ts` | Roles, grants, channel overrides, the rank hierarchy and every permission decision |
+| `src/realtime/requests.ts` | Routes each WebSocket request type to its service |
+| `src/realtime/services/`, `src/realtime/chat/` | Channels, roles, moderation, administration, direct messages, emojis, media requests and channel chat |
 | `src/modules/media.ts` | Worker pool, router lifecycle, WebRTC resources and speech activity |
+| `src/modules/link-previews/` | Safe fetching and parsing of link and X post previews |
 | `src/protocol` | Language-independent input schemas shared by the transports |
-| `src/app.ts`, `src/cli.ts` | Elysia entry points, first startup, operation and shutdown |
+| `src/cli.ts` | Command line, first startup, operation and shutdown |
 | `scripts`, `tests` | Native build, packaging and repeatable verification |
 
 ## Startup and storage
