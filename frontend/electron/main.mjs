@@ -13,7 +13,12 @@ const dist = resolve(directory, "../dist");
 const deepFilterModel = new URL("./vendor/deepfilternet/df_bg.wasm", import.meta.url);
 const development = !app.isPackaged && process.argv.includes("--dev");
 const appUrl = development ? "http://127.0.0.1:1420/" : "korero://app/";
-if (development) app.setPath("userData", join(app.getPath("appData"), "Korero.chat Dev"));
+const devProfile = development ? (process.env.KORERO_DEV_PROFILE || process.argv.find((a) => a.startsWith("--profile="))?.slice("--profile=".length) || process.argv[process.argv.indexOf("--profile") + 1]) : undefined;
+if (development) {
+  const suffix = devProfile ? ` - ${devProfile}` : "";
+  app.setPath("userData", join(app.getPath("appData"), `Korero.chat Dev${suffix}`));
+}
+const devMultiInstance = development && !!devProfile;
 let window;
 let desktop;
 let quitting = false;
@@ -230,9 +235,9 @@ function openWindow(bounds) {
   void window.loadURL(appUrl);
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!devMultiInstance && !app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => {
+  if (!devMultiInstance) app.on("second-instance", () => {
     if (window?.isMinimized()) window.restore();
     window?.focus();
   });
