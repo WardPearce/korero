@@ -19,7 +19,7 @@
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";
   import { banDurationOptions, banDurations, banPayload, type BanDuration } from "#lib/ban-duration";
-  import { permissionLabels as sharedPermissionLabels } from "#lib/permissions";
+  import { permissionDescriptions, permissionLabels as sharedPermissionLabels } from "#lib/permissions";
   import { roleName as catalogRoleName } from "#lib/roles";
 
   let { origin, title, permissions, bannerSupported, bannerImageUrl, extended, onclose }: {
@@ -55,6 +55,7 @@
     { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
     { label: "admin.groups.channels", permissions: ["createChannels", "editChannels", "removeChannels"] },
     { label: "permissions.groups.moderation", permissions: ["move", "mute", "kick", "ban"] },
+    { label: "permissions.groups.activities", permissions: ["startActivities", "joinActivities", "spectateActivities", "manageActivities"] },
     { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "manageEmojis", "viewAdmin"] },
   ] satisfies { label: string; permissions: Permission[] }[];
   const roleTemplates: RoleTemplate[] = $derived([
@@ -725,6 +726,7 @@
                           <Checkbox label={$_(permissionLabels[permission])}
                             disabled={busy || (editingDefaultRole && !members.registrationPermissions?.includes(permission))}
                             bind:checked={() => rolePermissions.includes(permission), (checked) => setRolePermission(permission, checked)} />
+                          {#if permissionDescriptions[permission]}<p class="field-hint permission-hint">{$_(permissionDescriptions[permission])}</p>{/if}
                         {/each}
                       </fieldset>
                     {/if}

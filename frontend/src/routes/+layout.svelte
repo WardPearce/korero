@@ -57,6 +57,8 @@
   import { NotificationCenter, setNotifications } from "#lib/notifications/notifications.svelte";
   import { warmUpSpeech } from "#lib/speech/speech.svelte";
   import { _, t } from "#lib/i18n";
+  import { ActivityController, setActivities } from "#lib/activities/state.svelte";
+  import { gameAudio } from "#lib/activities/audio/unlock";
 
   let { children } = $props();
   const desktopVoice = new DesktopVoice(updateDesktopVoice);
@@ -341,6 +343,45 @@
     setMemberVolume,
     reorderChannel,
     disconnect,
+  });
+
+  const activities = setActivities(new ActivityController({
+    voice: () => voiceConnection ? { origin: voiceConnection.origin, view: voiceConnection.view } : undefined,
+    focusedOrigin: () => serverOrigin,
+    supported: (origin) => connections.get(origin)?.info?.activities === true,
+    roomView: () => roomView,
+    showActivity() {
+      const origin = voiceConnection?.origin;
+      if (origin && origin !== serverOrigin) focusServer(origin);
+      roomView = "activity";
+      openWorkspace("room");
+    },
+    showChat,
+  }));
+
+  // Leaving or losing the activity returns the content pane to chat; the voice call is untouched.
+  $effect(() => {
+    if (roomView === "activity" && !activities.visible) roomView = "chat";
+  });
+
+  // Opening an activity from the channel tree joins its voice channel first, then shows it.
+  $effect(() => {
+    const pending = activities.pendingChannel;
+    if (!pending || activities.scope?.channel.id !== pending) return;
+    activities.pendingChannel = null;
+    activities.open();
+  });
+
+  // A short chime when the turn comes round while the game is hidden behind chat. It respects the game volume.
+  let lastTurn: { id: string; revision: number; mine: boolean } | undefined;
+  $effect(() => {
+    const detail = activities.detail;
+    const mine = activities.myTurn;
+    const previous = lastTurn;
+    lastTurn = detail ? { id: detail.id, revision: detail.revision, mine } : undefined;
+    if (detail && mine && !activities.visible && previous?.id === detail.id && !previous.mine && detail.revision > previous.revision) {
+      gameAudio.notify("turn");
+    }
   });
 
   // Keep the desktop window's frame in step with the appearance preference.

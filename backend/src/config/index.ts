@@ -42,6 +42,9 @@ const configuration = object({
     stored_message_bytes: integer(1048576, 1099511627776),
     offline_delivery_queue: integer(1, 100000), offline_delivery_per_sender: integer(1, 100000), max_length: integer(1, 8192), per_minute: integer(1, 10000),
     link_previews: t.Boolean(), x_post_previews: t.Boolean() }),
+  activities: object({ enabled: t.Boolean(), games: t.Array(t.String({ pattern: "^[a-z0-9-]{1,32}$" }), { maxItems: 32 }),
+    max_activities: integer(1, 10000), max_spectators: integer(0, 1024), inactivity_minutes: integer(1, 1440),
+    reconnect_grace_seconds: integer(5, 3600), actions_per_minute: integer(10, 6000), max_action_bytes: integer(64, 16384) }),
 });
 type Settings = typeof configuration.static;
 const defaults: Settings = {
@@ -65,6 +68,8 @@ const defaults: Settings = {
     profile_updates_per_minute: 10, audit_events: 100000, audit_retention_hours: 2160 },
   messaging: { persistence: true, retention_hours: 168, offline_delivery_hours: 168, stored_message_bytes: 536870912,
     offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120, link_previews: true, x_post_previews: true },
+  activities: { enabled: true, games: [], max_activities: 64, max_spectators: 32, inactivity_minutes: 30,
+    reconnect_grace_seconds: 90, actions_per_minute: 240, max_action_bytes: 2048 },
 };
 export const localAddresses = () => [...new Set(Object.values(networkInterfaces()).flatMap((entries) =>
   (entries ?? []).filter(({ address }) => !address.toLowerCase().startsWith("fe80:")).map(({ address }) => address)))];

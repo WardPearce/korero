@@ -269,3 +269,29 @@ link_previews = true
 # show the post's author, text and media. Every X post link a client asks to preview is sent to
 # that third party. When false, X links are previewed like any other page. Valid: true or false.
 x_post_previews = true
+
+# ---------------------------------------------------------------------------
+# Activities: multiplayer games played together inside voice channels. Games run on this
+# server, which holds every game in memory only; games end when the server restarts.
+# Who may start, join, watch and manage activities is set with role permissions and
+# channel overrides, not here.
+# ---------------------------------------------------------------------------
+[activities]
+# Turn activities on or off for the whole server. Valid: true or false.
+enabled = true
+# Games offered to players, by ID. [] offers every bundled game.
+# Valid: up to 32 of "chess", "tic-tac-toe" and "backgammon".
+games = []
+# Activities running at once across the server. Valid: 1-10000.
+max_activities = 64
+# Spectators allowed per activity. 0 turns spectating off. Valid: 0-1024.
+max_spectators = 32
+# Minutes without any lobby or game change before an activity is closed. Valid: 1-1440.
+inactivity_minutes = 30
+# How long a player who drops out of the voice channel keeps their seat, so they can
+# reconnect and carry on. Valid: 5-3600 seconds.
+reconnect_grace_seconds = 90
+# Game requests per account per minute. Valid: 10-6000.
+actions_per_minute = 240
+# Largest game action a client may send, in bytes of JSON. Valid: 64-16384.
+max_action_bytes = 2048

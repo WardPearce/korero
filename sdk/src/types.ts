@@ -1,3 +1,4 @@
+import type { ActivityDetail, ActivityGame, ActivitySummary } from "./activities.js";
 /** A role's ID and current name. Roles can be renamed, so clients look names up by ID. */
 export interface RoleSummary {
   id: string;
@@ -56,6 +57,11 @@ export interface ChannelData {
   canWhisperTo?: boolean;
   audioBitrate?: number | null;
   canSetAudioBitrate?: boolean;
+  /** Present on servers with activities: whether the account may start, join, watch or manage this channel's activities. */
+  canStartActivities?: boolean;
+  canJoinActivities?: boolean;
+  canSpectateActivities?: boolean;
+  canManageActivities?: boolean;
 }
 
 export interface Member {
@@ -117,6 +123,10 @@ export interface Snapshot {
   whispers?: { producerId: string; from: string }[];
   screens?: ScreenShare[];
   cameras?: ScreenShare[];
+  /** Activities in channels the account can see. Absent on servers without activities. */
+  activities?: ActivitySummary[];
+  /** The games this server offers. */
+  activityGames?: ActivityGame[];
 }
 
 export interface ScreenShare {
@@ -357,6 +367,8 @@ export interface VoiceState {
   voice: "idle" | "active" | "muted" | "deafened" | "error";
   voiceError: string | null;
   whisperChannelId?: string | null;
+  /** The activity this connection plays in or watches. */
+  activity?: ActivityDetail | null;
   error: string | null;
 }
 
@@ -373,6 +385,8 @@ export interface ServerInfo {
   maxAttachmentBytes?: number;
   richChat?: boolean;
   typingIndicators?: boolean;
+  /** The server runs game activities in voice channels. */
+  activities?: boolean;
   maxWebSocketBytes?: number;
   screenSharing?: boolean;
   channelAudioQuality?: boolean;

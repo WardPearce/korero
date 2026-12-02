@@ -47,7 +47,8 @@ export function snapshot(hub: Hub, peer: Peer) {
       canSetPassword: id !== LOBBY && canEdit,
       canMute: allowed("mute") && allowed("mute", channel),
       canMove: allowed("move", channel),
-      canManagePermissions: hub.permissions.canManageChannelPermissions(account, channel) };
+      canManagePermissions: hub.permissions.canManageChannelPermissions(account, channel),
+      ...Object.assign({}, ...hub.observers.map((observer) => observer.channelSnapshot?.(peer, channel))) };
   };
 
   return { connectionId: peer.id, account, channelId: peer.channelId, totalUsers,
@@ -86,6 +87,7 @@ export function snapshot(hub: Hub, peer: Peer) {
     roles: hub.permissions.byRank().map((id) => ({ id, name: hub.permissions.nameOf(id)!, mentionable: hub.permissions.isMentionable(id),
       badgeHidden: hub.permissions.isBadgeHidden(id), builtIn: !hub.permissions.isCustom(id) })),
     customEmojiCatalog: true,
+    ...Object.assign({}, ...hub.observers.map((observer) => observer.snapshot?.(peer))),
     ...hub.customEmojis.usage().count <= customEmojiPage ? { customEmojis: hub.customEmojis.list() } : {},
   };
 }

@@ -18,6 +18,14 @@ function applyReaction(reactions = [], change, mine) {
   return next.filter(({ count }) => count > 0);
 }
 
+/** Keeps the newest snapshot of an activity, as the SDK's `newerActivity` does. */
+function newerActivity(current, next) {
+  return !current || current.id !== next.id || next.revision > current.revision ? next : current;
+}
+
+const isActivityDetail = (value) => typeof value?.id === "string" && typeof value.revision === "number" &&
+  typeof value.phase === "string" && typeof value.you === "object";
+
 /** How long a typing indicator lasts after its most recent ping; matches the SDK's `typingExpiryMs`. */
 const typingExpiryMs = 6000;
 
@@ -27,7 +35,7 @@ function withoutTyping(typing = [], channelId, accountId) {
 }
 
 export function offlineView(origin) {
-  return { origin, phase: "offline", snapshot: null, messages: [], channelHistory: {}, messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], speaking: [], error: null };
+  return { origin, phase: "offline", snapshot: null, messages: [], channelHistory: {}, messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], activity: null, speaking: [], error: null };
 }
 
 export function readCredentials(value) {
@@ -326,6 +334,18 @@ export class DesktopSession {
     return page.length > 0;
   }
 
+  /** Sends an activity request from this connection; any activity state it returns is kept like a pushed update. */
+  activityRequest(connectionId, kind, payload) {
+    return this.run(async (wire) => {
+      if (this.connectionId !== connectionId) throw new Error("The server connection changed.");
+      const result = await wire.rpc(kind, payload);
+      if (this.#wire !== wire || this.connectionId !== connectionId) return result;
+      if (isActivityDetail(result)) this.#show({ activity: newerActivity(this.view.activity, result) });
+      if (kind === "activity.leave" && this.view.activity?.id === payload.activityId) this.#show({ activity: null });
+      return result;
+    });
+  }
+
   viewChannel(connectionId, channelId) {
     return this.run(async (wire) => {
       if (this.connectionId !== connectionId || this.#viewed === channelId) return;
@@ -419,6 +439,15 @@ export class DesktopSession {
         this.#room = current.channelId ? { channelId: current.channelId } : undefined;
       }
       if (this.#replaceSnapshot(current)) await this.#history(wire);
+    } else if (type === "activity.created" || type === "activity.updated" || type === "activity.closed") {
+      const id = type === "activity.closed" ? payload.activityId : payload.id;
+      const activities = [...(snapshot.activities ?? []).filter((entry) => entry.id !== id), ...(type === "activity.closed" ? [] : [payload])];
+      this.#show({ snapshot: { ...snapshot, activities },
+        ...(type === "activity.closed" && this.view.activity?.id === id ? { activity: null } : {}) });
+    } else if (type === "activity.state" && isActivityDetail(payload)) {
+      this.#show({ activity: newerActivity(this.view.activity, payload) });
+    } else if (type === "activity.left" && this.view.activity?.id === payload?.activityId) {
+      this.#show({ activity: null });
     } else if (type === "channel.viewEnded" && this.#viewed === payload.channelId) {
       this.#viewed = null;
       this.#keepChatMessages();

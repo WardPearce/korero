@@ -13,6 +13,7 @@
   import { getWorkspace } from "#lib/workspace";
   import QuickAudio from "./QuickAudio.svelte";
   import WhisperControls from "./WhisperControls.svelte";
+  import ActivityToolbarButton from "#lib/activities/ActivityToolbarButton.svelte";
 
   let { onleave }: { onleave?: () => void } = $props();
 
@@ -73,6 +74,7 @@
       <Speaker size={18} aria-hidden="true" />
     </IconButton>
   {/if}
+  {#if workspace.mobileVoice}<ActivityToolbarButton compact />{/if}
   {#if onleave}
     <IconButton label={$_("voice.leave")} disabled={Boolean(pending)} onclick={onleave}>
       <PhoneOff size={18} aria-hidden="true" />

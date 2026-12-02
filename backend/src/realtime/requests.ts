@@ -13,7 +13,7 @@ const isMediaRequest = (request: Request): request is MediaRequest => request.ty
  * Requests without a reply payload answer with `{}`.
  */
 export async function handleRequest(realtime: Realtime, peer: Peer, actor: Account, request: Request): Promise<unknown> {
-  const { hub, channels, channelPermissions, moderation, roles, administration, history, messages, emojis, direct } = realtime;
+  const { hub, channels, channelPermissions, moderation, roles, administration, history, messages, emojis, direct, activities } = realtime;
   if (isMediaRequest(request)) return realtime.voiceMedia.handle(peer, actor, request);
   const { auth } = hub;
   switch (request.type) {
@@ -111,6 +111,20 @@ export async function handleRequest(realtime: Realtime, peer: Peer, actor: Accou
     case "direct.pending": return direct.pending(actor);
     case "direct.ack": direct.acknowledge(actor, request.payload.ids); break;
     case "direct.poke": return direct.poke(actor, request.payload);
+
+    // Game activities
+    case "activity.list": return activities.list(peer);
+    case "activity.create": return activities.create(peer, actor, request.payload);
+    case "activity.join": return activities.join(peer, actor, request.payload.activityId);
+    case "activity.spectate": return activities.spectate(peer, actor, request.payload.activityId);
+    case "activity.leave": activities.leave(peer, actor, request.payload.activityId); break;
+    case "activity.configure": activities.configure(peer, actor, request.payload); break;
+    case "activity.ready": activities.ready(peer, actor, request.payload); break;
+    case "activity.start": activities.start(peer, actor, request.payload.activityId); break;
+    case "activity.action": return activities.action(peer, actor, request.payload);
+    case "activity.state.get": return activities.state(peer, actor, request.payload.activityId);
+    case "activity.rematch": activities.rematch(peer, actor, request.payload.activityId); break;
+    case "activity.end": activities.end(peer, actor, request.payload.activityId); break;
 
     default: fail("INVALID_REQUEST");
   }

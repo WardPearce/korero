@@ -6,7 +6,8 @@ import type { VoicePresence } from "./media/voice-shortcuts";
 import type { Appearance } from "./theme";
 
 export type MobilePane = "servers" | "channels" | "room";
-export type RoomView = "chat" | "directMessages" | "channelSettings" | "serverSettings";
+/** What fills the channel content pane. `activity` shows the voice channel's game in place of its chat. */
+export type RoomView = "chat" | "directMessages" | "channelSettings" | "serverSettings" | "activity";
 export type ChannelPlacement = "before" | "after" | "inside";
 
 interface Workspace {

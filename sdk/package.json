@@ -1,6 +1,6 @@
 {
   "name": "korero-chat",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "TypeScript client for the Korero.chat v2 protocol",
   "license": "AGPL-3.0-only",
   "type": "module",

@@ -19,6 +19,21 @@ import { Permissions } from "./permissions";
 import { ServerSettings } from "./settings";
 import type { Channel, MessageReference, Peer } from "./types";
 
+/** Services that follow connections in and out of voice channels and react to access changes. */
+export interface HubObserver {
+  voiceJoined?(peer: Peer, channel: Channel): void;
+  voiceLeft?(peer: Peer, channelId: string): void;
+  /** The connection closed; `code` is the close code the server sent, such as 4403 for a kick. */
+  disconnected?(peer: Peer, code?: number): void;
+  channelRemoved?(channelId: string): void;
+  /** Roles, grants or channel overrides changed, so access must be checked again. */
+  accessChanged?(): void;
+  /** Fields this service adds to a connection's snapshot. */
+  snapshot?(peer: Peer): Record<string, unknown>;
+  /** Fields this service adds to a channel's snapshot entry. */
+  channelSnapshot?(peer: Peer, channel: Channel): Record<string, unknown>;
+}
+
 /**
  * The state every realtime service shares, and the core operations on it: who is connected, which voice
  * channel each connection is in, which chats it reads, and what it may see there.
@@ -41,6 +56,7 @@ export class Hub {
   readonly attachmentDownloadRate: RateLimit;
   /** Increases whenever any account's roles change, so role managers can refresh their account listings. */
   accountsRevision = 0;
+  readonly observers: HubObserver[] = [];
   private readonly passwordWork = new PasswordWork();
 
   constructor(readonly db: Store, readonly auth: Auth, readonly media: Media, readonly config: Config) {
@@ -96,6 +112,7 @@ export class Hub {
       if (!group.size) online.delete(peer.account.id);
       this.leave(peer);
       this.unview(peer);
+      for (const observer of this.observers) observer.disconnected?.(peer, code);
       audit(this.db, peer.account.id, "connection.closed", null, { connectionId: peer.id });
       if (!group.size) this.connections.broadcastAll("presence.offline", { accountId: peer.account.id });
       else this.presenceAccount(peer.account.id);
@@ -164,6 +181,7 @@ export class Hub {
       this.recheck(peer);
       this.memberChanged(peer);
     }
+    for (const observer of this.observers) observer.accessChanged?.();
     this.presenceAccount(id);
     this.connections.broadcast(peers, "state.invalidated", {});
   }
@@ -258,6 +276,7 @@ export class Hub {
     audit(this.db, peer.account!.id, "voice.joined", channel.id, { channelName: channel.name });
     this.broadcastVisible(channel.id, "channel.member", { channelId: channel.id, ...this.treeMember(peer, channel.id) });
     this.connections.broadcast(members, "channel.userJoined", { channelId: channel.id, ...this.member(peer) }, peer);
+    for (const observer of this.observers) observer.voiceJoined?.(peer, channel);
   }
 
   leave(peer: Peer) {
@@ -273,6 +292,7 @@ export class Hub {
     this.broadcastVisible(channelId, "channel.member", { channelId, connectionId: peer.id, left: true });
     this.media.detach(peer.id);
     this.connections.broadcast(members, "channel.userLeft", { channelId, connectionId: peer.id, accountId: peer.account!.id });
+    for (const observer of this.observers) observer.voiceLeft?.(peer, channelId);
     if (!members?.size) {
       this.connections.memberships.delete(channelId);
       this.media.releaseRoom(channelId);
@@ -326,6 +346,7 @@ export class Hub {
 
   recheckAll() {
     for (const group of this.connections.online.values()) for (const peer of [...group]) this.recheck(peer);
+    for (const observer of this.observers) observer.accessChanged?.();
     this.connections.invalidateAll();
   }
 
@@ -335,6 +356,7 @@ export class Hub {
       tx.delete(channels).where(eq(channels.id, id)).run();
       audit(tx, actor ?? null, "channel.deleted", id, { channelName: name });
     }, { behavior: "immediate" });
+    for (const observer of this.observers) observer.channelRemoved?.(id);
     this.catalog.delete(id);
     this.permissions.forgetChannel(id);
     for (const peer of [...(this.connections.memberships.get(id) ?? [])]) {

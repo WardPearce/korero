@@ -14,8 +14,12 @@
   import { voiceApp } from "#lib/connection/platform";
   import { forgetPassword, getSavedPassword, savePassword } from "#lib/preferences";
   import { getWorkspace } from "#lib/workspace";
+  import ActivityBrowser from "#lib/activities/ActivityBrowser.svelte";
+  import ActivityPane from "#lib/activities/ActivityPane.svelte";
+  import { getActivities } from "#lib/activities/state.svelte";
 
   const workspace = getWorkspace();
+  const activities = getActivities();
   const voiceAvailable = voiceApp();
   const { run } = workspace;
   const view = $derived(workspace.view);
@@ -141,7 +145,7 @@
 
 <PaneDivider label={$_("home.resizeTree")} controls="channel-pane" value={workspace.channelWidth} min={222} max={workspace.channelMax} resize={workspace.resizeChannel} />
 
-<main class="room-pane">
+<main class="room-pane" style:position="relative">
   {#if workspace.serverSettings}
     {@render workspace.serverSettings()}
   {:else if workspace.roomView === "directMessages" && online && snapshot?.directMessages && workspace.serverId}
@@ -163,9 +167,20 @@
       {/key}
     </div>
   {:else}
-    <ChatView onjoin={joinChannel} onedit={showChannelForm} footer={channelFooter} />
+    {#if activities.visible}<ActivityPane />{/if}
+    <!-- Chat stays mounted behind an open activity, so drafts, scroll position and camera controls survive. -->
+    <div class="chat-layer" data-hidden={activities.visible ? "" : undefined} inert={activities.visible} aria-hidden={activities.visible || undefined}>
+      <ChatView onjoin={joinChannel} onedit={showChannelForm} footer={channelFooter} />
+    </div>
   {/if}
 </main>
+
+<ActivityBrowser />
+
+<style>
+  .chat-layer { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .chat-layer[data-hidden] { position: absolute; inset: 0; visibility: hidden; content-visibility: hidden; pointer-events: none; }
+</style>
 
 
 <Modal bind:open={() => passwordOpen && joining?.connectionId === snapshot?.connectionId, (open) => {

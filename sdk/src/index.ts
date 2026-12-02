@@ -1,6 +1,9 @@
 export { Channel, ChannelMessage } from "./channel.js";
 export type { ChannelOptions, MessageBody, MessageContent, SendContent } from "./channel.js";
-export { KoreroClient } from "./session.js";
+export { ActivityHandle, KoreroClient } from "./session.js";
+export { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, newerActivity } from "./activities.js";
+export type { ActivityCloseReason, ActivityDetail, ActivityGame, ActivityGameEvent, ActivityOperation, ActivityPhase, ActivityResult, ActivitySetting,
+  ActivitySummary } from "./activities.js";
 export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
 export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
 export type {
