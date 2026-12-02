@@ -122,6 +122,8 @@ export async function handleRequest(realtime: Realtime, peer: Peer, actor: Accou
     case "activity.ready": activities.ready(peer, actor, request.payload); break;
     case "activity.start": activities.start(peer, actor, request.payload.activityId); break;
     case "activity.action": return activities.action(peer, actor, request.payload);
+    case "activity.data.get": return activities.data(peer, actor, request.payload);
+    case "activity.signal": return activities.signal(peer, actor, request.payload);
     case "activity.state.get": return activities.state(peer, actor, request.payload.activityId);
     case "activity.rematch": activities.rematch(peer, actor, request.payload.activityId); break;
     case "activity.end": activities.end(peer, actor, request.payload.activityId); break;

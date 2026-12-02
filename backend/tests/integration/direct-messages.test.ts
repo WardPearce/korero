@@ -135,6 +135,37 @@ test("live-only servers queue offline sends until a recipient device acknowledge
   } finally { await server.cleanup(); }
 });
 
+test("offline delivery keeps queued replies within the desktop frame limit", async () => {
+  const server = await fixture({ environment: { VOICE_MESSAGING_MAX_LENGTH: "2000" } });
+  try {
+    const alice = await server.owner();
+    const bob = await server.register("Bobby");
+    const sender = await server.ws(alice);
+    const ids = new Set<Packet["id"]>();
+    for (let index = 0; index < 100; index++) {
+      const packet = { ...envelope(bob.account.id), ciphertext: randomBytes(2016).toString("base64url") };
+      await sender.rpc("direct.send", packet);
+      ids.add(packet.id);
+    }
+    const recipient = await server.ws(bob);
+    const first = await recipient.rpc<Packet[]>("direct.pending");
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.length).toBeLessThan(ids.size);
+    await recipient.rpc("direct.ack", { ids: first.map(({ id }) => id) });
+    const second = await recipient.rpc<Packet[]>("direct.pending");
+    for (const page of [first, second]) {
+      const frame = { version: 1, id: Number.MAX_SAFE_INTEGER, type: "response", success: true, payload: page };
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(256 * 1024);
+    }
+    const received = [...first, ...second];
+    expect(received.map(({ id }) => id)).toHaveLength(ids.size);
+    expect(new Set(received.map(({ id }) => id))).toEqual(ids);
+    expect(received).toEqual(received.toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)));
+    await recipient.rpc("direct.ack", { ids: second.map(({ id }) => id) });
+    expect(await recipient.rpc<Packet[]>("direct.pending")).toEqual([]);
+  } finally { await server.cleanup(); }
+});
+
 test("offline delivery limits the queue for each recipient", async () => {
   const server = await fixture({ environment: { VOICE_MESSAGING_OFFLINE_DELIVERY_QUEUE: "2" } });
   try {

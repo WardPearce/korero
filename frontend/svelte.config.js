@@ -9,10 +9,11 @@ export default {
     csp: {
       mode: "auto",
       directives: {
-        "script-src": ["self", "wasm-unsafe-eval"], // Compile the bundled DeepFilterNet model on desktop.
+        // DeepFilterNet compiles its bundled model. Watch Party loads the official IFrame API when it displays a YouTube source.
+        "script-src": ["self", "wasm-unsafe-eval", "https://www.youtube.com/iframe_api", "https://www.youtube.com/s/player/", "https://s.ytimg.com/yts/"],
         "worker-src": ["self", "blob:"], // Tone.js creates a Blob worker for UI sounds.
         "object-src": ["none"],
-        "frame-src": ["https://www.youtube-nocookie.com"], // YouTube embeds, loaded only after the reader presses play.
+        "frame-src": ["https://www.youtube-nocookie.com"], // Restrict video frames to YouTube’s privacy-enhanced embed host.
         "base-uri": ["none"],
       },
     },

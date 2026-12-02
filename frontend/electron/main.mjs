@@ -194,6 +194,18 @@ function openWindow(bounds) {
   window.on("maximize", () => sendToWindow("korero:window-state", { maximized: true }));
   window.on("unmaximize", () => sendToWindow("korero:window-state", { maximized: false }));
   const contents = window.webContents;
+  let htmlFullscreen = false;
+  let lastFullscreenPointer = -Infinity;
+  contents.on("enter-html-full-screen", () => { htmlFullscreen = true; });
+  contents.on("leave-html-full-screen", () => { htmlFullscreen = false; });
+  // Renderer pointer events stop at embedded players. Forward fullscreen activity without pointer coordinates.
+  contents.on("before-mouse-event", (_event, mouse) => {
+    if (!htmlFullscreen || mouse.type !== "mouseMove") return;
+    const now = performance.now();
+    if (now - lastFullscreenPointer < 80) return;
+    lastFullscreenPointer = now;
+    sendToWindow("korero:fullscreen-pointer");
+  });
   const resetCaptures = () => { cancelCaptures(); applicationAudio.reset(); };
   contents.on("did-start-loading", resetCaptures);
   contents.on("render-process-gone", resetCaptures);

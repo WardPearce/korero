@@ -20,7 +20,10 @@ function applyReaction(reactions = [], change, mine) {
 
 /** Keeps the newest snapshot of an activity, as the SDK's `newerActivity` does. */
 function newerActivity(current, next) {
-  return !current || current.id !== next.id || next.revision > current.revision ? next : current;
+  if (current?.id === next.id && next.revision <= current.revision) return current;
+  const updates = next.events.filter(({ incremental }) => incremental === true);
+  const previous = current?.id === next.id ? current.updates ?? [] : [];
+  return updates.length || previous.length ? { ...next, updates: [...previous, ...updates].slice(-64) } : next;
 }
 
 const isActivityDetail = (value) => typeof value?.id === "string" && typeof value.revision === "number" &&
@@ -77,14 +80,14 @@ export class DesktopSession {
   get connectionId() { return this.view.snapshot?.connectionId; }
   get channelId() { return this.view.snapshot?.channelId; }
 
-  #show(patch, directChange) {
+  #show({ activityClosed, ...patch }, directChange) {
     if (this.#abort.signal.aborted) return;
     if (patch.snapshot?.customEmojis) this.#customEmojis = new Map(patch.snapshot.customEmojis.map((emoji) => [emoji.id, emoji]));
     else if (patch.snapshot?.customEmojiCatalog && this.#customEmojis) {
       patch = { ...patch, snapshot: { ...patch.snapshot, customEmojis: [...this.#customEmojis.values()] } };
     }
     this.view = { ...this.view, ...patch };
-    this.emit("korero:state", directChange ? { ...this.view, directChange } : this.view);
+    this.emit("korero:state", directChange || activityClosed ? { ...this.view, directChange, activityClosed } : this.view);
   }
 
   #enqueue(work) {
@@ -341,7 +344,11 @@ export class DesktopSession {
       const result = await wire.rpc(kind, payload);
       if (this.#wire !== wire || this.connectionId !== connectionId) return result;
       if (isActivityDetail(result)) this.#show({ activity: newerActivity(this.view.activity, result) });
-      if (kind === "activity.leave" && this.view.activity?.id === payload.activityId) this.#show({ activity: null });
+      const activity = this.view.activity;
+      // Participants receive the leave or close event, which may carry their final result.
+      if (kind === "activity.leave" && activity?.id === payload.activityId && !activity.you.controlling && !activity.you.spectator) {
+        this.#show({ activity: null, activitySignals: [] });
+      }
       return result;
     });
   }
@@ -404,14 +411,13 @@ export class DesktopSession {
 
   async #receiveQueued(wire, accountId) {
     try {
-      for (let page = 0; page < 2; page++) {
+      while (this.#wire === wire && !this.#abort.signal.aborted) {
         const queued = await wire.rpc("direct.pending");
         if (this.#wire !== wire) return;
         const mine = queued.filter(({ recipientId }) => recipientId === accountId);
         if (!mine.length) return;
         for (const message of mine) this.#addDirect(message);
         await wire.rpc("direct.ack", { ids: mine.map(({ id }) => id) });
-        if (queued.length < 100) return;
       }
     } catch {}
   }
@@ -443,11 +449,16 @@ export class DesktopSession {
       const id = type === "activity.closed" ? payload.activityId : payload.id;
       const activities = [...(snapshot.activities ?? []).filter((entry) => entry.id !== id), ...(type === "activity.closed" ? [] : [payload])];
       this.#show({ snapshot: { ...snapshot, activities },
-        ...(type === "activity.closed" && this.view.activity?.id === id ? { activity: null } : {}) });
+        ...(type === "activity.closed" && this.view.activity?.id === id ? { activity: null, activitySignals: [], activityClosed: payload } : {}) });
     } else if (type === "activity.state" && isActivityDetail(payload)) {
       this.#show({ activity: newerActivity(this.view.activity, payload) });
+    } else if (type === "activity.signal" && this.view.activity?.id === payload.activityId) {
+      const receivedAt = Date.now();
+      const recent = (this.view.activitySignals ?? []).filter((entry) => entry.accountId !== payload.accountId &&
+        entry.activityId === payload.activityId && receivedAt - entry.receivedAt < 3000).slice(-63);
+      this.#show({ activitySignals: [...recent, { ...payload, receivedAt }] });
     } else if (type === "activity.left" && this.view.activity?.id === payload?.activityId) {
-      this.#show({ activity: null });
+      this.#show({ activity: null, activitySignals: [] });
     } else if (type === "channel.viewEnded" && this.#viewed === payload.channelId) {
       this.#viewed = null;
       this.#keepChatMessages();

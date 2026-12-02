@@ -3,7 +3,9 @@ import { isBanned, type Account, type Session } from "../../modules/auth";
 import type { EncryptedFile } from "../../modules/direct-messages";
 import { attachmentDataLength, directAttachmentOverhead, type httpBodies } from "../../protocol";
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
+import { responseByteBudget } from "../constants";
 import type { Hub } from "../hub";
+import { withinBudget } from "../response";
 import type { RequestPayload } from "../types";
 
 /**
@@ -20,7 +22,7 @@ export class Direct {
   identities(actor: Account, accountId: string) { return this.store.identities(actor.id, accountId); }
   inbox(actor: Account) { return this.store.inbox(actor.id); }
   history(actor: Account, { accountId, before }: RequestPayload<"direct.history">) { return this.store.history(actor.id, accountId, before); }
-  pending(actor: Account) { return this.store.pending(actor.id); }
+  pending(actor: Account) { return withinBudget(this.store.pending(actor.id), responseByteBudget); }
   acknowledge(actor: Account, ids: string[]) { this.store.acknowledge(actor.id, ids); }
 
   /** Sends an encrypted packet, with any files the sender encrypted. */

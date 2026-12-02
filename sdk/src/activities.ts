@@ -8,6 +8,29 @@ export type ActivitySetting =
   | { key: string; kind: "choice"; options: (string | number)[]; default: string | number }
   | { key: string; kind: "boolean"; default: boolean };
 
+export interface ActivityCapabilities {
+  lobby: boolean;
+  readiness: boolean;
+  lateJoin: boolean;
+  competitive: boolean;
+  rematch: boolean;
+  audio: boolean;
+  concurrency: "strict" | "ordered" | "merge";
+}
+
+export interface ActivitySignal {
+  activityId: string;
+  accountId: string;
+  data: unknown;
+  /** Local receipt time. */
+  receivedAt: number;
+}
+
+export function keepActivitySignal(signals: readonly ActivitySignal[], signal: Omit<ActivitySignal, "receivedAt">, receivedAt: number) {
+  return [...signals.filter((entry) => entry.accountId !== signal.accountId && entry.activityId === signal.activityId &&
+    receivedAt - entry.receivedAt < 3000).slice(-63), { ...signal, receivedAt }];
+}
+
 /** A game the server offers. `name` and `description` are English fallbacks; clients translate by `id`. */
 export interface ActivityGame {
   id: string;
@@ -16,8 +39,9 @@ export interface ActivityGame {
   maxPlayers: number;
   name: string;
   description: string;
-  category: "board" | "card" | "party" | "arcade";
+  category: "board" | "card" | "party" | "arcade" | "social" | "creative";
   mode: "turnBased" | "realTime";
+  capabilities?: ActivityCapabilities;
   spectators: boolean;
   settings: ActivitySetting[];
 }
@@ -33,6 +57,8 @@ export interface ActivitySummary {
   organiserId: string;
   players: { accountId: string; displayName: string; away: boolean }[];
   maxPlayers: number;
+  lateJoin?: boolean;
+  competitive?: boolean;
   spectatorCount: number;
   createdAt: number;
 }
@@ -69,6 +95,8 @@ export interface ActivityDetail<View = unknown> {
   result: ActivityResult | null;
   /** What happened in the change to `revision`. Play sounds and animations only when this is the next revision you expected. */
   events: ActivityGameEvent[];
+  /** Recent incremental updates received by this connection, useful when a UI renders multiple revisions together. */
+  updates?: ActivityGameEvent[];
   /** The server clock when this was sent, for showing clocks without trusting the device's time. */
   serverTime: number;
   createdAt: number;
@@ -77,17 +105,25 @@ export interface ActivityDetail<View = unknown> {
   games: number;
   /** Why the lobby cannot start yet: `needPlayers`, `notReady`, `playerAway` or `notInLobby`. */
   startBlocker: string | null;
-  permissions: { configure: boolean; start: boolean; rematch: boolean; join: boolean; spectate: boolean; end: boolean };
+  permissions: { administer?: boolean; configure: boolean; start: boolean; rematch: boolean; join: boolean; spectate: boolean; end: boolean };
 }
 
 export type ActivityCloseReason = "ended" | "empty" | "inactive" | "channelRemoved" | "disabled" | "shutdown" | "error";
 
+export interface ActivityClosed {
+  activityId: string;
+  channelId: string;
+  reason: ActivityCloseReason;
+  /** A result decided as the table closed, delivered to the activity's participants. */
+  result?: ActivityResult;
+}
+
 /** Requests a client may send about activities. */
 export type ActivityOperation = "activity.list" | "activity.create" | "activity.join" | "activity.spectate" | "activity.leave" |
-  "activity.configure" | "activity.ready" | "activity.start" | "activity.action" | "activity.state.get" | "activity.rematch" | "activity.end";
+  "activity.configure" | "activity.ready" | "activity.start" | "activity.action" | "activity.state.get" | "activity.data.get" | "activity.signal" | "activity.rematch" | "activity.end";
 
 export const activityOperations: readonly ActivityOperation[] = ["activity.list", "activity.create", "activity.join", "activity.spectate",
-  "activity.leave", "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.rematch",
+  "activity.leave", "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.data.get", "activity.signal", "activity.rematch",
   "activity.end"];
 
 export function isActivityDetail(value: unknown): value is ActivityDetail {
@@ -97,7 +133,10 @@ export function isActivityDetail(value: unknown): value is ActivityDetail {
 
 /** Keeps the newest snapshot of an activity: a different activity replaces it, the same one only moves forward. */
 export function newerActivity(current: ActivityDetail | null | undefined, next: ActivityDetail) {
-  return !current || current.id !== next.id || next.revision > current.revision ? next : current;
+  if (current?.id === next.id && next.revision <= current.revision) return current;
+  const updates = next.events.filter(({ incremental }) => incremental === true);
+  const previous = current?.id === next.id ? current.updates ?? [] : [];
+  return updates.length || previous.length ? { ...next, updates: [...previous, ...updates].slice(-64) } : next;
 }
 
 /** Applies a summary event to the snapshot's activity list. */

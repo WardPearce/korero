@@ -3,8 +3,9 @@ import { accounts, attachments, messages } from "../../database/schema";
 import { fail } from "../../security/errors";
 import { responseByteBudget } from "../constants";
 import type { Hub } from "../hub";
+import { withinBudget } from "../response";
 import type { Peer, RequestPayload } from "../types";
-import { StoredMessages, withinBudget } from "./payloads";
+import { StoredMessages } from "./payloads";
 
 /** Reading a channel's stored messages: pages of history, pins, search and the messages around one. */
 export class ChatHistory {

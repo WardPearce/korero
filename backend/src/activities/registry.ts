@@ -1,10 +1,17 @@
+import type { Config } from "../config";
+import { watchParty } from "./social/watch";
+import { whiteboard } from "./social/whiteboard";
 import { backgammon } from "./games/backgammon/definition";
 import { chess } from "./games/chess/definition";
 import { ticTacToe } from "./games/tic-tac-toe/definition";
-import type { AnyGameDefinition } from "./types";
+import { gameCapabilities, type AnyGameDefinition } from "./types";
 
 /** Every game bundled with the server. Adding a game means adding its definition here. */
 export const bundledGames: readonly AnyGameDefinition[] = [chess, ticTacToe, backgammon];
+
+export function bundledActivities(settings: Config["activities"]): readonly AnyGameDefinition[] {
+  return [...bundledGames, watchParty(settings), whiteboard(settings)];
+}
 
 /** The games one server offers, looked up by ID. */
 export class GameRegistry {
@@ -37,5 +44,5 @@ export class GameRegistry {
 export function describeGame(definition: AnyGameDefinition) {
   const { id, version, minPlayers, maxPlayers, metadata } = definition;
   return { id, version, minPlayers, maxPlayers, name: metadata.name, description: metadata.description, category: metadata.category,
-    mode: metadata.mode, spectators: metadata.spectators, settings: metadata.settings };
+    mode: metadata.mode, capabilities: definition.capabilities ?? gameCapabilities, spectators: metadata.spectators, settings: metadata.settings };
 }

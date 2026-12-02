@@ -1,5 +1,7 @@
+import { Capacitor } from "@capacitor/core";
+import { t } from "#lib/i18n";
 import { createContext } from "svelte";
-import type { ActivityOperation } from "korero-chat/source";
+import type { ActivityClosed, ActivityOperation } from "korero-chat/source";
 import { activityRequest, messageFrom, type ActivityDetail, type VoiceState } from "#lib/connection/client";
 import { activityTurn, gameClient } from "./catalog";
 
@@ -28,6 +30,8 @@ export class ActivityController {
   busy = $state("");
   /** A channel whose activity opens once this device has joined its voice channel. */
   pendingChannel = $state<string | null>(null);
+  private completed = $state.raw<{ origin: string; connectionId: string; detail: ActivityDetail } | null>(null);
+  private resultTimer: ReturnType<typeof setTimeout> | undefined;
   /** Serialises every game action from both the board and its accessible controls. */
   private actionQueue: Promise<unknown> = Promise.resolve();
 
@@ -50,6 +54,22 @@ export class ActivityController {
     return detail && detail.channelId === scope.channel.id ? detail : null;
   }
 
+  get closedResult() {
+    const scope = this.scope;
+    const completed = this.completed;
+    if (!scope || !completed || this.detail || this.host.focusedOrigin() !== completed.origin || scope.origin !== completed.origin ||
+        scope.connectionId !== completed.connectionId || scope.channel.id !== completed.detail.channelId) return null;
+    return completed.detail;
+  }
+
+  showClosedResult(origin: string, connectionId: string, detail: ActivityDetail, closed: ActivityClosed) {
+    if (!closed.result || closed.activityId !== detail.id) return;
+    clearTimeout(this.resultTimer);
+    this.completed = { origin, connectionId, detail: { ...detail, phase: "finished", result: closed.result,
+      permissions: { ...detail.permissions, rematch: false } } };
+    this.resultTimer = setTimeout(() => { this.completed = null; }, 6000);
+  }
+
   /** The activity running in the voice channel, whether or not this device has joined it. */
   get channelActivity() {
     const scope = this.scope;
@@ -57,7 +77,7 @@ export class ActivityController {
   }
 
   get games() {
-    return this.scope?.snapshot.activityGames ?? [];
+    return (this.scope?.snapshot.activityGames ?? []).filter(({ id }) => this.supportsRenderer(id));
   }
 
   /**
@@ -76,7 +96,11 @@ export class ActivityController {
 
   /** Whether the client can draw this game at the version the server runs. */
   playable(gameId: string, version: number) {
-    return gameClient(gameId)?.version === version;
+    return this.supportsRenderer(gameId) && gameClient(gameId)?.version === version;
+  }
+
+  supportsRenderer(gameId: string) {
+    return Capacitor.getPlatform() !== "ios" || gameClient(gameId)?.renderer !== "svelte";
   }
 
   /** Opens the activity pane, or the browser when nothing is running here yet. */
@@ -125,7 +149,7 @@ export class ActivityController {
   async leave(confirmed = false) {
     const detail = this.detail;
     if (!detail) return;
-    if (!confirmed && detail.phase === "playing" && detail.you.seat !== null) {
+    if (!confirmed && detail.phase === "playing" && detail.you.seat !== null && this.channelActivity?.competitive !== false) {
       this.confirmLeave = true;
       return;
     }
@@ -160,12 +184,26 @@ export class ActivityController {
   rematch() { return this.withActivity("activity.rematch"); }
   end() { return this.withActivity("activity.end"); }
 
+  rendererRequest<T>(activityId: string, kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+    const scope = this.scope;
+    if (!scope || this.detail?.id !== activityId) return Promise.reject(new Error(t("errors.connectionChanged")));
+    return activityRequest<T>(scope.origin, scope.connectionId, kind, { activityId, ...payload });
+  }
+
+  async sampleClock(activityId: string) {
+    const sent = Date.now();
+    const current = await this.rendererRequest<ActivityDetail>(activityId, "activity.state.get");
+    return current.serverTime - (sent + Date.now()) / 2;
+  }
+
   /** A game action. Rejections are thrown so the board can restore the authoritative state. */
   act(action: unknown, stateRevision?: number): Promise<number> {
+    const target = this.detail?.id;
+    const connection = this.scope?.connectionId;
     const run = this.actionQueue.then(async () => {
       const scope = this.scope;
       const detail = this.detail;
-      if (!scope || !detail) throw new Error("This activity is no longer open.");
+      if (!scope || !detail || detail.id !== target || scope.connectionId !== connection) throw new Error(t("errors.connectionChanged"));
       const result = await activityRequest<{ revision: number }>(scope.origin, scope.connectionId, "activity.action",
         { activityId: detail.id, revision: stateRevision ?? detail.stateRevision, action });
       return result.revision;

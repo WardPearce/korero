@@ -14,7 +14,7 @@
 
   const client = $derived(gameClient(activity.gameId));
   const name = $derived(gameName(activity.gameId));
-  const players = $derived(activity.players.length === 2 && activity.phase !== "lobby"
+  const players = $derived(activity.competitive !== false && activity.players.length === 2 && activity.phase !== "lobby"
     ? $_("activities.tree.versus", { first: activity.players[0]!.displayName, second: activity.players[1]!.displayName })
     : activity.phase === "lobby" ? $_("activities.tree.playersCount", { count: activity.players.length, max: activity.maxPlayers })
     : activity.players.map(({ displayName }) => displayName).join(", "));

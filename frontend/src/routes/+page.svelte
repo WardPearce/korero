@@ -16,6 +16,7 @@
   import { getWorkspace } from "#lib/workspace";
   import ActivityBrowser from "#lib/activities/ActivityBrowser.svelte";
   import ActivityPane from "#lib/activities/ActivityPane.svelte";
+  import ActivityResults from "#lib/activities/ActivityResults.svelte";
   import { getActivities } from "#lib/activities/state.svelte";
 
   const workspace = getWorkspace();
@@ -25,6 +26,7 @@
   const view = $derived(workspace.view);
   const pending = $derived(workspace.pending);
   const actionError = $derived(workspace.actionError);
+  const closedResult = $derived(activities.closedResult);
   let createChannelOpen = $state(false);
   let editingChannel = $state.raw<Channel | null>(null);
   let channelFooter = $state<HTMLDivElement>();
@@ -146,6 +148,9 @@
 <PaneDivider label={$_("home.resizeTree")} controls="channel-pane" value={workspace.channelWidth} min={222} max={workspace.channelMax} resize={workspace.resizeChannel} />
 
 <main class="room-pane" style:position="relative">
+  {#if closedResult}
+    <div class="activity-result"><ActivityResults detail={closedResult} /></div>
+  {/if}
   {#if workspace.serverSettings}
     {@render workspace.serverSettings()}
   {:else if workspace.roomView === "directMessages" && online && snapshot?.directMessages && workspace.serverId}
@@ -178,6 +183,7 @@
 <ActivityBrowser />
 
 <style>
+  .activity-result { padding: var(--ui-gap); }
   .chat-layer { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
   .chat-layer[data-hidden] { position: absolute; inset: 0; visibility: hidden; content-visibility: hidden; pointer-events: none; }
 </style>

@@ -108,6 +108,54 @@ test("follows a channel, handles live messages, and uses channel and message act
   expect(client.state.phase).toBe("offline");
 });
 
+test("acknowledges short offline pages and keeps fetching until the queue is empty", async () => {
+  const account = { id: "account", displayName: "Bot", role: "Member" };
+  const snapshot: Snapshot = { account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [],
+    serverPermissions: [], roles: [] };
+  const messages = ["one", "two", "three"].map((id, createdAt) => ({ id, createdAt, senderId: "friend", recipientId: account.id,
+    nonce: "nonce", ciphertext: "ciphertext", signature: "signature" }));
+  const pages = [...messages.map((message) => [message]), []];
+  const acknowledged: string[][] = [];
+  const drained = Promise.withResolvers<void>();
+  const socket: ServerSocket = {
+    readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
+    close() { socket.onclose?.(); },
+    send(data) {
+      const { id, type, payload } = JSON.parse(String(data));
+      const page = type === "direct.pending" ? pages.shift() : undefined;
+      if (type === "direct.ack") acknowledged.push(payload.ids);
+      queueMicrotask(() => {
+        const response = type === "connection.authenticate" ? snapshot : page ?? {};
+        socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "response", id, success: true, payload: response }) });
+        if (page?.length === 0) drained.resolve();
+      });
+    },
+  };
+  const transport: Transport = {
+    async fetch(input, init) {
+      const request = new Request(input, init);
+      switch (new URL(request.url).pathname) {
+        case "/api/v1/auth/identity/challenge": return Response.json({ ...await request.json(), id: "challenge", serverId: "server", binding: "", expiresAt: Date.now() + 60000 });
+        case "/api/v1/auth/identity/login": return Response.json({ account, accessToken: "a", refreshToken: "r", accessExpiresAt: Date.now() + 60000 });
+        case "/api/v1/auth/connection-ticket": return Response.json({ ticket: "ticket" });
+        default: return Response.json({});
+      }
+    },
+    openSocket() {
+      queueMicrotask(() => socket.onopen?.());
+      return socket;
+    },
+  };
+  const client = new KoreroClient("https://korero.example", { transport });
+  try {
+    await client.connect({ serverId: "server", identity: await generateIdentity(), deviceName: "Test bot" });
+    const completed = await Promise.race([drained.promise.then(() => true), Bun.sleep(250).then(() => false)]);
+    expect(completed).toBe(true);
+    expect(client.state.directMessages).toEqual(messages);
+    expect(acknowledged).toEqual(messages.map(({ id }) => [id]));
+  } finally { await client.disconnect(); }
+});
+
 test("tracks typing pings and clears them when that member's message arrives", async () => {
   const origin = "https://korero.example";
   const account = { id: "account", displayName: "Bot", role: "Member" };

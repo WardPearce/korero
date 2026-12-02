@@ -1,6 +1,6 @@
 import { fail, ProtocolError } from "../security/errors";
 import { createContext, type RandomSource } from "./context";
-import { GamePayloadError, GameRuleError, type AnyGameDefinition, type GameEvent, type GamePlayer, type GameResult, type GameViewer,
+import { gameCapabilities, GamePayloadError, GameRuleError, type ActivityAccess, type AnyGameDefinition, type GameEvent, type GamePlayer, type GameResult, type GameViewer,
   type PreviousGame } from "./types";
 
 export type ActivityPhase = "lobby" | "playing" | "finished";
@@ -18,7 +18,7 @@ export interface Seat {
   left: boolean;
 }
 
-export interface Spectator { accountId: string; displayName: string; connectionId: string }
+export interface Spectator { accountId: string; displayName: string; connectionId: string; awaySince?: number }
 
 /** Actions remembered per activity, so a retried action is answered without running twice. */
 const rememberedActions = 64;
@@ -60,6 +60,24 @@ export class ActivitySession {
     this.lastChangeAt = createdAt;
   }
 
+  get capabilities() { return this.game.capabilities ?? gameCapabilities; }
+
+  private access(administer = false): ActivityAccess {
+    const controller = this.seats.find((seat) => !seat.left && seat.accountId === this.organiserId && seat.connectionId) ??
+      this.seats.find((seat) => !seat.left && seat.connectionId);
+    return { organiserId: this.organiserId, controllerId: controller?.accountId ?? this.organiserId, administer };
+  }
+
+  get canJoin() {
+    return this.phase === "lobby" || (this.phase === "playing" && this.capabilities.lateJoin);
+  }
+
+  signal(input: unknown) {
+    if (!this.game.validateSignal || this.phase !== "playing") fail("FORBIDDEN");
+    try { return this.game.validateSignal(input); }
+    catch (error) { throw this.translate(error, "INVALID_REQUEST"); }
+  }
+
   // Queries
 
   seatOf(accountId: string) {
@@ -80,7 +98,7 @@ export class ActivitySession {
 
   /** The game's projection for one viewer, or null outside play. */
   view(viewer: GameViewer) {
-    return this.state === null ? null : this.game.getView(this.state, viewer);
+    return this.state === null ? null : this.game.getView(this.state, viewer, this.access());
   }
 
   deadline() {
@@ -96,7 +114,7 @@ export class ActivitySession {
       this.rebind(existing, connectionId, now);
       return existing;
     }
-    if (this.phase !== "lobby") throw new ProtocolError("CONFLICT", "This game has already started.");
+    if (!this.canJoin) throw new ProtocolError("CONFLICT", "This game has already started.");
     if (this.seats.length >= this.game.maxPlayers) throw new ProtocolError("LIMIT", "Every seat is taken.");
     this.dropSpectator(accountId);
     this.seats.push({ accountId, displayName, ready: false, connectionId, awaySince: null, left: false });
@@ -115,14 +133,22 @@ export class ActivitySession {
 
   spectate(spectator: Spectator, limit: number, now: number) {
     if (!this.game.metadata.spectators) throw new ProtocolError("FORBIDDEN", "This game does not allow spectators.");
-    if (this.seatOf(spectator.accountId) !== undefined) {
-      if (this.phase !== "lobby") throw new ProtocolError("CONFLICT", "Leave the game before watching it.");
-      this.removeSeat(this.seatOf(spectator.accountId)!, now);
+    const seat = this.seatOf(spectator.accountId);
+    if (seat !== undefined && this.phase !== "lobby") throw new ProtocolError("CONFLICT", "Leave the game before watching it.");
+    if (this.spectators.has(spectator.connectionId) && this.spectators.get(spectator.connectionId)!.awaySince === undefined) return;
+    if (this.spectators.size >= limit && ![...this.spectators.values()].some(({ accountId }) => accountId === spectator.accountId)) {
+      throw new ProtocolError("LIMIT", "This activity has the most spectators allowed.");
     }
-    if (this.spectators.has(spectator.connectionId)) return;
-    if (this.spectators.size >= limit) throw new ProtocolError("LIMIT", "This activity has the most spectators allowed.");
+    if (seat !== undefined) this.removeSeat(seat, now);
     this.dropSpectator(spectator.accountId);
     this.spectators.set(spectator.connectionId, spectator);
+    this.bump(now);
+  }
+
+  spectatorAway(connectionId: string, now: number) {
+    const spectator = this.spectators.get(connectionId);
+    if (!spectator || spectator.awaySince !== undefined) return;
+    this.spectators.set(connectionId, { ...spectator, awaySince: now });
     this.bump(now);
   }
 
@@ -147,7 +173,7 @@ export class ActivitySession {
   setReady(accountId: string, ready: boolean, now: number) {
     const seat = this.seatOf(accountId);
     if (seat === undefined) fail("FORBIDDEN");
-    if (this.phase !== "lobby") fail("CONFLICT");
+    if (this.phase !== "lobby" || !this.capabilities.readiness) fail("CONFLICT");
     if (this.seats[seat]!.ready === ready) return;
     this.seats[seat]!.ready = ready;
     // Everyone ready with enough players starts the game without another request.
@@ -159,7 +185,7 @@ export class ActivitySession {
   startBlocker() {
     if (this.phase !== "lobby") return "notInLobby";
     if (this.seats.length < this.game.minPlayers) return "needPlayers";
-    if (this.seats.some((seat) => !seat.ready)) return "notReady";
+    if (this.capabilities.readiness && this.seats.some((seat) => !seat.ready)) return "notReady";
     if (this.seats.some((seat) => seat.awaySince !== null)) return "playerAway";
     return null;
   }
@@ -183,22 +209,24 @@ export class ActivitySession {
   // Play
 
   /** Applies a player's action once; a retry with the same `actionId` returns the revision it produced. */
-  act(accountId: string, connectionId: string, revision: number, actionId: string, input: unknown, now: number) {
-    const done = this.actions.get(actionId);
-    if (done !== undefined) return done;
+  act(accountId: string, connectionId: string, revision: number, actionId: string, input: unknown, now: number, administer = false) {
     const seat = this.seatOf(accountId);
     if (seat === undefined) throw new ProtocolError("FORBIDDEN", "Only players can make moves.");
     if (this.seats[seat]!.connectionId !== connectionId) throw new ProtocolError("CONFLICT", "This seat is controlled by another of your devices.");
     if (this.phase !== "playing") throw new ProtocolError("CONFLICT", "The game is not running.");
-    if (revision !== this.stateRevision) throw new ProtocolError("CONFLICT", "The board changed. Try again.");
+    const key = accountId + "/" + actionId;
+    const done = this.actions.get(key);
+    if (done !== undefined) return done;
+    if (revision > this.stateRevision || (this.capabilities.concurrency === "strict" && revision !== this.stateRevision)) throw new ProtocolError("CONFLICT", "The board changed. Try again.");
     let action: unknown;
     try { action = this.game.validateAction(input); }
     catch (error) { throw this.translate(error, "INVALID_REQUEST"); }
+    const access = this.access(administer);
     this.transition(now, (context) => {
-      this.state = this.game.onAction(this.state, action, this.players()[seat]!, context);
+      this.state = this.game.onAction(this.state, action, this.players()[seat]!, context, access);
     });
-    this.actions.set(actionId, this.revision);
-    while (this.actions.size > rememberedActions) this.actions.delete(this.actions.keys().next().value!);
+    this.actions.set(key, this.revision);
+    while (this.actions.size > (this.capabilities.concurrency === "strict" ? rememberedActions : 2048)) this.actions.delete(this.actions.keys().next().value!);
     return this.revision;
   }
 
@@ -223,7 +251,9 @@ export class ActivitySession {
       if (watching.length) this.bump(now);
       return false;
     }
-    if (this.phase === "playing") {
+    if (this.phase === "playing" && !this.capabilities.competitive) {
+      this.removeSeat(seat, now);
+    } else if (this.phase === "playing") {
       this.transition(now, (context) => {
         const player = this.players()[seat]!;
         this.seats[seat]!.left = true;
@@ -249,7 +279,7 @@ export class ActivitySession {
 
   /** Back to the lobby with the same players, ready to play again. */
   rematch(now: number) {
-    if (this.phase !== "finished") throw new ProtocolError("CONFLICT", "The game has not finished.");
+    if (!this.capabilities.rematch || this.phase !== "finished") throw new ProtocolError("CONFLICT", "The game has not finished.");
     if (this.state !== null) this.previous = { state: this.state, players: this.players().filter((player) => !this.seats[player.seat]!.left) };
     this.seats = this.seats.filter((seat) => !seat.left).map((seat) => ({ ...seat, ready: false }));
     this.phase = "lobby";
@@ -271,9 +301,11 @@ export class ActivitySession {
   /** Runs one game transition with a fresh context and moves to `finished` when the game reports a result. */
   private transition(now: number, change: (context: ReturnType<typeof createContext>) => void) {
     const context = createContext(now, this.random);
+    const before = this.state;
     try { change(context); }
     catch (error) { throw this.translate(error, "CONFLICT"); }
-    if (this.phase === "playing" && this.state !== null) {
+    if (!this.capabilities.competitive && this.state === before && !context.events.length) return;
+    if (this.capabilities.competitive && this.phase === "playing" && this.state !== null) {
       const result = this.game.getResult(this.state);
       if (result) this.finish(result, context.emit);
     }

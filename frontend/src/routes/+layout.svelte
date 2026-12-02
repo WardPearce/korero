@@ -654,6 +654,9 @@
     if (!entry) return;
     const previous = entry.view;
     const channel = state.snapshot?.channelId;
+    if (state.activityClosed && state.snapshot && previous.activity) {
+      activities.showClosedResult(origin, state.snapshot.connectionId, previous.activity, state.activityClosed);
+    }
     if (origin === serverOrigin && channel && channel !== previous.snapshot?.channelId) selectedChannelId = channel;
     if (notify) {
       announceOwnChanges(previous, state);

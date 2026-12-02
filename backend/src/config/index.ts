@@ -44,7 +44,11 @@ const configuration = object({
     link_previews: t.Boolean(), x_post_previews: t.Boolean() }),
   activities: object({ enabled: t.Boolean(), games: t.Array(t.String({ pattern: "^[a-z0-9-]{1,32}$" }), { maxItems: 32 }),
     max_activities: integer(1, 10000), max_spectators: integer(0, 1024), inactivity_minutes: integer(1, 1440),
-    reconnect_grace_seconds: integer(5, 3600), actions_per_minute: integer(10, 6000), max_action_bytes: integer(64, 16384) }),
+    reconnect_grace_seconds: integer(5, 3600), actions_per_minute: integer(10, 6000), max_action_bytes: integer(64, 16384),
+    social_participants: integer(1, 64), watch_queue: integer(1, 48), watch_url_bytes: integer(64, 2048),
+    board_objects: integer(1, 10000), board_points: integer(2, 8192), board_bytes: integer(16384, 8388608),
+    board_history: integer(1, 256), board_action_bytes: integer(1024, 16384),
+    board_actions_per_minute: integer(60, 3600), board_signals_per_minute: integer(60, 1200) }),
 });
 type Settings = typeof configuration.static;
 const defaults: Settings = {
@@ -69,7 +73,9 @@ const defaults: Settings = {
   messaging: { persistence: true, retention_hours: 168, offline_delivery_hours: 168, stored_message_bytes: 536870912,
     offline_delivery_queue: 1000, offline_delivery_per_sender: 100, max_length: 2000, per_minute: 120, link_previews: true, x_post_previews: true },
   activities: { enabled: true, games: [], max_activities: 64, max_spectators: 32, inactivity_minutes: 30,
-    reconnect_grace_seconds: 90, actions_per_minute: 240, max_action_bytes: 2048 },
+    reconnect_grace_seconds: 90, actions_per_minute: 240, max_action_bytes: 2048, social_participants: 16, watch_queue: 32, watch_url_bytes: 1536,
+    board_objects: 2000, board_points: 2048, board_bytes: 2097152, board_history: 48,
+    board_action_bytes: 8192, board_actions_per_minute: 900, board_signals_per_minute: 600 },
 };
 export const localAddresses = () => [...new Set(Object.values(networkInterfaces()).flatMap((entries) =>
   (entries ?? []).filter(({ address }) => !address.toLowerCase().startsWith("fe80:")).map(({ address }) => address)))];

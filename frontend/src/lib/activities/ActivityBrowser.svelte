@@ -4,7 +4,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { gameClient } from "./catalog";
-  import { gameName } from "./labels";
+  import { gameDescription, gameName } from "./labels";
   import { getActivities } from "./state.svelte";
   import { gameAudio } from "./audio/unlock";
 
@@ -33,6 +33,7 @@
           </div>
           <div class="details">
             <h3>{gameName(game.id, game.name)}</h3>
+            {#if game.capabilities?.competitive === false}<p>{$_(`activities.categories.${game.category}`)} · {gameDescription(game.id, game.description)}</p>{/if}
             <p class="meta">
               <span><Users size={14} aria-hidden="true" />
                 {game.minPlayers === game.maxPlayers ? $_("activities.browser.players", { count: game.maxPlayers })
@@ -42,7 +43,7 @@
             {#if !playable}<p class="field-hint">{$_("activities.browser.notAvailable")}</p>{/if}
           </div>
           <Button disabled={!canStart || !playable || Boolean(activities.busy)}
-            onclick={() => { gameAudio.unlock(); void activities.create(game.id, defaults(game.settings)); }}>
+            onclick={() => { if (game.capabilities?.audio !== false) gameAudio.unlock(); void activities.create(game.id, defaults(game.settings)); }}>
             {activities.busy === "activity.create" ? $_("activities.browser.starting") : $_("activities.browser.start", { game: gameName(game.id, game.name) })}
           </Button>
         </li>

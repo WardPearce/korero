@@ -1,7 +1,8 @@
 import { audit, type Permission } from "../../database";
 import { ActivityManager, type CloseReason } from "../../activities/manager";
-import { bundledGames, describeGame, GameRegistry } from "../../activities/registry";
+import { bundledActivities, describeGame, GameRegistry } from "../../activities/registry";
 import type { ActivitySession } from "../../activities/session";
+import type { GameResult } from "../../activities/types";
 import type { Account } from "../../modules/auth";
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
 import { responseByteBudget } from "../constants";
@@ -24,6 +25,9 @@ export class Activities implements HubObserver {
   readonly manager: ActivityManager;
   readonly enabled: boolean;
   private readonly rate: RateLimit;
+  private readonly drawingRate: RateLimit;
+  private readonly signalRate: RateLimit;
+  private readonly dataRate = new RateLimit(240);
   /** The summary last sent to the channel tree, so moves that do not change it are not broadcast to everyone. */
   private readonly published = new Map<string, string>();
   /** Connections that received each activity's last state, so those dropped from it can be told. */
@@ -33,12 +37,14 @@ export class Activities implements HubObserver {
     const settings = hub.config.activities;
     this.enabled = settings.enabled;
     this.rate = new RateLimit(settings.actions_per_minute);
-    this.manager = new ActivityManager(GameRegistry.select(bundledGames, settings.games), {
+    this.drawingRate = new RateLimit(settings.board_actions_per_minute);
+    this.signalRate = new RateLimit(settings.board_signals_per_minute);
+    this.manager = new ActivityManager(GameRegistry.select(bundledActivities(settings), settings.games), {
       maxActivities: settings.max_activities, maxSpectators: settings.max_spectators, perChannel: 1,
       inactivityMs: settings.inactivity_minutes * 60_000, graceMs: settings.reconnect_grace_seconds * 1000,
     }, {
       changed: (session) => this.publish(session),
-      closed: (session, reason) => this.closed(session, reason),
+      closed: (session, reason, result) => this.closed(session, reason, result),
       canOrganise: (session, accountId) => this.accountAllowed(accountId, "startActivities", session.channelId),
     });
     hub.observers.push(this);
@@ -91,7 +97,7 @@ export class Activities implements HubObserver {
     const session = this.manager.find(activityId);
     if (!session.isParticipant(actor.id)) return;
     // A finished game is over: the first player to leave closes the table for everyone.
-    if (session.phase === "finished") {
+    if (session.phase === "finished" && session.seatOf(actor.id) !== undefined) {
       this.manager.close(session, "ended");
       return;
     }
@@ -118,9 +124,32 @@ export class Activities implements HubObserver {
   }
 
   action(peer: Peer, actor: Account, { activityId, revision, actionId, action }: RequestPayload<"activity.action">) {
-    this.guard(actor, action);
     const session = this.playing(peer, actor, activityId);
-    return { revision: this.manager.mutate(session, (now) => session.act(actor.id, peer.id, revision, actionId, action, now)) };
+    const merged = session.capabilities.concurrency === "merge";
+    this.guard(actor, action, merged ? this.drawingRate : this.rate,
+      merged ? this.hub.config.activities.board_action_bytes : this.hub.config.activities.max_action_bytes);
+    const channel = this.hub.catalog.find(session.channelId);
+    const administer = session.organiserId === actor.id && this.peerAllowed(peer, "startActivities", channel);
+    const applied = this.manager.mutate(session, (now) => session.act(actor.id, peer.id, revision, actionId, action, now, administer));
+    return { revision: applied, ...(merged && applied === session.revision ? { events: session.events } : {}) };
+  }
+
+  data(peer: Peer, actor: Account, { activityId, revision, offset }: RequestPayload<"activity.data.get">) {
+    this.dataRate.take(actor.id);
+    const session = this.manager.find(activityId);
+    this.voiceChannel(peer, session.channelId);
+    if (!this.audience(session).includes(peer)) fail("FORBIDDEN");
+    if (!session.game.readData) fail("NOT_FOUND");
+    return session.game.readData(session.state, revision, offset);
+  }
+
+  signal(peer: Peer, actor: Account, { activityId, signal }: RequestPayload<"activity.signal">) {
+    const session = this.playing(peer, actor, activityId);
+    this.guard(actor, signal, this.signalRate, 2048);
+    const data = session.signal(signal);
+    for (const target of this.audience(session)) {
+      if (target !== peer) this.hub.connections.event(target, "activity.signal", { activityId, accountId: actor.id, data });
+    }
   }
 
   state(peer: Peer, actor: Account, activityId: string) {
@@ -156,9 +185,13 @@ export class Activities implements HubObserver {
     // A player coming back to the channel takes their seat again, if they still may play.
     for (const session of this.manager.inChannel(channel.id)) {
       const seat = session.seatOf(peer.account!.id);
-      if (seat === undefined || session.seats[seat]!.awaySince === null) continue;
-      if (!this.peerAllowed(peer, "joinActivities", channel)) continue;
-      this.manager.mutate(session, (now) => session.rebind(seat, peer.id, now));
+      if (seat !== undefined && session.seats[seat]!.awaySince !== null && this.peerAllowed(peer, "joinActivities", channel)) {
+        this.manager.mutate(session, (now) => session.rebind(seat, peer.id, now));
+      } else if (!session.capabilities.competitive && this.peerAllowed(peer, "spectateActivities", channel) &&
+        [...session.spectators.values()].some(({ accountId, awaySince }) => accountId === peer.account!.id && awaySince !== undefined)) {
+        this.manager.mutate(session, (now) => session.spectate({ accountId: peer.account!.id, displayName: peer.account!.displayName,
+          connectionId: peer.id }, this.manager.limits.maxSpectators, now));
+      }
     }
   }
 
@@ -166,7 +199,10 @@ export class Activities implements HubObserver {
     for (const session of this.manager.inChannel(channelId)) {
       const seat = session.seats.findIndex((entry) => entry.connectionId === peer.id && !entry.left);
       if (seat >= 0) this.manager.mutate(session, (now) => session.away(seat, now));
-      if (session.spectators.has(peer.id)) this.manager.mutate(session, (now) => session.unwatch(peer.id, now));
+      if (session.spectators.has(peer.id)) this.manager.mutate(session, (now) => {
+        if (session.capabilities.competitive) session.unwatch(peer.id, now);
+        else session.spectatorAway(peer.id, now);
+      });
     }
   }
 
@@ -191,6 +227,7 @@ export class Activities implements HubObserver {
       if (!channel) continue;
       const removed = session.activeSeats().filter((seat) => !this.accountAllowed(seat.accountId, "joinActivities", channel.id));
       const unwatched = [...session.spectators.values()].filter((spectator) => {
+        if (spectator.awaySince !== undefined) return !this.accountAllowed(spectator.accountId, "spectateActivities", channel.id);
         const peer = this.hub.connections.connected.get(spectator.connectionId);
         return !peer || !this.peerAllowed(peer, "spectateActivities", channel);
       });
@@ -249,7 +286,8 @@ export class Activities implements HubObserver {
   summary(session: ActivitySession) {
     return { id: session.id, channelId: session.channelId, gameId: session.game.id, phase: session.phase, organiserId: session.organiserId,
       players: session.activeSeats().map(({ accountId, displayName, awaySince }) => ({ accountId, displayName, away: awaySince !== null })),
-      maxPlayers: session.game.maxPlayers, spectatorCount: session.spectators.size, createdAt: session.createdAt };
+      competitive: session.capabilities.competitive, lateJoin: session.capabilities.lateJoin,
+      maxPlayers: session.game.maxPlayers, spectatorCount: [...session.spectators.values()].filter(({ awaySince }) => awaySince === undefined).length, createdAt: session.createdAt };
   }
 
   // Internals
@@ -264,7 +302,7 @@ export class Activities implements HubObserver {
     const view = seat !== undefined ? session.view({ kind: "player", seat }) : spectating ? session.view({ kind: "spectator" }) : null;
     const organiser = session.organiserId === account.id;
     const mayStart = this.peerAllowed(peer, "startActivities", channel);
-    const spectators = [...session.spectators.values()];
+    const spectators = [...session.spectators.values()].filter(({ awaySince }) => awaySince === undefined);
     return {
       id: session.id, channelId: session.channelId, gameId: session.game.id, gameVersion: session.game.version, phase: session.phase,
       revision: session.revision, stateRevision: session.stateRevision, organiserId: session.organiserId, settings: session.settings,
@@ -277,10 +315,11 @@ export class Activities implements HubObserver {
       createdAt: session.createdAt, startedAt: session.startedAt, games: session.games,
       startBlocker: session.startBlocker(),
       permissions: {
+        administer: organiser && mayStart && controlling,
         configure: organiser && mayStart && session.phase === "lobby",
         start: organiser && mayStart && session.phase === "lobby" && session.startBlocker() === null,
         rematch: seat !== undefined && session.phase === "finished",
-        join: seat === undefined && session.phase === "lobby" && session.seats.length < session.game.maxPlayers &&
+        join: seat === undefined && session.canJoin && session.seats.length < session.game.maxPlayers &&
           this.peerAllowed(peer, "joinActivities", channel),
         spectate: !spectating && session.game.metadata.spectators && this.peerAllowed(peer, "spectateActivities", channel) &&
           (seat === undefined || session.phase === "lobby"),
@@ -307,7 +346,7 @@ export class Activities implements HubObserver {
     this.audiences.set(session.id, current);
     for (const peer of audience) {
       const detail = this.detail(session, peer);
-      if (JSON.stringify(detail).length > responseByteBudget) {
+      if (Buffer.byteLength(JSON.stringify(detail)) > responseByteBudget) {
         console.error("Activity state exceeded the size limit", session.game.id);
         this.manager.close(session, "error");
         return;
@@ -319,22 +358,24 @@ export class Activities implements HubObserver {
     }
   }
 
-  private closed(session: ActivitySession, reason: CloseReason) {
+  private closed(session: ActivitySession, reason: CloseReason, result?: GameResult) {
     this.published.delete(session.id);
     const payload = { activityId: session.id, channelId: session.channelId, reason };
     const audience = new Set([...this.audiences.get(session.id) ?? [], ...this.audience(session).map(({ id }) => id)]);
     this.audiences.delete(session.id);
     for (const id of audience) {
       const peer = this.hub.connections.connected.get(id);
-      if (peer) this.hub.connections.event(peer, "activity.closed", payload);
+      if (!peer) continue;
+      if (result) this.hub.connections.event(peer, "activity.finished", { activityId: session.id, result });
+      this.hub.connections.event(peer, "activity.closed", result ? { ...payload, result } : payload);
     }
-    if (this.hub.catalog.has(session.channelId)) this.hub.broadcastVisible(session.channelId, "activity.closed", payload);
+    this.hub.broadcastVisible(session.channelId, "activity.closed", payload, audience);
   }
 
   /** Connections that receive full state: each seat's controlling connection and every spectator. */
   private audience(session: ActivitySession) {
     const ids = new Set([...session.seats.flatMap(({ connectionId, left }) => connectionId && !left ? [connectionId] : []),
-      ...session.spectators.keys()]);
+      ...[...session.spectators.values()].flatMap(({ connectionId, awaySince }) => awaySince === undefined ? [connectionId] : [])]);
     return [...ids].flatMap((id) => {
       const peer = this.hub.connections.connected.get(id);
       return peer && !peer.closed ? [peer] : [];
@@ -342,10 +383,10 @@ export class Activities implements HubObserver {
   }
 
   /** Activities need to be on, a request rate within limits, and untrusted settings or actions within the size limit. */
-  private guard(actor: Account, payload?: unknown) {
+  private guard(actor: Account, payload?: unknown, rate = this.rate, maxBytes = this.hub.config.activities.max_action_bytes) {
     if (!this.enabled) throw new ProtocolError("UNAVAILABLE", "Activities are turned off on this server.");
-    this.rate.take(actor.id);
-    if (payload !== undefined && JSON.stringify(payload).length > this.hub.config.activities.max_action_bytes) fail("INVALID_REQUEST");
+    rate.take(actor.id);
+    if (payload !== undefined && Buffer.byteLength(JSON.stringify(payload)) > maxBytes) fail("INVALID_REQUEST");
   }
 
   /** The caller's own voice channel, which must be `channelId`: activities are only for people in the call. */

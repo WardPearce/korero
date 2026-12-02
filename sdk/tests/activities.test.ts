@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { KoreroClient, generateIdentity, newerActivity, type ActivityDetail, type ServerSocket, type Snapshot, type Transport } from "../src/index.js";
+import { KoreroClient, generateIdentity, keepActivitySignal, newerActivity, type ActivityDetail, type ServerSocket, type Snapshot, type Transport } from "../src/index.js";
 
 const account = { id: "account", displayName: "Player", role: "Member" };
 const summary = { id: "activity", channelId: "lobby", gameId: "chess", phase: "lobby" as const, organiserId: "account",
@@ -81,7 +81,13 @@ test("the client tracks activity summaries and its own activity state", async ()
 
     receive({ type: "activity.updated", payload: { ...summary, phase: "playing" } });
     expect(client.state.snapshot?.activities?.[0]?.phase).toBe("playing");
-    receive({ type: "activity.closed", payload: { activityId: "activity", channelId: "lobby", reason: "ended" } });
+    const closed = { activityId: "activity", channelId: "lobby", reason: "ended" as const,
+      result: { winners: [0], draw: false, reason: "forfeit" } };
+    const notified = Promise.withResolvers<unknown>();
+    client.once("activityClosed", notified.resolve);
+    receive({ type: "activity.closed", payload: closed });
+    expect(await notified.promise).toEqual(closed);
+    expect(client.state.activityClosed).toEqual(closed);
     expect(client.state.snapshot?.activities).toEqual([]);
     expect(client.state.activity).toBeNull();
     expect(handle.detail).toBeNull();
@@ -99,4 +105,38 @@ test("leaving clears the activity, and requests from a stale connection are refu
     await expect(client.activityRequest("old-connection", "activity.leave", { activityId: "activity" })).rejects.toThrow("connection changed");
     await expect(client.activityRequest("connection", "activity.teleport" as "activity.leave", {})).rejects.toThrow("Unsupported");
   } finally { await client.disconnect(); }
+});
+
+test("incremental activity events are retained across renders and ephemeral signals stay separate", async () => {
+  const { client, receive, requests } = await connected();
+  try {
+    const handle = await client.activities.create({ gameId: "whiteboard", channelId: "lobby" });
+    const delta = (from: number) => ({ type: "drawing.delta", incremental: true, from, to: from + 1 });
+    receive({ type: "activity.state", payload: detail(3, { events: [delta(0)] }) });
+    receive({ type: "activity.state", payload: detail(4, { events: [delta(1)] }) });
+    receive({ type: "activity.state", payload: detail(3, { events: [delta(0)] }) });
+    expect(handle.detail?.updates).toEqual([delta(0), delta(1)]);
+    receive({ type: "activity.signal", payload: { activityId: "activity", accountId: "peer", data: { x: 10, y: 5 } } });
+    expect(client.state.activitySignals).toMatchObject([{ activityId: "activity", accountId: "peer", data: { x: 10, y: 5 } }]);
+    expect(handle.detail?.revision).toBe(4);
+    await handle.readData(30, 2);
+    await handle.signal({ x: 20, y: 10 });
+    await handle.sendAction({ type: "undo" }, "retry-id-unique");
+    expect(requests.slice(-3)).toEqual([
+      { type: "activity.data.get", payload: { activityId: "activity", offset: 30, revision: 2 } },
+      { type: "activity.signal", payload: { activityId: "activity", signal: { x: 20, y: 10 } } },
+      { type: "activity.action", payload: { activityId: "activity", action: { type: "undo" }, revision: 4, actionId: "retry-id-unique" } },
+    ]);
+    receive({ type: "activity.left", payload: { activityId: "activity" } });
+    expect(client.state.activitySignals).toEqual([]);
+  } finally { await client.disconnect(); }
+});
+
+test("stale cursor samples expire while fresh samples replace earlier positions", () => {
+  const from = (accountId: string, x: number) => ({ accountId, activityId: "activity", data: { x } });
+  let signals = keepActivitySignal([], from("one", 0), 100);
+  signals = keepActivitySignal(signals, from("one", 10), 200);
+  expect(signals).toHaveLength(1);
+  expect(signals[0]?.data).toEqual({ x: 10 });
+  expect(keepActivitySignal(signals, from("two", 20), 4000).map(({ accountId }) => accountId)).toEqual(["two"]);
 });

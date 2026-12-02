@@ -239,6 +239,8 @@ export const payloads = {
   "activity.action": object({ activityId: id, revision: int(0, Number.MAX_SAFE_INTEGER),
     actionId: t.String({ pattern: "^[A-Za-z0-9_-]{8,64}$" }), action: t.Unknown() }),
   "activity.state.get": activityId,
+  "activity.data.get": object({ activityId: id, revision: optional(int(0, Number.MAX_SAFE_INTEGER)), offset: int(0, 20000) }),
+  "activity.signal": object({ activityId: id, signal: t.Unknown() }),
   "activity.rematch": activityId,
   "activity.end": activityId,
   "media.capabilities": object({ kind: optional(t.Literal("video")) }),
