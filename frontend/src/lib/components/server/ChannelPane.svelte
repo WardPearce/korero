@@ -475,6 +475,13 @@
         {/snippet}
       </ContextActions>
     </div>
+    {#if channelActivities.length && !collapsed.includes(channel.id)}
+      <ul class="member-list" aria-label={$_("activities.activities")}>
+        {#each channelActivities as activity (activity.id)}
+          <ActivityChannelItem {activity} {channel} inChannel={snapshot?.channelId === channel.id} onopen={() => openActivity(channel)} />
+        {/each}
+      </ul>
+    {/if}
     {#if members.length && !collapsed.includes(channel.id)}
       <ul class="member-list" aria-label={$_("channelPane.membersIn", { name: channel.name })}>
         {#each members as member (member.connectionId)}
@@ -483,13 +490,6 @@
             onToggleSelection={movable ? () => toggleMemberSelection(channel, member) : undefined}
             onDragStart={movable || isSelf(channel, member) ? (event) => startMemberDrag(event, channel, member) : undefined}
             onDragEnd={endDrag} />
-        {/each}
-      </ul>
-    {/if}
-    {#if channelActivities.length && !collapsed.includes(channel.id)}
-      <ul class="member-list" aria-label={$_("activities.activities")}>
-        {#each channelActivities as activity (activity.id)}
-          <ActivityChannelItem {activity} {channel} inChannel={snapshot?.channelId === channel.id} onopen={() => openActivity(channel)} />
         {/each}
       </ul>
     {/if}

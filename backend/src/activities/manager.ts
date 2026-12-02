@@ -77,6 +77,12 @@ export class ActivityManager {
       return result;
     }
     this.handOver(session);
+    // A player who leaves mid-game forfeits it, and the activity closes rather than waiting in a finished state.
+    if (session.phase === "finished" && session.result &&
+        (session.result.reason === "forfeit" || session.result.reason === "abandoned")) {
+      this.close(session, "ended");
+      return result;
+    }
     this.schedule(session);
     if (session.revision !== before) this.hooks.changed(session);
     return result;

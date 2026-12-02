@@ -8,6 +8,7 @@
 export const sounds = [
   "message", "directMessage", "mention", "poke", "connect", "disconnect", "channel", "memberJoined", "memberLeft",
   "mute", "unmute", "deafen", "undeafen", "afk", "back", "screenShareStart", "screenShareStop", "cameraStart", "cameraStop",
+  "activityStart",
 ] as const;
 export type Sound = typeof sounds[number];
 

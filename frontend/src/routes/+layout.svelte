@@ -761,6 +761,8 @@
     const present = others(after);
     if ([...present].some((id) => !stayed.has(id))) playUiSound("memberJoined");
     if ([...stayed].some((id) => !present.has(id))) playUiSound("memberLeft");
+    const previousActivities = new Set((before.activities ?? []).map(({ id }) => id));
+    if ((after.activities ?? []).some(({ id, channelId }) => !previousActivities.has(id) && channelId === after.channelId)) playUiSound("activityStart");
   }
 
   function updateDesktopVoice(origin: string) {
