@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import CodeBlock from '#lib/components/CodeBlock.svelte';
@@ -217,7 +218,7 @@
 					Download the app
 				</a>
 				<a
-					href="/host"
+					href={resolve('/host')}
 					class="rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
 				>
 					Run your own server
@@ -279,9 +280,7 @@
 						</span>
 						<span class="min-w-0 text-sm leading-tight">
 							<b class="block truncate">wardybara</b>
-							<span class="text-xs text-muted-foreground">
-								Connected
-							</span>
+							<span class="text-xs text-muted-foreground"> Connected </span>
 						</span>
 						<span
 							class="ml-auto grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-background max-md:hidden"
@@ -569,7 +568,7 @@ docker logs korero`}
 					relay in the middle.
 				</p>
 				<a
-					href="/host"
+					href={resolve('/host')}
 					class="mt-6 inline-flex rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
 				>
 					Read the hosting guide
@@ -592,7 +591,7 @@ docker logs korero`}
 					JSON over HTTPS and WebSocket, WebRTC for media, and a JSON Schema for every request.
 				</p>
 				<a
-					href="/protocol"
+					href={resolve('/protocol')}
 					class="mt-6 inline-flex rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
 				>
 					Read the protocol docs
