@@ -34,7 +34,8 @@ export function talkShortcutLabel(shortcut: TalkShortcut) {
     shortcut.code.replace(/^(?:Key|Digit)/, "")].filter(Boolean).join(" + ");
 }
 
-export function globalTalkShortcut(shortcut: TalkShortcut) {
+/** The system-wide accelerator for a shortcut, or null when it would block normal typing. */
+export function globalAccelerator(shortcut: TalkShortcut) {
   if (!shortcut.ctrl && !shortcut.alt && !shortcut.meta && !shortcut.code.startsWith("F")) return null;
   return [shortcut.ctrl && "Control", shortcut.alt && "Alt", shortcut.shift && "Shift", shortcut.meta && "Super",
     shortcut.code].filter(Boolean).join("+");

@@ -12,7 +12,7 @@
   import { onDestroy, onMount } from "svelte";
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
-  import type { VoicePresence } from "#lib/media/voice-shortcuts";
+  import { voiceShortcutActions, type VoicePresence } from "#lib/media/voice-shortcuts";
   import { DesktopVoice, type DesktopMediaEvent } from "#lib/media/desktop-voice";
   import PaneDivider from "#lib/components/PaneDivider.svelte";
   import { defaultMemberVolume, forgetPassword, getLocalBookmarkPasswords, getMemberVolumes, getSavedPassword, preferences, saveMemberVolumes, savePassword, type SavedServer } from "#lib/preferences";
@@ -363,7 +363,7 @@
     if (!desktopApp()) {
       resolveRestored();
       const stop = browserSessions.watch(applyView);
-      return () => { stop(); audio.dispose(); setIdentity(); };
+      return () => { stop(); shortcuts.dispose(); audio.dispose(); setIdentity(); };
     }
     let mounted = true;
     let unlisten: (() => void) | undefined;
@@ -399,6 +399,7 @@
       mounted = false;
       unlisten?.();
       stopMedia?.();
+      shortcuts.dispose();
       audio.dispose();
       setIdentity();
     };
@@ -1159,6 +1160,19 @@
     if (!voiceConnection) return;
     await runFor(voiceConnection.origin, "leave", "leave_channel");
   }
+
+  // Grab shortcuts system-wide only while in a voice channel, so they don't take keys from other apps otherwise.
+  $effect(() => shortcuts.syncGlobal(Boolean(voiceConnection)));
+
+  $effect(() => shortcuts.onGlobal((id, pressed) => {
+    if (id === "talk") {
+      if (pressed) audio.pressTalk();
+      else audio.releaseTalk();
+      return;
+    }
+    const action = pressed && voiceShortcutActions.find((entry) => entry.id === id);
+    if (action && canSetVoicePresence(action.field)) void setVoicePresence(action.field, action.value);
+  }));
 
   function handleShortcut(event: KeyboardEvent) {
     audio.talkKeyDown(event);

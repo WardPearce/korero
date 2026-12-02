@@ -1,7 +1,7 @@
 import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
 
-type DesktopEvent = "korero:state" | "korero:media" | "korero:talk-shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:popup-state" | "korero:update-state";
+type DesktopEvent = "korero:state" | "korero:media" | "korero:shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:popup-state" | "korero:update-state";
 
 /** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";

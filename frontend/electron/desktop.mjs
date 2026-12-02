@@ -1,7 +1,7 @@
 import { exportIdentity, generateIdentity, importIdentity, loadIdentity } from "./identity.mjs";
 import { inspectServer, requireSuccess, Server } from "./server.mjs";
 import { DesktopSession, offlineView, readCredentials } from "./session.mjs";
-import { TalkShortcut } from "./shortcuts.mjs";
+import { GlobalShortcuts } from "./shortcuts.mjs";
 
 const publicEndpoints = new Set(["GET /api/v1/server/info", "GET /api/v1/server/capabilities"]);
 const endpoints = new Set([
@@ -30,7 +30,7 @@ const identityPaths = new Map([
 export class Desktop {
   #contacts = new Map();
   #servers = new Map();
-  #shortcut = new TalkShortcut();
+  #shortcuts = new GlobalShortcuts();
   #joining = Promise.resolve();
   #closed = false;
 
@@ -158,7 +158,7 @@ export class Desktop {
 
   async close() {
     this.#closed = true;
-    this.#shortcut.close();
+    this.#shortcuts.close();
     await Promise.allSettled([...this.#servers.keys()].map((origin) => this.#disconnect(origin)));
   }
 
@@ -237,7 +237,7 @@ export class Desktop {
           return wire.rpc(kind, payload);
         });
       }
-      case "configure_talk_shortcut": return this.#shortcut.configure(args.shortcut, (payload) => this.emit("korero:talk-shortcut", payload));
+      case "configure_shortcuts": return this.#shortcuts.configure(args.shortcuts, (payload) => this.emit("korero:shortcut", payload));
       default: throw new Error("Unsupported desktop operation.");
     }
   }
