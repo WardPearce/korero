@@ -13,6 +13,7 @@
   import { gameName } from "./labels";
   import PhaserGameHost from "./phaser/PhaserGameHost.svelte";
   import { getActivities } from "./state.svelte";
+  import confetti from "@hiseb/confetti";
 
   const activities = getActivities();
   const scope = $derived(activities.scope);
@@ -29,6 +30,8 @@
   const spectatorCount = $derived(detail?.spectatorCount ?? summary?.spectatorCount ?? 0);
   let acting = $state(false);
   let announcement = $state("");
+  let resultOverlay = $state("");
+  let confettiRevision = $state<number | null>(null);
   let autoJoinAttempted = $state<string | null>(null);
   let autoStartAttempted = $state<string | null>(null);
   $effect(() => {
@@ -71,6 +74,57 @@
     if (detail.phase === "playing" && turn !== null) return turn === detail.you.seat ? $_("activities.header.yourTurn") : $_("activities.header.theirTurn", { name: turnName });
     return $_(`activities.phase.${detail.phase}`);
   }
+
+  // Announce the outcome to assistive technology, then return to the lobby after a brief pause.
+  $effect(() => {
+    const result = detail?.result;
+    if (!result || detail?.phase !== "finished") {
+      announcement = "";
+      resultOverlay = "";
+      return;
+    }
+    const winners = result.winners.map((seat) => detail!.players[seat]?.displayName ?? "").filter(Boolean);
+    const message = result.draw
+      ? $_("activities.results.draw")
+      : detail!.you.seat !== null && result.winners.includes(detail!.you.seat)
+        ? $_("activities.results.youWon")
+        : $_("activities.results.won", { name: winners.join(", ") });
+    announcement = message;
+    const announceTimer = setTimeout(() => { announcement = ""; }, 3000);
+
+    const youWon = detail!.you.seat !== null && result.winners.includes(detail!.you.seat);
+    const youLost = !result.draw && detail!.you.seat !== null && !result.winners.includes(detail!.you.seat);
+    let overlayTimer: ReturnType<typeof setTimeout> | undefined;
+    if (!result.draw && (youWon || youLost)) {
+      resultOverlay = youWon ? "YOU WIN" : "YOU LOSE";
+      overlayTimer = setTimeout(() => { resultOverlay = ""; }, 2500);
+      if (youWon && confettiRevision !== detail!.revision) {
+        confettiRevision = detail!.revision;
+        const style = getComputedStyle(document.documentElement);
+        const colors = [style.getPropertyValue("--primary"), style.getPropertyValue("--accent"), style.getPropertyValue("--success")]
+          .map((value) => value.trim()).filter(Boolean);
+        confetti({ count: 140, size: 1.1, velocity: 220, color: colors.length ? colors : undefined });
+        // Keep confetti behind the overlay text.
+        setTimeout(() => {
+          document.querySelectorAll("canvas").forEach((canvas) => {
+            if (canvas.style.zIndex === "999999999") canvas.style.zIndex = "10";
+          });
+        }, 0);
+      }
+    }
+
+    let rematchTimer: ReturnType<typeof setTimeout> | undefined;
+    const canRematch = Boolean(detail.permissions.rematch) &&
+      activities.scope?.snapshot.account.id === detail.organiserId;
+    if (canRematch) {
+      rematchTimer = setTimeout(() => { void activities.rematch(); }, 3000);
+    }
+    return () => {
+      clearTimeout(announceTimer);
+      if (overlayTimer) clearTimeout(overlayTimer);
+      if (rematchTimer) clearTimeout(rematchTimer);
+    };
+  });
 </script>
 
 <header class="workspace-header activity-header">
@@ -142,6 +196,11 @@
       {/if}
     </div>
   {/if}
+  {#if resultOverlay}
+    <div class="win-overlay" role="status" aria-live="assertive">
+      <span class={["win-text", { lose: resultOverlay === "YOU LOSE" }]}>{resultOverlay}</span>
+    </div>
+  {/if}
   <p class="sr-only" aria-live="polite">{announcement}</p>
 </div>
 
@@ -174,7 +233,29 @@
     padding-bottom: max(var(--ui-gap), var(--safe-area-inset-bottom));
     overflow: auto;
     container: activity / inline-size;
+    position: relative;
   }
+  .win-overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    z-index: 20;
+    background: color-mix(in srgb, var(--background) 35%, transparent);
+    animation: win-fade .25s ease-out;
+  }
+  .win-text {
+    font-size: clamp(2.5rem, 12cqi, 6rem);
+    font-weight: 900;
+    letter-spacing: .05em;
+    color: var(--success);
+    text-shadow: 0 4px 24px color-mix(in srgb, var(--success) 45%, transparent);
+    animation: win-pop .4s cubic-bezier(.2, .9, .3, 1.4);
+  }
+  .win-text.lose { color: var(--destructive, #ef4444); text-shadow: 0 4px 24px color-mix(in srgb, var(--destructive, #ef4444) 45%, transparent); }
+  @keyframes win-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes win-pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   .join-prompt { display: grid; gap: .75rem; width: min(100%, 34rem); margin: auto; text-align: center; }
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
   .game-area { display: flex; flex: 1; flex-direction: column; gap: .75rem; min-height: 0; }
@@ -184,8 +265,10 @@
     align-content: start;
     gap: .75rem;
     min-width: 0;
+    height: 18rem;
     max-height: 18rem;
     overflow: auto;
+    flex: 0 0 auto;
     padding-top: .75rem;
     border-top: 1px solid var(--border);
   }
