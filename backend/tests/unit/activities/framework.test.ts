@@ -46,7 +46,7 @@ let now = 1_000;
 const managers: ActivityManager[] = [];
 afterEach(() => { for (const manager of managers.splice(0)) manager.closeAll("shutdown"); });
 
-function setup(limits: Partial<ConstructorParameters<typeof ActivityManager>[1]> = {}, organise = () => true) {
+function setup(limits: Partial<ConstructorParameters<typeof ActivityManager>[1]> = {}, organise: (accountId: string) => boolean = () => true) {
   const changed: string[] = [];
   const closed: { id: string; reason: CloseReason }[] = [];
   const manager = new ActivityManager(new GameRegistry([counting]), { maxActivities: 4, maxSpectators: 2, perChannel: 1, inactivityMs: 60_000,
