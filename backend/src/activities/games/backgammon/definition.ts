@@ -76,11 +76,11 @@ function newGame(base: Omit<BackgammonState, keyof Position | "turn" | "phase" |
   return passIfStuck(state, context);
 }
 
-/** A player with no legal move forfeits the rest of the turn automatically. */
+/** Ends the turn as soon as no legal checker move remains, including when unplayable dice are left over. */
 function passIfStuck(state: BackgammonState, context: GameContext): BackgammonState {
   if (state.phase !== "move" || legalSteps(state, state.turn, state.remaining, state.dice!).length) return state;
-  if (state.moved.length) return state;
-  context.emit({ type: "noMoves", seat: state.turn, dice: state.dice });
+  if (state.moved.length) context.emit({ type: "turnEnded", seat: state.turn });
+  else context.emit({ type: "noMoves", seat: state.turn, dice: state.dice });
   return { ...state, phase: "roll", turn: other(state.turn), dice: null, remaining: [], turnStart: null, moved: [] };
 }
 
@@ -197,7 +197,7 @@ export const backgammon: GameDefinition<BackgammonState, BackgammonAction, Backg
           return endGame(moved, { winner: side, points: multiplier * state.cube.value, kind: (["single", "gammon", "backgammon"] as const)[multiplier - 1]! },
             context);
         }
-        return moved;
+        return passIfStuck(moved, context);
       }
       case "undo":
         if (state.phase !== "move" || !state.moved.length) throw new GameRuleError("There is nothing to undo.");

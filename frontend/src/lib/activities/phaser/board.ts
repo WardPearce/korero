@@ -155,7 +155,7 @@ export function bindScene<View, Action>(scene: Phaser.Scene, context: SceneConte
  */
 export class PieceInput<Key> {
   selected: Key | null = null;
-  private dragging: { key: Key; object: Phaser.GameObjects.Components.Transform; startX: number; startY: number; moved: boolean } | null = null;
+  private dragging: { pointerId: number; key: Key; object: Phaser.GameObjects.Components.Transform; startX: number; startY: number; moved: boolean } | null = null;
 
   constructor(private readonly scene: Phaser.Scene, private readonly options: {
     lock: InputLock;
@@ -170,12 +170,13 @@ export class PieceInput<Key> {
     /** The dragged piece returns to its square. */
     restore(key: Key): void;
     /** Tap or drag distance, in device pixels, before a press counts as a drag. */
-    dragThreshold: number;
+    dragThreshold: number | (() => number);
   }) {
     scene.input.on("pointerdown", this.down, this);
     scene.input.on("pointermove", this.move, this);
     scene.input.on("pointerup", this.up, this);
-    scene.input.on("pointerupoutside", this.up, this);
+    scene.input.on("pointerupoutside", this.cancel, this);
+    scene.input.on("pointercancel", this.cancel, this);
     scene.events.once("shutdown", () => this.dispose());
   }
 
@@ -188,8 +189,10 @@ export class PieceInput<Key> {
     }
   }
 
+  private threshold() { return typeof this.options.dragThreshold === "function" ? this.options.dragThreshold() : this.options.dragThreshold; }
+
   private down(pointer: Phaser.Input.Pointer) {
-    if (this.options.lock.locked) return;
+    if (this.options.lock.locked || this.dragging || !pointer.primaryDown) return;
     const piece = this.options.pieceAt(pointer.x, pointer.y);
     if (this.selected !== null && (!piece || piece.key !== this.selected)) {
       const target = this.options.targetAt(pointer.x, pointer.y);
@@ -205,7 +208,7 @@ export class PieceInput<Key> {
       this.clear();
       return;
     }
-    this.dragging = { key: piece.key, object: piece.object, startX: pointer.x, startY: pointer.y, moved: false };
+    this.dragging = { pointerId: pointer.id, key: piece.key, object: piece.object, startX: pointer.x, startY: pointer.y, moved: false };
     if (this.selected !== piece.key) {
       this.selected = piece.key;
       this.options.selectionChanged(piece.key);
@@ -214,8 +217,8 @@ export class PieceInput<Key> {
 
   private move(pointer: Phaser.Input.Pointer) {
     const drag = this.dragging;
-    if (!drag || !pointer.isDown) return;
-    if (!drag.moved && Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) < this.options.dragThreshold) return;
+    if (!drag || drag.pointerId !== pointer.id || !pointer.isDown) return;
+    if (!drag.moved && Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) < this.threshold()) return;
     drag.moved = true;
     this.scene.tweens.killTweensOf(drag.object);
     drag.object.setPosition(pointer.x, pointer.y);
@@ -223,8 +226,15 @@ export class PieceInput<Key> {
 
   private up(pointer: Phaser.Input.Pointer) {
     const drag = this.dragging;
+    if (!drag || drag.pointerId !== pointer.id) return;
     this.dragging = null;
-    if (!drag || !drag.moved) return;
+    if (pointer.wasCanceled) {
+      this.options.restore(drag.key);
+      this.selected = null;
+      this.options.selectionChanged(null);
+      return;
+    }
+    if (!drag.moved) return;
     const target = this.options.targetAt(pointer.x, pointer.y);
     if (target === null || target === undefined) {
       this.options.restore(drag.key);
@@ -235,11 +245,21 @@ export class PieceInput<Key> {
     this.options.drop(drag.key, target);
   }
 
+  private cancel(pointer: Phaser.Input.Pointer) {
+    if (this.dragging?.pointerId !== pointer.id) return;
+    const key = this.dragging.key;
+    this.dragging = null;
+    this.options.restore(key);
+    this.selected = null;
+    this.options.selectionChanged(null);
+  }
+
   dispose() {
     this.scene.input?.off("pointerdown", this.down, this);
     this.scene.input?.off("pointermove", this.move, this);
     this.scene.input?.off("pointerup", this.up, this);
-    this.scene.input?.off("pointerupoutside", this.up, this);
+    this.scene.input?.off("pointerupoutside", this.cancel, this);
+    this.scene.input?.off("pointercancel", this.cancel, this);
   }
 }
 

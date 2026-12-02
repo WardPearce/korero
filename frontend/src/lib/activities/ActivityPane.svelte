@@ -159,11 +159,15 @@
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
   .game-area { display: flex; flex: 1; flex-direction: column; gap: .75rem; min-height: 0; }
   .game-area > :global(.board-frame) { min-height: min(100cqi, 60vh); }
-  .game-panel { display: grid; align-content: start; gap: .75rem; min-width: 0; }
-  .game-panel :global(.game-side) { display: grid; gap: .625rem; }
-  @container activity (min-width: 44rem) {
-    .game-area { flex-direction: row; }
-    .game-area > :global(.board-frame) { min-height: 0; }
-    .game-panel { width: clamp(14rem, 30%, 20rem); overflow: auto; }
+  .game-panel {
+    display: grid;
+    align-content: start;
+    gap: .75rem;
+    min-width: 0;
+    max-height: 18rem;
+    overflow: auto;
+    padding-top: .75rem;
+    border-top: 1px solid var(--border);
   }
+  .game-panel :global(.game-side) { display: grid; gap: .625rem; }
 </style>

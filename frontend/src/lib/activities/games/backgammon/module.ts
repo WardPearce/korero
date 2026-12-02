@@ -40,11 +40,13 @@ class BackgammonScene extends Phaser.Scene {
   private geometry = { x: 0, y: 0, column: 1, height: 1, checker: 1, trayWidth: 1 };
   private readonly lock = new InputLock();
   private selected: Location | null = null;
-  private drag: { checker: Checker; from: Location; startX: number; startY: number; moved: boolean } | null = null;
+  private drag: { checker: Checker; from: Location; pointerId: number; startX: number; startY: number; moved: boolean } | null = null;
   /** Faces shown while the dice tumble; the real values replace them when the animation ends. */
   private tumbling: [number, number] | null = null;
   private tumbleTimer: Phaser.Time.TimerEvent | null = null;
   private previousTurn: number | null = null;
+  private boardRevision = -1;
+  private controlling: boolean | undefined;
 
   constructor() { super("board"); }
 
@@ -62,10 +64,12 @@ class BackgammonScene extends Phaser.Scene {
     this.marks = this.add.graphics().setDepth(3);
     this.dice = this.add.graphics().setDepth(4);
     this.previousTurn = this.view ? backgammonTurn(this.view) : null;
+    this.boardRevision = this.context.detail().stateRevision;
+    this.controlling = this.context.detail().you.controlling;
     this.input.on("pointerdown", this.pointerDown, this);
     this.input.on("pointermove", this.pointerMove, this);
     this.input.on("pointerup", this.pointerUp, this);
-    this.input.on("pointerupoutside", this.pointerUp, this);
+    this.input.on("pointerupoutside", this.cancelDrag, this);
     this.layout(this.scale.width, this.scale.height);
     bindScene(this, this.context, {
       update: (update) => this.receive(update),
@@ -264,7 +268,7 @@ class BackgammonScene extends Phaser.Scene {
   }
 
   private pointerDown(pointer: Phaser.Input.Pointer) {
-    if (this.lock.locked) return;
+    if (this.lock.locked || this.drag || !pointer.primaryDown) return;
     const area = this.diceArea();
     const view = this.view;
     if (view && Math.abs(pointer.x - area.x) < area.width / 2 && Math.abs(pointer.y - area.y) < area.height / 2 &&
@@ -286,12 +290,12 @@ class BackgammonScene extends Phaser.Scene {
     this.select(location);
     const stack = this.checkers.get(location)!;
     const checker = stack.findLast((entry) => entry.side === this.viewer);
-    if (checker) this.drag = { checker, from: location, startX: pointer.x, startY: pointer.y, moved: false };
+    if (checker) this.drag = { checker, from: location, pointerId: pointer.id, startX: pointer.x, startY: pointer.y, moved: false };
   }
 
   private pointerMove(pointer: Phaser.Input.Pointer) {
     const drag = this.drag;
-    if (!drag || !pointer.isDown) return;
+    if (!drag || drag.pointerId !== pointer.id || !pointer.isDown) return;
     if (!drag.moved && Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) < 6 * this.ratio) return;
     drag.moved = true;
     this.tweens.killTweensOf(drag.checker);
@@ -300,12 +304,24 @@ class BackgammonScene extends Phaser.Scene {
 
   private pointerUp(pointer: Phaser.Input.Pointer) {
     const drag = this.drag;
+    if (!drag || drag.pointerId !== pointer.id) return;
     this.drag = null;
-    if (!drag?.moved) return;
+    if (pointer.wasCanceled) {
+      this.sync([], false);
+      return;
+    }
+    if (!drag.moved) return;
     const target = this.locationAt(pointer.x, pointer.y);
     const step = target !== null ? this.stepBetween(drag.from, target) : undefined;
     if (step) this.play(step);
     else this.sync([], true);
+  }
+
+  private cancelDrag(pointer: Phaser.Input.Pointer) {
+    if (this.drag?.pointerId !== pointer.id) return;
+    this.drag = null;
+    this.selected = null;
+    this.sync([], false);
   }
 
   private select(location: Location | null) {
@@ -316,8 +332,8 @@ class BackgammonScene extends Phaser.Scene {
 
   private play(step: Step) {
     this.selected = null;
-    // Show the move at once; the server's state confirms or undoes it.
-    this.sync([{ ...step, side: this.viewer }], true);
+    // Only the authoritative position is reconciled. An optimistic move here would immediately be
+    // trimmed back to the old counts by sync(), and the confirmed event provides the animation.
     this.send({ type: "move", from: step.from, to: step.to, die: step.die });
   }
 
@@ -424,8 +440,17 @@ class BackgammonScene extends Phaser.Scene {
   }
 
   private receive({ detail, events, live }: ActivityUpdate<BackgammonView>) {
+    // Lobby, spectator and connection revisions do not alter the board. Leave an active gesture alone.
+    if (live && detail.stateRevision === this.boardRevision && detail.you.controlling === this.controlling && !events.length) return;
+    this.boardRevision = detail.stateRevision;
+    this.controlling = detail.you.controlling;
     this.selected = null;
     this.drag = null;
+    if (!live) {
+      this.tumbleTimer?.remove();
+      this.tumbleTimer = null;
+      this.tumbling = null;
+    }
     const steps: (Step & { side: 0 | 1 })[] = [];
     if (live) {
       for (const event of events) {
@@ -465,8 +490,7 @@ class BackgammonScene extends Phaser.Scene {
     const turn = detail.view ? backgammonTurn(detail.view) : null;
     if (live && !detail.result && turnArrived(this.previousTurn, turn, detail.you.seat)) this.context.sound("turn");
     this.previousTurn = turn;
-    // The viewer's own confirmed steps were already shown, so only the opponent's are replayed.
-    this.sync(steps.filter((step) => step.side !== detail.you.seat || !detail.you.controlling), live);
+    this.sync(steps, live);
   }
 }
 

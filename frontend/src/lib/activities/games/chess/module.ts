@@ -42,6 +42,8 @@ class ChessScene extends Phaser.Scene {
   private clockTimer: ReturnType<typeof setTimeout> | undefined;
   private warned = false;
   private textureSize = 0;
+  private boardRevision = -1;
+  private controlling: boolean | undefined;
 
   constructor() { super("board"); }
 
@@ -69,7 +71,7 @@ class ChessScene extends Phaser.Scene {
     this.highlights = this.add.graphics();
     this.pieceInput = new PieceInput<string>(this, {
       lock: this.lock,
-      dragThreshold: 6 * this.ratio,
+      dragThreshold: () => 6 * this.ratio,
       pieceAt: (x, y) => {
         if (!this.canMove()) return null;
         const square = this.squareAt(x, y);
@@ -86,6 +88,8 @@ class ChessScene extends Phaser.Scene {
       restore: (square) => this.place(square, true),
     });
     this.previousTurn = this.view ? chessTurn(this.view) : null;
+    this.boardRevision = this.context.detail().stateRevision;
+    this.controlling = this.context.detail().you.controlling;
     this.layout(this.scale.width, this.scale.height);
     this.scheduleClockWarning();
     bindScene(this, this.context, {
@@ -268,7 +272,8 @@ class ChessScene extends Phaser.Scene {
     const towardsCentre = target.y < this.grid.layout.y + this.grid.layout.height / 2 ? 1 : -1;
     const container = this.add.container(0, 0).setDepth(10);
     const backdrop = this.add.rectangle(0, 0, this.scale.width, this.scale.height, 0x000000, 0.35).setOrigin(0).setInteractive();
-    backdrop.on("pointerdown", () => {
+    backdrop.on("pointerdown", (pointer: Phaser.Input.Pointer, x: number, y: number, event: Phaser.Types.Input.EventData) => {
+      event.stopPropagation();
       this.closePromotion();
       this.sync([], true);
     });
@@ -293,12 +298,23 @@ class ChessScene extends Phaser.Scene {
   }
 
   private receive({ detail, events, live }: ActivityUpdate<ChessView>) {
+    // A spectator joining or a seat reconnecting must not cancel a drag or promotion choice.
+    if (live && detail.stateRevision === this.boardRevision && detail.you.controlling === this.controlling && !events.length) {
+      this.scheduleClockWarning();
+      return;
+    }
+    this.boardRevision = detail.stateRevision;
+    this.controlling = detail.you.controlling;
     this.closePromotion();
     this.pieceInput.clear();
     const view = detail.view;
     const flipped = view ? this.myColour() === "b" : false;
     if (flipped !== this.grid.flipped) {
       this.layout(this.scale.width, this.scale.height);
+    }
+    if (this.promotion) {
+      this.closePromotion();
+      this.sync([], true);
     }
     const moves: { from: string; to: string }[] = [];
     if (live) {
