@@ -54,7 +54,6 @@ async function startTicTacToe(alice: Socket, bob: Socket) {
   await bob.rpc<Detail>("activity.join", { activityId: created.id });
   await alice.rpc("activity.ready", { activityId: created.id, ready: true });
   await bob.rpc("activity.ready", { activityId: created.id, ready: true });
-  await alice.rpc("activity.start", { activityId: created.id });
   return until(() => latest(alice, created.id), (detail) => detail?.phase === "playing") as Promise<Detail>;
 }
 

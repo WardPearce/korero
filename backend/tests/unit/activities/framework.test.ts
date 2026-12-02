@@ -66,7 +66,6 @@ function started(manager: ActivityManager) {
   const session = manager.create("room", "counting", alice, { target: 10 });
   manager.mutate(session, (at) => session.join(bob.accountId, bob.displayName, bob.connectionId, at));
   manager.mutate(session, (at) => { session.setReady("alice", true, at); session.setReady("bob", true, at); });
-  manager.mutate(session, (at) => session.start(at));
   return session;
 }
 
@@ -107,8 +106,9 @@ describe("activity framework", () => {
     manager.mutate(session, (at) => session.join("bob", "Bob", "c-bob", at));
     expect(session.startBlocker()).toBe("notReady");
     expect(() => session.start(now)).toThrow("ready");
-    manager.mutate(session, (at) => { session.setReady("alice", true, at); session.setReady("bob", true, at); });
-    manager.mutate(session, (at) => session.start(at));
+    manager.mutate(session, (at) => session.setReady("alice", true, at));
+    expect(session.phase).toBe("lobby");
+    manager.mutate(session, (at) => session.setReady("bob", true, at));
     expect(session.phase).toBe("playing");
     expect(() => session.join("carol", "Carol", "c-carol", now)).toThrow("already started");
   });

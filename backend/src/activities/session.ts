@@ -150,7 +150,9 @@ export class ActivitySession {
     if (this.phase !== "lobby") fail("CONFLICT");
     if (this.seats[seat]!.ready === ready) return;
     this.seats[seat]!.ready = ready;
-    this.bump(now);
+    // Everyone ready with enough players starts the game without another request.
+    if (this.startBlocker() === null) this.start(now);
+    else this.bump(now);
   }
 
   /** Why the lobby cannot start yet, or null when it can. */

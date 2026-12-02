@@ -76,10 +76,8 @@
         <Eye size={16} aria-hidden="true" /> {$_("activities.lobby.watch")}
       </Button>
     {/if}
-    {#if detail.permissions.configure}
-      <Button size="lg" disabled={busy || !detail.permissions.start} onclick={() => { gameAudio.unlock(); void activities.start(); }}>
-        {$_("activities.lobby.start")}
-      </Button>
+    {#if detail.permissions.configure && detail.startBlocker}
+      <p class="field-hint" role="status">{$_("activities.lobby.waitingForPlayers")}</p>
     {/if}
   </div>
   {#if blocker}<p class="field-hint" role="status">{blocker}</p>
