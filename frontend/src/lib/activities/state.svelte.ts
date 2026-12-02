@@ -1,0 +1,163 @@
+import { createContext } from "svelte";
+import type { ActivityOperation } from "korero-chat/source";
+import { activityRequest, messageFrom, type ActivityDetail, type VoiceState } from "#lib/connection/client";
+import { activityTurn, gameClient } from "./catalog";
+
+export interface ActivityHost {
+  /** The connection in a voice channel, which may belong to a server other than the focused one. */
+  voice(): { origin: string; view: VoiceState } | undefined;
+  focusedOrigin(): string;
+  /** Whether a server advertises activities. */
+  supported(origin: string): boolean;
+  roomView(): string;
+  showActivity(): void;
+  showChat(): void;
+}
+
+/**
+ * The app's view of activities: which one this device takes part in, the requests it can make, and whether the
+ * activity or chat fills the channel content pane. Activities belong to the voice channel the user is in, so they
+ * follow the voice connection rather than the focused server.
+ */
+export class ActivityController {
+  browserOpen = $state(false);
+  /** The leave confirmation, shown when leaving would forfeit a running game. */
+  confirmLeave = $state(false);
+  error = $state("");
+  /** The request in flight, such as `activity.start`, so its button can show progress. */
+  busy = $state("");
+  /** A channel whose activity opens once this device has joined its voice channel. */
+  pendingChannel = $state<string | null>(null);
+
+  constructor(private readonly host: ActivityHost) {}
+
+  /** The voice connection, when it is online on a server with activities. */
+  get scope() {
+    const voice = this.host.voice();
+    const snapshot = voice?.view.snapshot;
+    if (!voice || voice.view.phase !== "online" || !snapshot?.channelId || !this.host.supported(voice.origin)) return undefined;
+    const channel = snapshot.channels.find(({ id }) => id === snapshot.channelId);
+    if (!channel) return undefined;
+    return { origin: voice.origin, connectionId: snapshot.connectionId, channel, snapshot, view: voice.view };
+  }
+
+  /** The activity this device plays in or watches. */
+  get detail(): ActivityDetail | null {
+    const scope = this.scope;
+    const detail = scope?.view.activity;
+    return detail && detail.channelId === scope.channel.id ? detail : null;
+  }
+
+  /** The activity running in the voice channel, whether or not this device has joined it. */
+  get channelActivity() {
+    const scope = this.scope;
+    return scope?.snapshot.activities?.find(({ channelId }) => channelId === scope.channel.id) ?? null;
+  }
+
+  get games() {
+    return this.scope?.snapshot.activityGames ?? [];
+  }
+
+  /**
+   * The activity fills the content pane: it is open, the voice server is the one in view, and there is an activity
+   * to show, either one this device joined or one in the channel it can join or watch.
+   */
+  get visible() {
+    return this.host.roomView() === "activity" && this.host.focusedOrigin() === this.scope?.origin && Boolean(this.detail ?? this.channelActivity);
+  }
+
+  /** It is this viewer's turn in the running game. */
+  get myTurn() {
+    const detail = this.detail;
+    return Boolean(detail && detail.you.seat !== null && detail.you.controlling && activityTurn(detail) === detail.you.seat);
+  }
+
+  /** Whether the client can draw this game at the version the server runs. */
+  playable(gameId: string, version: number) {
+    return gameClient(gameId)?.version === version;
+  }
+
+  /** Opens the activity pane, or the browser when nothing is running here yet. */
+  openFromToolbar() {
+    this.error = "";
+    if (this.detail || this.channelActivity) this.host.showActivity();
+    else this.browserOpen = true;
+  }
+
+  open() { this.host.showActivity(); }
+  backToChat() { this.host.showChat(); }
+
+  /** Sends a request from the voice connection, tracking progress and errors for the UI. */
+  async run<T = unknown>(kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+    const scope = this.scope;
+    if (!scope || this.busy) return undefined;
+    this.busy = kind;
+    this.error = "";
+    try {
+      return await activityRequest<T>(scope.origin, scope.connectionId, kind, payload);
+    } catch (error) {
+      this.error = messageFrom(error);
+      return undefined;
+    } finally {
+      this.busy = "";
+    }
+  }
+
+  async create(gameId: string, settings: Record<string, unknown>) {
+    const scope = this.scope;
+    if (!scope) return false;
+    const created = await this.run("activity.create", { channelId: scope.channel.id, gameId, settings });
+    if (!created) return false;
+    this.browserOpen = false;
+    this.host.showActivity();
+    return true;
+  }
+
+  async join(activityId: string, as: "player" | "spectator") {
+    const joined = await this.run(as === "player" ? "activity.join" : "activity.spectate", { activityId });
+    if (joined) this.host.showActivity();
+    return Boolean(joined);
+  }
+
+  /** Leaves the activity. While a game runs, asks first, because leaving forfeits. */
+  async leave(confirmed = false) {
+    const detail = this.detail;
+    if (!detail) return;
+    if (!confirmed && detail.phase === "playing" && detail.you.seat !== null) {
+      this.confirmLeave = true;
+      return;
+    }
+    this.confirmLeave = false;
+    if (await this.run("activity.leave", { activityId: detail.id }) !== undefined) this.host.showChat();
+  }
+
+  ready(ready: boolean) { return this.withActivity("activity.ready", { ready }); }
+  start() { return this.withActivity("activity.start"); }
+  configure(settings: Record<string, unknown>) { return this.withActivity("activity.configure", { settings }); }
+  rematch() { return this.withActivity("activity.rematch"); }
+  end() { return this.withActivity("activity.end"); }
+
+  /** A game action. Rejections are thrown so the board can restore the authoritative state. */
+  async act(action: unknown, stateRevision?: number) {
+    const scope = this.scope;
+    const detail = this.detail;
+    if (!scope || !detail) throw new Error("This activity is no longer open.");
+    await activityRequest(scope.origin, scope.connectionId, "activity.action",
+      { activityId: detail.id, revision: stateRevision ?? detail.stateRevision, action });
+  }
+
+  /** Fetches the full state, after a rejected action or a missed update. */
+  async resync() {
+    const scope = this.scope;
+    const detail = this.detail;
+    if (!scope || !detail) return;
+    await activityRequest(scope.origin, scope.connectionId, "activity.state.get", { activityId: detail.id });
+  }
+
+  private withActivity(kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+    const detail = this.detail;
+    return detail ? this.run(kind, { activityId: detail.id, ...payload }) : Promise.resolve(undefined);
+  }
+}
+
+export const [getActivities, setActivities] = createContext<ActivityController>();

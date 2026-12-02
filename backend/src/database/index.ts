@@ -45,14 +45,17 @@ export function sortRoles(rows: readonly { id: Role; rank: number }[]) {
 }
 export const permissions = ["join", "speak", "text", "createChannels", "editChannels", "deleteChannels", "move", "mute", "kick",
   "ban", "manageRoles", "manageInvitations", "manageSettings", "viewAdmin", "attachFiles", "sendDirectMessages",
-  "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages", "manageEmojis"] as const;
+  "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages", "manageEmojis",
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities"] as const;
 export type Permission = typeof permissions[number];
 export const channelPermissions = ["join", "speak", "text", "deleteChannels", "mute",
-  "attachFiles", "shareScreen", "useCamera", "whisper", "pinMessages"] as const;
+  "attachFiles", "shareScreen", "useCamera", "whisper", "pinMessages",
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities"] as const;
 export const inheritedChannelPermissions = [...channelPermissions, "createChannels", "editChannels", "removeChannels", "move"] as const;
-export const memberPermissions = ["join", "speak", "text", "attachFiles", "sendDirectMessages", "shareScreen", "useCamera", "whisper"] as const;
+export const memberPermissions = ["join", "speak", "text", "attachFiles", "sendDirectMessages", "shareScreen", "useCamera", "whisper",
+  "startActivities", "joinActivities", "spectateActivities"] as const;
 export const defaultPermissions: Record<typeof roles[number], readonly Permission[]> = {
-  Guest: ["join"], Member: memberPermissions, Moderator: [...memberPermissions, "move", "mute", "kick", "manageInvitations", "pinMessages"],
+  Guest: ["join"], Member: memberPermissions, Moderator: [...memberPermissions, "move", "mute", "kick", "manageInvitations", "pinMessages", "manageActivities"],
   Administrator: permissions, Owner: permissions,
 };
 

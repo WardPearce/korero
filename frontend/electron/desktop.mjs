@@ -22,6 +22,8 @@ const mediaOperations = new Set([
   "media.capabilities", "media.transport.create", "media.transport.connect", "media.transport.close", "media.producers",
   "media.producer.create", "media.producer.close", "media.consumer.create", "media.consumer.resume", "media.consumer.close",
 ]);
+const activityOperations = new Set(["activity.list", "activity.create", "activity.join", "activity.spectate", "activity.leave",
+  "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.rematch", "activity.end"]);
 const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove"]);
 const identityPaths = new Map([
   ["login", "/api/v1/auth/identity/login"], ["register", "/api/v1/auth/register"], ["bootstrap", "/api/v1/admin/bootstrap"],
@@ -236,6 +238,12 @@ export class Desktop {
           }
           return wire.rpc(kind, payload);
         });
+      }
+      case "activity_request": {
+        if (!activityOperations.has(kind) || typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+          throw new Error("Unsupported activity operation.");
+        }
+        return this.#connection(connectionId).activityRequest(connectionId, kind, payload);
       }
       case "configure_shortcuts": return this.#shortcuts.configure(args.shortcuts, (payload) => this.emit("korero:shortcut", payload));
       default: throw new Error("Unsupported desktop operation.");

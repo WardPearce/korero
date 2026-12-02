@@ -4,7 +4,8 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
-  import { AudioLines, Headphones, Keyboard, Radio, SlidersHorizontal } from "@lucide/svelte";
+  import { AudioLines, Gamepad2, Headphones, Keyboard, Radio, SlidersHorizontal } from "@lucide/svelte";
+  import GameVolumeFields from "#lib/activities/GameVolumeFields.svelte";
   import { onMount } from "svelte";
   import AudioDeviceFields from "#lib/components/media/AudioDeviceFields.svelte";
   import AudioLevel from "#lib/components/media/AudioLevel.svelte";
@@ -301,6 +302,13 @@
           </div>
         {/each}
       </div>
+    </section>
+
+    <!-- Game volume works without voice audio, so it is available on every platform. -->
+    <section class="settings-card" aria-labelledby="audio-games">
+      <h2 id="audio-games"><Gamepad2 size={16} aria-hidden="true" /> {$_("settings.audio.gameAudio")}</h2>
+      <p class="field-hint">{$_("settings.audio.gameAudioHint")}</p>
+      <GameVolumeFields />
     </section>
 
   </div>

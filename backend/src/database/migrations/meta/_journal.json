@@ -225,6 +225,13 @@
       "when": 1796127854430,
       "tag": "0031_direct_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796186706902,
+      "tag": "0032_activity_permissions",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ import { ChatMessages } from "./chat/messages";
 import { activeRequests, authenticationTimeoutMs, probeIntervalSeconds, probeTimeoutMs, replayByteLimit, replyWindow } from "./constants";
 import { Hub } from "./hub";
 import { handleRequest } from "./requests";
+import { Activities } from "./services/activities";
 import { Administration } from "./services/administration";
 import { ChannelPermissions } from "./services/channel-permissions";
 import { Channels } from "./services/channels";
@@ -45,6 +46,7 @@ export class Realtime {
   readonly emojis: Emojis;
   readonly direct: Direct;
   readonly voiceMedia: VoiceMedia;
+  readonly activities: Activities;
   private readonly requestRate: RateLimit;
   private readonly timer: ReturnType<typeof setInterval>;
   /** Seconds since the last once-a-minute sweep. */
@@ -63,6 +65,7 @@ export class Realtime {
     this.emojis = new Emojis(hub);
     this.direct = new Direct(hub);
     this.voiceMedia = new VoiceMedia(hub);
+    this.activities = new Activities(hub);
     this.requestRate = new RateLimit(config.limits.websocket_requests_per_minute);
     limitAuditInserts(db, config.limits.audit_events);
     this.timer = setInterval(() => this.sweep(), 1000);
@@ -150,6 +153,7 @@ export class Realtime {
 
   async close() {
     clearInterval(this.timer);
+    this.activities.close();
     this.hub.messageSearch.close();
     const sockets = this.hub.connections.sockets;
     for (const peer of sockets.values()) {
@@ -269,6 +273,7 @@ export class Realtime {
         if (this.tick % 5 === 0) this.checkIdle(peer, now);
       }
     }
+    this.activities.sweep();
     this.tick++;
     const everyMinute = this.tick === 60;
     this.auth.sweep(now, everyMinute);

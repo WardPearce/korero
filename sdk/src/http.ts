@@ -12,7 +12,8 @@ export type ApiResult<T> =
   | { data: null; error: { status: number; value: unknown }; status: number };
 
 export type ChannelPermission = "join" | "speak" | "text" | "deleteChannels" | "mute" |
-  "attachFiles" | "shareScreen" | "useCamera" | "whisper" | "pinMessages";
+  "attachFiles" | "shareScreen" | "useCamera" | "whisper" | "pinMessages" |
+  "startActivities" | "joinActivities" | "spectateActivities" | "manageActivities";
 export type Permission = ChannelPermission | "createChannels" | "editChannels" | "move" | "kick" |
   "ban" | "manageRoles" | "manageInvitations" | "manageSettings" | "viewAdmin" | "sendDirectMessages" | "removeChannels" | "manageEmojis";
 

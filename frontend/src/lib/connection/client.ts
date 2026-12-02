@@ -1,5 +1,5 @@
 import { t } from "#lib/i18n";
-import { createApi, type DirectOperation, type Message, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type RelayResponse, type SearchCursor, type VoiceState } from "korero-chat/source";
+import { activityActionId, createApi, type ActivityOperation, type DirectOperation, type Message, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type RelayResponse, type SearchCursor, type VoiceState } from "korero-chat/source";
 import { browserSessions } from "./browser-session";
 import { call, desktopApp, watchDesktop } from "./platform";
 
@@ -9,6 +9,7 @@ export {
   type DirectMessageReference, type Member, type MemberRequest, type Message, type MessageReaction, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type Poke,
   type ReplyPreview, type SearchCursor, type TypingEntry, typingExpiryMs,
   type RelayResponse, type ScreenShare, type ServerInfo, type Snapshot, type VoiceState,
+  type ActivityDetail, type ActivityGame, type ActivityGameEvent, type ActivityResult, type ActivitySetting, type ActivitySummary,
 } from "korero-chat/source";
 export { call, desktopApp } from "./platform";
 
@@ -50,6 +51,20 @@ export async function sendTyping(origin: string, connectionId: string, target: {
   const session = browserSessions.session(origin);
   if (session.connectionId !== connectionId) throw new Error(t("errors.connectionChanged"));
   return session.typing(target);
+}
+
+/**
+ * Sends an activity request from one connection. Actions get a fresh ID so a retried request is never applied twice.
+ * On the desktop the request goes through the main process, which only accepts activity operations.
+ */
+export function activityRequest<T>(origin: string, connectionId: string, kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+  const body = kind === "activity.action" && !payload.actionId ? { ...payload, actionId: activityActionId() } : payload;
+  if (desktopApp()) return call<T>("activity_request", { origin, connectionId, kind, payload: body });
+  try {
+    return browserSessions.session(origin).activityRequest<T>(connectionId, kind, body);
+  } catch (error) {
+    return Promise.reject(error);
+  }
 }
 
 /** Starts the signed-in session for a server prepared with `browserSessions.select` or `prepare_server`. */

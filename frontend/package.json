@@ -49,6 +49,7 @@
     "korero-chat": "workspace:*",
     "mediasoup-client": "3.26.0",
     "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
+    "phaser": "4.2.1",
     "svelte": "5.59.2",
     "svelte-infinite-loading": "2.0.0",
     "tailwind-merge": "^3.7.1",

@@ -6,6 +6,8 @@ import { createApi } from "./http.js";
 import { Channel, ChannelMessage, type ChannelOptions } from "./channel.js";
 import type { DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
 import { webTransport, type ServerSocket, type Transport } from "./transport.js";
+import { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, newerActivity, type ActivityCloseReason, type ActivityDetail,
+  type ActivityGame, type ActivityOperation, type ActivitySummary } from "./activities.js";
 
 type Credentials = { accessToken: string; refreshToken: string; accessExpiresAt: number };
 type Frame = { version: 1; type: string; id: number; success: boolean; payload: unknown; error?: unknown };
@@ -53,6 +55,9 @@ export interface ClientEvents {
   poke: Poke;
   /** Another account is typing in a followed channel or a direct conversation. */
   typing: TypingEntry;
+  /** The activity this connection plays in or watches changed, or null once it has left or the activity closed. */
+  activity: ActivityDetail | null;
+  activityClosed: { activityId: string; channelId: string; reason: ActivityCloseReason };
   raw: { type: string; payload: unknown };
 }
 
@@ -109,8 +114,57 @@ export class KoreroClient {
   private viewedChannelId: string | null = null;
   private viewRequest?: { channelId: string | null };
   private loadedHistory = new Map<string, ChannelHistory>();
+  private activityDetail: ActivityDetail | null = null;
 
   private closed = false;
+
+  /** Game activities in voice channels. Every method acts through the signed-in connection. */
+  readonly activities = {
+    /** The server's games and the activities in channels this account can see. */
+    list: () => this.rpc<{ games: ActivityGame[]; activities: ActivitySummary[] }>("activity.list"),
+    /** Starts a lobby in the voice channel this connection is in and takes the first seat. */
+    create: async (options: { gameId: string; channelId: string; settings?: Record<string, unknown> }) =>
+      this.activityHandle(await this.rpc<ActivityDetail>("activity.create", options)),
+    join: async (activityId: string) => this.activityHandle(await this.rpc<ActivityDetail>("activity.join", { activityId })),
+    spectate: async (activityId: string) => this.activityHandle(await this.rpc<ActivityDetail>("activity.spectate", { activityId })),
+    /** Fetches the full current state, for recovering after a missed update. */
+    state: async (activityId: string) => this.acceptActivity(await this.rpc<ActivityDetail>("activity.state.get", { activityId })),
+    current: () => this.activityDetail,
+  };
+
+  private activityHandle(detail: ActivityDetail) {
+    this.acceptActivity(detail);
+    return new ActivityHandle(detail.id, this);
+  }
+
+  /** Keeps the newest snapshot of the current activity and tells listeners. */
+  private acceptActivity(detail: ActivityDetail) {
+    const next = newerActivity(this.activityDetail, detail);
+    if (next !== this.activityDetail) {
+      this.activityDetail = next;
+      this.show();
+      this.emit("activity", next);
+    }
+    return this.activityDetail!;
+  }
+
+  private dropActivity(activityId: string) {
+    if (this.activityDetail?.id !== activityId) return;
+    this.activityDetail = null;
+    this.show();
+    this.emit("activity", null);
+  }
+
+  /** Sends an activity request from the named connection, applying any state it returns. */
+  async activityRequest<T>(connectionId: string, kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+    if (this.snapshot?.connectionId !== connectionId) throw new Error("The server connection changed.");
+    if (!activityOperations.includes(kind)) throw new Error("Unsupported activity operation.");
+    const body = kind === "activity.action" && !payload.actionId ? { ...payload, actionId: activityActionId() } : payload;
+    const result = await this.rpc<T>(kind, body);
+    if (isActivityDetail(result) && this.snapshot?.connectionId === connectionId) this.acceptActivity(result);
+    if (kind === "activity.leave" && typeof payload.activityId === "string") this.dropActivity(payload.activityId);
+    return result;
+  }
 
   constructor(origin: string, options: SessionOptions = {}) {
     const url = new URL(origin);
@@ -518,7 +572,8 @@ export class KoreroClient {
       if (!history.request || history.next !== undefined) channelHistory[id] = history.next !== null;
     }
     this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, channelHistory, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
-      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
+      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, activity: this.activityDetail,
+      voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
   }
 
   private reviseMessages(channelId?: string) {
@@ -542,6 +597,21 @@ export class KoreroClient {
       void this.rpc<Snapshot>("state.get").then((state) => {
         if (socket === this.socket) this.showSnapshot(state);
       }).catch(() => {});
+    } else if (type === "activity.created" || type === "activity.updated" || type === "activity.closed") {
+      this.snapshot = { ...snapshot, activities: applyActivitySummary(snapshot.activities, type, payload) };
+      if (type === "activity.closed") {
+        const closed = payload as { activityId: string; channelId: string; reason: ActivityCloseReason };
+        this.emit("activityClosed", closed);
+        if (this.activityDetail?.id === closed.activityId) {
+          this.dropActivity(closed.activityId);
+          return;
+        }
+      }
+      this.show();
+    } else if (type === "activity.state") {
+      if (isActivityDetail(payload)) this.acceptActivity(payload);
+    } else if (type === "activity.left") {
+      this.dropActivity((payload as { activityId: string }).activityId);
     } else if (type === "emoji.updated") {
       const emoji = payload as CustomEmoji;
       this.changeCustomEmoji(emoji.id, emoji);
@@ -815,6 +885,7 @@ export class KoreroClient {
     this.lastPoke = undefined;
     this.lastMention = undefined;
     this.typingEntries = [];
+    this.activityDetail = null;
     this.viewedChannelId = null;
     this.viewRequest = undefined;
     this.loadedHistory.clear();
@@ -830,5 +901,43 @@ export class KoreroClient {
     this.credentials = undefined;
     this.update(offline);
     if (token) await this.post("/api/v1/auth/logout", undefined, token).catch(() => {});
+  }
+}
+
+/** One activity this client takes part in. Requests go through the client's connection; the server stays authoritative. */
+export class ActivityHandle<View = unknown, Action = unknown> {
+  constructor(readonly id: string, private readonly client: KoreroClient) {}
+
+  /** The latest state, or null once this connection has left the activity. */
+  get detail() {
+    const current = this.client.activities.current();
+    return current?.id === this.id ? current as ActivityDetail<View> : null;
+  }
+
+  private request<T = unknown>(kind: ActivityOperation, payload: Record<string, unknown> = {}) {
+    const connectionId = this.client.connectionId;
+    if (!connectionId) return Promise.reject(new Error("Connect to a server first."));
+    return this.client.activityRequest<T>(connectionId, kind, { activityId: this.id, ...payload });
+  }
+
+  ready(ready = true) { return this.request("activity.ready", { ready }); }
+  start() { return this.request("activity.start"); }
+  configure(settings: Record<string, unknown>) { return this.request("activity.configure", { settings }); }
+  rematch() { return this.request("activity.rematch"); }
+  leave() { return this.request("activity.leave"); }
+  end() { return this.request("activity.end"); }
+
+  /** Sends a game action against the latest state the client has seen. A stale board is rejected with `CONFLICT`. */
+  sendAction(action: Action) {
+    const detail = this.detail;
+    if (!detail) return Promise.reject(new Error("This activity is no longer open."));
+    return this.request<{ revision: number }>("activity.action", { revision: detail.stateRevision, actionId: activityActionId(), action });
+  }
+
+  /** Calls `listener` with each new state of this activity. Returns a function that stops listening. */
+  onState(listener: (detail: ActivityDetail<View>) => void) {
+    const handle = (detail: ActivityDetail | null) => { if (detail?.id === this.id) listener(detail as ActivityDetail<View>); };
+    this.client.on("activity", handle);
+    return () => { this.client.off("activity", handle); };
   }
 }

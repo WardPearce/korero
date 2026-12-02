@@ -15,6 +15,9 @@
   import { getWorkspace, type ChannelPlacement } from "#lib/workspace";
   import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { outranks } from "#lib/permissions";
+  import ActivityChannelItem from "#lib/activities/ActivityChannelItem.svelte";
+  import ActivityToolbarButton from "#lib/activities/ActivityToolbarButton.svelte";
+  import { getActivities } from "#lib/activities/state.svelte";
 
   let { onjoin, oncreate, onedit, ondelete, onfooter }: {
     onjoin: (channel: Channel) => void;
@@ -25,6 +28,7 @@
   } = $props();
 
   const workspace = getWorkspace();
+  const activities = getActivities();
   const view = $derived(workspace.view);
   const pending = $derived(workspace.pending);
   let search = $state("");
@@ -214,6 +218,25 @@
     else setTimeout(() => { if (preview === shown) preview = null; }, 3000);
   }
 
+  function activitiesIn(channelId: string) {
+    return snapshot?.activities?.filter((activity) => activity.channelId === channelId) ?? [];
+  }
+
+  /** Accounts seated in an activity in this channel, for a small indicator beside their names. */
+  function playersIn(channelId: string) {
+    return new Set(activitiesIn(channelId).flatMap(({ players }) => players.map(({ accountId }) => accountId)));
+  }
+
+  /** Opens the activity, joining its voice channel first when needed; joining never takes a seat by itself. */
+  function openActivity(channel: Channel) {
+    if (snapshot?.channelId === channel.id) {
+      activities.open();
+      return;
+    }
+    activities.pendingChannel = channel.id;
+    onjoin(channel);
+  }
+
   function membersIn(channelId: string) {
     return snapshot?.channelMembers?.[channelId] ?? (snapshot?.channelId === channelId ? snapshot?.members ?? [] : []);
   }
@@ -395,7 +418,9 @@
 {#snippet channelRow(channel: Channel, depth: number, nested: boolean)}
   {@const children = nested ? channelsByParent.get(channel.id) ?? [] : []}
   {@const members = membersIn(channel.id)}
-  {@const expandable = children.length > 0 || members.length > 0}
+  {@const channelActivities = activitiesIn(channel.id)}
+  {@const playing = channelActivities.length ? playersIn(channel.id) : undefined}
+  {@const expandable = children.length > 0 || members.length > 0 || channelActivities.length > 0}
   {@const isSelected = currentChannel?.id === channel.id}
   {@const hiddenMembers = expandable && collapsed.includes(channel.id) ? membersBeneath(channel.id) : []}
   {@const image = channel.backgroundImageUrl?.startsWith("https://") ? channel.backgroundImageUrl : null}
@@ -454,10 +479,17 @@
       <ul class="member-list" aria-label={$_("channelPane.membersIn", { name: channel.name })}>
         {#each members as member (member.connectionId)}
           {@const movable = movableMembers.get(member.connectionId) === channel.id}
-          <ChannelMember {channel} {member} selected={selectedMembers.has(member.connectionId)}
+          <ChannelMember {channel} {member} selected={selectedMembers.has(member.connectionId)} playing={playing?.has(member.accountId)}
             onToggleSelection={movable ? () => toggleMemberSelection(channel, member) : undefined}
             onDragStart={movable || isSelf(channel, member) ? (event) => startMemberDrag(event, channel, member) : undefined}
             onDragEnd={endDrag} />
+        {/each}
+      </ul>
+    {/if}
+    {#if channelActivities.length && !collapsed.includes(channel.id)}
+      <ul class="member-list" aria-label={$_("activities.activities")}>
+        {#each channelActivities as activity (activity.id)}
+          <ActivityChannelItem {activity} {channel} inChannel={snapshot?.channelId === channel.id} onopen={() => openActivity(channel)} />
         {/each}
       </ul>
     {/if}
@@ -550,6 +582,7 @@
       {/snippet}</Tooltip>
     {/if}
     <div class="contents" bind:this={workspace.screenShareControlsTarget}></div>
+    {#if !workspace.mobileVoice && activities.scope?.origin === workspace.serverOrigin}<ActivityToolbarButton />{/if}
   </div>
 </aside>
 

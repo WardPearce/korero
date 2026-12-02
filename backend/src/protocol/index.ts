@@ -166,6 +166,8 @@ const channelDetails = {
 const directAccount = { accountId: id };
 const directCursor = object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) });
 export const pokeMaxLength = 200;
+const activityId = object({ activityId: id });
+const activityGameId = t.String({ pattern: "^[a-z0-9-]{1,32}$" });
 const base64url = (minLength: number, maxLength = minLength) => t.String({ minLength, maxLength, pattern: "^[A-Za-z0-9_-]+$" });
 export const payloads = {
   "connection.authenticate": object({ ticket: token, versions: list(int(1, 100000), 16, 1) }),
@@ -226,6 +228,19 @@ export const payloads = {
   "direct.ack": object({ ids: list(id, 100, 1) }),
   "chat.typing": t.Union([object({ channelId: id }), object({ accountId: id })]),
   "direct.poke": object({ ...directAccount, message: optional(t.String({ maxLength: pokeMaxLength, pattern: "^[^\\u0000-\\u001f\\u007f]*$" })) }),
+  "activity.list": empty,
+  "activity.create": object({ channelId: id, gameId: activityGameId, settings: optional(t.Unknown()) }),
+  "activity.join": activityId,
+  "activity.spectate": activityId,
+  "activity.leave": activityId,
+  "activity.configure": object({ activityId: id, settings: t.Unknown() }),
+  "activity.ready": object({ activityId: id, ready: t.Boolean() }),
+  "activity.start": activityId,
+  "activity.action": object({ activityId: id, revision: int(0, Number.MAX_SAFE_INTEGER),
+    actionId: t.String({ pattern: "^[A-Za-z0-9_-]{8,64}$" }), action: t.Unknown() }),
+  "activity.state.get": activityId,
+  "activity.rematch": activityId,
+  "activity.end": activityId,
   "media.capabilities": object({ kind: optional(t.Literal("video")) }),
   "media.transport.create": object({ direction: t.UnionEnum(["send", "receive"]), forceTcp: optional(t.Boolean()),
     kind: optional(t.Literal("video")), videoSource: optional(t.Literal("camera")),

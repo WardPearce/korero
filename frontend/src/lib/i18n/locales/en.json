@@ -195,7 +195,11 @@
       "gateHold": "Gate hold",
       "gateHoldHint": "Keep the gate open through short pauses in speech.",
       "deepFilter": "Enhanced (DeepFilterNet)",
-      "deepFilterHint": "Reduce background noise such as fans and typing. Adds a short microphone delay."
+      "deepFilterHint": "Reduce background noise such as fans and typing. Adds a short microphone delay.",
+      "gameAudio": "Game audio",
+      "gameAudioHint": "Sounds from games in voice channels. This only changes what you hear on this device; voice, member volumes and app sounds are not affected.",
+      "gameVolume": "Game volume",
+      "muteGames": "Mute game sounds"
     },
     "appearance": {
       "filters": {
@@ -823,7 +827,18 @@
     "groups": {
       "accessAndVoice": "Access and voice",
       "messaging": "Messaging",
-      "moderation": "Moderation"
+      "moderation": "Moderation",
+      "activities": "Game activities"
+    },
+    "startActivities": "Start game activities",
+    "joinActivities": "Play in game activities",
+    "spectateActivities": "Watch game activities",
+    "manageActivities": "Manage game activities",
+    "descriptions": {
+      "startActivities": "Allows members with this role to create and start multiplayer game activities in voice channels where they have access.",
+      "joinActivities": "Allows members with this role to take a seat in game activities in voice channels they are in.",
+      "spectateActivities": "Allows members with this role to watch game activities in voice channels they are in.",
+      "manageActivities": "Allows members with this role to end any game activity in voice channels they can see."
     }
   },
   "shortcuts": {
@@ -1743,5 +1758,243 @@
   },
   "roles": {
     "unknown": "Unknown role"
+  },
+  "activities": {
+    "activities": "Activities",
+    "open": "Open activity",
+    "returnToGame": "Return to game",
+    "activeHere": "An activity is running in this channel",
+    "joinVoiceFirst": "Join a voice channel to play games together.",
+    "unsupported": "This server does not support activities.",
+    "browser": {
+      "title": "Start an activity",
+      "description": "Pick a game to play with people in {{channel}}. Others can join from the channel when they want to.",
+      "players_one": "{{count}} player",
+      "players_other": "{{count}} players",
+      "playersRange": "{{min}}–{{max}} players",
+      "spectators": "Spectators welcome",
+      "noSpectators": "Players only",
+      "start": "Start {{game}}",
+      "starting": "Starting…",
+      "cannotStart": "You don't have permission to start activities in this channel.",
+      "notAvailable": "This version of Korero can't show this game yet.",
+      "none": "This server offers no games right now."
+    },
+    "games": {
+      "chess": {
+        "name": "Chess",
+        "description": "Classic chess with optional clocks, draw offers and every standard draw rule."
+      },
+      "tic-tac-toe": {
+        "name": "Tic-tac-toe",
+        "description": "Take turns placing X and O. Three in a row wins the round."
+      },
+      "backgammon": {
+        "name": "Backgammon",
+        "description": "Race your fifteen checkers home with fair server dice, the doubling cube and match play."
+      }
+    },
+    "phase": {
+      "lobby": "In the lobby",
+      "playing": "Playing",
+      "finished": "Finished"
+    },
+    "header": {
+      "inChannel": "Activity in {{channel}}",
+      "backToChat": "Back to chat",
+      "leave": "Leave activity",
+      "end": "End activity",
+      "volume": "Game volume",
+      "players": "Players",
+      "spectating": "Watching",
+      "spectators_one": "{{count}} spectator",
+      "spectators_other": "{{count}} spectators",
+      "yourTurn": "Your turn",
+      "theirTurn": "{{name}}'s turn",
+      "organiser": "Organiser"
+    },
+    "volume": {
+      "label": "Game volume",
+      "mute": "Mute game sounds",
+      "unmute": "Unmute game sounds",
+      "value": "{{value}}%",
+      "settings": "Audio settings"
+    },
+    "lobby": {
+      "title": "Lobby",
+      "seats": "Seats",
+      "emptySeat": "Waiting for a player",
+      "ready": "Ready",
+      "notReady": "Not ready",
+      "away": "Reconnecting",
+      "you": "You",
+      "markReady": "I'm ready",
+      "markNotReady": "Not ready",
+      "takeSeat": "Take a seat",
+      "watch": "Watch",
+      "start": "Start game",
+      "settings": "Game settings",
+      "settingsLocked": "Only the organiser can change settings.",
+      "waitingForOrganiser": "Waiting for {{name}} to start the game.",
+      "needPlayers": "Waiting for more players.",
+      "notReadyYet": "Waiting for everyone to be ready.",
+      "playerAway": "Waiting for a player to reconnect.",
+      "join": "Join the activity",
+      "notJoined": "{{game}} is running in this channel. Take a seat or watch along.",
+      "inProgress": "This game is already under way.",
+      "full": "Every seat is taken.",
+      "spectatorList": "Watching: {{names}}"
+    },
+    "settings": {
+      "minutes": "Time per player",
+      "minutesValue_one": "{{count}} minute",
+      "minutesValue_other": "{{count}} minutes",
+      "noClock": "No clock",
+      "increment": "Increment",
+      "incrementValue": "+{{count}} s",
+      "colours": "Colours",
+      "colour": {
+        "random": "Random",
+        "firstSeat": "First seat plays White",
+        "secondSeat": "Second seat plays White"
+      },
+      "bestOf": "Match",
+      "bestOfValue": "Best of {{count}}",
+      "matchLength": "Match length",
+      "matchPoints_one": "Single game",
+      "matchPoints_other": "{{count}}-point match",
+      "cube": "Doubling cube"
+    },
+    "results": {
+      "title": "Game over",
+      "won": "{{name}} wins",
+      "youWon": "You win",
+      "draw": "Draw",
+      "rematch": "Play again",
+      "backToLobby": "Back to lobby",
+      "scores": "Score",
+      "reason": {
+        "checkmate": "Checkmate",
+        "stalemate": "Stalemate",
+        "insufficientMaterial": "Insufficient material",
+        "fivefoldRepetition": "Fivefold repetition",
+        "seventyFiveMoveRule": "Seventy-five-move rule",
+        "threefoldRepetition": "Threefold repetition",
+        "fiftyMoveRule": "Fifty-move rule",
+        "agreement": "Draw agreed",
+        "resignation": "Resignation",
+        "timeout": "Time ran out",
+        "timeoutVsInsufficientMaterial": "Time ran out, but checkmate was impossible",
+        "abandoned": "A player left",
+        "forfeit": "A player left",
+        "moveLimit": "Move limit reached",
+        "line": "Three in a row",
+        "match": "Match won",
+        "draw": "Draw",
+        "single": "Single game",
+        "gammon": "Gammon",
+        "backgammon": "Backgammon",
+        "refused": "Double declined"
+      }
+    },
+    "leave": {
+      "title": "Leave the game?",
+      "description": "The game is still running. If you leave now, you forfeit and your opponent wins. You'll stay in the voice channel.",
+      "confirm": "Leave and forfeit",
+      "stay": "Keep playing"
+    },
+    "closed": {
+      "ended": "The activity was ended.",
+      "empty": "Everyone left the activity.",
+      "inactive": "The activity closed after a long pause.",
+      "channelRemoved": "The channel was deleted.",
+      "error": "The activity stopped because of an error."
+    },
+    "tree": {
+      "item": "{{game}}, {{status}}",
+      "versus": "{{first}} vs {{second}}",
+      "waiting": "Waiting for players",
+      "playersCount": "{{count}}/{{max}} players",
+      "spectators_one": "{{count}} spectator",
+      "spectators_other": "{{count}} spectators",
+      "joinVoice": "Join this voice channel to play",
+      "inActivity": "Playing in an activity"
+    },
+    "board": {
+      "loading": "Loading the board…",
+      "failed": "The board could not be shown on this device. You can still play with the controls.",
+      "retry": "Try again",
+      "label": "{{game}} board"
+    },
+    "ticTacToe": {
+      "cell": "Row {{row}}, column {{column}}",
+      "cellMark": "Row {{row}}, column {{column}}: {{mark}}",
+      "empty": "empty",
+      "round": "Round {{round}} of up to {{bestOf}}",
+      "score": "{{x}} – {{o}}",
+      "draws_one": "{{count}} draw",
+      "draws_other": "{{count}} draws",
+      "roundWon": "{{name}} wins the round",
+      "roundDrawn": "Round drawn",
+      "grid": "Accessible board"
+    },
+    "chess": {
+      "white": "White",
+      "black": "Black",
+      "moves": "Moves",
+      "noMoves": "No moves yet.",
+      "captured": "Captured",
+      "check": "Check",
+      "resign": "Resign",
+      "offerDraw": "Offer draw",
+      "drawOffered": "Draw offered",
+      "acceptDraw": "Accept draw",
+      "declineDraw": "Decline",
+      "opponentOffersDraw": "Your opponent offers a draw.",
+      "claimDraw": "Claim draw",
+      "promoteTo": "Promote to",
+      "pieces": {
+        "q": "Queen",
+        "r": "Rook",
+        "b": "Bishop",
+        "n": "Knight",
+        "k": "King",
+        "p": "Pawn"
+      },
+      "keyboardMove": "Play a move",
+      "keyboardHint": "Choose any legal move from the list.",
+      "play": "Play",
+      "chooseMove": "Choose a move",
+      "clock": "{{side}} clock: {{time}}",
+      "lowTime": "Low time"
+    },
+    "backgammon": {
+      "roll": "Roll dice",
+      "double": "Double to {{value}}",
+      "accept": "Take",
+      "refuse": "Pass",
+      "doubleOffered": "{{name}} offers to double to {{value}}.",
+      "waitingForAnswer": "Waiting for an answer to your double.",
+      "undo": "Undo",
+      "endTurn": "End turn",
+      "resign": "Resign match",
+      "dice": "Dice: {{dice}}",
+      "remaining": "Left to play: {{dice}}",
+      "noDice": "Not rolled yet",
+      "pips": "Pips {{count}}",
+      "bar": "Bar",
+      "off": "Off",
+      "cube": "Cube {{value}}",
+      "cubeOwner": "Cube {{value}}, held by {{name}}",
+      "crawford": "Crawford game: no doubling",
+      "match": "Match to {{points}}",
+      "score": "{{first}} – {{second}}",
+      "moveList": "Choose a move",
+      "point": "point {{point}}",
+      "stepLabel": "{{from}} to {{to}} with {{die}}",
+      "openingRoll": "Opening roll {{first}} and {{second}}",
+      "gameWon": "{{name}} wins {{points}} point(s): {{kind}}",
+      "nextGame": "Next game starts shortly."
+    }
   }
 }

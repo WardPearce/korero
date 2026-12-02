@@ -5,7 +5,7 @@
   import { Check, Lock, RotateCcw, X } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
-  import { channelPermissionGroups, permissionLabels } from "#lib/permissions";
+  import { channelPermissionGroups, permissionDescriptions, permissionLabels } from "#lib/permissions";
   import { roleIds } from "#lib/roles";
 
   let { origin, channelId, disabled = false }: {
@@ -54,17 +54,21 @@
   function choice(roleId: string, permission: Permission): Choice {
     const key = `${roleId}/${permission}`;
     if (key in drafts) return drafts[key]!;
-    return table?.roles.find(({ id }) => id === roleId)?.permissions[permission].allow ?? null;
+    return table?.roles.find(({ id }) => id === roleId)?.permissions[permission]?.allow ?? null;
   }
 
   function choose(roleId: string, permission: Permission, value: Choice) {
-    const saved = table?.roles.find(({ id }) => id === roleId)?.permissions[permission].allow ?? null;
+    const saved = table?.roles.find(({ id }) => id === roleId)?.permissions[permission]?.allow ?? null;
     const key = `${roleId}/${permission}`;
     if (saved === value) delete drafts[key];
     else drafts[key] = value;
   }
 
-  const allPermissions = channelPermissionGroups.flatMap(({ permissions }) => permissions);
+  // Servers that predate a permission leave it out of the table.
+  const groups = $derived(channelPermissionGroups.map((group) => ({ ...group,
+    permissions: group.permissions.filter((permission) => !table || table.roles.every((entry) => permission in entry.permissions)) }))
+    .filter(({ permissions }) => permissions.length));
+  const allPermissions = $derived(groups.flatMap(({ permissions }) => permissions));
   const overrideCount = (roleId: string) => allPermissions.filter((permission) => choice(roleId, permission) !== null).length;
   const hasUnsaved = (roleId: string) => Object.keys(drafts).some((key) => key.startsWith(`${roleId}/`));
   const resettable = $derived(role ? allPermissions.some((permission) =>
@@ -131,7 +135,7 @@
             <RotateCcw size={14} aria-hidden="true" />{$_("channelPermissions.reset")}
           </Button>
         </div>
-        {#each channelPermissionGroups as group (group.label)}
+        {#each groups as group (group.label)}
           <section class="permission-group" aria-label={$_(group.label)}>
             <h3 class="group-label">{$_(group.label)}</h3>
             {#each group.permissions as permission (permission)}
@@ -142,6 +146,7 @@
               <div class={["permission-row", { changed: `${roleId}/${permission}` in drafts }]}>
                 <div class="min-w-0">
                   <span id="{name}-label" class="block text-sm">{$_(permissionLabels[permission])}</span>
+                  {#if permissionDescriptions[permission]}<span class="block text-xs text-muted-foreground">{$_(permissionDescriptions[permission])}</span>{/if}
                   {#if !editable.has(permission)}
                     <span class="permission-note"><Lock size={12} aria-hidden="true" />{$_("channelPermissions.needPermission")}</span>
                   {/if}

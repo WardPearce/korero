@@ -1,6 +1,6 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
-  import { MonitorUp, HeadphoneOff, MicOff } from "@lucide/svelte";
+  import { Gamepad2, MonitorUp, HeadphoneOff, MicOff } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import MemberMenu from "#lib/components/server/MemberMenu.svelte";
   import { displayedRole as displayedRoleId, roleName } from "#lib/roles";
@@ -9,10 +9,12 @@
   import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { _ } from "#lib/i18n";
 
-  let { channel, member, selected, onToggleSelection, onDragStart, onDragEnd }: {
+  let { channel, member, selected, playing = false, onToggleSelection, onDragStart, onDragEnd }: {
     channel: Channel;
     member: Member;
     selected: boolean;
+    /** Seated in an activity in this channel. */
+    playing?: boolean;
     onToggleSelection?: () => void;
     onDragStart?: (event: DragEvent) => void;
     onDragEnd: () => void;
@@ -58,6 +60,14 @@
           <span class="member-line">
             <span class="inline-flex min-w-0 items-center gap-1.5">
               <Tooltip text={member.displayName}>{#snippet child({ props })}<span {...props} class="truncate">{member.displayName}</span>{/snippet}</Tooltip>
+              {#if playing}
+                <Tooltip text={$_("activities.tree.inActivity")}>{#snippet child({ props })}
+                  <span {...props} class="shrink-0 text-(--primary)">
+                    <Gamepad2 size={14} aria-hidden="true" />
+                    <span class="sr-only">{$_("activities.tree.inActivity")}</span>
+                  </span>
+                {/snippet}</Tooltip>
+              {/if}
               {#if sharingScreen}
                 <Tooltip text={$_("member.sharingScreen")}>{#snippet child({ props })}
                   <span {...props} class="shrink-0 text-(--destructive)">

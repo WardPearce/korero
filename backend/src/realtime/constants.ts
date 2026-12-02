@@ -8,7 +8,8 @@ export const replyPreviewLength = 120;
 /** Requests that only a person acting sends, so they restart the AFK timer. Background sync and media setup do not. */
 export const activeRequests = new Set<Request["type"]>(["presence.set", "channel.join", "channel.leave", "channel.view", "chat.typing",
   "message.send", "message.edit", "message.delete", "message.react", "message.pin", "message.search",
-  "direct.send", "direct.edit", "direct.delete", "direct.poke"]);
+  "direct.send", "direct.edit", "direct.delete", "direct.poke",
+  "activity.create", "activity.join", "activity.spectate", "activity.ready", "activity.start", "activity.action", "activity.rematch"]);
 
 /** Catalog items per `emoji.list` page, and the largest catalog sent inside a snapshot. */
 export const customEmojiPage = 500;
