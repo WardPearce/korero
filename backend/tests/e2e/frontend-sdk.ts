@@ -128,6 +128,108 @@ async function verify(page: Page, code: string) {
   await dialog.waitFor({ state: "hidden" });
 }
 
+async function verifySocialActivities(alice: Page, bob: Page) {
+  for (const page of [alice, bob]) await exactButton(page, "Join channel").click();
+  await exactButton(alice, "Activities").click();
+  await exactButton(alice, "Start Whiteboard").click();
+  await exactButton(bob, "Open activity").click();
+  await exactButton(bob, "Join activity").click();
+
+  await exactButton(alice, "Text (T)").click();
+  await exactButton(alice, "Add at view centre").click();
+  await alice.getByRole("textbox", { name: "Object text" }).fill("Initial whiteboard text");
+  await exactButton(alice, "Insert").click();
+  await bob.getByText("1 object", { exact: true }).click();
+  const select = bob.getByRole("combobox", { name: "Select an object" });
+  await select.selectOption({ label: "Text (T) 1 · Initial whiteboard text" });
+  await exactButton(bob, "Edit text").click();
+  const text = bob.getByRole("textbox", { name: "Object text" });
+  assert.equal(await text.inputValue(), "Initial whiteboard text");
+  await text.fill("Shared revision");
+  await exactButton(bob, "Save text").click();
+  await select.getByRole("option", { name: "Text (T) 1 · Shared revision" }).waitFor({ state: "attached" });
+  await exactButton(bob, "Undo").click();
+  await select.getByRole("option", { name: "Text (T) 1 · Initial whiteboard text" }).waitFor({ state: "attached" });
+  await exactButton(bob, "Back to chat").click();
+  await channelLog(bob).waitFor();
+  await exactButton(bob, "Return to activity").click();
+  await bob.getByText("1 object", { exact: true }).waitFor();
+  await exactButton(alice, "End activity").click();
+  await alice.getByRole("dialog", { name: "End activity" }).getByRole("button", { name: "End activity", exact: true }).click();
+  await channelLog(bob).waitFor();
+  console.log("PASS collaborative Whiteboard creation, editing existing text, participant undo and reopening");
+
+  const mediaRequests: string[] = [];
+  for (const page of [alice, bob]) {
+    await page.route("https://www.youtube-nocookie.com/embed/**", (route) => {
+      mediaRequests.push(route.request().url());
+      return route.fulfill({ contentType: "text/html", body: "<title>Test video</title>" });
+    });
+    await page.route("https://www.youtube.com/iframe_api", (route) => route.fulfill({
+      contentType: "application/javascript",
+      body: `window.YT = { Player: class {
+        constructor(frame, {events}) {
+          this.frame = frame;
+          this.position = 0;
+          this.state = 2;
+          this.rate = 1;
+          queueMicrotask(events.onReady);
+        }
+        getCurrentTime() { return this.position + (this.state === 1 ? (performance.now() - this.anchor) / 1000 : 0); }
+        getDuration() { return 120; }
+        getPlayerState() { return this.state; }
+        getPlaybackRate() { return this.rate; }
+        getAvailablePlaybackRates() { return [1, 2]; }
+        seekTo(position) { this.position = position; this.anchor = performance.now(); }
+        playVideo() { this.state = 1; this.anchor = performance.now(); }
+        pauseVideo() { this.position = this.getCurrentTime(); this.state = 2; }
+        setPlaybackRate(rate) { this.rate = rate; }
+        setVolume() {}
+        mute() {}
+        unMute() {}
+        destroy() { this.frame.remove(); }
+      } };
+      window.onYouTubeIframeAPIReady();`,
+    }));
+  }
+  await exactButton(alice, "Activities").click();
+  await exactButton(alice, "Start Watch Party").click();
+  await alice.getByRole("textbox", { name: "YouTube or HTTPS video URL" }).fill("https://www.youtube.com/shorts/M7lc1UVf-VE");
+  await exactButton(alice, "Add video").click();
+  await until(() => mediaRequests.length, (count) => count > 0);
+  assert.equal(await exactButton(alice, "Load video").count(), 0);
+  await exactButton(alice, "Play").click();
+  await exactButton(alice, "Pause").waitFor();
+  await exactButton(bob, "Open activity").click();
+  await exactButton(bob, "Join activity").click();
+  await bob.getByText("In sync", { exact: true }).waitFor();
+  assert.equal(await exactButton(bob, "Pause").isEnabled(), false);
+  assert.equal(mediaRequests.length, 2);
+  assert.ok(mediaRequests.every((url) => new URL(url).searchParams.get("controls") === "0"));
+  const scrubber = alice.getByRole("slider", { name: "Seek" });
+  assert.match((await scrubber.getAttribute("aria-valuetext")) ?? "", /^0:\d{2} of 2:00$/);
+  await exactButton(alice, "YouTube captions and quality controls").click();
+  await until(() => mediaRequests.some((url) => new URL(url).searchParams.get("controls") === "1"), Boolean);
+  await exactButton(alice, "Pause").click();
+  await exactButton(bob, "Play").waitFor();
+  await exactButton(alice, "Fullscreen").click();
+  await exactButton(alice, "Exit fullscreen").waitFor();
+  const player = alice.getByRole("region", { name: "Shared video", exact: true });
+  const panel = player.locator(".player-panel");
+  const screen = player.locator(".screen");
+  const height = (locator: typeof panel) => locator.evaluate((element) => element.getBoundingClientRect().height);
+  const playingHeight = await height(screen);
+  await panel.waitFor({ state: "detached" });
+  assert.ok(await height(screen) > playingHeight + 20, "The video should reclaim the fullscreen bar's space");
+  const reveal = (await player.locator(".fullscreen-reveal").boundingBox())!;
+  await alice.mouse.move(reveal.x + reveal.width / 2, reveal.y + reveal.height / 2);
+  await panel.waitFor({ state: "visible" });
+  await exactButton(alice, "Exit fullscreen").click();
+  await exactButton(alice, "Fullscreen").waitFor();
+  console.log("PASS fullscreen playback controls hide on idle and return on pointer movement");
+  console.log("PASS Watch Party automatically loads the video, synchronises late joins, and keeps controller permissions");
+}
+
 try {
   server = await fixture({ environment: {
     VOICE_SERVER_NAME: "SDK Test Server",
@@ -152,6 +254,11 @@ try {
   await enroll(alice, "Alice SDK", server.origin, server.setupToken);
   await enroll(bob, "Bobby SDK", server.origin);
   console.log("PASS local key generation, owner bootstrap, and member enrollment");
+
+  if (process.argv.includes("--activities-only")) {
+    await verifySocialActivities(alice, bob);
+    assert.deepEqual(pageErrors, []);
+  } else {
 
   await exactButton(alice, "Server settings").click();
   await exactButton(alice, "Emojis & stickers").click();
@@ -576,6 +683,7 @@ try {
   }
 
   assert.deepEqual(pageErrors, []);
+  }
 } finally {
   await desktop?.close();
   await browser?.close();

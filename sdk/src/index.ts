@@ -1,8 +1,8 @@
 export { Channel, ChannelMessage } from "./channel.js";
 export type { ChannelOptions, MessageBody, MessageContent, SendContent } from "./channel.js";
 export { ActivityHandle, KoreroClient } from "./session.js";
-export { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, newerActivity } from "./activities.js";
-export type { ActivityCloseReason, ActivityDetail, ActivityGame, ActivityGameEvent, ActivityOperation, ActivityPhase, ActivityResult, ActivitySetting,
+export { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, keepActivitySignal, newerActivity } from "./activities.js";
+export type { ActivityCapabilities, ActivitySignal, ActivityClosed, ActivityCloseReason, ActivityDetail, ActivityGame, ActivityGameEvent, ActivityOperation, ActivityPhase, ActivityResult, ActivitySetting,
   ActivitySummary } from "./activities.js";
 export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
 export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
@@ -20,3 +20,6 @@ export { directConversation, encodeDirectContent, decodeDirectContent, encryptDi
   directAttachmentName, maxDirectAttachments } from "./direct-crypto.js";
 export type { DirectAttachment, DirectContent, DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
 export * from "./types.js";
+
+export * from "./watch-party.js";
+export * from "./drawing.js";

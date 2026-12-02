@@ -280,7 +280,7 @@ x_post_previews = true
 # Turn activities on or off for the whole server. Valid: true or false.
 enabled = true
 # Games offered to players, by ID. [] offers every bundled game.
-# Valid: up to 32 of "chess", "tic-tac-toe" and "backgammon".
+# IDs: "chess", "tic-tac-toe", "backgammon", "watch-party", "whiteboard".
 games = []
 # Activities running at once across the server. Valid: 1-10000.
 max_activities = 64
@@ -295,3 +295,17 @@ reconnect_grace_seconds = 90
 actions_per_minute = 240
 # Largest game action a client may send, in bytes of JSON. Valid: 64-16384.
 max_action_bytes = 2048
+# Seated participants per Watch Party or Whiteboard. Valid: 1-64.
+social_participants = 16
+# Watch Party video entries (including the current video) and shared URL byte limit.
+watch_queue = 32
+watch_url_bytes = 1536
+# Whiteboard vector document and undo/redo resource limits.
+board_objects = 2000
+board_points = 2048
+board_bytes = 2097152
+board_history = 48
+# Separate Whiteboard edit and transient presence budgets.
+board_action_bytes = 8192
+board_actions_per_minute = 900
+board_signals_per_minute = 600

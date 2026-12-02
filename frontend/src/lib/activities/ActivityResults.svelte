@@ -17,8 +17,9 @@
   <section class="results" role="status" aria-live="polite">
     <Trophy size={22} aria-hidden="true" class={youWon ? "text-(--success)" : "text-(--muted-foreground)"} />
     <div class="flex-content">
-      <h3>{$_("activities.results.title")}: {result.draw ? $_("activities.results.draw") : youWon ? $_("activities.results.youWon")
-        : $_("activities.results.won", { name: winners.join(", ") })}</h3>
+      <h3>{$_("activities.results.title")}{#if result.draw}: {$_("activities.results.draw")}
+        {:else if youWon}: {$_("activities.results.youWon")}
+        {:else if winners.length}: {$_("activities.results.won", { name: winners.join(", ") })}{/if}</h3>
       <p class="field-hint">{resultReason(result.reason)}{#if result.scores} · {$_("activities.results.scores")} {result.scores.join(" – ")}{/if}</p>
     </div>
     {#if detail.permissions.rematch}

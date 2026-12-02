@@ -14,11 +14,35 @@ export type SettingDescriptor =
   | { key: string; kind: "choice"; options: readonly (string | number)[]; default: string | number }
   | { key: string; kind: "boolean"; default: boolean };
 
+export interface ActivityCapabilities {
+  lobby: boolean;
+  readiness: boolean;
+  lateJoin: boolean;
+  competitive: boolean;
+  rematch: boolean;
+  audio: boolean;
+  concurrency: "strict" | "ordered" | "merge";
+}
+
+export const gameCapabilities: ActivityCapabilities = {
+  lobby: true, readiness: true, lateJoin: false, competitive: true, rematch: true, audio: true, concurrency: "strict",
+};
+
+export const socialCapabilities: ActivityCapabilities = {
+  lobby: false, readiness: false, lateJoin: true, competitive: false, rematch: false, audio: false, concurrency: "ordered",
+};
+
+export interface ActivityAccess {
+  organiserId: string;
+  controllerId: string;
+  administer: boolean;
+}
+
 export interface GameMetadata {
   /** English fallback; clients translate by game ID. */
   name: string;
   description: string;
-  category: "board" | "card" | "party" | "arcade";
+  category: "board" | "card" | "party" | "arcade" | "social" | "creative";
   mode: ExecutionMode;
   spectators: boolean;
   settings: readonly SettingDescriptor[];
@@ -81,6 +105,11 @@ export interface GameDefinition<State = unknown, Action = unknown, View = unknow
   /** Bumped when state or view shapes change incompatibly. Clients check it before rendering. */
   readonly version: number;
   readonly metadata: GameMetadata;
+  readonly capabilities?: ActivityCapabilities;
+  /** Extra projection data fetched in bounded pages. Only current participants can read it. */
+  readData?(state: State, revision: number | undefined, offset: number): unknown;
+  /** Validates a transient message without changing the document or activity revision. */
+  validateSignal?(input: unknown): unknown;
   readonly minPlayers: number;
   readonly maxPlayers: number;
 
@@ -92,8 +121,8 @@ export interface GameDefinition<State = unknown, Action = unknown, View = unknow
   /** `previous` is the last game at this table when the same accounts play again, so games can swap colours or starters. */
   create(settings: Settings, players: readonly GamePlayer[], context: GameContext, previous?: PreviousGame<State>): State;
   /** Applies an action. Throws {@link GameRuleError} when it is not allowed. Must not mutate `state`. */
-  onAction(state: State, action: Action, player: GamePlayer, context: GameContext): State;
-  getView(state: State, viewer: GameViewer): View;
+  onAction(state: State, action: Action, player: GamePlayer, context: GameContext, access?: ActivityAccess): State;
+  getView(state: State, viewer: GameViewer, access?: ActivityAccess): View;
   getResult(state: State): GameResult | null;
 
   /** A seated player left for good during play. Two-player games usually forfeit them. */

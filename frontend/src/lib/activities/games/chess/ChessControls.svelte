@@ -1,6 +1,7 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { Button } from "#lib/components/ui/button/index.js";
+  import SelectField from "#lib/components/fields/SelectField.svelte";
   import type { ActivityDetail } from "#lib/connection/client";
   import { clockRemaining, colourOf, formatClock, seatOf, type ChessView, type Colour } from "./status";
 
@@ -31,6 +32,17 @@
     return rows;
   });
   const glyph: Record<string, string> = { p: "♟", n: "♞", b: "♝", r: "♜", q: "♛", k: "♚" };
+  const moveKey = (move: ChessView["legalMoves"][number]) => `${move.from}${move.to}${move.promotion ?? ""}`;
+  let chosenMove = $state("");
+  const moveOptions = $derived((view?.legalMoves ?? []).map((move) => ({ value: moveKey(move), label: move.san })));
+  const selectedMove = $derived(view?.legalMoves.find((move) => moveKey(move) === chosenMove));
+
+  async function playChosen(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || !controlling || !selectedMove) return;
+    const { from, to, promotion } = selectedMove;
+    if (await act({ type: "move", from, to, ...(promotion ? { promotion } : {}) })) chosenMove = "";
+  }
 </script>
 
 {#if view}
@@ -76,7 +88,13 @@
         {/if}
         <Button size="sm" variant="outline" disabled={busy} onclick={() => act({ type: "resign" })}>{$_("activities.chess.resign")}</Button>
       </div>
-      <p class="field-hint">{$_("activities.chess.keyboardHint")}</p>
+      {#if moveOptions.length}
+        <form class="keyboard-move" onsubmit={playChosen}>
+          <SelectField label={$_("activities.chess.keyboardMove")} placeholder={$_("activities.chess.chooseMove")} options={moveOptions}
+            bind:value={chosenMove} disabled={busy} />
+          <Button size="sm" type="submit" disabled={busy || !selectedMove}>{$_("activities.chess.play")}</Button>
+        </form>
+      {/if}
     {/if}
 
     <h3 class="section-label">{$_("activities.chess.moves")}</h3>
@@ -114,6 +132,7 @@
   .status { font-weight: 700; color: var(--destructive); }
   .offer { display: grid; gap: .375rem; padding: .5rem; border: 1px solid var(--accent); border-radius: var(--radius-md); }
   .actions { display: flex; flex-wrap: wrap; gap: .375rem; }
+  .keyboard-move { display: grid; gap: .375rem; }
   .moves { display: grid; gap: 2px; max-height: 14rem; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--type-small); }
   .moves li { display: grid; grid-template-columns: 2.5rem 1fr 1fr; font-variant-numeric: tabular-nums; }
   .number { color: var(--muted-foreground); }

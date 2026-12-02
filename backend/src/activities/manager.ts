@@ -3,6 +3,7 @@ import { fail, ProtocolError } from "../security/errors";
 import type { RandomSource } from "./context";
 import type { GameRegistry } from "./registry";
 import { ActivitySession } from "./session";
+import type { GameResult } from "./types";
 
 export interface ActivityLimits {
   maxActivities: number;
@@ -18,7 +19,7 @@ export type CloseReason = "ended" | "empty" | "inactive" | "channelRemoved" | "d
 export interface ActivityHooks {
   /** A session changed in a way participants or the channel tree should see. */
   changed(session: ActivitySession): void;
-  closed(session: ActivitySession, reason: CloseReason): void;
+  closed(session: ActivitySession, reason: CloseReason, result?: GameResult): void;
   /** Whether this account may run the lobby, so ownership only passes to someone who can start the game. */
   canOrganise(session: ActivitySession, accountId: string): boolean;
 }
@@ -55,10 +56,12 @@ export class ActivityManager {
     const now = this.clock();
     const session = new ActivitySession(randomUUID(), channelId, game, organiser.accountId, settings, now, this.random);
     session.join(organiser.accountId, organiser.displayName, organiser.connectionId, now);
+    if (!session.capabilities.lobby) session.start(now);
     this.sessions.set(session.id, session);
     const inChannel = this.byChannel.get(channelId) ?? new Set();
     inChannel.add(session);
     this.byChannel.set(channelId, inChannel);
+    this.schedule(session);
     this.hooks.changed(session);
     return session;
   }
@@ -72,7 +75,7 @@ export class ActivityManager {
     const before = session.revision;
     const result = change(this.clock());
     if (this.sessions.get(session.id) !== session) return result;
-    if (!session.activeSeats().length) {
+    if (!session.activeSeats().length && (session.capabilities.competitive || !session.spectators.size)) {
       this.close(session, "empty");
       return result;
     }
@@ -80,7 +83,7 @@ export class ActivityManager {
     // A player who leaves mid-game forfeits it, and the activity closes rather than waiting in a finished state.
     if (session.phase === "finished" && session.result &&
         (session.result.reason === "forfeit" || session.result.reason === "abandoned")) {
-      this.close(session, "ended");
+      this.close(session, "ended", session.result);
       return result;
     }
     this.schedule(session);
@@ -88,7 +91,7 @@ export class ActivityManager {
     return result;
   }
 
-  close(session: ActivitySession, reason: CloseReason) {
+  close(session: ActivitySession, reason: CloseReason, result?: GameResult) {
     if (this.sessions.get(session.id) !== session) return;
     this.sessions.delete(session.id);
     const inChannel = this.byChannel.get(session.channelId);
@@ -96,7 +99,7 @@ export class ActivityManager {
     if (!inChannel?.size) this.byChannel.delete(session.channelId);
     clearTimeout(this.timers.get(session.id));
     this.timers.delete(session.id);
-    this.hooks.closed(session, reason);
+    this.hooks.closed(session, reason, result);
   }
 
   closeChannel(channelId: string, reason: CloseReason) {
@@ -116,7 +119,11 @@ export class ActivityManager {
         continue;
       }
       const expired = session.seats.filter((seat) => !seat.left && seat.awaySince !== null && now - seat.awaySince >= this.limits.graceMs);
-      if (expired.length) this.mutate(session, (at) => { for (const seat of expired) session.leave(seat.accountId, at); });
+      const expiredSpectators = [...session.spectators.values()].filter(({ awaySince }) => awaySince !== undefined && now - awaySince >= this.limits.graceMs);
+      if (expired.length || expiredSpectators.length) this.mutate(session, (at) => {
+        for (const seat of expired) session.leave(seat.accountId, at);
+        for (const { connectionId } of expiredSpectators) session.unwatch(connectionId, at);
+      });
     }
   }
 

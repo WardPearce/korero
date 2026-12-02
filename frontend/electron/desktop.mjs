@@ -23,7 +23,7 @@ const mediaOperations = new Set([
   "media.producer.create", "media.producer.close", "media.consumer.create", "media.consumer.resume", "media.consumer.close",
 ]);
 const activityOperations = new Set(["activity.list", "activity.create", "activity.join", "activity.spectate", "activity.leave",
-  "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.rematch", "activity.end"]);
+  "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.data.get", "activity.signal", "activity.rematch", "activity.end"]);
 const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove"]);
 const identityPaths = new Map([
   ["login", "/api/v1/auth/identity/login"], ["register", "/api/v1/auth/register"], ["bootstrap", "/api/v1/admin/bootstrap"],

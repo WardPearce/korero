@@ -553,7 +553,8 @@ The recipient can be offline when the server accepts a packet. `direct.send` ret
 `{messageId, queued}`, where `queued` is true when no recipient device was connected.
 The server holds a queued packet until a recipient device fetches it with
 `direct.pending`, which returns up to 100 of the oldest undelivered packets addressed
-to the caller, oldest first, each with the sender's current `senderName`. The client then sends `direct.ack` with
+to the caller, oldest first, each with the sender's current `senderName`. The response
+may contain fewer packets to fit the WebSocket frame budget. The client then sends `direct.ack` with
 `{ids}` (1 to 100 packet IDs). Repeat until `direct.pending` returns an empty list.
 Clients call `direct.pending` after each successful `connection.authenticate`.
 Acknowledging an unknown or already delivered ID has no effect. A recipient holds at
@@ -747,3 +748,43 @@ every transition or identify silent clients.
 | `RATE_LIMITED` | 429 | Request rate exceeded |
 | `UNAVAILABLE` | 503 | Media worker or service unavailable |
 | `INTERNAL` | 500 | Unexpected server failure |
+
+## Voice channel activities
+
+The activity allowlist includes `watch-party` (Social) and `whiteboard`
+(Creative). Both start when created, accept late joins and use the same
+channel permissions and reconnect grace periods as games. The catalogue
+describes lobby, readiness, results, rematches, audio and concurrency
+capabilities. Accounts can watch with spectator permission. Spectators
+cannot submit playback or board actions.
+
+`activity.action` still takes an `actionId` and a state revision. Games
+require an exact state revision. Watch Party orders accepted commands on
+the server and validates playback generations and queue revisions for
+source- or order-dependent commands. Whiteboard merges operations on
+independent objects. Object edits, including text edits, require the
+object revision. Request IDs are deduplicated per participant within a
+bounded retry window.
+
+Watch Party state includes a playback position anchored to a server
+timestamp, a controller, playback generation and queue revision.
+Opening Watch Party loads the current video directly from its provider
+on that device. YouTube URLs resolve to a single video ID. Direct HTTPS URLs
+must be public and query-free. Repeated videos have separate queue entry
+IDs. The controller reports playback completion to advance the queue.
+Local volume, mute and player controls have no effect on the call.
+
+Whiteboard's activity view contains settings and the document revision.
+`drawing.delta` events carry `from` and `to` revisions and a single
+object change, point append or clear. Apply consecutive deltas and
+recover from a gap with `activity.data.get`. Start with `{activityId,
+offset: 0}` and reuse the returned `revision` and `next` offset for
+each subsequent page. A page can conflict if its cached snapshot has
+been evicted. Restart from offset zero in that case. `activity.signal`
+sends transient cursor and preview data with server-assigned authorship.
+Signals have their own rate limit and do not change document revisions.
+
+Undo and redo are scoped to the participant who made the edit. If the
+target has since changed, the edit conflicts. Clear requires the current
+document revision, discards the undo history and is restricted to the
+organiser. Board and queue state live in memory for the session.

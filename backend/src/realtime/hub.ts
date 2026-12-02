@@ -156,11 +156,13 @@ export class Hub {
   }
 
   /** Sends to every account that can see the channel in its tree. */
-  broadcastVisible(channelId: string, type: string, payload: unknown) {
+  broadcastVisible(channelId: string, type: string, payload: unknown, except?: ReadonlySet<string>) {
     const channel = this.catalog.get(channelId);
     if (!channel) return;
     for (const peers of this.connections.online.values()) {
-      if ([...peers].some((peer) => this.canJoin(peer, channel))) this.connections.broadcast(peers, type, payload);
+      if ([...peers].some((peer) => this.canJoin(peer, channel))) {
+        this.connections.broadcast(except ? [...peers].filter(({ id }) => !except.has(id)) : peers, type, payload);
+      }
     }
   }
 

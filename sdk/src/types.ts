@@ -1,4 +1,4 @@
-import type { ActivityDetail, ActivityGame, ActivitySummary } from "./activities.js";
+import type { ActivityClosed, ActivityDetail, ActivityGame, ActivitySignal, ActivitySummary } from "./activities.js";
 /** A role's ID and current name. Roles can be renamed, so clients look names up by ID. */
 export interface RoleSummary {
   id: string;
@@ -369,6 +369,9 @@ export interface VoiceState {
   whisperChannelId?: string | null;
   /** The activity this connection plays in or watches. */
   activity?: ActivityDetail | null;
+  activitySignals?: ActivitySignal[];
+  /** The activity that closed in this state update. */
+  activityClosed?: ActivityClosed;
   error: string | null;
 }
 

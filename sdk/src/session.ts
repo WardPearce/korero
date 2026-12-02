@@ -6,7 +6,7 @@ import { createApi } from "./http.js";
 import { Channel, ChannelMessage, type ChannelOptions } from "./channel.js";
 import type { DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
 import { webTransport, type ServerSocket, type Transport } from "./transport.js";
-import { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, newerActivity, type ActivityCloseReason, type ActivityDetail,
+import { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, keepActivitySignal, newerActivity, type ActivityClosed, type ActivityDetail, type ActivitySignal,
   type ActivityGame, type ActivityOperation, type ActivitySummary } from "./activities.js";
 
 type Credentials = { accessToken: string; refreshToken: string; accessExpiresAt: number };
@@ -57,7 +57,7 @@ export interface ClientEvents {
   typing: TypingEntry;
   /** The activity this connection plays in or watches changed, or null once it has left or the activity closed. */
   activity: ActivityDetail | null;
-  activityClosed: { activityId: string; channelId: string; reason: ActivityCloseReason };
+  activityClosed: ActivityClosed;
   raw: { type: string; payload: unknown };
 }
 
@@ -115,6 +115,7 @@ export class KoreroClient {
   private viewRequest?: { channelId: string | null };
   private loadedHistory = new Map<string, ChannelHistory>();
   private activityDetail: ActivityDetail | null = null;
+  private activitySignals: ActivitySignal[] = [];
 
   private closed = false;
 
@@ -148,10 +149,11 @@ export class KoreroClient {
     return this.activityDetail!;
   }
 
-  private dropActivity(activityId: string) {
+  private dropActivity(activityId: string, activityClosed?: ActivityClosed) {
     if (this.activityDetail?.id !== activityId) return;
     this.activityDetail = null;
-    this.show();
+    this.activitySignals = [];
+    this.show(undefined, activityClosed);
     this.emit("activity", null);
   }
 
@@ -400,7 +402,6 @@ export class KoreroClient {
         if (mine.length) this.show();
         if (!mine.length || socket !== this.socket) return;
         await this.rpc("direct.ack", { ids: mine.map(({ id }) => id) });
-        if (queued.length < 100) return;
       }
     } catch {
       // Older servers do not queue direct messages.
@@ -566,13 +567,13 @@ export class KoreroClient {
     this.voice?.update(snapshot);
   }
 
-  private show(directChange?: DirectMessageChange) {
+  private show(directChange?: DirectMessageChange, activityClosed?: ActivityClosed) {
     const channelHistory: Record<string, boolean> = {};
     for (const [id, history] of this.loadedHistory) {
       if (!history.request || history.next !== undefined) channelHistory[id] = history.next !== null;
     }
     this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, channelHistory, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
-      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, activity: this.activityDetail,
+      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, activity: this.activityDetail, activitySignals: this.activitySignals, activityClosed,
       voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
   }
 
@@ -600,16 +601,21 @@ export class KoreroClient {
     } else if (type === "activity.created" || type === "activity.updated" || type === "activity.closed") {
       this.snapshot = { ...snapshot, activities: applyActivitySummary(snapshot.activities, type, payload) };
       if (type === "activity.closed") {
-        const closed = payload as { activityId: string; channelId: string; reason: ActivityCloseReason };
+        const closed = payload as ActivityClosed;
         this.emit("activityClosed", closed);
         if (this.activityDetail?.id === closed.activityId) {
-          this.dropActivity(closed.activityId);
+          this.dropActivity(closed.activityId, closed);
           return;
         }
       }
       this.show();
     } else if (type === "activity.state") {
       if (isActivityDetail(payload)) this.acceptActivity(payload);
+    } else if (type === "activity.signal") {
+      const signal = payload as Omit<ActivitySignal, "receivedAt">;
+      if (this.activityDetail?.id !== signal.activityId) return;
+      this.activitySignals = keepActivitySignal(this.activitySignals, signal, Date.now());
+      this.show();
     } else if (type === "activity.left") {
       this.dropActivity((payload as { activityId: string }).activityId);
     } else if (type === "emoji.updated") {
@@ -886,6 +892,7 @@ export class KoreroClient {
     this.lastMention = undefined;
     this.typingEntries = [];
     this.activityDetail = null;
+    this.activitySignals = [];
     this.viewedChannelId = null;
     this.viewRequest = undefined;
     this.loadedHistory.clear();
@@ -920,6 +927,9 @@ export class ActivityHandle<View = unknown, Action = unknown> {
     return this.client.activityRequest<T>(connectionId, kind, { activityId: this.id, ...payload });
   }
 
+  readData<T>(offset = 0, revision?: number) { return this.request<T>("activity.data.get", { offset, revision }); }
+  signal(signal: unknown) { return this.request("activity.signal", { signal }); }
+
   ready(ready = true) { return this.request("activity.ready", { ready }); }
   start() { return this.request("activity.start"); }
   configure(settings: Record<string, unknown>) { return this.request("activity.configure", { settings }); }
@@ -927,11 +937,11 @@ export class ActivityHandle<View = unknown, Action = unknown> {
   leave() { return this.request("activity.leave"); }
   end() { return this.request("activity.end"); }
 
-  /** Sends a game action against the latest state the client has seen. A stale board is rejected with `CONFLICT`. */
-  sendAction(action: Action) {
+  /** Pass the same action ID when retrying an operation whose response was lost. */
+  sendAction(action: Action, actionId = activityActionId()) {
     const detail = this.detail;
     if (!detail) return Promise.reject(new Error("This activity is no longer open."));
-    return this.request<{ revision: number }>("activity.action", { revision: detail.stateRevision, actionId: activityActionId(), action });
+    return this.request<{ revision: number }>("activity.action", { revision: detail.stateRevision, actionId, action });
   }
 
   /** Calls `listener` with each new state of this activity. Returns a function that stops listening. */

@@ -24,10 +24,15 @@
   const client = $derived(gameClient(gameId));
   const name = $derived(gameName(gameId, game?.name));
   const playable = $derived(detail ? activities.playable(detail.gameId, detail.gameVersion) : true);
+  const lateJoin = $derived(summary?.lateJoin ?? game?.capabilities?.lateJoin ?? false);
+  const social = $derived((summary?.competitive ?? game?.capabilities?.competitive) === false);
+  const canJoin = $derived(Boolean(summary && (summary.phase === "lobby" || (summary.phase === "playing" && lateJoin)) &&
+    scope?.channel.canJoinActivities && summary.players.length < summary.maxPlayers));
   const turn = $derived(activityTurn(detail));
   const turnName = $derived(turn === null ? "" : detail?.players[turn]?.displayName ?? "");
   const activePlayers = $derived(detail?.players.filter(({ left }) => !left) ?? summary?.players ?? []);
   const spectatorCount = $derived(detail?.spectatorCount ?? summary?.spectatorCount ?? 0);
+  let confirmEnd = $state(false);
   let acting = $state(false);
   let announcement = $state("");
   let resultOverlay = $state("");
@@ -36,11 +41,10 @@
   let autoStartAttempted = $state<string | null>(null);
   $effect(() => {
     const id = summary?.id ?? null;
-    if (detail || !id || autoJoinAttempted === id || activities.busy) return;
+    if (social || detail || !id || autoJoinAttempted === id || activities.busy) return;
     autoJoinAttempted = id;
     const s = summary!;
-    const canJoin = s.phase === "lobby" && scope?.channel.canJoinActivities === true &&
-      s.players.length < s.maxPlayers;
+    if (!activities.supportsRenderer(s.gameId)) return;
     const canSpectate = scope?.channel.canSpectateActivities === true;
     if (canJoin) void activities.join(id, "player");
     else if (canSpectate) void activities.join(id, "spectator");
@@ -135,13 +139,13 @@
     <p class="activity-status truncate">
       <span class={["phase", { turn: detail && turn === detail.you.seat && turn !== null }]}>{status()}</span>
       <span><Users size={13} aria-hidden="true" /> {activePlayers.map(({ displayName }) => displayName).join(" · ")}</span>
-      {#if spectatorCount}<span><Eye size={13} aria-hidden="true" /> {$_("activities.header.spectators", { count: spectatorCount })}</span>{/if}
+      {#if spectatorCount}<span title={detail?.spectators.map(({ displayName }) => displayName).join(", ")}><Eye size={13} aria-hidden="true" /> {$_("activities.header.spectators", { count: spectatorCount })}</span>{/if}
     </p>
   </div>
-  <GameVolumeControl />
+  {#if game?.capabilities?.audio !== false}<GameVolumeControl />{/if}
   <IconButton label={$_("activities.header.backToChat")} onclick={() => activities.backToChat()}><MessageCircle size={18} aria-hidden="true" /></IconButton>
   {#if detail?.permissions.end}
-    <IconButton label={$_("activities.header.end")} disabled={Boolean(activities.busy)} onclick={() => void activities.end()}>
+    <IconButton label={$_("activities.header.end")} disabled={Boolean(activities.busy)} onclick={() => { if (social) confirmEnd = true; else void activities.end(); }}>
       <Square size={16} aria-hidden="true" />
     </IconButton>
   {/if}
@@ -166,11 +170,19 @@
         <p>{$_("activities.lobby.notJoined", { game: name })}</p>
         {#if summary?.phase !== "lobby"}<p class="field-hint">{$_("activities.lobby.inProgress")}</p>{/if}
       {/if}
-      {#if summary && scope?.channel.canSpectateActivities && !(summary.phase === "lobby" && scope?.channel.canJoinActivities && summary.players.length < summary.maxPlayers)}
+      {#if summary && activities.supportsRenderer(summary.gameId)}
         <div class="actions">
-          <Button variant="outline" disabled={Boolean(activities.busy)} onclick={() => { gameAudio.unlock(); void activities.join(summary.id, "spectator"); }}>
-            <Eye size={16} aria-hidden="true" /> {$_("activities.lobby.watch")}
-          </Button>
+          {#if canJoin && social}
+            <Button disabled={Boolean(activities.busy)} onclick={() => void activities.join(summary.id, "player")}>
+              {$_("activities.joinSocial")}
+            </Button>
+          {/if}
+          {#if scope?.channel.canSpectateActivities && (social || !canJoin)}
+            <Button variant="outline" disabled={Boolean(activities.busy)} onclick={() => {
+              if (!social) gameAudio.unlock();
+              void activities.join(summary.id, "spectator");
+            }}><Eye size={16} aria-hidden="true" /> {$_("activities.lobby.watch")}</Button>
+          {/if}
         </div>
       {/if}
     </section>
@@ -178,6 +190,21 @@
     <ActivityLobby {detail} {game} />
   {:else if !playable || !client}
     <p class="notice" role="status">{$_("activities.browser.notAvailable")}</p>
+  {:else if client.renderer === "svelte"}
+    {#key detail.id}
+      {@const id = detail.id}
+      {#await client.load()}
+        <p role="status">{$_("activities.browser.starting")}</p>
+      {:then renderer}
+        <renderer.default {detail} accountId={scope?.snapshot.account.id ?? ""} signals={scope?.view.activitySignals ?? []}
+          act={(action) => activities.rendererRequest(id, "activity.action", { action, revision: detail?.stateRevision ?? 0 })}
+          read={(offset = 0, revision) => activities.rendererRequest(id, "activity.data.get", { offset, revision })}
+          signal={(signal) => activities.rendererRequest(id, "activity.signal", { signal })}
+          sampleClock={() => activities.sampleClock(id)} />
+      {:catch}
+        <p class="notice" role="alert">{$_("activities.browser.notAvailable")}</p>
+      {/await}
+    {/key}
   {:else}
     <ActivityResults {detail} />
     <div class="game-area">
@@ -211,6 +238,12 @@
     <Button variant="outline" onclick={() => { activities.confirmLeave = false; }}>{$_("activities.leave.stay")}</Button>
     <Button variant="destructive" disabled={Boolean(activities.busy)} onclick={() => void activities.leave(true)}>{$_("activities.leave.confirm")}</Button>
   </div>
+</Modal>
+
+<Modal bind:open={confirmEnd} title={$_("activities.header.end")} description={$_("activities.confirmEnd")} dismissible={!activities.busy}>
+  <Button variant="destructive" disabled={Boolean(activities.busy)} onclick={() => { confirmEnd = false; void activities.end(); }}>
+    {$_("activities.header.end")}
+  </Button>
 </Modal>
 
 <style>
