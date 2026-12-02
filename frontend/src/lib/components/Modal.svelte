@@ -7,7 +7,7 @@
   let {
     open = $bindable(false),
     title,
-    description,
+    description = "",
     children,
     icon,
     dismissible = true,
@@ -15,7 +15,7 @@
   }: {
     open: boolean;
     title: string;
-    description: string;
+    description?: string;
     children: Snippet;
     icon?: Snippet;
     dismissible?: boolean;
@@ -35,7 +35,7 @@
   }
 </script>
 
-<dialog {@attach syncDialog} class={["app-dialog", className]} aria-labelledby={id + "-title"} aria-describedby={id + "-description"}
+<dialog {@attach syncDialog} class={["app-dialog", className]} aria-labelledby={id + "-title"} aria-describedby={description ? id + "-description" : undefined}
   oncancel={(event) => { event.preventDefault(); dismiss(); }}
   onpointerdown={(event) => { pressedBackdrop = event.target === event.currentTarget; }}
   onclick={(event) => { if (pressedBackdrop && event.target === event.currentTarget) dismiss(); }}>
@@ -47,7 +47,7 @@
         <IconButton label={$_("common.closeDialog")} onclick={dismiss}><X size={18} aria-hidden="true" /></IconButton>
       {/if}
     </header>
-    <p id={id + "-description"} class="dialog-description">{description}</p>
+    {#if description}<p id={id + "-description"} class="dialog-description">{description}</p>{/if}
     {@render children()}
   </div>
 </dialog>

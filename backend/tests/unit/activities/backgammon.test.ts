@@ -106,17 +106,9 @@ describe("backgammon rules", () => {
 });
 
 describe("backgammon game", () => {
-  test("the opening roll rerolls ties and the higher die starts with both dice", () => {
-    const context = createContext(0, dice(3, 3, 2, 5));
-    const state = backgammon.create({ matchLength: 1, cube: true }, players, context);
-    expect(state.turn).toBe(1);
-    expect(state.dice).toEqual([2, 5]);
-    expect(state.phase).toBe("move");
-    expect(context.events.map(({ type }) => type)).toEqual(["openingTie", "openingRoll"]);
-  });
-
   test("moves are checked against the dice and the turn ends when every playable die is used", () => {
-    let state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
+    let state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    state = play(state, 0, { type: "roll" }, [6, 1]).state;
     expect(state.turn).toBe(0);
     expect(() => play(state, 0, { type: "move", from: 23, to: 20, die: 3 })).toThrow("not allowed");
     expect(() => play(state, 0, { type: "endTurn" })).toThrow("every die");
@@ -155,18 +147,20 @@ describe("backgammon game", () => {
   });
 
   test("undo restores the position at the start of the turn", () => {
-    const start = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
-    const moved = play(start, 0, { type: "move", from: 12, to: 6, die: 6 }).state;
+    const start = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    const rolled = play(start, 0, { type: "roll" }, [6, 1]).state;
+    const moved = play(rolled, 0, { type: "move", from: 12, to: 6, die: 6 }).state;
     const undone = play(moved, 0, { type: "undo" }).state;
     expect(undone.points).toEqual(start.points);
     expect(undone.remaining).toEqual([6, 1]);
   });
 
   test("spectators and the waiting player get no legal moves", () => {
-    const state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice(6, 1)));
-    expect(backgammon.getView(state, { kind: "spectator" }).legalSteps).toEqual([]);
-    expect(backgammon.getView(state, { kind: "player", seat: 1 }).legalSteps).toEqual([]);
-    expect(backgammon.getView(state, { kind: "player", seat: 0 }).legalSteps.length).toBeGreaterThan(0);
+    const state = backgammon.create({ matchLength: 1, cube: false }, players, createContext(0, dice()));
+    const rolled = play(state, 0, { type: "roll" }, [6, 1]).state;
+    expect(backgammon.getView(rolled, { kind: "spectator" }).legalSteps).toEqual([]);
+    expect(backgammon.getView(rolled, { kind: "player", seat: 1 }).legalSteps).toEqual([]);
+    expect(backgammon.getView(rolled, { kind: "player", seat: 0 }).legalSteps.length).toBeGreaterThan(0);
   });
 
   test("a roll with no legal moves passes the turn", () => {

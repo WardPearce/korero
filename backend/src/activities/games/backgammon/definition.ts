@@ -60,20 +60,10 @@ function rollDie(context: GameContext) { return context.randomInt(1, 6); }
 /** Sets up a game: the opening roll decides who starts, and that player moves with both opening dice. */
 function newGame(base: Omit<BackgammonState, keyof Position | "turn" | "phase" | "dice" | "remaining" | "turnStart" | "moved" | "openingRoll" |
   "cube" | "lastGame" | "nextGameAt">, context: GameContext): BackgammonState {
-  let first = rollDie(context);
-  let second = rollDie(context);
-  while (first === second) {
-    context.emit({ type: "openingTie", dice: [first, second] });
-    first = rollDie(context);
-    second = rollDie(context);
-  }
-  const turn: Side = first > second ? 0 : 1;
-  const dice: [number, number] = [first, second];
-  context.emit({ type: "openingRoll", dice, starter: turn });
   const position = startingPosition();
-  const state: BackgammonState = { ...base, ...position, turn, phase: "move", dice, remaining: [first, second], turnStart: position, moved: [],
-    openingRoll: dice, cube: { value: 1, owner: null }, lastGame: null, nextGameAt: null };
-  return passIfStuck(state, context);
+  const state: BackgammonState = { ...base, ...position, turn: 0, phase: "roll", dice: null, remaining: [], turnStart: null, moved: [],
+    openingRoll: null, cube: { value: 1, owner: null }, lastGame: null, nextGameAt: null };
+  return state;
 }
 
 /** Ends the turn as soon as no legal checker move remains, including when unplayable dice are left over. */

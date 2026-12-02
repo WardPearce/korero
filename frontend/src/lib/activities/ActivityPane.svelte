@@ -30,6 +30,7 @@
   let acting = $state(false);
   let announcement = $state("");
   let autoJoinAttempted = $state<string | null>(null);
+  let autoStartAttempted = $state<string | null>(null);
   $effect(() => {
     const id = summary?.id ?? null;
     if (detail || !id || autoJoinAttempted === id || activities.busy) return;
@@ -40,6 +41,12 @@
     const canSpectate = scope?.channel.canSpectateActivities === true;
     if (canJoin) void activities.join(id, "player");
     else if (canSpectate) void activities.join(id, "spectator");
+  });
+  $effect(() => {
+    const id = detail?.id ?? null;
+    if (!detail || !detail.permissions.start || activities.busy || autoStartAttempted === id) return;
+    autoStartAttempted = id;
+    void activities.start();
   });
 
   async function act(action: unknown) {

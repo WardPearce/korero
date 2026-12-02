@@ -94,7 +94,7 @@ class TicTacToeScene extends Phaser.Scene {
   private layout(width: number, height: number) {
     this.ratio = (this.registry.get("pixelRatio") as number | undefined) ?? this.ratio;
     // The dock is a real draggable next piece, not just an instruction to tap the grid.
-    const dockSpace = Math.min(100 * this.ratio, height * 0.22);
+    const dockSpace = Math.min(80 * this.ratio, height * 0.18);
     this.grid.layout = fitGrid({ x: 0, y: 0, width, height: height - dockSpace }, 3, 3, 12 * this.ratio);
     const { x, y, width: boardWidth } = this.grid.layout;
     const top = y + boardWidth + 10 * this.ratio;
@@ -273,11 +273,11 @@ class TicTacToeScene extends Phaser.Scene {
       if (mark === null) return;
       const progress = index === this.reveal.cell ? this.reveal.mark : 1;
       const centre = this.center(index);
-      this.drawSymbol(this.marks, mark, centre.x, centre.y, cell * 0.28, progress, 1);
+      this.drawSymbol(this.marks, mark, centre.x, centre.y, cell * 0.14, progress, 1);
     });
     if (this.pending !== null && view && view.board[this.pending] === null) {
       const centre = this.center(this.pending);
-      this.drawSymbol(this.marks, view.turn, centre.x, centre.y, cell * 0.28, 1, 0.4);
+      this.drawSymbol(this.marks, view.turn, centre.x, centre.y, cell * 0.14, 1, 0.4);
     }
 
     this.winLine.clear();
@@ -299,10 +299,13 @@ class TicTacToeScene extends Phaser.Scene {
         .lineStyle(Math.max(2, 2 * this.ratio), this.selected !== null ? theme.primary : theme.border, 1)
         .strokeRoundedRect(this.dock.x, this.dock.y, this.dock.width, this.dock.height, 8 * this.ratio);
       this.nextMark.clear();
-      this.drawSymbol(this.nextMark, view.turn, centre.x, centre.y, this.dock.height * 0.24, 1, enabled ? 0.95 : 0.35);
-      this.dockLabel.setPosition(centre.x + this.dock.height * 0.55, centre.y)
+      this.drawSymbol(this.nextMark, view.turn, centre.x, centre.y, this.dock.height * 0.12, 1, enabled ? 0.95 : 0.35);
+      const labelX = centre.x + this.dock.height * 0.55;
+      const wrapWidth = Math.max(40 * this.ratio, this.dock.x + this.dock.width - labelX - 8 * this.ratio);
+      this.dockLabel.setPosition(labelX, centre.y)
         .setText(enabled ? `Drag ${view.turn === 0 ? "X" : "O"} or tap a square` : `${view.turn === 0 ? "X" : "O"} to play`)
-        .setFontFamily(theme.font).setFontSize(Math.max(10 * this.ratio, this.dock.height * 0.2))
+        .setFontFamily(theme.font).setFontSize(Math.max(4 * this.ratio, this.dock.height * 0.06))
+        .setWordWrapWidth(wrapWidth, true)
         .setColor(cssColor(theme.mutedText)).setAlpha(enabled ? 1 : 0.6);
     } else {
       this.nextMark.clear();
@@ -310,7 +313,7 @@ class TicTacToeScene extends Phaser.Scene {
     }
 
     this.ghost.clear();
-    if (this.drag) this.drawSymbol(this.ghost, this.drag.mark, this.drag.x, this.drag.y, cell * 0.28, 1, 0.8);
+    if (this.drag) this.drawSymbol(this.ghost, this.drag.mark, this.drag.x, this.drag.y, cell * 0.14, 1, 0.8);
   }
 
   /** X is two strokes in the primary colour; O is a ring in the accent colour, so shape never depends on colour alone. */

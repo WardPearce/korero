@@ -392,13 +392,16 @@ class BackgammonScene extends Phaser.Scene {
     if (!view) return;
     const faces = this.tumbling ?? view.dice;
     const area = this.diceArea();
-    const size = this.geometry.column * 1.05;
+    const size = this.geometry.column * 1.35;
     const myRoll = this.context.seat === view.turn && this.context.detail().you.controlling;
     if (!faces) {
-      // An empty die outline invites the player to roll.
+      // Two empty die outlines invite the player to roll.
       if (view.phase === "roll" && myRoll) {
-        this.dice.lineStyle(2 * this.ratio, theme.primary, 0.9).strokeRoundedRect(area.x - size / 2, area.y - size / 2, size, size, size * 0.18);
-        this.dice.fillStyle(theme.primary, 0.9).fillCircle(area.x, area.y, size * 0.09);
+        for (const offset of [-0.62, 0.62]) {
+          const x = area.x + offset * size;
+          this.dice.lineStyle(2 * this.ratio, theme.primary, 0.9).strokeRoundedRect(x - size / 2, area.y - size / 2, size, size, size * 0.18);
+          this.dice.fillStyle(theme.primary, 0.9).fillCircle(x, area.y, size * 0.09);
+        }
       }
       return;
     }
@@ -408,13 +411,17 @@ class BackgammonScene extends Phaser.Scene {
       const faded = used[index] ? 0.35 : 1;
       const body = view.turn === 0 ? 0xf3efe4 : 0x30343a;
       const pip = view.turn === 0 ? 0x26292d : 0xece7da;
+      // Drop shadow for depth.
+      this.dice.fillStyle(0x000000, 0.22 * faded).fillRoundedRect(x - size / 2 + 2 * this.ratio, area.y - size / 2 + 3 * this.ratio, size, size, size * 0.18);
       this.dice.fillStyle(body, faded).fillRoundedRect(x - size / 2, area.y - size / 2, size, size, size * 0.18);
       this.dice.lineStyle(1.5 * this.ratio, theme.border, faded).strokeRoundedRect(x - size / 2, area.y - size / 2, size, size, size * 0.18);
+      // Highlight edge.
+      this.dice.lineStyle(1 * this.ratio, 0xffffff, 0.18 * faded).strokeRoundedRect(x - size / 2 + 1 * this.ratio, area.y - size / 2 + 1 * this.ratio, size - 2 * this.ratio, size - 2 * this.ratio, size * 0.16);
       const offsets: Record<number, [number, number][]> = {
         1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
         5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
       };
-      for (const [dx, dy] of offsets[face] ?? []) this.dice.fillStyle(pip, faded).fillCircle(x + dx * size * 0.25, area.y + dy * size * 0.25, size * 0.08);
+      for (const [dx, dy] of offsets[face] ?? []) this.dice.fillStyle(pip, faded).fillCircle(x + dx * size * 0.25, area.y + dy * size * 0.25, size * 0.095);
     });
   }
 
@@ -429,8 +436,8 @@ class BackgammonScene extends Phaser.Scene {
   private tumble() {
     this.tumbleTimer?.remove();
     if (this.context.theme().reducedMotion) return;
-    let frames = 7;
-    this.tumbleTimer = this.time.addEvent({ delay: 55, repeat: frames - 1, callback: () => {
+    let frames = 12;
+    this.tumbleTimer = this.time.addEvent({ delay: 45, repeat: frames - 1, callback: () => {
       frames--;
       this.tumbling = frames > 0 ? [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)] : null;
       if (!frames) this.context.sound("diceLand");

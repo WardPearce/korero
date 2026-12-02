@@ -130,11 +130,32 @@ export class ActivityController {
       return;
     }
     this.confirmLeave = false;
-    if (await this.run("activity.leave", { activityId: detail.id }) !== undefined) this.host.showChat();
+    this.error = "";
+    await this.run("activity.leave", { activityId: detail.id });
+    if (!this.error) this.host.showChat();
   }
 
-  ready(ready: boolean) { return this.withActivity("activity.ready", { ready }); }
-  start() { return this.withActivity("activity.start"); }
+  async ready(ready: boolean) {
+    const result = await this.withActivity("activity.ready", { ready });
+    await this.resync().catch(() => {});
+    return result;
+  }
+  async start() {
+    const detail = this.detail;
+    const scope = this.scope;
+    if (!detail || !scope || this.busy) return;
+    this.busy = "activity.start";
+    this.error = "";
+    try {
+      await activityRequest(scope.origin, scope.connectionId, "activity.start", { activityId: detail.id });
+    } catch (error) {
+      const message = messageFrom(error);
+      if (!/already started/i.test(message) && !/conflict/i.test(message)) this.error = message;
+    } finally {
+      this.busy = "";
+    }
+    await this.resync().catch(() => {});
+  }
   configure(settings: Record<string, unknown>) { return this.withActivity("activity.configure", { settings }); }
   rematch() { return this.withActivity("activity.rematch"); }
   end() { return this.withActivity("activity.end"); }

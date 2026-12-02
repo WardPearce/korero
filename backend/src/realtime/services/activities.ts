@@ -90,6 +90,11 @@ export class Activities implements HubObserver {
   leave(peer: Peer, actor: Account, activityId: string) {
     const session = this.manager.find(activityId);
     if (!session.isParticipant(actor.id)) return;
+    // A finished game is over: the first player to leave closes the table for everyone.
+    if (session.phase === "finished") {
+      this.manager.close(session, "ended");
+      return;
+    }
     this.manager.mutate(session, (now) => session.leave(actor.id, now));
   }
 

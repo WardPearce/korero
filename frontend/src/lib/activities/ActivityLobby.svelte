@@ -76,9 +76,7 @@
         <Eye size={16} aria-hidden="true" /> {$_("activities.lobby.watch")}
       </Button>
     {/if}
-    {#if detail.permissions.configure && detail.startBlocker}
-      <p class="field-hint" role="status">{$_("activities.lobby.waitingForPlayers")}</p>
-    {/if}
+
   </div>
   {#if blocker}<p class="field-hint" role="status">{blocker}</p>
   {:else if !detail.permissions.configure && organiser}<p class="field-hint" role="status">{$_("activities.lobby.waitingForOrganiser", { name: organiser.displayName })}</p>{/if}

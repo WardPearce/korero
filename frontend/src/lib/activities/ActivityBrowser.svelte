@@ -4,7 +4,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { gameClient } from "./catalog";
-  import { gameDescription, gameName } from "./labels";
+  import { gameName } from "./labels";
   import { getActivities } from "./state.svelte";
   import { gameAudio } from "./audio/unlock";
 
@@ -18,8 +18,7 @@
 </script>
 
 <Modal bind:open={() => activities.browserOpen && Boolean(scope), (open) => { activities.browserOpen = open; }}
-  title={$_("activities.browser.title")} description={$_("activities.browser.description", { channel: scope?.channel.name ?? "" })}
-  dismissible={!activities.busy} class="activity-browser">
+  title={$_("activities.browser.title")} dismissible={!activities.busy} class="activity-browser">
   {#snippet icon()}<Gamepad2 size={21} />{/snippet}
   {#if activities.error}<p class="form-error" role="alert">{activities.error}</p>{/if}
   {#if !canStart}<p class="notice" role="status">{$_("activities.browser.cannotStart")}</p>{/if}
@@ -34,7 +33,6 @@
           </div>
           <div class="details">
             <h3>{gameName(game.id, game.name)}</h3>
-            <p>{gameDescription(game.id, game.description)}</p>
             <p class="meta">
               <span><Users size={14} aria-hidden="true" />
                 {game.minPlayers === game.maxPlayers ? $_("activities.browser.players", { count: game.maxPlayers })
@@ -56,18 +54,18 @@
 </Modal>
 
 <style>
-  .games { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  .games { display: grid; gap: .75rem; margin: 0; padding: 0; list-style: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
   .game {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: .5rem .875rem;
     align-items: center;
-    padding: .75rem;
+    padding: .875rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--card);
   }
-  .game :global([data-slot="button"]) { grid-column: 1 / -1; justify-self: end; }
+  .game :global([data-slot="button"]) { grid-column: 1 / -1; justify-self: stretch; }
   .thumbnail {
     display: grid;
     place-items: center;
