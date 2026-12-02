@@ -30,10 +30,12 @@
     <span class="activity-text">
       <span class="activity-name">{name} <span class={["activity-phase", activity.phase]}>{phase}</span></span>
       <span class="activity-detail truncate">{players}</span>
-      {#if activity.spectatorCount}
-        <span class="activity-detail"><Eye size={12} aria-hidden="true" /> {$_("activities.tree.spectators", { count: activity.spectatorCount })}</span>
-      {/if}
     </span>
+    {#if activity.spectatorCount}
+      <span class="activity-spectators" aria-label={$_("activities.tree.spectators", { count: activity.spectatorCount })}>
+        <Eye size={12} aria-hidden="true" /> {activity.spectatorCount}
+      </span>
+    {/if}
   </button>
 </li>
 
@@ -56,9 +58,10 @@
   .activity-target:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
   .activity-icon { display: grid; place-items: center; width: 1.375rem; height: 1.375rem; flex: none; border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--primary) 20%, var(--muted)); color: var(--primary); }
-  .activity-text { display: grid; min-width: 0; }
+  .activity-text { display: grid; min-width: 0; flex: 1; }
   .activity-name { font-size: var(--type-small); font-weight: 600; }
   .activity-phase { margin-inline-start: .25rem; color: var(--muted-foreground); font-size: var(--type-caption); font-weight: 500; }
   .activity-phase.playing { color: var(--success); }
+  .activity-spectators { display: inline-flex; align-items: center; gap: .15rem; margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--type-caption); font-weight: 500; }
   .activity-detail { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted-foreground); font-size: var(--type-caption); }
 </style>

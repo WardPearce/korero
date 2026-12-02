@@ -309,6 +309,10 @@
   function showFullscreen(dialog: HTMLDialogElement) {
     fullscreenDialog = dialog;
     dialog.showModal();
+    // The frameless (non-native) title bar's drag region sits over the top of the
+    // viewport and can swallow clicks on the viewer's controls, so mark the document
+    // while the fullscreen viewer is open and let the stylesheet drop the bar.
+    document.documentElement.classList.add("screen-share-fullscreen");
     let attached = true;
     // Browsers refuse fullscreen on a <dialog> itself, so the page root goes fullscreen and the
     // modal dialog, already covering the viewport from the top layer, then covers the display.
@@ -333,6 +337,7 @@
       attached = false;
       document.removeEventListener("fullscreenchange", left);
       if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
+      document.documentElement.classList.remove("screen-share-fullscreen");
       dialog.close();
       fullscreenDialog = undefined;
     };
@@ -915,6 +920,8 @@
   video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 32dvh; background: #111; object-fit: contain; }
   .share-viewer p, .share-fullscreen p { padding: 6px var(--ui-gap); }
   .share-fullscreen {
+    /* Keep the frameless window's drag region from swallowing clicks on the viewer. */
+    -webkit-app-region: no-drag;
     position: fixed;
     inset: 0;
     margin: 0;
@@ -926,6 +933,8 @@
     color: var(--foreground);
   }
   .share-fullscreen:not([open]) { display: none; }
+  .share-fullscreen button, .share-fullscreen [role="button"] { -webkit-app-region: no-drag; }
+  .share-fullscreen .viewer-header, .share-fullscreen .tile-header { -webkit-app-region: no-drag; }
   .share-fullscreen .share-grid {
     flex: 1;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, max(18rem, 30%)), 1fr));

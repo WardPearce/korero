@@ -15,7 +15,9 @@
   const busy = $derived(Boolean(activities.busy));
   const mySeat = $derived(detail.you.seat !== null ? detail.players[detail.you.seat] : undefined);
   const organiser = $derived(detail.players.find(({ accountId }) => accountId === detail.organiserId));
-  const emptySeats = $derived(Math.max(0, (game?.maxPlayers ?? detail.players.length) - detail.players.length));
+  // Show one open seat at a time so large activities (e.g. the whiteboard) do not flood the lobby with empty slots;
+  // a new slot appears as each person joins.
+  const emptySeats = $derived((game?.maxPlayers ?? detail.players.length) > detail.players.length ? 1 : 0);
   const readyCount = $derived(detail.players.filter(({ ready }) => ready).length);
   const allReady = $derived(detail.players.length >= (game?.minPlayers ?? 2) && readyCount === detail.players.length);
   const blocker = $derived(detail.startBlocker === "needPlayers" ? $_("activities.lobby.needPlayers")

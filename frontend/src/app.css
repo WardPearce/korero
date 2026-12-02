@@ -178,6 +178,22 @@ body {
 .dev-banner ~ .title-bar ~ .shell {
   height: calc(100dvh - 24px - var(--titlebar-height) - env(safe-area-inset-top, 0px));
 }
+/* While a screen share fills the display, drop the frameless title bar so its drag region
+   can't swallow clicks on the viewer's controls, and let the shell use the whole viewport. */
+html:fullscreen .title-bar,
+html:fullscreen .dev-banner,
+html.screen-share-fullscreen .title-bar,
+html.screen-share-fullscreen .dev-banner {
+  display: none;
+}
+html:fullscreen .title-bar ~ .shell,
+html:fullscreen .dev-banner ~ .shell,
+html:fullscreen .dev-banner ~ .title-bar ~ .shell,
+html.screen-share-fullscreen .title-bar ~ .shell,
+html.screen-share-fullscreen .dev-banner ~ .shell,
+html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
+  height: 100dvh;
+}
 .shell[data-workspace="true"] {
   grid-template-columns: var(--rail-width) 6px var(--channel-width) 6px minmax(0, 1fr);
 }
