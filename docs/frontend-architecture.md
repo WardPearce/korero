@@ -112,9 +112,12 @@ bun run electron:dev
 packages in `frontend/desktop-dist`. On Fedora install `libxcrypt-compat` for
 Electron Builder's bundled FPM and `rpm-build` for `rpmbuild`.
 
-System-wide talk shortcuts use X11 on Linux. On Windows they register a hotkey
-and poll the key state through Koffi to detect the release. The focused-window
-shortcuts also work in Wayland sessions and on macOS.
+While you are in a voice channel, the desktop app grabs the talk, whisper, and
+voice control shortcuts system-wide where it can. There is no setting for this.
+Linux uses X11 grabs. Windows registers a hotkey and polls the key state through
+Koffi to detect the release. A shortcut needs Ctrl, Alt, or Super, or a function
+key, to be grabbed. Shortcuts that cannot be grabbed, and all shortcuts in
+Wayland-only sessions and on macOS, work while the window is focused.
 
 When connecting to a server with a private certificate, verify the displayed
 certificate SHA-256 fingerprint with the operator before approving it. See

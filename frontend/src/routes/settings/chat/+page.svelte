@@ -45,7 +45,7 @@
           <h2 id="display-heading">{$_("settings.chat.displayHeading")}</h2>
           <p class="field-hint">{$_("settings.chat.displayHint")}</p>
         </div>
-        <Button variant="outline" disabled={isDefault && !saveFailed} onclick={() => update(defaultChatDisplay)}>{$_("settings.chat.reset")}</Button>
+        <Button variant="outline" disabled={isDefault && !saveFailed} onclick={() => update({ ...defaultChatDisplay, sendTypingIndicators: display.value.sendTypingIndicators })}>{$_("settings.chat.reset")}</Button>
       </div>
       <div class="display-layout">
         <div class="display-controls">
@@ -73,10 +73,20 @@
           </div>
         </div>
       </div>
-      {#if saveFailed}
-        <p class="form-error" role="alert">{$_("settings.chat.saveError")}</p>
-      {/if}
     </section>
+    <section class="settings-card" aria-labelledby="chat-privacy-heading">
+      <div class="settings-heading">
+        <h2 id="chat-privacy-heading">{$_("settings.chat.privacyHeading")}</h2>
+      </div>
+      <div>
+        <Checkbox label={$_("settings.chat.sendTypingIndicators")}
+          bind:checked={() => display.value.sendTypingIndicators, (sendTypingIndicators) => update({ sendTypingIndicators })} />
+        <p class="field-hint">{$_("settings.chat.sendTypingIndicatorsHint")}</p>
+      </div>
+    </section>
+    {#if saveFailed}
+      <p class="form-error" role="alert">{$_("settings.chat.saveError")}</p>
+    {/if}
   </div>
 </main>
 

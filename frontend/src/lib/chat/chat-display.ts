@@ -7,6 +7,8 @@ export interface ChatDisplay {
   groupMessages: boolean;
   /** Load images, videos and link cards when a message appears rather than on request. */
   previewMedia: boolean;
+  /** Tell others when this device is writing a message. Received indicators always show. */
+  sendTypingIndicators: boolean;
 }
 
 export const defaultChatDisplay: Readonly<ChatDisplay> = {
@@ -15,6 +17,7 @@ export const defaultChatDisplay: Readonly<ChatDisplay> = {
   showTimestamps: true,
   groupMessages: false,
   previewMedia: true,
+  sendTypingIndicators: true,
 };
 
 const storageKey = "korero:chat-display";
@@ -28,6 +31,7 @@ export function readChatDisplay(): ChatDisplay {
       showTimestamps: typeof saved?.showTimestamps === "boolean" ? saved.showTimestamps : defaultChatDisplay.showTimestamps,
       groupMessages: typeof saved?.groupMessages === "boolean" ? saved.groupMessages : defaultChatDisplay.groupMessages,
       previewMedia: typeof saved?.previewMedia === "boolean" ? saved.previewMedia : defaultChatDisplay.previewMedia,
+      sendTypingIndicators: typeof saved?.sendTypingIndicators === "boolean" ? saved.sendTypingIndicators : defaultChatDisplay.sendTypingIndicators,
     };
   } catch {
     return { ...defaultChatDisplay };

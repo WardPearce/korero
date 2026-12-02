@@ -1,10 +1,9 @@
 import { t } from "#lib/i18n";
 import { createContext } from "svelte";
-import { watchDesktop } from "../connection/platform";
-import { call, messageFrom, desktopApp } from "../connection/client";
+import { messageFrom, desktopApp } from "../connection/client";
 import type { DesktopVoice } from "./desktop-voice";
 import { defaultAudio, preferences, type AudioPreferences } from "../preferences";
-import { globalTalkShortcut, isTypingTalkShortcut, matchesTalkShortcut, releasesTalkShortcut } from "./talk-shortcut";
+import { isTypingTalkShortcut, matchesTalkShortcut, releasesTalkShortcut } from "./talk-shortcut";
 
 interface AudioDevice { id: string; label: string }
 interface AudioDevices { input: AudioDevice[]; output: AudioDevice[] }
@@ -17,42 +16,14 @@ export class AudioSettings {
   deviceError = $state("");
   applying = $state(false);
   talking = $state(false);
+  /** Set while the talk shortcut is grabbed system-wide, so leaving the window must not release it. */
   globalActive = $state(false);
-  shortcutError = $state("");
   #loading?: Promise<void>;
   #enumerating?: Promise<void>;
   #talkContext?: { connectionId: string; channelId: string };
   #pressed = false;
-  #globalKey: string | null = null;
-  #unlisten?: () => void;
 
   constructor(readonly voice: DesktopVoice) {}
-
-  private async registerShortcut() {
-    const { profile } = this;
-    this.#globalKey = null;
-    this.globalActive = false;
-    this.shortcutError = "";
-    const requested = profile.globalTalkShortcut && ["pushToTalk", "toggleToTalk"].includes(profile.transmitMode);
-    const shortcut = requested ? globalTalkShortcut(profile.talkShortcut) : null;
-    try {
-      if (requested && !this.#unlisten) {
-        this.#unlisten = await watchDesktop<{ shortcut: string; pressed: boolean }>("korero:talk-shortcut", (payload) => {
-          if (payload.shortcut !== this.#globalKey) return;
-          if (payload.pressed) {
-            if (!document.activeElement?.hasAttribute("data-recording-shortcut")) this.press();
-          }
-          else this.release();
-        });
-      }
-      await call("configure_talk_shortcut", { shortcut });
-      this.#globalKey = shortcut;
-      this.globalActive = Boolean(shortcut);
-      if (requested && !shortcut) this.shortcutError = t("errors.globalShortcut");
-    } catch (error) {
-      if (requested) this.shortcutError = messageFrom(error);
-    }
-  }
 
   load() {
     return this.#loading ??= (async () => {
@@ -61,7 +32,6 @@ export class AudioSettings {
         this.profile = { ...defaultAudio, ...(result?.value as Partial<AudioPreferences> | undefined) };
         if (this.available) {
           await this.voice.configure(this.profile);
-          await this.registerShortcut();
         }
       } catch (error) {
         this.error = messageFrom(error);
@@ -99,7 +69,6 @@ export class AudioSettings {
         throw error;
       }
       this.profile = profile;
-      if (key === "transmitMode" || key === "talkShortcut" || key === "globalTalkShortcut") await this.registerShortcut();
       await preferences.local.put({ key: "audio", value: profile });
     } catch (error) {
       this.error = messageFrom(error);
@@ -115,7 +84,7 @@ export class AudioSettings {
     this.#talkContext = context;
   }
 
-  private press() {
+  pressTalk() {
     if (this.#pressed || !this.#talkContext || this.applying) return;
     const { transmitMode } = this.profile;
     if (transmitMode !== "pushToTalk" && transmitMode !== "toggleToTalk") return;
@@ -125,26 +94,26 @@ export class AudioSettings {
     this.voice.setTalking(true);
   }
 
-  private release() {
+  releaseTalk() {
     this.#pressed = false;
     if (this.profile.transmitMode === "pushToTalk") this.stopTalking();
   }
 
   talkKeyDown = (event: KeyboardEvent) => {
     const { talkShortcut, transmitMode } = this.profile;
-    if (event.defaultPrevented || event.repeat || this.globalActive || !this.#talkContext ||
+    if (event.defaultPrevented || event.repeat || !this.#talkContext ||
         (transmitMode !== "pushToTalk" && transmitMode !== "toggleToTalk") ||
         !matchesTalkShortcut(event, talkShortcut) || isTypingTalkShortcut(event, talkShortcut)) return;
     event.preventDefault();
-    this.press();
+    this.pressTalk();
   };
 
   talkKeyUp = (event: KeyboardEvent) => {
-    if (!this.globalActive && releasesTalkShortcut(event, this.profile.talkShortcut)) this.release();
+    if (releasesTalkShortcut(event, this.profile.talkShortcut)) this.releaseTalk();
   };
 
   talkWindowBlur = () => {
-    if (!this.globalActive) this.release();
+    if (!this.globalActive) this.releaseTalk();
   };
 
   private stopTalking() {
@@ -161,8 +130,6 @@ export class AudioSettings {
   dispose() {
     this.setTalkContext();
     this.voice.close();
-    this.#unlisten?.();
-    if (this.#globalKey) void call("configure_talk_shortcut", { shortcut: null }).catch(() => {});
   }
 }
 

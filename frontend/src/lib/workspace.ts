@@ -71,6 +71,11 @@ interface Workspace {
   run(action: string, command: string, args?: Record<string, unknown>): Promise<boolean>;
   /** Follows a channel's live chat on the focused server without joining it. Pass null to stop. */
   viewChannel(connectionId: string, channelId: string | null): void;
+  /**
+   * Tells a channel's readers or a direct conversation partner on the focused server that this device is typing.
+   * Does nothing when the server lacks typing indicators or this device has turned sending them off.
+   */
+  sendTyping(target: { channelId: string } | { accountId: string }): void;
   canSetVoicePresence(field: VoicePresence): boolean;
   setVoicePresence(field: VoicePresence, value?: boolean, afkMessage?: string): Promise<boolean>;
   runAction(action: string, work: () => Promise<unknown>): Promise<boolean>;

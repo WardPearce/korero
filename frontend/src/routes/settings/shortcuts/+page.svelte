@@ -2,17 +2,27 @@
   import { _, locale } from "#lib/i18n";
   import { resolve } from "$app/paths";
   import { Keyboard, X } from "@lucide/svelte";
-  import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import ShortcutKey from "#lib/components/fields/ShortcutKey.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getShortcutSettings } from "#lib/media/shortcut-settings.svelte";
+  import { globalAccelerator, type TalkShortcut } from "#lib/media/talk-shortcut";
   import { voiceShortcutGroups } from "#lib/media/voice-shortcuts";
+  import type { ShortcutId } from "#lib/media/shortcut-settings.svelte";
 
   const shortcuts = getShortcutSettings();
   const audio = shortcuts.audio;
   const disabled = $derived(!shortcuts.ready || shortcuts.saving);
   const usesTalkKey = $derived(audio.profile.transmitMode === "pushToTalk" || audio.profile.transmitMode === "toggleToTalk");
+  const global = $derived(audio.available && shortcuts.globalSupported !== false);
 </script>
+
+{#snippet globalNote(id: ShortcutId, shortcut?: TalkShortcut)}
+  {#if shortcuts.globalErrors[id]}
+    <p class="form-error" role="alert">{shortcuts.globalErrors[id]}</p>
+  {:else if global && shortcut && !globalAccelerator(shortcut)}
+    <p class="field-hint">{$_("settings.shortcuts.focusedOnly")}</p>
+  {/if}
+{/snippet}
 
 <svelte:head><title>{$_("settings.shortcuts.pageTitle")}</title></svelte:head>
 
@@ -38,26 +48,20 @@
           <ShortcutKey label={$_("shortcuts.talkShortcut")} shortcut={audio.profile.talkShortcut} disabled={disabled || audio.applying}
             onchange={(value) => { void shortcuts.setTalk(value); }} />
         </div>
-        <div>
-          <Checkbox label={$_("settings.shortcuts.systemWide")} disabled={disabled || audio.applying}
-            bind:checked={() => audio.profile.globalTalkShortcut, (checked) => { void audio.update("globalTalkShortcut", checked); }} />
-          {#if audio.shortcutError || audio.error}
-            <p class="form-error" role="alert">{audio.shortcutError || audio.error}</p>
-          {:else if usesTalkKey}
-            <p class="field-hint">{audio.globalActive ? $_("settings.shortcuts.globalActive") : $_("settings.shortcuts.focusedOnly")}</p>
-          {/if}
-        </div>
+        {#if audio.error}<p class="form-error" role="alert">{audio.error}</p>{/if}
+        {@render globalNote("talk", usesTalkKey ? audio.profile.talkShortcut : undefined)}
         <div class="shortcut-row">
           <span>{$_("shortcuts.whisperShortcut")}</span>
           <ShortcutKey label={$_("shortcuts.whisperShortcut")} shortcut={shortcuts.whisper.shortcut} {disabled}
             onchange={(value) => { void shortcuts.setWhisper({ shortcut: value }); }} />
         </div>
+        {@render globalNote("whisper", shortcuts.whisper.shortcut)}
       </section>
     {/if}
     <section class="settings-card voice-bindings" aria-labelledby="voice-shortcut-heading">
       <div class="settings-heading">
         <h2 id="voice-shortcut-heading">{$_("voice.controls")}</h2>
-        <p class="field-hint">{$_("settings.shortcuts.voiceHint")}</p>
+        <p class="field-hint">{global ? $_("settings.shortcuts.globalHint") : $_("settings.shortcuts.voiceHint")}</p>
       </div>
       {#each voiceShortcutGroups as { label, field, actions } (field)}
         <section class="voice-binding-group" aria-labelledby={`shortcut-${field}`}>
@@ -74,6 +78,7 @@
                 </Button>
               </div>
             </div>
+            {@render globalNote(id, shortcut)}
           {/each}
         </section>
       {/each}

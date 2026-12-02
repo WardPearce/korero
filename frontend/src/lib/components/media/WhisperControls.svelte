@@ -120,6 +120,16 @@
     else start();
   }
 
+  const global = $derived(shortcuts.globalIds.has("whisper"));
+
+  $effect(() => shortcuts.onGlobal((id, pressed) => {
+    if (id !== "whisper") return;
+    if (mode === "hold") {
+      if (pressed) start();
+      else stop();
+    } else if (pressed) toggle();
+  }));
+
   function keyDown(event: KeyboardEvent) {
     if (event.repeat || event.defaultPrevented || !matchesTalkShortcut(event, shortcut) || isTypingTalkShortcut(event, shortcut)) return;
     if (["pushToTalk", "toggleToTalk"].includes(audio.profile.transmitMode) && matchesTalkShortcut(event, audio.profile.talkShortcut)) {
@@ -164,7 +174,7 @@
   onDestroy(stop);
 </script>
 
-<svelte:window onkeydown={keyDown} onkeyup={keyUp} onblur={stop} />
+<svelte:window onkeydown={keyDown} onkeyup={keyUp} onblur={() => { if (!global) stop(); }} />
 
 <IconButton label={activeTarget ? $_("whisper.whisperingTo", { name: target?.name ?? $_("whisper.channel") }) : $_("whisper.whisperAnother")}
   active={Boolean(activeTarget)} disabled={!canTalk && !activeTarget} onclick={() => { open = true; }}>
@@ -198,7 +208,7 @@
         <ShortcutKey label={$_("shortcuts.whisperShortcut")} {shortcut} disabled={!shortcuts.ready || shortcuts.saving || busy || Boolean(wanted)}
           onchange={(value) => { void shortcuts.setWhisper({ shortcut: value }); }} />
         <p class="field-hint">
-          {mode === "hold" ? $_("whisper.hold") : $_("whisper.press")} <kbd>{talkShortcutLabel(shortcut)}</kbd> {$_("whisper.whileFocused")}
+          {mode === "hold" ? $_("whisper.hold") : $_("whisper.press")} <kbd>{talkShortcutLabel(shortcut)}</kbd> {global ? $_("whisper.anywhere") : $_("whisper.whileFocused")}
         </p>
         {#if error}<p class="notice" role="alert">{error}</p>{/if}
         {#if shortcuts.error}<p class="notice" role="alert">{shortcuts.error}</p>{/if}
