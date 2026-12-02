@@ -11,6 +11,7 @@
         "@capacitor/ios": "8.6.3",
         "@capacitor/share": "8.0.3",
         "@friendofsvelte/tipex": "^0.3.1",
+        "@hiseb/confetti": "^2.2.0",
         "@huggingface/transformers": "3.8.1",
         "@internationalized/date": "3.12.4",
         "@lucide/svelte": "^1.80.0",
@@ -70,7 +71,7 @@
     },
     "../sdk": {
       "name": "korero-chat",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "dependencies": {
         "@noble/curves": "2.4.0",
       },
@@ -145,6 +146,8 @@
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
     "@friendofsvelte/tipex": ["@friendofsvelte/tipex@0.3.1", "", { "dependencies": { "@floating-ui/dom": "^1.6.12", "iconify-icon": "^1.0.8", "lowlight": "^2.9.0" }, "peerDependencies": { "@tiptap/core": "^3.31.0", "@tiptap/extension-code-block": "^3.31.0", "@tiptap/extension-code-block-lowlight": "^3.31.0", "@tiptap/extension-floating-menu": "^3.31.0", "@tiptap/extension-image": "^3.31.0", "@tiptap/extension-list": "^3.31.0", "@tiptap/extensions": "^3.31.0", "@tiptap/pm": "^3.31.0", "@tiptap/starter-kit": "^3.31.0", "svelte": "^5.0.0" } }, "sha512-e0kXkJlczh3QZtZ5oQKhm4xZL8L2p3b5EjxbSZyHDiEUfXWK3dRtWNYAlaXaFpmDncKoeJlXITDGcO7R5AsLnw=="],
+
+    "@hiseb/confetti": ["@hiseb/confetti@2.2.0", "", {}, "sha512-iCcTe2AS2Mnj7f2BGPnOetjnX+Qs1jgnKU0GSYyQHFB42psio0EpgxmPXOXf2wcCGBH/W+1G2Ecl4hcbsin1Kg=="],
 
     "@huggingface/jinja": ["@huggingface/jinja@0.5.13", "", {}, "sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ=="],
 

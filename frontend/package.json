@@ -23,6 +23,7 @@
     "@capacitor/ios": "8.6.3",
     "@capacitor/share": "8.0.3",
     "@friendofsvelte/tipex": "^0.3.1",
+    "@hiseb/confetti": "^2.2.0",
     "@huggingface/transformers": "3.8.1",
     "@internationalized/date": "3.12.4",
     "@lucide/svelte": "^1.80.0",
