@@ -1695,7 +1695,7 @@
       "title": "Poke {{name}}",
       "description": "Send a sound and a pop-up to get their attention.",
       "message": "Message (optional)",
-      "presetsLabel": "Suggested messages",
+      "presetsLabel": "Send a quick poke",
       "presetJoinVoice": "Join voice?",
       "presetCheckMessages": "Check your messages",
       "presetGotMinute": "Got a minute?",
