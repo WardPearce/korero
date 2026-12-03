@@ -131,8 +131,8 @@ export function connectPlayerUi(container: HTMLElement, media: WatchMedia, actio
   };
 }
 
-export function updateSkin(skin: HTMLElement, { canPlay, canSeek, docked }: {
-  canPlay: boolean; canSeek: boolean; docked: boolean;
+export function updateSkin(skin: HTMLElement, { canPlay, canSeek, keepControlsVisible }: {
+  canPlay: boolean; canSeek: boolean; keepControlsVisible: boolean;
 }) {
   const root = skin.shadowRoot;
   if (!root) return;
@@ -143,7 +143,7 @@ export function updateSkin(skin: HTMLElement, { canPlay, canSeek, docked }: {
   const slider = root.querySelector<HTMLElement & { disabled: boolean }>("media-time-slider");
   if (slider) slider.disabled = !canSeek;
   const controls = root.querySelector<HTMLElement & { visibility: string }>("media-controls");
-  if (controls) controls.visibility = docked ? "always" : "auto";
+  if (controls) controls.visibility = keepControlsVisible ? "always" : "auto";
 }
 
 export function prepareSkin(skin: HTMLElement) {

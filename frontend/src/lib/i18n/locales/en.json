@@ -2044,6 +2044,7 @@
       "clearDescription": "Remove every video and stop playback for everyone?",
       "whoControls": "Playback control",
       "whoAdds": "Who can add videos",
+      "skipSponsors": "Skip sponsors for everyone",
       "organiser": "Organiser only",
       "everyone": "All participants",
       "controllers": "Playback controllers",

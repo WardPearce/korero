@@ -1,15 +1,17 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { ArrowDown, ArrowUp, Film, ListVideo, Play, Plus, RefreshCw, SkipBack, SkipForward, Trash2 } from "@lucide/svelte";
-  import type { WatchItem, WatchView } from "korero-chat/source";
+  import { expectedPlayback, type WatchItem, type WatchView } from "korero-chat/source";
   import { _ } from "#lib/i18n";
+  import { desktopApp, watchDesktop } from "#lib/connection/platform";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { ActivityRendererProps } from "../catalog";
-  import { PlaybackClock, PlaybackSync, type PlaybackAdapter } from "./playback";
+  import { PlaybackClock, PlaybackSync, type PlaybackAdapter, type PlaybackSample } from "./playback";
   import { connectPlayerUi, prepareSkin, updateSkin } from "./player-ui";
   import { attachPlayback } from "./providers";
+  import { loadSponsors, sponsorAt, type SponsorSegment } from "./sponsor-block";
 
   let { detail, accountId, act, sampleClock }: ActivityRendererProps = $props();
   const view = $derived(detail.view as WatchView);
@@ -20,6 +22,8 @@
   const canControl = $derived(detail.you.controlling && (view.controls === "everyone" || accountId === view.controllerId));
   const canAdd = $derived(detail.you.controlling && (view.additions === "everyone" || canControl));
   const canAdminister = $derived(detail.permissions.administer);
+  const isController = $derived(detail.you.controlling && accountId === view.controllerId);
+  const sponsorVideo = $derived(view.skipSponsors && isController && item?.source.provider === "youtube" ? item.source.videoId : undefined);
   let container: HTMLDivElement;
   let stage: HTMLDivElement;
   let skin = $state<HTMLElement>();
@@ -30,6 +34,7 @@
   let clear = $state(false);
   let clearRevision: number;
   let wide = $state(false);
+  const queueOpenByDefault = $derived(wide || !item);
   let volume = 1;
   let muted = false;
   let status = $state("loading");
@@ -48,6 +53,9 @@
   const elapsed = $derived(Math.min(duration || Infinity, Math.max(0,
     (canSeek ? seeking ?? pendingSeek?.position : undefined) ?? (item ? position : 0))));
   let retry = $state(0);
+  let savingSponsorSetting = $state(false);
+  let sponsors: { videoId: string; segments: SponsorSegment[] } | undefined;
+  let lastSponsorSkip: { generation: number; seekRevision: number; end: number } | undefined;
   let adapter: PlaybackAdapter | undefined;
   let sync = new PlaybackSync();
   let appliedSeek = 0;
@@ -85,7 +93,8 @@
     }
     const now = performance.now();
     const sharedSeek = appliedSeek !== view.seekRevision;
-    status = sync.reconcile(adapter, view, Date.now() + clock.offset, now, {
+    const serverTime = Date.now() + clock.offset;
+    status = sync.reconcile(adapter, view, serverTime, now, {
       seekNow: resume || sharedSeek,
       resume,
       blocked,
@@ -97,13 +106,37 @@
     if (pendingSeek?.stateRevision !== undefined && detail.stateRevision >= pendingSeek.stateRevision) {
       pendingSeek = null;
     }
-    if (sample?.ended && view.status === "playing" && accountId === view.controllerId && detail.you.controlling &&
+    if (sample && !sharedSeek) skipSponsor(sample, serverTime);
+    if (sample?.ended && view.status === "playing" && isController &&
         sample.duration > 0 && (endGeneration !== view.generation || now - endReportAt > 3000)) {
       endGeneration = view.generation;
       endReportAt = now;
       void playback("ended", { duration: sample.duration });
     }
   }
+
+  function skipSponsor(sample: PlaybackSample, serverTime: number) {
+    if (!sponsorVideo || sponsors?.videoId !== sponsorVideo || view.status !== "playing" ||
+        blocked || sample.paused || sample.buffering || sample.ended || dragging || pendingSeek) return;
+    const sharedPosition = expectedPlayback(view, serverTime);
+    if (Math.abs(sample.position - sharedPosition) >= 1) return;
+    const segment = sponsorAt(sponsors.segments, Math.min(sample.position, sharedPosition), sample.duration);
+    if (!segment || Math.max(sample.position, sharedPosition) >= segment.end) return;
+    if (lastSponsorSkip?.generation === generation && lastSponsorSkip.seekRevision === view.seekRevision && lastSponsorSkip.end === segment.end) return;
+    lastSponsorSkip = { generation, seekRevision: view.seekRevision, end: segment.end };
+    void act({ type: "skipSponsor", ...lastSponsorSkip, start: segment.start }).catch(() => {});
+  }
+
+  $effect(() => {
+    const videoId = sponsorVideo;
+    sponsors = undefined;
+    if (!videoId) return;
+    let current = true;
+    void loadSponsors(videoId).then((segments) => {
+      if (current) sponsors = { videoId, segments };
+    }).catch(() => {});
+    return () => { current = false; };
+  });
 
   function maintainPlayer(element: HTMLDivElement) {
     container = element;
@@ -114,6 +147,13 @@
     } catch { /* Storage can be unavailable. */ }
     clock.offset = detail.serverTime - Date.now();
     let active = true;
+    let stopDesktopPointer: (() => void) | undefined;
+    if (desktopApp()) void watchDesktop("korero:fullscreen-pointer", () => {
+      if (active && youtube && document.fullscreenElement === stage) playerUi?.store.toggleControls(true);
+    }).then((stop) => {
+      if (active) stopDesktopPointer = stop;
+      else stop();
+    }).catch(() => {});
     const calibrate = () => {
       const sent = performance.now();
       void sampleClock().then((offset) => {
@@ -127,6 +167,7 @@
       active = false;
       clearInterval(timer);
       clearInterval(clockTimer);
+      stopDesktopPointer?.();
     };
   }
 
@@ -216,8 +257,52 @@
   });
 
   $effect(() => {
-    if (skin) updateSkin(skin, { canPlay: !!item && canControl, canSeek, docked: youtube });
+    if (skin) updateSkin(skin, {
+      canPlay: !!item && canControl,
+      canSeek,
+      keepControlsVisible: view.status !== "playing" || !!playerNotice,
+    });
   });
+
+  function trackControlActivity(element: HTMLElement) {
+    const root = element.shadowRoot;
+    const bar = root?.querySelector("media-controls-content");
+    if (!bar) return;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let hovering = false;
+    let release: (() => void) | undefined;
+
+    const updateLock = () => {
+      if (listeners.signal.aborted) return;
+      const focus = root?.activeElement ?? document.activeElement;
+      if (hovering || (bar.matches(":focus-within") && focus?.matches(":focus-visible"))) {
+        release ??= playerUi?.store.requestControlsLock();
+      } else {
+        release?.();
+        release = undefined;
+      }
+    };
+
+    element.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "touch") playerUi?.store.toggleControls(true);
+    }, options);
+    bar.addEventListener("pointerenter", (event) => {
+      if (!(event instanceof PointerEvent) || event.pointerType === "touch") return;
+      hovering = true;
+      updateLock();
+    }, options);
+    bar.addEventListener("pointerleave", () => {
+      hovering = false;
+      updateLock();
+    }, options);
+    bar.addEventListener("focusin", updateLock, options);
+    bar.addEventListener("focusout", () => queueMicrotask(updateLock), options);
+    return () => {
+      listeners.abort();
+      release?.();
+    };
+  }
 
   function saveVolume(next: number, mute: boolean) {
     volume = next;
@@ -232,6 +317,16 @@
     event.preventDefault();
     const url = requestUrl.trim();
     if (url && await send({ type: "add", url }) && requestUrl.trim() === url) requestUrl = "";
+  }
+
+  async function changeSponsorSetting(event: Event & { currentTarget: HTMLInputElement }) {
+    const input = event.currentTarget;
+    const enabled = input.checked;
+    input.checked = !!view.skipSponsors;
+    if (!canAdminister || savingSponsorSetting) return;
+    savingSponsorSetting = true;
+    try { await send({ type: "sponsorBlock", enabled }); }
+    finally { savingSponsorSetting = false; }
   }
 
   function measureWorkspace(element: HTMLDivElement) {
@@ -285,7 +380,8 @@
   }
 </script>
 
-<svelte:document onvisibilitychange={() => { if (!document.hidden) update(); }} />
+<svelte:document onvisibilitychange={() => { if (!document.hidden) update(); }}
+  onfullscreenchange={() => { if (document.fullscreenElement === stage) playerUi?.store.toggleControls(true); }} />
 
 <div class="watch-workspace" {@attach measureWorkspace}>
   <watch-party-player class="watch-main" bind:this={playerUi}>
@@ -299,7 +395,7 @@
     {/if}
     <div class={["player-stage", { "embedded-player": youtube }]} role="region" aria-label={$_("activities.watch.media")} bind:this={stage}>
       <video-neutral-skin class={["watch-skin", { "embedded-player": youtube, "has-notice": playerNotice }]} bind:this={skin}
-        {@attach prepareSkin} {@attach trackScrubbing}>
+        {@attach prepareSkin} {@attach trackScrubbing} {@attach trackControlActivity}>
         <div class="screen">
           <div class="player" {@attach (element) => untrack(() => maintainPlayer(element))}></div>
           {#if !item}
@@ -333,7 +429,7 @@
     </div>
   </watch-party-player>
 
-  <details class="queue" open={wide || !item}>
+  <details class="queue" open={queueOpenByDefault}>
     <summary><ListVideo size={17} aria-hidden="true" />{$_("activities.watch.queue", { count: view.queue.length })}</summary>
     {#if canAdd}
       <form onsubmit={add}>
@@ -372,6 +468,15 @@
           <option value="everyone">{$_("activities.watch.everyone")}</option>
         </select>
       </label>
+    {/if}
+    {#if view.skipSponsors !== undefined && (canAdminister || view.skipSponsors)}
+      <div class="sponsor-setting">
+        <label>
+          <input type="checkbox" checked={view.skipSponsors} disabled={!canAdminister || savingSponsorSetting} onchange={changeSponsorSetting} />
+          {$_("activities.watch.skipSponsors")}
+        </label>
+        <a href="https://sponsor.ajay.app/" target="_blank" rel="noreferrer">SponsorBlock</a>
+      </div>
     {/if}
   </details>
 </div>
@@ -444,6 +549,8 @@
   .queue li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; padding: .45rem; border-radius: var(--radius-sm); }
   .queue-label, .queue label { display: grid; gap: .25rem; overflow-wrap: anywhere; }
   .queue small { color: var(--muted-foreground); }
+  .sponsor-setting, .sponsor-setting label { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  .sponsor-setting a { color: var(--muted-foreground); font-size: var(--type-caption); text-decoration: underline; }
   .queue li.current { background: var(--muted); }
 
   .player-stage:fullscreen { display: flex; flex-direction: column; background: black; }

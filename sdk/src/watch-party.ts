@@ -23,6 +23,7 @@ export interface WatchView extends WatchPlayback {
   queue: WatchItem[];
   controls: WatchControl;
   additions: WatchControl;
+  skipSponsors?: boolean;
   controllerId: string;
   maxUrlBytes: number;
 }

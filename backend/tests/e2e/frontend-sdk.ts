@@ -173,7 +173,17 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   console.log("PASS collaborative Whiteboard creation, editing existing text, participant undo and reopening");
 
   const mediaRequests: string[] = [];
+  const sponsorRequests: Page[] = [];
   for (const page of [alice, bob]) {
+    await page.route(/^https:\/\/sponsor\.ajay\.app\/api\/skipSegments\?/, (route) => {
+      sponsorRequests.push(page);
+      const { searchParams } = new URL(route.request().url());
+      assert.equal(searchParams.get("categories"), '["sponsor"]');
+      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
+        json: searchParams.get("videoID") === "M7lc1UVf-VE"
+          ? [{ UUID: "test-sponsor", category: "sponsor", segment: [3, 18], videoDuration: 120 }]
+          : [] });
+    });
     await page.route("https://www.youtube-nocookie.com/embed/**", (route) => {
       const url = route.request().url();
       mediaRequests.push(url);
@@ -233,7 +243,6 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   await exactButton(alice, "Pause").waitFor();
   await exactButton(bob, "Open activity").click();
   await exactButton(bob, "Join activity").click();
-  await bob.getByText("In sync", { exact: true }).waitFor();
   assert.equal(await exactButton(bob, "Pause").isEnabled(), false);
   assert.equal(mediaRequests.length, 2);
   assert.ok(mediaRequests.every((url) => {
@@ -242,6 +251,11 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   }));
   const scrubber = alice.getByRole("slider", { name: "Seek" });
   const observerScrubber = bob.getByRole("slider", { name: "Seek" });
+  const seekTime = async (slider: typeof scrubber) => Number(await slider.getAttribute("aria-valuenow"));
+  await until(() => seekTime(observerScrubber), (time) => time >= 18);
+  await until(async () => Math.abs(await seekTime(scrubber) - await seekTime(observerScrubber)), (drift) => drift < 1);
+  assert.equal(sponsorRequests.length, 1);
+  assert.ok(sponsorRequests[0] === alice);
   assert.match((await scrubber.getAttribute("aria-valuetext")) ?? "", /of 2 minutes/);
   assert.ok(await observerScrubber.isDisabled());
   assert.equal(await alice.locator("video-neutral-skin media-pip-button").isVisible(), false);
@@ -275,7 +289,6 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   await alice.mouse.down();
   await alice.mouse.move(rail.x + rail.width * 0.7625, rail.y + rail.height / 2);
   await alice.locator(".media-time-slider-value").getByText("1:31", { exact: true }).waitFor();
-  const seekTime = async (slider: typeof scrubber) => Number(await slider.getAttribute("aria-valuenow"));
   assert.ok(await seekTime(observerScrubber) < 60);
   await alice.mouse.up();
   await until(() => seekTime(observerScrubber), (time) => time >= 91 && time < 92);
@@ -283,6 +296,10 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   await until(() => seekTime(observerScrubber), (time) => time === 0);
   const queue = alice.locator(".watch-workspace .queue");
   if (!await queue.evaluate((element: HTMLDetailsElement) => element.open)) await queue.locator("summary").click();
+  const skipSponsors = queue.getByRole("checkbox", { name: "Skip sponsors for everyone" });
+  assert.ok(await skipSponsors.isChecked());
+  await skipSponsors.click();
+  await until(() => skipSponsors.isChecked(), (checked) => !checked);
   await alice.getByRole("textbox", { name: "YouTube or HTTPS video URL" }).fill("https://youtu.be/dQw4w9WgXcQ");
   await exactButton(alice, "Add video").click();
   await until(() => exactButton(alice, "Skip to next video").isEnabled(), Boolean);
@@ -296,16 +313,21 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   const playingHeight = await height(screen);
   await exactButton(alice, "Play").click();
   await alice.mouse.move(1, 1);
-  await alice.waitForTimeout(2800);
-  assert.equal(await panel.evaluate((element) => getComputedStyle(element).opacity), "1");
+  const controlsOpacity = () => panel.evaluate((element) => getComputedStyle(element).opacity);
+  await until(controlsOpacity, (opacity) => opacity === "0");
   assert.equal(await height(screen), playingHeight, "YouTube fullscreen must keep the video and controls in place");
+  const bounds = (await screen.boundingBox())!;
+  await alice.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height + 10);
+  await until(controlsOpacity, (opacity) => opacity === "1");
+  const position = await until(() => seekTime(observerScrubber), (time) => time >= 4);
+  assert.ok(position < 18, "Turning SponsorBlock off should let the party watch the sponsor");
   await exactButton(alice, "Skip to next video").click();
   await bob.getByRole("heading", { name: /dQw4w9WgXcQ/ }).waitFor();
   await exactButton(alice, "Exit fullscreen").waitFor();
   assert.ok(await exactButton(alice, "Previous video").isEnabled());
   await exactButton(alice, "Exit fullscreen").click();
   await exactButton(alice, "Enter fullscreen").waitFor();
-  console.log("PASS Watch Party loads YouTube, keeps fullscreen controls docked, and synchronises shared pointer and keyboard seeks");
+  console.log("PASS Watch Party syncs playback and hides and restores the docked YouTube controls");
 }
 
 try {

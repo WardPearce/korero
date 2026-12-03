@@ -226,3 +226,5 @@ Contributions are welcome. Start with these guides:
 # License
 
 Korero.chat is licensed under the [AGPL-3.0](LICENSE).
+
+Watch Party's controlling client requests segment timings for the current YouTube video from [SponsorBlock](https://sponsor.ajay.app/). The data is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).

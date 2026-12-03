@@ -52,6 +52,7 @@
     "mediasoup-client": "3.26.0",
     "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
     "phaser": "4.2.1",
+    "sponsorblock-api": "0.2.4",
     "svelte": "5.59.2",
     "tailwind-merge": "^3.7.1",
     "tone": "^15.1.22",
