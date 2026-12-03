@@ -27,9 +27,9 @@ const menuItem = (page: Page, name: string) => page.locator('[data-slot="context
   .getByRole("menuitem", { name, exact: true });
 const channelLog = (page: Page) => page.getByRole("log", { name: "Channel messages" });
 const directLog = (page: Page) => page.getByRole("log", { name: "Direct messages" });
-async function openDirectInbox(page: Page) {
-  await page.locator("#server-rail .rail-server[aria-current]").click({ button: "right" });
-  await menuItem(page, "Direct messages").click();
+async function openDirectMessage(page: Page, peer: string) {
+  await channelLog(page).locator(".chat-author").filter({ hasText: peer }).last().click({ button: "right" });
+  await menuItem(page, "Direct message").click();
 }
 const animatedGif = Buffer.from("R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAHgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQBHgABACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7", "base64");
 
@@ -132,8 +132,7 @@ async function playVoiceMemo(log: ReturnType<typeof channelLog>) {
 }
 
 async function safetyCode(page: Page, peer: string) {
-  await openDirectInbox(page);
-  await page.getByRole("button", { name: new RegExp(peer + ".*Online") }).click();
+  await openDirectMessage(page, peer);
   await exactButton(page, "Verify safety code").click();
   return (await page.getByRole("dialog", { name: "Compare safety codes" }).locator(".key-display").textContent())!.trim();
 }
@@ -600,6 +599,11 @@ try {
   assert.equal(await bob.locator("iframe").count(), 0);
   console.log("PASS image attachment preview with zoomable viewer, and click-to-load YouTube embed");
 
+  // A direct message opens from a chat author's member menu, so each side posts something to open it from.
+  await send(bob, "Bob is here for a DM");
+  await channelLog(alice).getByText("Bob is here for a DM", { exact: true }).waitFor();
+  await send(alice, "Alice is here for a DM");
+  await channelLog(bob).getByText("Alice is here for a DM", { exact: true }).waitFor();
   const codes = await Promise.all([safetyCode(alice, "Bobby SDK"), safetyCode(bob, "Alice SDK")]);
   assert.match(codes[0]!, /[a-f0-9]/i);
   assert.equal(codes[0], codes[1]);
@@ -654,14 +658,13 @@ try {
   monitor(returnedBob);
   observeSuccessfulRequest(returnedBob, "direct.ack", () => signals.add("ack"));
   await returnedBob.goto(webOrigin);
-  await openDirectInbox(returnedBob);
-  await returnedBob.getByRole("button", { name: /Alice SDK.*Online/ }).click();
+  await openDirectMessage(returnedBob, "Alice SDK");
   await directLog(returnedBob).getByText("SDK queued offline", { exact: true }).waitFor();
   await until(() => signals.has("ack"), Boolean);
   console.log("PASS offline direct-message queue, reconnect, acknowledgement, and saved safety code");
 
   await returnedBob.reload();
-  await openDirectInbox(returnedBob);
+  await exactButton(returnedBob, "Search direct messages").click();
   await returnedBob.getByRole("searchbox", { name: "Search your direct messages" }).fill("QUEUED off");
   await returnedBob.getByRole("button", { name: /Alice SDK.*SDK queued offline/ }).click();
   const archived = directLog(returnedBob).getByRole("article").filter({ has: returnedBob.getByText("SDK queued offline", { exact: true }) });
@@ -702,6 +705,8 @@ try {
   await exactButton(returnedBob, "Remove picture").click();
   await returnedBob.getByText("Profile picture removed.").waitFor();
   console.log("PASS profile picture crop, upload, reload and download, and removal");
+  // An open direct conversation takes over the channel pane, so Alice returns to chat first.
+  await exactButton(alice, "Back to chat").click();
   await alice.getByRole("button", { name: "Server settings", exact: true }).click();
   await alice.getByLabel("Message of the day").fill("SDK administration verified");
   await exactButton(alice, "Save settings").click();

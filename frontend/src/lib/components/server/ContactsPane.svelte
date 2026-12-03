@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { Ban, ChevronDown, MessageCircle, ShieldAlert, ShieldCheck, UserRound, X } from "@lucide/svelte";
-  import { contactSession } from "#lib/chat/contact-routes";
+  import { Ban, ChevronDown, MessageCircle, Search, ShieldAlert, ShieldCheck, UserRound, X } from "@lucide/svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
+  import ContactSearch from "./ContactSearch.svelte";
   import * as Menu from "#lib/components/ui/context-menu/index.js";
   import { _ } from "#lib/i18n";
   import { getWorkspace } from "#lib/workspace";
 
   const workspace = getWorkspace();
+  let searching = $state(false);
 </script>
 
 <details class="contacts" open>
@@ -15,18 +16,22 @@
     <span class="contact-title truncate">{$_("dm.contacts.title")}</span>
     <ChevronDown size={14} class="contact-chevron text-muted-foreground" aria-hidden="true" />
   </summary>
+  {#if workspace.allContacts.length}
+    <button type="button" class="contact-row contact-search" aria-haspopup="dialog" onclick={() => { searching = true; }}>
+      <Search size={15} class="mx-0.5 text-muted-foreground" aria-hidden="true" />
+      <span class="min-w-0 flex-1 truncate text-start">{$_("dm.searchLabel")}</span>
+    </button>
+  {/if}
   {#if workspace.contacts.length}
     <ul class="contact-list">
       {#each workspace.contacts as contact (contact.key)}
         {@const serverLocal = !contact.key.startsWith("key:") ? contact.routes[0] : undefined}
-        {@const unavailable = Boolean(serverLocal && !contactSession(serverLocal, workspace.contactSessions))}
-        {@const selected = workspace.roomView === "contact" ? workspace.contact?.key === contact.key
-          : workspace.roomView === "directMessages" && serverLocal?.origin === workspace.serverOrigin && workspace.directAccountId === serverLocal.peerId}
+        {@const selected = workspace.roomView === "contact" && workspace.contact?.key === contact.key}
         <li>
           <ContextActions>
             {#snippet trigger(props)}
               <button {...props} type="button" class="contact-row" aria-current={selected ? "true" : undefined}
-                aria-disabled={unavailable || undefined} onclick={() => { if (!unavailable) workspace.showContact(contact); }}>
+                onclick={() => workspace.showContact(contact)}>
                 <span class="contact-presence" data-online={contact.online} aria-hidden="true"></span>
                 <span class="sr-only">{$_(contact.online ? "dm.online" : "dm.offline")}</span>
                 <span class="contact-name min-w-0 flex-1 truncate text-start">{contact.name}</span>
@@ -36,7 +41,7 @@
               </button>
             {/snippet}
             {#snippet content()}
-              <Menu.Item disabled={unavailable} onSelect={() => workspace.showContact(contact)}>
+              <Menu.Item onSelect={() => workspace.showContact(contact)}>
                 <MessageCircle /> {$_("member.directMessage")}
               </Menu.Item>
               <Menu.Item onSelect={() => void workspace.hideDirectContact(contact)}><X size={16} aria-hidden="true" /> {$_("dm.contacts.close")}</Menu.Item>
@@ -53,6 +58,8 @@
     </ul>
   {:else}<p>{$_("dm.contacts.empty")}</p>{/if}
 </details>
+
+{#if searching}<ContactSearch bind:open={searching} />{/if}
 
 <style>
   .contacts { margin-block-start: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); }
@@ -74,6 +81,7 @@
   summary::-webkit-details-marker { display: none; }
   summary :global(.contact-chevron) { justify-self: center; }
   details:not([open]) > summary :global(.contact-chevron) { transform: rotate(-90deg); }
+  .contact-search { border-block-start: 1px solid var(--border); border-radius: 0; color: var(--muted-foreground); padding-inline: .625rem; }
   .contact-list { display: grid; gap: .125rem; padding: .25rem; border-block-start: 1px solid var(--border); }
   p { padding: .625rem .625rem .75rem; border-block-start: 1px solid var(--border); font-size: var(--type-small); color: var(--muted-foreground); }
   .contact-row {
@@ -89,7 +97,6 @@
   .contact-row:hover { background: var(--control-hover); }
   .contact-row[aria-current] { background: color-mix(in srgb, var(--primary) 14%, var(--background)); }
   :is(summary, .contact-row):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-  .contact-row[aria-disabled] { opacity: .65; }
   .contact-presence { flex: none; width: .5rem; height: .5rem; margin-inline: .25rem; border-radius: 50%; background: var(--muted-foreground); }
   .contact-presence[data-online="true"] { background: var(--success); }
   .unread { flex: none; min-width: 1.125rem; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); padding-inline: .25rem; font-size: var(--type-caption); font-variant-numeric: tabular-nums; text-align: center; }

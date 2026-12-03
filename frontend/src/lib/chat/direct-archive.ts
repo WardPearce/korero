@@ -368,7 +368,8 @@ export function watchContactMessages(routes: readonly ContactRoute[], limit: num
   return liveQuery(async () => {
     const pages = await Promise.all(routes.map(async (route) => {
       const rows = await conversationRange(route, route.peerId, {}, route.identity)
-        .filter((row) => row.peerKey ? row.peerKey === route.publicKey : route.legacyConfirmed === true)
+        // Rows from before peer keys were recorded need a matching safety-code pin to join a linked contact.
+        .filter((row) => row.peerKey ? row.peerKey === route.publicKey : route.legacyConfirmed === true || !route.proved)
         .reverse().limit(limit + 1).toArray();
       return rows.map((message) => ({ message, route }));
     }));
@@ -377,13 +378,12 @@ export function watchContactMessages(routes: readonly ContactRoute[], limit: num
   });
 }
 
-/** Finds archived messages containing `query` across every conversation, newest first. */
-export async function searchArchive(serverId: string, ownerId: string, query: string, limit = 50) {
+/** Finds archived messages containing `query` across every server this identity used, newest first. */
+export async function searchArchive(identity: string, query: string, limit = 50) {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [];
-  return database.messages.where("[serverId+ownerId+createdAt]")
-    .between([serverId, ownerId, Dexie.minKey], [serverId, ownerId, Dexie.maxKey])
-    .reverse().filter(({ folded }) => folded.includes(needle)).limit(limit).toArray();
+  const found = await database.messages.where("identity").equals(identity).filter(({ folded }) => folded.includes(needle)).toArray();
+  return found.sort((a, b) => b.createdAt - a.createdAt || b.key.localeCompare(a.key)).slice(0, limit);
 }
 
 /**

@@ -8,7 +8,7 @@ import type { ContactRoute, ContactSession, DirectContact } from "./chat/contact
 
 export type MobilePane = "servers" | "channels" | "room";
 /** What fills the channel content pane. `activity` shows the voice channel's game in place of its chat. */
-export type RoomView = "chat" | "directMessages" | "contact" | "channelSettings" | "serverSettings" | "activity";
+export type RoomView = "chat" | "contact" | "channelSettings" | "serverSettings" | "activity";
 export type ChannelPlacement = "before" | "after" | "inside";
 
 interface Workspace {
@@ -59,25 +59,24 @@ interface Workspace {
   selectedChannelId: string | null;
   mobilePane: MobilePane;
   roomView: RoomView;
-  readonly directAccountId: string | null;
-  /** The message to scroll to when the direct conversation opens, such as a search result. */
-  readonly directFocus: { id: string; createdAt: number } | null;
+  /** Open contacts. `allContacts` also includes closed ones. */
   readonly contacts: readonly DirectContact[];
+  readonly allContacts: readonly DirectContact[];
   readonly contact: DirectContact | undefined;
   readonly contactSessions: readonly ContactSession[];
   readonly contactFocus: { id: string; createdAt: number; origin: string } | null;
+  /** Changes when another conversation or message is opened, but not when a proof links the open contact's routes. */
+  readonly contactViewKey: string;
   contactProofCurrent(route: ContactRoute, session: ContactSession): boolean;
-  showContact(contact: DirectContact): void;
+  showContact(contact: DirectContact, focus?: { id: string; createdAt: number; origin: string }): void;
+  /** Opens the conversation with a member of a server, or the focused one, even before any message was exchanged. */
+  showDirectMessage(member: Pick<Member, "accountId" | "displayName">, origin?: string): void;
   closeContact(): void;
-  contactForPeer(accountId: string, name: string): DirectContact | undefined;
   hideDirectContact(contact: DirectContact): Promise<void>;
   blockDirectContact(contact: DirectContact, blocked: boolean): Promise<void>;
-  showServerDirectMessages(origin: string, accountId: string): void;
-  readonly unreadDirectCounts: ReadonlyMap<string, number>;
   watchDirectChanges(origin: string, connectionId: string, listener: (change: DirectMessageChange) => void): () => void;
-  showDirectMessages(accountId?: string, focus?: { id: string; createdAt: number }): void;
-  /** Opens the poke dialog for writing a message. */
-  showPoke(member: Pick<Member, "accountId" | "displayName">): void;
+  /** Opens the poke dialog for writing a message, on the focused server unless another is given. */
+  showPoke(member: Pick<Member, "accountId" | "displayName">, origin?: string): void;
   /** Pokes right away without a message. The outcome appears in the poke status toast. */
   poke(member: Pick<Member, "accountId" | "displayName">): void;
   showConnectionInfo(connectionId: string): void;

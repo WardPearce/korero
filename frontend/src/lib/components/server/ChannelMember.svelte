@@ -36,7 +36,7 @@
 
 <li>
   <MemberMenu accountId={member.accountId} displayName={member.displayName} {member} {channel} disabled={!enabled} openOnClick
-    onDoubleClick={canOpenDirectMessage ? () => workspace.showDirectMessages(member.accountId) : undefined}>
+    onDoubleClick={canOpenDirectMessage ? () => workspace.showDirectMessage(member) : undefined}>
     {#snippet trigger(props)}
       <button {...props} type="button" class="tree-member member-target" tabindex={enabled ? 0 : -1}
         aria-haspopup={enabled ? "menu" : undefined} aria-pressed={onToggleSelection ? selected : undefined}
