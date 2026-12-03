@@ -1235,7 +1235,7 @@
     const member = voiceAvailable && voiceConnection ? ownVoiceMember : undefined;
     void callPip.update(member ? {
       active: true,
-      muted: member.muted || member.adminMuted,
+      muted: Boolean(member.muted || member.adminMuted || member.deafened || member.adminDeafened),
       deafened: Boolean(member.deafened || member.adminDeafened),
       canMute: canSetVoicePresence("muted"),
       canDeafen: canSetVoicePresence("deafened"),

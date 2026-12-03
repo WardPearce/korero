@@ -26,6 +26,8 @@
   const snapshot = $derived(view.snapshot);
   const pending = $derived(workspace.pending);
   const ownMember = $derived(snapshot?.members.find((member) => member.connectionId === snapshot?.connectionId));
+  // Deafening also silences the microphone, so the mic reads as muted while deafened.
+  const micMuted = $derived(Boolean(ownMember?.muted || ownMember?.adminMuted || ownMember?.deafened || ownMember?.adminDeafened));
   const canSetAfk = $derived(workspace.canSetVoicePresence("afk"));
 
   let afkFormOpen = $state(false);
@@ -50,11 +52,11 @@
 
 <div class="voice-toolbar" role="group" aria-label={$_("voice.controls")}>
   <div class="voice-split" role="group" aria-label={$_("audio.devices.microphone")}>
-    <IconButton label={ownMember?.muted ? $_("voice.unmute") : $_("voice.mute")}
+    <IconButton label={ownMember?.muted || ownMember?.deafened ? $_("voice.unmute") : $_("voice.mute")}
       disabled={!workspace.canSetVoicePresence("muted")}
-      active={Boolean(ownMember?.muted || ownMember?.adminMuted)}
+      active={micMuted}
       onclick={() => workspace.setVoicePresence("muted")}>
-      {#if ownMember?.muted || ownMember?.adminMuted}<MicOff size={18} aria-hidden="true" />{:else}<Mic size={18} aria-hidden="true" />{/if}
+      {#if micMuted}<MicOff size={18} aria-hidden="true" />{:else}<Mic size={18} aria-hidden="true" />{/if}
     </IconButton>
     <QuickAudio direction="input" />
   </div>

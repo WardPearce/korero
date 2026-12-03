@@ -589,6 +589,14 @@ test("moderators can mark a member AFK and only the member can return", async ()
     expect(await listener.rpc("presence.set")).toMatchObject({ afk: true, afkMessage: "", muted: true, deafened: true });
     await expect(listener.rpc("media.consumer.resume", { consumerId: crypto.randomUUID() })).rejects.toThrow("FORBIDDEN");
     expect(await listener.rpc("presence.set", { afk: false })).toMatchObject({ afk: false, muted: false, deafened: false });
+    // Deafening reports the microphone muted too; undeafening restores the person's own mute, and unmuting undeafens.
+    expect(await listener.rpc("presence.set", { deafened: true })).toMatchObject({ muted: true, deafened: true });
+    expect(await listener.rpc("presence.set", { deafened: false })).toMatchObject({ muted: false, deafened: false });
+    await listener.rpc("presence.set", { muted: true });
+    await listener.rpc("presence.set", { deafened: true });
+    expect(await listener.rpc("presence.set", { deafened: false })).toMatchObject({ muted: true, deafened: false });
+    await listener.rpc("presence.set", { muted: false, deafened: true });
+    expect(await listener.rpc("presence.set", { muted: false })).toMatchObject({ muted: false, deafened: false });
     type AuditPage = { events: { action: string; actorId: string; targetId: string | null; details: Record<string, unknown> | null }[] };
     const audit = async (prefix: string) =>
       (await server.call<AuditPage>("/api/v1/admin/audit?prefix=" + prefix, undefined, ownerDevice.accessToken)).payload.events;

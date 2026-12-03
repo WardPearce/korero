@@ -139,7 +139,7 @@ export class Hub {
     const { id, displayName, role, roles, badge } = peer.account!;
     return { connectionId: peer.id, accountId: id, displayName, role, roles, badge,
       afk: peer.afk, afkMessage: peer.afk ? peer.afkMessage : "",
-      muted: peer.muted || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
+      muted: peer.muted || peer.deafened || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
       adminDeafened: peer.adminDeafened };
   }
 
