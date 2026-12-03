@@ -1,18 +1,24 @@
 <script lang="ts">
-  import { ArrowLeft, ExternalLink, LockKeyhole } from "@lucide/svelte";
+  import { ArrowLeft, BellRing, ExternalLink, LockKeyhole } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import IconButton from "#lib/components/IconButton.svelte";
+  import LinkedText from "#lib/components/chat/LinkedText.svelte";
   import Modal from "#lib/components/Modal.svelte";
+  import Tooltip from "#lib/components/Tooltip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { directRequest, messageFrom, shortHost, type DirectMessageChange } from "#lib/connection/client";
   import { archiveMessages, markContactKeyChanged, openConversation, rememberSentContact, watchContactMessages, withoutDeleted,
     type ArchiveScope, type ArchivedDirectMessage } from "#lib/chat/direct-archive";
-  import { contactDelivery, contactSession, type ContactRoute, type ContactSession, type DirectContact } from "#lib/chat/contact-routes";
+  import { canSendDirect, contactDelivery, contactSession, linkedContact, peerOnline, retainsOffline,
+    type ContactRoute, type ContactSession, type DirectContact } from "#lib/chat/contact-routes";
   import { directAttachments, downloadAttachment, sealAttachments, uploadDirectAttachments, type AttachmentRef, type SealedAttachments } from "#lib/chat/chat-attachments";
   import { encodeDirectContent, type DirectCursor, type DirectPacket, type DirectPage } from "#lib/chat/direct-crypto";
   import { createTypingThrottle } from "#lib/chat/typing";
   import { _, t } from "#lib/i18n";
+  import { watchPokes, type LoggedPoke } from "#lib/pokes/poke-log";
+  import { getPokes, pokeAvailability } from "#lib/pokes/pokes.svelte";
+  import { messageTime } from "#lib/time-format";
   import { getWorkspace } from "#lib/workspace";
   import ChatComposer from "./ChatComposer.svelte";
   import ChatMessage from "./ChatMessage.svelte";
@@ -22,6 +28,7 @@
   import MessageMedia from "./MessageMedia.svelte";
   import OlderMessages from "./OlderMessages.svelte";
   import RichMessage from "./RichMessage.svelte";
+  import SafetyCode from "./SafetyCode.svelte";
   import StickerMessage from "./StickerMessage.svelte";
   import TypingIndicator from "./TypingIndicator.svelte";
   import VirtualTimeline from "./VirtualTimeline.svelte";
@@ -37,6 +44,23 @@
   const historyRequests = new Map<string, History>();
   const delivery = $derived(contactDelivery(contact, workspace.contactSessions, workspace.serverOrigin, workspace.contactProofCurrent));
   const destination = $derived(delivery[0]);
+  /** The route whose safety code and pokes the header offers: the delivery route, or a server-local contact's only route. */
+  const primary = $derived.by(() => {
+    if (destination) return { route: destination.route, session: destination.session };
+    const route = linkedContact(contact) ? undefined : contact.routes[0];
+    const session = route && contactSession(route, workspace.contactSessions);
+    return route && session ? { route, session } : undefined;
+  });
+  const pokes = getPokes();
+  const pokeState = $derived(primary ? pokeAvailability(primary.session.snapshot, primary.route.peerId) : "unavailable");
+  const pokeWait = $derived(primary ? pokes.cooldown(primary.session.origin) : 0);
+  const pokeLabel = $derived(pokeState === "offline" ? $_("dm.conversation.pokeOffline", { name: contact.name })
+    : pokeWait ? $_("dm.conversation.pokeWait", { seconds: pokeWait }) : $_("dm.conversation.poke", { name: contact.name }));
+  /** Why a server-local contact cannot be messaged, when its server explains it. */
+  const unavailableReason = $derived(!primary || linkedContact(contact) ? "dm.contacts.noEligibleServer"
+    : !canSendDirect(primary.session) ? "dm.conversation.roleCannotSend"
+    : !peerOnline(primary.session, primary.route.peerId) && !retainsOffline(primary.session) ? "dm.conversation.offlineNotRetained"
+    : "dm.contacts.noEligibleServer");
   const routeLabels = $derived.by(() => {
     const servers = new Map(contact.routes.map(({ origin }) => [origin, workspace.serverName(origin)]));
     const names = [...servers.values()];
@@ -55,6 +79,30 @@
   let limit = $state(pageSize);
   let archiveMore = $state(false);
   let rows = $state.raw<Row[]>([]);
+  let loggedPokes = $state.raw<ReadonlyMap<string, { route: ContactRoute; pokes: LoggedPoke[] }>>(new Map());
+  type Item = { kind: "message"; key: string; row: Row; previous?: ArchivedDirectMessage }
+    | { kind: "poke"; key: string; poke: LoggedPoke; route: ContactRoute };
+  /** Messages with this device's logged pokes between them, oldest first. */
+  const timeline = $derived.by(() => {
+    // While older messages are unloaded, older pokes would appear out of place above the first message.
+    const since = historyMore ? rows[0]?.message.createdAt ?? Infinity : -Infinity;
+    const shown = [...loggedPokes.values()].flatMap(({ route, pokes }) => pokes.filter(({ createdAt }) => createdAt >= since)
+      .map((poke) => ({ kind: "poke" as const, key: `poke:${route.key}:${poke.key}`, poke, route })))
+      .sort((a, b) => a.poke.createdAt - b.poke.createdAt);
+    const items: Item[] = [];
+    let pokeIndex = 0;
+    let previous: Row | undefined;
+    for (const row of rows) {
+      while (pokeIndex < shown.length && shown[pokeIndex]!.poke.createdAt <= row.message.createdAt) {
+        items.push(shown[pokeIndex++]!);
+        previous = undefined;
+      }
+      items.push({ kind: "message", key: row.message.key, row, previous: previous?.route.key === row.route.key ? previous.message : undefined });
+      previous = row;
+    }
+    items.push(...shown.slice(pokeIndex));
+    return items;
+  });
   let archiveReady = $state(false);
   let error = $state("");
   let link = $state("");
@@ -63,7 +111,7 @@
   const editPolicy = $derived(editing && contactSession(editing.route, workspace.contactSessions)?.snapshot.directMessages);
   let retry: Attempt | undefined;
   let view = $state<HTMLDivElement>();
-  let timeline = $state<{ reveal(key: string): Promise<void>; latest(): Promise<void> }>();
+  let timelineView = $state<{ reveal(key: string): Promise<void>; latest(): Promise<void> }>();
   let composer = $state<ReturnType<typeof ChatComposer>>();
   let foundFocus = $state(false);
   const focusedMessage = $derived(workspace.contactFocus);
@@ -84,6 +132,17 @@
       error: (cause) => { error = messageFrom(cause); archiveReady = true; },
     });
     return () => subscription.unsubscribe();
+  });
+
+  $effect(() => {
+    void routeFingerprint;
+    const routes = untrack(() => contact.routes);
+    loggedPokes = new Map();
+    const subscriptions = routes.map((route) => watchPokes(route.origin, route.serverId, route.ownerId, route.peerId).subscribe({
+      next: (pokes) => { loggedPokes = new Map(loggedPokes).set(route.key, { route, pokes }); },
+      error: () => {},
+    }));
+    return () => { for (const subscription of subscriptions) subscription.unsubscribe(); };
   });
 
   $effect(() => {
@@ -118,7 +177,7 @@
 
   async function reveal(key: string) {
     await tick();
-    await timeline?.reveal(key);
+    await timelineView?.reveal(key);
     const message = document.getElementById(`chat-message-${key}`);
     if (message && view?.contains(message)) {
       message.tabIndex = -1;
@@ -170,7 +229,8 @@
   async function openRoute(route: ContactRoute, session: ContactSession) {
     const scope = scopeFor(route, session);
     const opened = await openConversation(scope, route.peerId, true);
-    if (opened.peer.publicKey !== route.publicKey) {
+    // A server-local route has no key before its first message. The archive and safety-code pin still check it.
+    if (route.publicKey && opened.peer.publicKey !== route.publicKey) {
       void markContactKeyChanged(route).catch(() => {});
       throw new Error(t("errors.contactIdentityChanged"));
     }
@@ -219,7 +279,7 @@
         else await directRequest(opened.scope.connectionId, "direct.send", packet);
         void rememberSentContact(opened.scope, route.identity, opened.peer).catch(() => {});
         retry = undefined;
-        await timeline?.latest();
+        await timelineView?.latest();
         return true;
       }
       throw unavailable ?? new Error(t(prior ? "dm.contacts.retrySameServer" : "dm.contacts.noEligibleServer"));
@@ -274,8 +334,25 @@
   <div class="min-w-0 flex-1">
     <h2 class="truncate">{contact.name}</h2>
   </div>
-  <ContactRouteMenu routes={contact.routes} {delivery} labels={routeLabels} />
+  <div class="header-tools">
+  {#if pokeState !== "unavailable" && primary && !contact.blocked}
+    {@const { route, session } = primary}
+    <!-- The wrapper keeps the explanation visible on hover while the button is disabled. -->
+    <Tooltip text={pokeLabel}>{#snippet child({ props })}
+    <span {...props}>
+      <IconButton label={pokeLabel} tooltip={false} disabled={pokeState !== "available" || pokeWait > 0}
+        onclick={() => workspace.showPoke({ accountId: route.peerId, displayName: contact.name }, session.origin)}>
+        <BellRing size={18} aria-hidden="true" />
+      </IconButton>
+    </span>
+    {/snippet}</Tooltip>
+  {/if}
+  {#if primary}
+    {#key primary.route.key}<SafetyCode route={primary.route} session={primary.session} name={contact.name} />{/key}
+  {/if}
+  {#if linkedContact(contact)}<ContactRouteMenu routes={contact.routes} {delivery} labels={routeLabels} />{/if}
   <ConversationActions {contact} />
+  </div>
 </header>
 
 <FileDropZone class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}
@@ -284,15 +361,31 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable history needs a keyboard entry point.) -->
   <div class="chat-log" data-timeline tabindex="0" bind:this={view} role="log" aria-label={$_("dm.conversation.log")}>
     <OlderMessages viewport={view} available={archiveReady && historyMore} load={loadOlder} />
-    {#if rows.length}
-      <VirtualTimeline bind:this={timeline} viewport={view} items={rows} keyFor={({ message }) => message.key}>
-        {#snippet row(item, index)}
+    {#if timeline.length}
+      <VirtualTimeline bind:this={timelineView} viewport={view} items={timeline} keyFor={(item) => item.key}>
+        {#snippet row(entry)}
+          {#if entry.kind === "poke"}
+            {@const poke = entry.poke}
+            {@const pokeText = $_(poke.direction === "sent" ? "dm.conversation.youPoked" : "dm.conversation.pokedYou", { name: contact.name })}
+            <p class="poke-line">
+              <BellRing size={14} aria-hidden="true" />
+              <span class="min-w-0 wrap-anywhere">
+                {#if poke.message}
+                  <!-- The message goes in as a marker so its links stay clickable inside the translated wording. -->
+                  {@const [before, after = ""] = $_("dm.conversation.pokeMessage", { text: pokeText, message: "\u0000" }).split("\u0000")}
+                  {before}<LinkedText text={poke.message} onlink={showLink} />{after}
+                {:else}{pokeText}{/if}
+              </span>
+              <time datetime={new Date(poke.createdAt).toISOString()}>{$messageTime.format(poke.createdAt)}</time>
+            </p>
+          {:else}
+          {@const item = entry.row}
           {@const { message, route } = item}
           {@const session = contactSession(route, workspace.contactSessions)}
           {@const own = message.senderId === route.ownerId}
-          {@const previous = rows[index - 1]?.route.key === route.key ? rows[index - 1]?.message : undefined}
+          {@const previous = entry.previous}
           <ChatMessage {message} {previous} name={own ? session?.snapshot.account.displayName ?? workspace.identity?.username ?? "" : contact.name}
-            serverName={routeLabels.get(route.origin)}
+            serverName={linkedContact(contact) ? routeLabels.get(route.origin) : undefined}
             messageId={message.key} showProfilePicture={false} highlighted={focusedMessage?.id === message.id && focusedMessage.origin === route.origin}
             editing={editing?.message.key === message.key} speechText={message.stickerId ? undefined : message.text}
             onedit={own && !contact.blocked && session?.snapshot.directMessages?.canSend && !message.stickerId ? () => { editing = item; } : undefined}
@@ -308,6 +401,7 @@
                 names: message.attachments.map(({ name }) => name), disabled: !session, ondownload: (file) => void download(file),
               } : undefined} />
           </ChatMessage>
+          {/if}
         {/snippet}
       </VirtualTimeline>
     {:else}
@@ -320,7 +414,7 @@
   {#if contact.blocked}
     <p class="px-3 text-sm text-muted-foreground">{$_("dm.contacts.blockedHint", { name: contact.name })}</p>
   {:else if !destination}
-    <p class="px-3 text-sm text-muted-foreground">{$_("dm.contacts.noEligibleServer")}</p>
+    <p class="px-3 text-sm text-muted-foreground">{$_(unavailableReason)}</p>
   {:else if !destination.online}
     <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineQueued")}</p>
   {/if}
@@ -341,3 +435,19 @@
   </div>
 </Modal>
 
+
+<style>
+  .header-tools { display: flex; flex: 0 1 auto; align-items: center; gap: .375rem; min-width: 0; }
+  .header-tools > :global(*) { flex-shrink: 0; }
+  .header-tools > :global(.route-trigger) { flex-shrink: 1; }
+  .poke-line {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    margin: .35rem .75rem;
+    font-size: var(--type-small);
+    color: var(--muted-foreground);
+  }
+  .poke-line :global(svg) { flex-shrink: 0; color: var(--info); }
+  .poke-line time { margin-inline-start: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+</style>

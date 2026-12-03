@@ -81,6 +81,20 @@ export function directContacts(routes: readonly ContactRoute[], sessions: readon
   }).sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
 }
 
+/** A contact linked across servers by a proved identity key, rather than one server-local route. */
+export function linkedContact(contact: Pick<DirectContact, "key">) {
+  return contact.key.startsWith("key:");
+}
+
+export function canSendDirect(session: ContactSession) {
+  return session.snapshot.directMessages?.canSend ?? session.snapshot.serverPermissions.includes("text");
+}
+
+export function retainsOffline(session: ContactSession) {
+  const policy = session.snapshot.directMessages;
+  return Boolean(policy?.offlineDelivery || policy?.persistent);
+}
+
 /** A reachable peer comes first, then an eligible server that can queue the packet. */
 export function contactDelivery(contact: DirectContact, sessions: readonly ContactSession[], preferredOrigin: string,
   isCurrent: (route: ContactRoute, session: ContactSession) => boolean) {
@@ -88,9 +102,10 @@ export function contactDelivery(contact: DirectContact, sessions: readonly Conta
   return contact.routes.flatMap((route) => {
     const session = contactSession(route, sessions);
     const policy = session?.snapshot.directMessages;
-    if (!session || !policy || !route.proved || route.keyChanged || !(policy.canSend ?? session.snapshot.serverPermissions.includes("text"))) return [];
+    // A server-local contact has one unproved route. A linked contact only sends through proved routes.
+    if (!session || !policy || (!route.proved && linkedContact(contact)) || route.keyChanged || !canSendDirect(session)) return [];
     const online = peerOnline(session, route.peerId);
-    if (online ? !isCurrent(route, session) : !policy.offlineDelivery && !policy.persistent) return [];
+    if (online ? route.proved && !isCurrent(route, session) : !retainsOffline(session)) return [];
     return [{ route, session, online, policy }];
   }).sort((a, b) => Number(b.online) - Number(a.online) || Number(b.route.origin === preferredOrigin) - Number(a.route.origin === preferredOrigin) ||
     (b.route.lastMessageAt ?? 0) - (a.route.lastMessageAt ?? 0) || a.route.key.localeCompare(b.route.key));

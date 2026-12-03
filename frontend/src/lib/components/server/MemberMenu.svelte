@@ -76,7 +76,7 @@
   let volumeSlider = $state<HTMLElement | null>(null);
 
   function openDirectMessage() {
-    workspace.showDirectMessages(accountId);
+    workspace.showDirectMessage({ accountId, displayName });
   }
 
   function act(request: MemberRequest) {

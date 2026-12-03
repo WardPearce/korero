@@ -1,7 +1,6 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { LockKeyhole, Pencil, X } from "@lucide/svelte";
-  import DirectMessages from "#lib/components/chat/DirectMessages.svelte";
   import ContactConversation from "#lib/components/chat/ContactConversation.svelte";
   import ChatView from "#lib/components/chat/ChatView.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
@@ -155,12 +154,8 @@
   {#if workspace.serverSettings}
     {@render workspace.serverSettings()}
   {:else if workspace.roomView === "contact" && workspace.contact}
-    {#key workspace.contact.key}
+    {#key workspace.contactViewKey}
       <ContactConversation contact={workspace.contact} />
-    {/key}
-  {:else if workspace.roomView === "directMessages" && online && snapshot?.directMessages && workspace.serverId}
-    {#key snapshot.connectionId}
-      <DirectMessages />
     {/key}
   {:else if workspace.roomView === "channelSettings" && editingChannel}
     <header class="workspace-header">

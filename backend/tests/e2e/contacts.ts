@@ -20,6 +20,21 @@ const contact = (page: Page, name: string) => rail(page).locator(".contact-row")
 const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 const errors: string[] = [];
 
+/** Posts in the focused server's Lobby so other members can open a DM from the message's author. */
+async function post(page: Page, server: string, text: string) {
+  await rail(page).getByRole("button", { name: server, exact: true }).click();
+  await page.getByRole("textbox", { name: "Channel message" }).and(page.locator('[contenteditable="true"], textarea, input')).fill(text);
+  await button(page, "Send message").click();
+  await page.getByRole("log", { name: "Channel messages" }).getByText(text, { exact: true }).waitFor();
+}
+
+/** Opens a direct message from a chat author's member menu on the given server. */
+async function message(page: Page, server: string, peer: string) {
+  await rail(page).getByRole("button", { name: server, exact: true }).click();
+  await page.getByRole("log", { name: "Channel messages" }).locator(".chat-author").filter({ hasText: peer }).first().click({ button: "right" });
+  await menuItem(page, "Direct message").click();
+}
+
 async function ownIdentity(page: Page, name: string) {
   page.setDefaultTimeout(12_000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -84,11 +99,11 @@ try {
   await connect(alice, green, true);
   await connect(bob, green);
   assert.equal(await rail(alice).locator(".contact-row").count(), 0, "Presence alone does not create a contact");
+  await post(bob, "Blue Server", "Bob on Blue");
+  await post(bob, "Green Server", "Bob on Green");
   assert.equal(await alice.locator("#channel-pane").getByRole("button", { name: "Direct messages", exact: true }).count(), 0);
 
-  await rail(alice).getByRole("button", { name: "Blue Server", exact: true }).click({ button: "right" });
-  await alice.getByRole("menuitem", { name: "Direct messages", exact: true }).click();
-  await alice.getByRole("button", { name: /Bob Contacts.*Online/ }).click();
+  await message(alice, "Blue Server", "Bob Contacts");
   await send(alice, "First through Blue");
   await contact(bob, "Alice Contacts").locator('[aria-label="1 unread"]').waitFor();
   assert.ok(await rail(bob).getByRole("button", { name: "Blue Server", exact: true }).isVisible(),
@@ -99,7 +114,7 @@ try {
   await menuItem(alice, "Direct message").locator("svg.lucide-message-circle").waitFor();
   await menuItem(alice, "Direct message").click();
   await button(alice, "Delivery routes, using Blue Server").click();
-  await alice.getByRole("button", { name: "Open the conversation on Green Server" }).waitFor();
+  await alice.locator(".route-list").getByText("Green Server", { exact: true }).waitFor();
   await alice.keyboard.press("Escape");
   await contact(bob, "Alice Contacts").filter({ hasNotText: "Blue Server" }).click();
   await log(bob).getByText("First through Blue", { exact: true }).waitFor();
@@ -134,9 +149,7 @@ try {
   await contact(alice, "Bob Contacts").click({ button: "right" });
   await menuItem(alice, "Close DM").click();
   await contact(alice, "Bob Contacts").waitFor({ state: "hidden" });
-  await rail(alice).getByRole("button", { name: "Green Server", exact: true }).click({ button: "right" });
-  await menuItem(alice, "Direct messages").click();
-  await alice.getByRole("button", { name: /Bob Contacts.*Online/ }).click();
+  await message(alice, "Green Server", "Bob Contacts");
   await button(alice, "Conversation options").waitFor();
   assert.equal(await contact(alice, "Bob Contacts").count(), 0, "Opening a closed DM does not restore the contact by itself");
   await send(alice, "Reopen after outgoing DM");
