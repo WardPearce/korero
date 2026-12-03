@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max, or } from "dr
 import { createHash } from "node:crypto";
 import type { Config } from "../config";
 import type { Queries, Store } from "../database";
-import { accountIdentities, accounts, directAttachments, directMessages } from "../database/schema";
+import { accountIdentities, accounts, directAttachments, directBlocks, directMessages } from "../database/schema";
 import type { Request } from "../protocol";
 import { fail } from "../security/errors";
 import { LiveMessageIndex } from "./live-message-index";
@@ -54,6 +54,37 @@ export class DirectMessages {
     const own = this.db.select({ publicKey: accountIdentities.publicKey }).from(accountIdentities)
       .where(eq(accountIdentities.accountId, actorId)).get() ?? fail("NOT_FOUND");
     return { ...peer, ownPublicKey: own.publicKey };
+  }
+
+  blockedAccounts(ownerId: string) {
+    return this.db.select({ blockedId: directBlocks.blockedId }).from(directBlocks)
+      .where(eq(directBlocks.ownerId, ownerId)).all().map(({ blockedId }) => blockedId);
+  }
+
+  blocksDelivery(senderId: string, recipientId: string) {
+    const { ownerId, blockedId } = directBlocks;
+    return Boolean(this.db.select({ ownerId }).from(directBlocks).where(or(
+      and(eq(ownerId, recipientId), eq(blockedId, senderId)), and(eq(ownerId, senderId), eq(blockedId, recipientId)),
+    )).get());
+  }
+
+  setBlock(ownerId: string, blockedId: string, blocked: boolean) {
+    const pair = and(eq(directBlocks.ownerId, ownerId), eq(directBlocks.blockedId, blockedId));
+    if (!blocked) {
+      this.db.delete(directBlocks).where(pair).run();
+      return;
+    }
+    this.peer(ownerId, blockedId);
+    if (this.db.select({ ownerId: directBlocks.ownerId }).from(directBlocks).where(pair).get()) return;
+    this.storage.write((tx) => {
+      const { total } = tx.select({ total: count() }).from(directBlocks).where(eq(directBlocks.ownerId, ownerId)).get()!;
+      if (total >= 512) fail("LIMIT");
+      tx.insert(directBlocks).values({ ownerId, blockedId }).run();
+      const waiting = and(eq(directMessages.senderId, blockedId), eq(directMessages.recipientId, ownerId), isNull(directMessages.deliveredAt));
+      const packets = tx.select({ id: directMessages.id }).from(directMessages).where(waiting);
+      tx.delete(directAttachments).where(inArray(directAttachments.messageId, packets)).run();
+      tx.delete(directMessages).where(waiting).run();
+    });
   }
 
   inbox(actorId: string) {

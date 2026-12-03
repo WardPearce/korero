@@ -114,7 +114,8 @@ export interface Snapshot {
   canSendText?: boolean;
   canAttachFiles?: boolean;
   /** `canAttachFiles` is absent on servers without encrypted direct message files. */
-  directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; canSend?: boolean; canAttachFiles?: boolean };
+  directMessages?: { maxBytes: number; persistent: boolean; offlineDelivery?: boolean; contactProof?: true; blockedAccounts?: string[];
+    canSend?: boolean; canAttachFiles?: boolean };
   /** The server accepts a message ID alongside a history timestamp. */
   messageHistoryCursor?: boolean;
   pokeMaxLength?: number;
@@ -338,7 +339,15 @@ export interface Poke {
   message?: string;
 }
 
-export type DirectOperation = "direct.peer" | "direct.inbox" | "direct.history" | "direct.send" | "direct.edit" | "direct.delete" | "direct.poke";
+export type DirectOperation = "direct.peer" | "direct.inbox" | "direct.history" | "direct.send" | "direct.edit" | "direct.delete" | "direct.poke"
+  | "direct.contactChallenge" | "direct.contactProof" | "direct.block";
+
+export interface DirectContactProof {
+  accountId: string;
+  nonce: string;
+  /** Present only in a response from the challenged account. */
+  signature?: string;
+}
 
 /** A received typing ping. `channelId` is absent for direct messages; `at` is the receiver's clock. */
 export interface TypingEntry { channelId?: string; accountId: string; displayName: string; at: number }
@@ -358,6 +367,7 @@ export interface VoiceState {
   directMessages?: DirectMessage[];
   /** A live change to apply to any history the client has already loaded. */
   directChange?: DirectMessageChange;
+  contactProof?: DirectContactProof;
   lastPoke?: Poke | null;
   /** The latest message that mentioned this account or one of its roles. */
   lastMention?: MessageMention | null;

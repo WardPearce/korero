@@ -38,7 +38,10 @@
   } from "#lib/connection/client";
   import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
-  import { archiveChange, archivedText, archiveMessages, forgetIdentityArchive, forgetServerArchive } from "#lib/chat/direct-archive";
+  import { acknowledgeContactUnblock, archiveChange, archivedText, archiveMessages, backfillContactRoutes, backfillRetainedContacts, forgetIdentityArchive,
+    forgetServerArchive, reconcileContactBlock, updateContactPreferences, watchContactRoutes } from "#lib/chat/direct-archive";
+  import { contactRouteKey, contactSession, directContacts, peerOnline, routeBlocked, type ContactRoute, type ContactSession, type DirectContact } from "#lib/chat/contact-routes";
+  import { ContactVerification } from "#lib/chat/contact-verification";
   import { HostedAccount, type AccountPreferences, type BookmarkPassword } from "#lib/identity/hosted-account";
   import { identityModeKey, readLocalIdentity, rememberIdentityMode, type LocalProfile } from "#lib/identity/local-identity";
   import { createProfilePictureCache } from "#lib/identity/profile-picture";
@@ -166,11 +169,78 @@
   let screenShareViewerTarget = $state<HTMLElement>();
   let screenShareControlsTarget = $state<HTMLElement>();
   let directAccountId = $state<string | null>(null);
+  let contactKey = $state<string | null>(null);
+  let contactFocus = $state<{ id: string; createdAt: number; origin: string } | null>(null);
+  let indexedContacts = $state.raw<ContactRoute[]>([]);
+  let proofRevision = $state(0);
+  const verification = new ContactVerification(() => { proofRevision++; });
+  const contactIdentity = $derived(username ? getIdentity()?.publicKey : undefined);
+  const contactSessions = $derived([...connections.values()].flatMap((entry) => {
+    const { snapshot, phase } = entry.view;
+    return phase === "online" && snapshot?.directMessages && entry.info
+      ? [{ origin: entry.origin, serverId: entry.info.serverId, snapshot, unread: entry.unread, typing: entry.view.typing }] : [];
+  }));
+  const contactRoutes = $derived(indexedContacts.filter(({ identity }) => identity === contactIdentity));
+  const allContacts = $derived(directContacts(contactRoutes, contactSessions, contactProofCurrent));
+  const contacts = $derived(allContacts.filter(({ closed }) => !closed));
+  const activeContact = $derived(allContacts.find(({ key }) => key === contactKey));
+
+  $effect(() => {
+    if (!contactIdentity) return;
+    const subscription = watchContactRoutes(contactIdentity).subscribe({
+      next: (routes) => { indexedContacts = routes; },
+      error: () => { indexedContacts = []; },
+    });
+    return () => subscription.unsubscribe();
+  });
+
+  $effect(() => {
+    verification.sync(contactIdentity ? getIdentity() : undefined, contactSessions, contactRoutes);
+  });
+
+  const pendingBlocks = new Map<string, boolean>();
+  $effect(() => { syncContactBlocks(contactRoutes, contactSessions); });
+
+  function syncContactBlocks(routes: readonly ContactRoute[], sessions: readonly ContactSession[]) {
+    for (const route of routes) {
+      const session = contactSession(route, sessions);
+      const blockedAccounts = session?.snapshot.directMessages?.blockedAccounts;
+      if (!session || !blockedAccounts || route.blocked === undefined) continue;
+      const { connectionId } = session.snapshot;
+      const key = JSON.stringify([route.key, connectionId]);
+      if (pendingBlocks.has(key)) continue;
+      const blocked = route.blocked;
+      const serverBlocked = blockedAccounts.includes(route.peerId);
+      if (blocked && (route.blockConfirmed || serverBlocked)) {
+        if (Boolean(route.blockConfirmed) !== serverBlocked) void reconcileContactBlock(route, serverBlocked).catch(() => {});
+        continue;
+      }
+      const request = directRequest(connectionId, "direct.block", { accountId: route.peerId, blocked });
+      pendingBlocks.set(key, blocked);
+      void request.then(() => {
+        if (!blocked) return acknowledgeContactUnblock(route);
+      }).catch((cause) => {
+        if (connections.get(route.origin)?.view.snapshot?.connectionId === connectionId) actionError = messageFrom(cause);
+      }).finally(() => {
+        pendingBlocks.delete(key);
+        const current = contactRoutes.find((candidate) => candidate.key === route.key);
+        if (current?.blocked !== undefined && current.blocked !== blocked) syncContactBlocks([current], contactSessions);
+      });
+    }
+  }
+
+  const backfilledContactSessions = new Map<string, string>();
+  onDestroy(() => verification.stop());
+
+  function contactProofCurrent(route: ContactRoute, session: ContactSession) {
+    // Read the revision so both the sidebar and the delivery route update after a valid proof.
+    void proofRevision;
+    return verification.isCurrent(route, session);
+  }
   let directFocus = $state.raw<{ id: string; createdAt: number } | null>(null);
   const directChangeListeners = new Set<(origin: string, connectionId: string, change: DirectMessageChange) => void>();
   let connectionInfo = $state.raw<{ origin: string; viewerId: string; connectionId: string } | null>(null);
   const unreadDirectCounts = $derived(focused?.unread ?? new Map<string, number>());
-  const unreadDirectCount = $derived([...unreadDirectCounts.values()].reduce((total, count) => total + count, 0));
   const notifications = setNotifications(new NotificationCenter(desktopApp()));
   const pokes = setPokes(new PokeCenter(notifications, {
     request: (viewerId, accountId, message) => directRequest(viewerId, "direct.poke", { accountId, message }),
@@ -213,7 +283,6 @@
         origin: entry.origin,
         name: entry.name,
         connected: Boolean(connection),
-        unread: connection ? [...connection.unread.values()].reduce((total, count) => total + count, 0) : 0,
         attention: connection?.attention,
         phase: connection?.view.phase,
         connecting: connectBusy && bookmarkOrigin === entry.origin && !connectOpen,
@@ -279,7 +348,13 @@
     cacheProfilePicture: profilePictureCache.set,
     get customEmojis() { return customEmojis; },
     get customEmojiLimits() { return serverInfo?.customEmojiLimits; },
-    customEmojiImage(id) { return customEmojiImages.get(id, serverOrigin); },
+    customEmojiImage(id, origin = serverOrigin) { return customEmojiImages.get(id, origin); },
+    customEmojisFor(origin) { return connections.get(origin)?.view.snapshot?.customEmojis ?? []; },
+    attachmentLimitFor(origin) {
+      const entry = connections.get(origin);
+      return entry?.view.snapshot?.maxAttachmentBytes ?? entry?.info?.maxAttachmentBytes ?? 0;
+    },
+    serverName,
     get maxAttachmentBytes() { return view.snapshot?.maxAttachmentBytes ?? serverInfo?.maxAttachmentBytes ?? 0; },
     get richChat() { return serverInfo?.richChat === true; },
     get maxWebSocketBytes() { return serverInfo?.maxWebSocketBytes; },
@@ -305,10 +380,10 @@
         : browserSessions.session(origin).viewChannel(connectionId, channelId);
       void request.catch(() => {});
     },
-    sendTyping(target) {
-      const origin = serverOrigin;
-      const connectionId = view.snapshot?.connectionId;
-      if (!origin || !online || !connectionId || serverInfo?.typingIndicators !== true || !chatDisplay.sendTypingIndicators) return;
+    sendTyping(target, origin = serverOrigin) {
+      const entry = connections.get(origin);
+      const connectionId = entry?.view.snapshot?.connectionId;
+      if (entry?.view.phase !== "online" || !connectionId || entry.info?.typingIndicators !== true || !chatDisplay.sendTypingIndicators) return;
       void sendTyping(origin, connectionId, target).catch(() => {});
     },
     get mobilePane() { return mobilePane; },
@@ -316,17 +391,24 @@
     get roomView() { return roomView; },
     set roomView(value) { roomView = value; },
     get directAccountId() { return directAccountId; },
+    get contacts() { return contacts; },
+    get contact() { return activeContact; },
+    get contactSessions() { return contactSessions; },
+    get contactFocus() { return contactFocus; },
+    contactProofCurrent,
+    showContact,
+    closeContact,
+    contactForPeer,
+    hideDirectContact,
+    blockDirectContact,
+    showServerDirectMessages(origin, accountId) {
+      if (connections.get(origin)?.view.phase !== "online") return;
+      focusServer(origin);
+      showDirectMessages(accountId, undefined, true);
+    },
     get directFocus() { return directFocus; },
     get unreadDirectCounts() { return unreadDirectCounts; },
-    get unreadDirectCount() { return unreadDirectCount; },
-    watchDirectChanges(connectionId, listener) {
-      const origin = serverOrigin;
-      const receive = (sourceOrigin: string, sourceConnection: string, change: DirectMessageChange) => {
-        if (sourceOrigin === origin && sourceConnection === connectionId) listener(change);
-      };
-      directChangeListeners.add(receive);
-      return () => directChangeListeners.delete(receive);
-    },
+    watchDirectChanges,
     showDirectMessages,
     showPoke,
     poke: quickPoke,
@@ -445,7 +527,7 @@
       desktopRevision = revision;
       const previous = connections.get(origin)?.view;
       if (!previous) return;
-      applyView(origin, { ...previous, directChange: undefined, activityClosed: undefined, ...changes });
+      applyView(origin, { ...previous, directChange: undefined, contactProof: undefined, activityClosed: undefined, ...changes });
     }
     watchDesktopSession((state) => {
       if (!mounted) return;
@@ -652,6 +734,7 @@
     const next = new Map(connections);
     next.delete(origin);
     connections = next;
+    backfilledContactSessions.delete(origin);
   }
 
   function serverName(origin: string) {
@@ -676,37 +759,62 @@
       announceOwnChanges(previous, state);
       announceRoomChanges(previous.snapshot, state.snapshot);
     }
-    if (notify && state.lastPoke && state.lastPoke.id !== previous.lastPoke?.id) {
+    if (notify && state.lastPoke && state.lastPoke.id !== previous.lastPoke?.id && !blocksPeer(origin, state.snapshot, state.lastPoke.senderId)) {
       pokes.receive(origin, state.lastPoke, entry.info?.serverId ?? "");
     }
     if (notify && state.lastMention && state.lastMention.messageId !== previous.lastMention?.messageId) {
       notifyMention(origin, state.lastMention, state.snapshot);
     }
     const archiving = archiveDirectMessages(entry, previous, state);
-    let unread = entry.unread;
-    if (state.directMessages?.at(-1)?.id !== previous.directMessages?.at(-1)?.id) {
-      const seen = new Set(previous.directMessages?.map(({ id }) => id));
-      const incoming = state.directMessages?.filter((message) =>
-        message.recipientId === state.snapshot?.account.id && !seen.has(message.id)) ?? [];
-      if (incoming.length) {
-        if (notify) notifyDirectMessages(origin, entry.info?.serverId, incoming, state.snapshot, archiving);
-        const next = new Map(unread);
-        const viewingDirect = origin === serverOrigin && onWorkspace && roomView === "directMessages" &&
-          (mobilePane === "room" || viewport > 760);
-        for (const message of incoming) {
-          if (viewingDirect && directAccountId === message.senderId) continue;
-          next.set(message.senderId, (next.get(message.senderId) ?? 0) + 1);
-        }
-        unread = next;
-      }
-    }
     const roomChanged = previous.snapshot?.channelId !== channel || previous.snapshot?.connectionId !== state.snapshot?.connectionId;
     const view = desktopApp() ? { ...state, ...desktopVoice.update(origin, state, entry.memberVolumes, roomChanged) } : state;
-    setConnection(origin, { view, unread }, false);
+    setConnection(origin, { view }, false);
+    const snapshot = state.snapshot;
+    if (archiving && snapshot) void archiving.then((result) => {
+      if (result) recordDirectArrivals(origin, entry.info?.serverId, snapshot, result.accepted, notify);
+    });
+    if (state.snapshot && state.phase === "online" && entry.info && contactIdentity) {
+      const snapshot = state.snapshot;
+      if (backfilledContactSessions.get(origin) !== snapshot.connectionId) {
+        backfilledContactSessions.set(origin, snapshot.connectionId);
+        const identity = contactIdentity;
+        const scope = { origin, serverId: entry.info.serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
+        const isCurrent = () => connections.get(origin)?.view.snapshot?.connectionId === scope.connectionId;
+        void backfillContactRoutes(scope, identity).then(() => {
+          if (isCurrent() && snapshot.directMessages?.persistent) return backfillRetainedContacts(scope, identity, isCurrent,
+            (listener) => watchDirectChanges(origin, scope.connectionId, listener));
+        }).catch(() => {});
+      }
+      if (state.contactProof) verification.receive({ origin, serverId: entry.info.serverId, snapshot, unread: entry.unread }, state.contactProof);
+    }
     if (state.directChange && state.snapshot) {
       for (const receive of directChangeListeners) receive(origin, state.snapshot.connectionId, state.directChange);
     }
     updateTalkContext();
+  }
+
+  function blocksPeer(origin: string, snapshot: Snapshot | null, peerId: string) {
+    if (!snapshot) return false;
+    const serverId = connections.get(origin)?.info?.serverId;
+    return snapshot.directMessages?.blockedAccounts?.includes(peerId) || contactRoutes.some((route) =>
+      route.origin === origin && route.serverId === serverId && route.ownerId === snapshot.account.id && route.peerId === peerId && route.blocked === true);
+  }
+
+  function recordDirectArrivals(origin: string, serverId: string | undefined, snapshot: Snapshot, messages: readonly DirectMessage[], notify: boolean) {
+    const current = connections.get(origin);
+    if (!current || current.view.snapshot?.connectionId !== snapshot.connectionId) return;
+    const incoming = messages.filter(({ recipientId, senderId }) => recipientId === snapshot.account.id && !blocksPeer(origin, current.view.snapshot, senderId));
+    if (!incoming.length) return;
+    if (notify) notifyDirectMessages(origin, serverId, incoming, snapshot);
+    const unread = new Map(current.unread);
+    const viewingRoom = onWorkspace && (mobilePane === "room" || viewport > 760);
+    for (const { senderId } of incoming) {
+      if (viewingRoom && origin === serverOrigin && roomView === "directMessages" && directAccountId === senderId) continue;
+      if (viewingRoom && roomView === "contact" && activeContact?.routes.some((route) => route.origin === origin && route.serverId === serverId &&
+        route.ownerId === snapshot.account.id && route.peerId === senderId)) continue;
+      unread.set(senderId, (unread.get(senderId) ?? 0) + 1);
+    }
+    setConnection(origin, { unread }, false);
   }
 
   /** Stores new direct messages and their edits and deletes in this device's archive, so they stay readable and searchable. */
@@ -714,13 +822,22 @@
     const serverId = entry.info?.serverId;
     const snapshot = state.snapshot;
     if (!serverId || !snapshot || (previous.directMessages === state.directMessages && !state.directChange)) return;
-    const scope = { serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
+    const scope = { origin: entry.origin, serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
     const key = ({ id, senderId, recipientId }: DirectMessageReference) => `${senderId}/${recipientId}/${id}`;
     const seen = new Set(previous.directMessages?.map(key));
-    const arrived = state.directMessages?.filter((message) => !seen.has(key(message))) ?? [];
-    const archiving = arrived.length ? archiveMessages(scope, arrived).catch(() => {}) : undefined;
+    const arrived = state.directMessages?.filter((message) => !seen.has(key(message)) && !blocksPeer(entry.origin, snapshot,
+      message.senderId === scope.ownerId ? message.recipientId : message.senderId)) ?? [];
+    const archiving = arrived.length ? archiveMessages(scope, arrived, { live: true }).catch(() => {}) : undefined;
     if (state.directChange) void archiveChange(scope, state.directChange).catch(() => {});
     return archiving;
+  }
+
+  function watchDirectChanges(origin: string, connectionId: string, listener: (change: DirectMessageChange) => void) {
+    const receive = (sourceOrigin: string, sourceConnection: string, change: DirectMessageChange) => {
+      if (sourceOrigin === origin && sourceConnection === connectionId) listener(change);
+    };
+    directChangeListeners.add(receive);
+    return () => directChangeListeners.delete(receive);
   }
 
   function notifyMention(origin: string, mention: NonNullable<VoiceState["lastMention"]>, snapshot: Snapshot | null | undefined) {
@@ -736,8 +853,7 @@
   }
 
   /** Alerts once per sender, so a burst of messages from one person is a single notification. */
-  function notifyDirectMessages(origin: string, serverId: string | undefined, incoming: readonly DirectMessage[],
-    snapshot: Snapshot | null | undefined, archiving: Promise<unknown> | undefined) {
+  function notifyDirectMessages(origin: string, serverId: string | undefined, incoming: readonly DirectMessage[], snapshot: Snapshot) {
     const latest = new Map(incoming.map((message) => [message.senderId, message]));
     for (const message of latest.values()) {
       const name = message.senderName ?? snapshot?.presence.find(({ accountId }) => accountId === message.senderId)?.displayName ?? t("app.someone");
@@ -747,7 +863,7 @@
         body: serverName(origin),
         // Direct messages are end-to-end encrypted, so the text exists only once this device decrypts it.
         preview: serverId && notifications.preferences.previews
-          ? Promise.resolve(archiving).then(() => archivedText(serverId, message)) : undefined,
+          ? archivedText(serverId, message) : undefined,
         tag: `direct:${origin}/${message.senderId}`,
         onclick: () => {
           if (connections.get(origin)?.view.phase !== "online") return;
@@ -826,9 +942,12 @@
       ? { channelId: channel, connectionId: connection } : undefined);
   }
 
-  function focusServer(origin: string) {
+  function focusServer(origin: string, keepContact = false) {
     if (origin !== serverOrigin) {
-      roomView = "chat";
+      if (!keepContact) {
+        roomView = "chat";
+        contactKey = null;
+      }
       directAccountId = null;
       pokeTarget = null;
       connectionInfo = null;
@@ -1343,7 +1462,7 @@
     removeConnection(origin);
     if (origin === serverOrigin) {
       const next = [...connections.keys()].find(isLive) ?? "";
-      focusServer(next);
+      focusServer(next, roomView === "contact");
       openWorkspace("room");
     }
     updateTalkContext();
@@ -1366,8 +1485,80 @@
     openWorkspace("room");
   }
 
-  function showDirectMessages(accountId?: string, focus?: { id: string; createdAt: number }) {
+  function closeContact() {
+    contactKey = null;
+    contactFocus = null;
+    directAccountId = null;
+    directFocus = null;
+    roomView = "chat";
+    openWorkspace("servers");
+  }
+
+  function contactForPeer(accountId: string, name: string): DirectContact | undefined {
+    const session = contactSessions.find(({ origin }) => origin === serverOrigin);
+    if (!session || !contactIdentity || accountId === session.snapshot.account.id) return;
+    const address = { identity: contactIdentity, origin: session.origin, serverId: session.serverId,
+      ownerId: session.snapshot.account.id, peerId: accountId };
+    const key = contactRouteKey(address);
+    const known = allContacts.find(({ routes }) => routes.some((route) => route.key === key));
+    if (known) return known;
+    const route = contactRoutes.find((entry) => entry.key === key) ?? { ...address, key, peerName: name };
+    return { key, name, routes: [route], online: peerOnline(session, accountId), unread: 0, closed: Boolean(route.closed),
+      blocked: routeBlocked(route, contactSessions) };
+  }
+
+  function clearContactUnread(contact: DirectContact) {
+    for (const route of contact.routes) {
+      const entry = connections.get(route.origin);
+      if (!entry?.unread.has(route.peerId) || !contactSession(route, contactSessions)) continue;
+      const unread = new Map(entry.unread);
+      unread.delete(route.peerId);
+      setConnection(route.origin, { unread }, false);
+    }
+  }
+
+  async function hideDirectContact(contact: DirectContact) {
+    try {
+      await updateContactPreferences(contact.routes, { closed: true });
+      clearContactUnread(contact);
+      if ((roomView === "contact" && contactKey === contact.key) || (roomView === "directMessages" &&
+        contact.routes.some((route) => route.origin === serverOrigin && route.peerId === directAccountId))) closeContact();
+    } catch (cause) { actionError = messageFrom(cause); }
+  }
+
+  async function blockDirectContact(contact: DirectContact, blocked: boolean) {
+    try {
+      await updateContactPreferences(contact.routes, { blocked, blockConfirmed: undefined });
+      if (blocked) clearContactUnread(contact);
+    } catch (cause) { actionError = messageFrom(cause); }
+  }
+
+  function showContact(contact: DirectContact, focus?: { id: string; createdAt: number; origin: string }) {
+    if (!contact.key.startsWith("key:")) {
+      const route = contact.routes[0];
+      if (!route || !contactSession(route, contactSessions)) return;
+      focusServer(route.origin);
+      showDirectMessages(route.peerId, focus, true);
+      return;
+    }
+    contactKey = contact.key;
+    contactFocus = focus ?? null;
+    clearContactUnread(contact);
+    roomView = "contact";
+    openWorkspace("room");
+  }
+
+  function showDirectMessages(accountId?: string, focus?: { id: string; createdAt: number }, forceServer = false) {
     if (!online || !view.snapshot?.directMessages || !serverInfo?.serverId) return;
+    if (accountId && !forceServer) {
+      const contact = allContacts.find(({ key, routes }) => key.startsWith("key:") && routes.some((route) => route.origin === serverOrigin &&
+        route.serverId === serverInfo?.serverId && route.ownerId === view.snapshot?.account.id && route.peerId === accountId));
+      if (contact) {
+        showContact(contact, focus && { ...focus, origin: serverOrigin });
+        return;
+      }
+    }
+    contactKey = null;
     directAccountId = accountId ?? null;
     directFocus = accountId && focus ? focus : null;
     if (accountId && unreadDirectCounts.has(accountId)) {
@@ -1383,7 +1574,7 @@
   function pokeTargetFor(origin: string, { accountId, displayName }: Pick<Member, "accountId" | "displayName">): PokeTarget | undefined {
     const connection = connections.get(origin);
     const snapshot = connection?.view.snapshot;
-    if (connection?.view.phase !== "online" || !snapshot || pokeAvailability(snapshot, accountId) !== "available") return;
+    if (connection?.view.phase !== "online" || !snapshot || blocksPeer(origin, snapshot, accountId) || pokeAvailability(snapshot, accountId) !== "available") return;
     return { origin, serverId: connection.info?.serverId ?? "", ownerId: snapshot.account.id, viewerId: snapshot.connectionId, accountId, displayName };
   }
 
@@ -1439,6 +1630,13 @@
 
   function serverActions(entry: SavedServer) {
     const actions = [];
+    const connected = connections.get(entry.origin)?.view;
+    if (connected?.phase === "online" && connected.snapshot?.directMessages) {
+      actions.push({ label: t("channelPane.directMessages"), onSelect: () => {
+        focusServer(entry.origin);
+        showDirectMessages();
+      } });
+    }
     if (entry.origin === serverOrigin && online && view.snapshot) {
       const { connectionId } = view.snapshot;
       actions.push({ label: t("app.connectionInfo"), onSelect: () => showConnectionInfo(connectionId) });
@@ -1492,10 +1690,9 @@
       await updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
       if (!hostedAccount) await preferences.passwords.where("origin").equals(origin).delete();
       // Another saved address can reach the same server and keeps its archive.
-      if (serverId && ![...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId)) {
-        await forgetServerArchive(serverId);
-        await forgetServerPokes(serverId).catch(() => {});
-      }
+      const sharedId = !serverId || [...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId);
+      await forgetServerArchive(origin, sharedId ? undefined : serverId);
+      await forgetServerPokes(origin, sharedId ? undefined : serverId).catch(() => {});
       pokes.forget(origin);
       removeServerOpen = false;
     } catch (error) {

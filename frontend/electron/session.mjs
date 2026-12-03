@@ -80,7 +80,7 @@ export class DesktopSession {
   get connectionId() { return this.view.snapshot?.connectionId; }
   get channelId() { return this.view.snapshot?.channelId; }
 
-  #show({ activityClosed, ...patch }, directChange) {
+  #show({ activityClosed, contactProof, ...patch }, directChange) {
     if (this.#abort.signal.aborted) return;
     if (patch.snapshot?.customEmojis && patch.snapshot.customEmojis !== this.view.snapshot?.customEmojis) {
       this.#customEmojis = new Map(patch.snapshot.customEmojis.map((emoji) => [emoji.id, emoji]));
@@ -88,7 +88,7 @@ export class DesktopSession {
       patch = { ...patch, snapshot: { ...patch.snapshot, customEmojis: [...this.#customEmojis.values()] } };
     }
     this.view = { ...this.view, ...patch };
-    this.emit("korero:state", { origin: this.view.origin, changes: { ...patch, directChange, activityClosed } });
+    this.emit("korero:state", { origin: this.view.origin, changes: { ...patch, directChange, activityClosed, contactProof } });
   }
 
   #enqueue(work) {
@@ -512,6 +512,8 @@ export class DesktopSession {
         messageRevisions: this.#reviseMessages(payload.channelId) });
     } else if (type === "message.mentioned") {
       this.#show({ lastMention: payload });
+    } else if (type === "direct.contactProof") {
+      this.#show({ contactProof: payload });
     } else if (type === "direct.poked" && payload.recipientId === snapshot.account.id) {
       this.#show({ lastPoke: payload });
     } else if (type.startsWith("direct.") && [payload?.senderId, payload?.recipientId].includes(snapshot.account.id)) {

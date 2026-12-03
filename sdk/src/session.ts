@@ -1,5 +1,5 @@
 import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference, type DirectOperation, type Member, type MemberRequest, type Message, type MessageMention, type MessageMentions, type MessageReaction, type PinCursor, type ReactionChange, type PinnedMessagePage, type MessageSearchPage, type SearchCursor, type Poke, type RelayResponse, type ScreenShare, type Snapshot, type VoiceState } from "./types.js";
-import type { CustomEmoji } from "./types.js";
+import type { CustomEmoji, DirectContactProof } from "./types.js";
 import { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
 import { createApi } from "./http.js";
@@ -567,13 +567,13 @@ export class KoreroClient {
     this.voice?.update(snapshot);
   }
 
-  private show(directChange?: DirectMessageChange, activityClosed?: ActivityClosed) {
+  private show(directChange?: DirectMessageChange, activityClosed?: ActivityClosed, contactProof?: DirectContactProof) {
     const channelHistory: Record<string, boolean> = {};
     for (const [id, history] of this.loadedHistory) {
       if (!history.request || history.next !== undefined) channelHistory[id] = history.next !== null;
     }
     this.update({ ...offline, phase: "online", snapshot: this.snapshot, messages: this.messages, channelHistory, messageRevisions: this.messageRevisions, directMessages: this.directMessages,
-      directChange, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, activity: this.activityDetail, activitySignals: this.activitySignals, activityClosed,
+      directChange, contactProof, lastPoke: this.lastPoke, lastMention: this.lastMention, typing: this.typingEntries, activity: this.activityDetail, activitySignals: this.activitySignals, activityClosed,
       voice: this.voice?.voice ?? "idle", voiceError: this.voice?.error ?? null });
   }
 
@@ -709,6 +709,8 @@ export class KoreroClient {
       const change = { type: "delete", message: deleted } as const;
       this.show(change);
       this.emit("directMessageChange", change);
+    } else if (type === "direct.contactProof") {
+      this.show(undefined, undefined, payload as DirectContactProof);
     } else if (type === "direct.poked") {
       const poke = payload as Poke;
       if (poke.recipientId !== snapshot.account.id) return;

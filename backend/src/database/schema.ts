@@ -121,6 +121,12 @@ export const messageMentions = sqliteTable("message_mentions", {
   kind: text({ enum: ["account", "role"] }).notNull(),
   target: text().notNull(),
 }, (table) => [primaryKey({ columns: [table.messageId, table.kind, table.target] })]);
+export const directBlocks = sqliteTable("direct_blocks", {
+  ownerId: text("owner_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  blockedId: text("blocked_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+}, (table) => [primaryKey({ columns: [table.ownerId, table.blockedId] }),
+  check("direct_block_participants", sql`${table.ownerId} != ${table.blockedId}`)]);
+
 export const directMessages = sqliteTable("direct_messages", {
   id: text().primaryKey(),
   senderId: text("sender_id").notNull().references(() => accounts.id),

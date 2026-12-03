@@ -2,11 +2,12 @@
   import { activeTypers, typingLabel, type TypingTarget } from "#lib/chat/typing";
   import { _ } from "#lib/i18n";
   import { getWorkspace } from "#lib/workspace";
+  import type { TypingEntry } from "#lib/connection/client";
 
-  let { target }: { target: TypingTarget } = $props();
+  let { target, received }: { target: TypingTarget; received?: readonly TypingEntry[] } = $props();
   const workspace = getWorkspace();
   let now = $state(Date.now());
-  const entries = $derived(workspace.view.typing);
+  const entries = $derived(received ?? workspace.view.typing);
   const names = $derived(activeTypers(entries, target, now));
   const label = $derived(typingLabel(names, (key, values) => $_(key, values)));
 

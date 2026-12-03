@@ -58,7 +58,7 @@ export function snapshot(hub: Hub, peer: Peer) {
     canSendText,
     canAttachFiles: canSendText && allowed("attachFiles", joinedChannel),
     directMessages: { maxBytes: hub.directMessages.maxBytes, persistent: hub.config.messaging.persistence,
-      offlineDelivery: true, canSend: allowed("sendDirectMessages"),
+      offlineDelivery: true, contactProof: true, blockedAccounts: hub.directMessages.blockedAccounts(account.id), canSend: allowed("sendDirectMessages"),
       canAttachFiles: allowed("sendDirectMessages") && allowed("attachFiles") },
     pokeMaxLength,
     canShareScreen: canSpeak && allowed("shareScreen", joinedChannel),

@@ -319,6 +319,9 @@ password or permission-override fields.
 | `message.edit` | `messageId, text, html?, mentions?` | `{}` |
 | `message.delete` | `messageId` | `{}` |
 | `direct.peer` | `accountId` | `accountId, displayName, publicKey, ownPublicKey` |
+| `direct.block` | `accountId, blocked` | `{}` |
+| `direct.contactChallenge` | `accountId, nonce` | `{}` |
+| `direct.contactProof` | `nonce, signature` | `{}` |
 | `direct.inbox` | — | Up to 50 recent contacts with `accountId, displayName, lastMessageAt` |
 | `direct.history` | `accountId, before?: {createdAt, id}` | `{messages, next}` |
 | `direct.send` | `accountId, id, nonce, ciphertext, signature` | `{messageId}` |
@@ -577,6 +580,14 @@ The server delivers `direct.poked` to the recipient's active devices immediately
 The optional single-line note travels as text over the WebSocket and is not stored
 in direct message history. Pokes have a separate rate limit of six per minute per account.
 
+Servers that support DM blocks include the signed-in account’s `blockedAccounts`
+in `snapshot.directMessages`. `direct.block` adds or removes an account from that
+list and invalidates the blocker’s active snapshots. While a block is in place, the
+server rejects new DMs, attachment uploads, edits, and pokes between the accounts
+and suppresses direct typing indicators. Adding a block removes incoming packets
+still in the offline queue, including their attachments. Delivered history remains
+available under the usual retention rules.
+
 Clients check that `ownPublicKey` matches their enrolled identity and verify the
 conversation safety code out of band before sending or decrypting. Compute the code
 as the first 16 bytes of SHA-256, rendered as hex, over the UTF-8 compact JSON array
@@ -597,6 +608,26 @@ array with the two encoded strings in that order, sign its UTF-8 compact JSON
 with Ed25519 and encode that signature as unpadded base64url. Clients verify the
 signature against the pinned sender identity and authenticate the ciphertext
 before displaying text.
+
+### Cross-server contact proofs
+
+Servers advertise `directMessages.contactProof: true` in the snapshot. The requesting
+client generates a random 32-byte nonce encoded as unpadded base64url and keeps it
+pending for at most 25 seconds. The server relays `direct.contactProof` with the
+requester's account ID and nonce to the target account's active devices. It accepts
+responses for up to 30 seconds from that account and forwards them to the requesting
+socket, with the target's account ID as `accountId`.
+
+The target signs the UTF-8 compact JSON array
+`["korero-direct-contact-proof-v1", origin, serverId, requesterId, holderId, publicKey, nonce]`
+with Ed25519. The target uses its connected origin, server ID, account ID, and key.
+The signature uses unpadded base64url. The requester verifies the signature using the
+expected public key and the exact pending context, consumes the first valid response,
+and discards pending requests when the connection changes. Each server route needs its
+own proof. The proof links a key holder to a server account for contact grouping.
+The DM safety-code checks and server-local encryption context apply to each route.
+
+### Direct message content
 
 The encrypted text may be a rich envelope: the line `\0korero-rich-message-v1`, a newline,
 and compact JSON `{text, html, stickerId?}`. `html` follows the channel markup rules, so it
@@ -713,6 +744,7 @@ in `cameras` or through `media.cameraAvailable`.
 | `direct.edited` | Encrypted direct message packet with `editedAt` |
 | `direct.deleted` | `id, senderId, recipientId` |
 | `direct.poked` | `id, senderId, senderName, recipientId, message?` |
+| `direct.contactProof` | `accountId, nonce, signature?` (the sender's account, with a signature only in a response) |
 | `chat.typing` | `channelId?, accountId, displayName` (no `channelId` for direct messages) |
 | `media.producerAvailable` | `channelId, producerId, connectionId` |
 | `media.producerClosed` | `channelId, producerId` |

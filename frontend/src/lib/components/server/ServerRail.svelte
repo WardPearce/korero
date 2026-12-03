@@ -8,13 +8,14 @@
   import { page } from "$app/state";
   import Avatar from "#lib/components/Avatar.svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
+  import ContactsPane from "#lib/components/server/ContactsPane.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { getWorkspace } from "#lib/workspace";
 
   type RailServer = {
     origin: string;
     name: string;
     connected: boolean;
-    unread: number;
     attention?: string;
     phase?: string;
     connecting: boolean;
@@ -36,6 +37,8 @@
     ondisconnect: (origin: string) => void;
     onreorder: (source: string, target: string, after: boolean) => Promise<boolean>;
   } = $props();
+
+  const workspace = getWorkspace();
 
   let scrollArea: HTMLDivElement;
   let list = $state<HTMLUListElement>();
@@ -191,9 +194,6 @@
                     {:else if entry.attention}<small class="truncate">{$_("rail.selectToConnect")}</small>
                     {:else if entry.phase === "connecting" || entry.phase === "reconnecting"}<small>{$_("connect.connecting")}</small>{/if}
                   </span>
-                  {#if entry.unread}
-                    <span class="rail-unread">{entry.unread}<span class="sr-only">{entry.unread === 1 ? " unread message" : " unread messages"}</span></span>
-                  {/if}
                 </button>
                 {/snippet}</Tooltip>
               {/snippet}
@@ -221,6 +221,9 @@
         <p class="rail-empty">{$_("rail.empty")}</p>
       {/if}
     </section>
+    {#if workspace.contactSessions.length}
+      <ContactsPane />
+    {/if}
   </div>
   <div class="rail-bottom">
     <div class="account-line">
@@ -243,9 +246,6 @@
     <div class="rail-server rail-drag-preview" aria-hidden="true"
       style:left={preview.left + "px"} style:top={preview.top + "px"} style:width={preview.width + "px"}>
       <strong class="truncate">{draggedServer.name}</strong>
-      {#if draggedServer.unread}
-        <span class="rail-unread">{draggedServer.unread}</span>
-      {/if}
     </div>
   {/if}
 </aside>

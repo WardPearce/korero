@@ -4,12 +4,13 @@
   import { getWorkspace } from "#lib/workspace";
   import MediaViewer from "./embeds/MediaViewer.svelte";
 
-  let { stickerId }: { stickerId: string } = $props();
+  let { stickerId, origin }: { stickerId: string; origin?: string } = $props();
 
   const workspace = getWorkspace();
-  const sticker = $derived(workspace.customEmojis.find(({ id, kind }) => id === stickerId && kind === "sticker"));
+  const sticker = $derived((origin ? workspace.customEmojisFor(origin) : workspace.customEmojis)
+    .find(({ id, kind }) => id === stickerId && kind === "sticker"));
   // A deleted sticker keeps its ID in history; its image is gone, so only the placeholder shows.
-  const image = $derived(sticker ? workspace.customEmojiImage(stickerId) : Promise.resolve(undefined));
+  const image = $derived(sticker ? workspace.customEmojiImage(stickerId, origin) : Promise.resolve(undefined));
   let viewing = $state(false);
 </script>
 

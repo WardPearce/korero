@@ -80,7 +80,7 @@ export class PokeCenter {
   receive(origin: string, poke: Poke, serverId: string) {
     if (serverId && this.notifications.isMuted(serverId, poke.senderId)) return;
     if (serverId) {
-      void logPoke({ serverId, ownerId: poke.recipientId, peerId: poke.senderId, id: poke.id, direction: "received",
+      void logPoke({ origin, serverId, ownerId: poke.recipientId, peerId: poke.senderId, id: poke.id, direction: "received",
         message: poke.message, createdAt: Date.now() }).catch(() => {});
     }
     // With pokes silenced they still reach direct message history, but nothing interrupts the user.
@@ -149,7 +149,7 @@ export class PokeCenter {
     try {
       await this.hooks.request(target.viewerId, target.accountId, text);
       if (target.serverId) {
-        void logPoke({ serverId: target.serverId, ownerId: target.ownerId, peerId: target.accountId, id: crypto.randomUUID(),
+        void logPoke({ origin: target.origin, serverId: target.serverId, ownerId: target.ownerId, peerId: target.accountId, id: crypto.randomUUID(),
           direction: "sent", message: text, createdAt: Date.now() }).catch(() => {});
       }
       this.show("sent", t("pokes.sent", { name: target.displayName }));

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
-  import { ChevronDown, LockKeyhole, Mail, Plus, Search, Settings2, X } from "@lucide/svelte";
+  import { ChevronDown, LockKeyhole, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ChannelMember from "#lib/components/server/ChannelMember.svelte";
   import MobileChannelSheet from "#lib/components/server/MobileChannelSheet.svelte";
@@ -530,19 +530,6 @@
     </div>
   {/if}
   {#if !workspace.mobileVoice}<VoiceToolbar />{/if}
-  {#if snapshot?.directMessages && workspace.serverId}
-    <div class="channel-direct border-b border-border px-3 py-2.5">
-      <Button variant={workspace.roomView === "directMessages" ? "default" : "secondary"} class="w-full justify-start gap-2.5 font-semibold"
-        aria-pressed={workspace.roomView === "directMessages"} onclick={() => workspace.showDirectMessages()}>
-        <Mail size={16} aria-hidden="true" /> {$_("channelPane.directMessages")}
-        {#if workspace.unreadDirectCount}
-          <span class="ms-auto min-w-5 rounded-full bg-background px-1.5 text-center text-xs text-foreground">
-            {workspace.unreadDirectCount}<span class="sr-only">{" " + $_("channelPane.unread", { count: workspace.unreadDirectCount })}</span>
-          </span>
-        {/if}
-      </Button>
-    </div>
-  {/if}
   <div class="channel-search flex items-center gap-2">
     {#if channelSearchOpen}
       <Search class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} aria-hidden="true" />

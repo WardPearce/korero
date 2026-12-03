@@ -17,7 +17,8 @@ const accountResource = /^\/api\/v1\/(?:account\/picture|connections|chat\/attac
 const accountSession = /^\/api\/v1\/account\/sessions\/[\da-f-]{36}$/i;
 const invitation = /^\/api\/v1\/admin\/invitations\/[\da-f-]{36}$/i;
 const channelPermissions = /^\/api\/v1\/channels\/[\da-f-]{36}\/permissions$/i;
-const directOperations = new Set(["direct.peer", "direct.inbox", "direct.history", "direct.send", "direct.edit", "direct.delete", "direct.poke"]);
+const directOperations = new Set(["direct.peer", "direct.inbox", "direct.history", "direct.send", "direct.edit", "direct.delete", "direct.poke",
+  "direct.contactChallenge", "direct.contactProof", "direct.block"]);
 const mediaOperations = new Set([
   "media.capabilities", "media.transport.create", "media.transport.connect", "media.transport.close", "media.producers",
   "media.producer.create", "media.producer.close", "media.consumer.create", "media.consumer.resume", "media.consumer.close",

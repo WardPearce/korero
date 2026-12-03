@@ -2,7 +2,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
   import { messageTime } from "#lib/time-format";
-  import { CornerUpLeft, Pin, SmilePlus } from "@lucide/svelte";
+  import { CornerUpLeft, Pin, Server, SmilePlus } from "@lucide/svelte";
   import { swipeable, type SwipeEndEventDetail } from "@svelte-put/swipeable";
   import type { Snippet } from "svelte";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -21,7 +21,7 @@
   type MessageHeader = { senderId: string; createdAt: number; editedAt?: number | null };
 
   let { message, messageId, highlighted = false, mentioned = false, pinned = false, previous, name, showProfilePicture = true, editing = false,
-    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, onmention, sender, speechText, children }: {
+    replyTo, replyName, onopenreply, reactions = [], onreact, onreply, onedit, ondelete, onpin, onmention, sender, speechText, serverName, children }: {
     message: MessageHeader;
     messageId?: string;
     highlighted?: boolean;
@@ -54,6 +54,8 @@
     sender?: { member?: Member; channel?: Channel; disabled?: boolean };
     /** The message's text, offered as "Read aloud" while speech is turned on. */
     speechText?: string;
+    /** The original server for a message in a cross-server conversation. */
+    serverName?: string;
     children: Snippet;
   } = $props();
 
@@ -198,6 +200,11 @@
         {/if}
         {#if display.value.showTimestamps}
           <time datetime={new Date(message.createdAt).toISOString()}>{$messageTime.format(message.createdAt)}</time>
+        {/if}
+        {#if serverName && !grouped}
+          <span class="chat-server" title={$_("dm.contacts.messageRoute", { server: serverName })}>
+            <Server size={11} aria-hidden="true" /> <span class="truncate">{$_("dm.contacts.messageRoute", { server: serverName })}</span>
+          </span>
         {/if}
       </div>
       <div class="chat-body">
@@ -405,6 +412,8 @@
   .chat-author-menu { display: contents; }
   .chat-avatar-button { display: inline-flex; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; }
   .chat-meta time { color: var(--muted-foreground); font-size: var(--type-small); }
+  .chat-server { display: inline-flex; align-items: center; gap: .25rem; align-self: center; max-width: min(100%, 14rem); padding: 0 .375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); font-size: var(--type-small); }
+  .chat-server :global(svg) { flex: none; }
   .chat-body { min-width: 0; }
   .chat-body :global(p) { white-space: pre-wrap; }
   .chat-message.grouped { padding-block-start: 0; }

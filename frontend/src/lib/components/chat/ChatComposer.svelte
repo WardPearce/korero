@@ -27,6 +27,8 @@
   type DirectComposer = {
     busy: boolean;
     maxBytes: number;
+    maxAttachmentBytes?: number;
+    origin?: string;
     /** Whether files can be attached; they are encrypted before they leave the device. */
     canAttach: boolean;
     send: (text: string, html?: string, stickerId?: string, files?: File[]) => Promise<boolean>;
@@ -56,6 +58,9 @@
     { channelId?: never; channelName?: never; direct: DirectComposer }
   ) = $props();
   const workspace = getWorkspace();
+  const composerOrigin = $derived(direct?.origin ?? workspace.serverOrigin);
+  const attachmentLimit = $derived(direct?.maxAttachmentBytes ?? workspace.maxAttachmentBytes);
+  const customEmojis = $derived(direct?.origin ? workspace.customEmojisFor(direct.origin) : workspace.customEmojis);
   let message = $state("");
   let editor = $state.raw<TipexEditor>();
   let files = $state.raw<File[]>([]);
@@ -66,7 +71,7 @@
   /** Set while a voice memo is being recorded. */
   let voiceRecording = $state<{ elapsedMs: number } | null>(null);
   const channel = $derived(direct ? undefined : workspace.view.snapshot?.channels.find(({ id }) => id === channelId));
-  const attaching = $derived(workspace.maxAttachmentBytes > 0 && (direct ? direct.canAttach
+  const attaching = $derived(attachmentLimit > 0 && (direct ? direct.canAttach
     : (channel?.canAttachFiles ?? workspace.view.snapshot?.canAttachFiles) !== false));
   const busy = $derived(direct ? direct.busy : Boolean(workspace.pending));
   const rich = $derived(Boolean(direct) || workspace.richChat);
@@ -283,8 +288,8 @@
   }
 
   function validAttachment(attachment: File) {
-    if (!attachment.size || attachment.size > workspace.maxAttachmentBytes) {
-      reportDraft($_("chat.composer.fileSize", { size: workspace.maxAttachmentBytes / 1048576 }));
+    if (!attachment.size || attachment.size > attachmentLimit) {
+      reportDraft($_("chat.composer.fileSize", { size: attachmentLimit / 1048576 }));
       return false;
     }
     return true;
@@ -349,7 +354,7 @@
       import("#lib/chat/mention-node"),
       import("#lib/chat/custom-emoji-node"),
     ]);
-    return { RichTextEditor, extensions: [MentionNode, CustomEmojiNode.configure({ image: (id) => workspace.customEmojiImage(id) })] };
+    return { RichTextEditor, extensions: [MentionNode, CustomEmojiNode.configure({ image: (id) => workspace.customEmojiImage(id, composerOrigin) })] };
   }
 
   /** Sends a sticker on its own, straight away, answering the reply draft if there is one. */
@@ -377,7 +382,7 @@
   function draftHtml(text: string) {
     const markup = rich && text && editor ? formattedHtml(editor) : undefined;
     // Typed `:name:` shortcodes in an unformatted draft become server emojis.
-    const typed = rich && text && !markup ? replaceTypedShortcodes(text, workspace.customEmojis)?.html : undefined;
+    const typed = rich && text && !markup ? replaceTypedShortcodes(text, customEmojis)?.html : undefined;
     const html = markup ? sanitizeChatHtml(markup) || undefined : typed;
     if ((markup?.length ?? 0) <= maxChatHtmlLength && (html?.length ?? 0) <= maxChatHtmlLength) return html;
     reportDraft($_("chat.composer.tooMuchFormatting"));
@@ -505,18 +510,18 @@
       onclick={() => fileInput?.click()}><Paperclip size={17} /></IconButton>
   {/if}
   <EmojiPicker bind:open={pickerOpen} disabled={!enabled || busy} onpick={(emoji) => void insertEmoji(emoji)}
-    customEmojis={workspace.customEmojis} oncustom={(emoji) => void insertCustomEmoji(emoji)}
+    {customEmojis} origin={composerOrigin} oncustom={(emoji) => void insertCustomEmoji(emoji)}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })}>
     <Smile size={17} />
   </EmojiPicker>
-  {#if !editing && workspace.customEmojis.some(({ kind }) => kind === "sticker")}
-    <StickerPicker stickers={workspace.customEmojis} disabled={!enabled || busy} onpick={(id) => void sendSticker(id)}
+  {#if !editing && customEmojis.some(({ kind }) => kind === "sticker")}
+    <StickerPicker stickers={customEmojis} origin={composerOrigin} disabled={!enabled || busy} onpick={(id) => void sendSticker(id)}
       triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
   {/if}
   <TimestampPicker disabled={!enabled || busy} oninsert={insertTimestamp}
     triggerClass={buttonVariants({ variant: "outline", size: "icon", class: "icon-button" })} />
   {#if attaching && !editing}
-    <VoiceMemoButton disabled={!enabled || busy} maxBytes={workspace.maxAttachmentBytes} bind:recording={voiceRecording}
+    <VoiceMemoButton disabled={!enabled || busy} maxBytes={attachmentLimit} bind:recording={voiceRecording}
       onsend={sendVoiceMemo} onerror={reportDraft} />
   {/if}
   <Tooltip text={sendLabel}>{#snippet child({ props })}

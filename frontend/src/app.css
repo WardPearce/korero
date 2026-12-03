@@ -311,18 +311,6 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
 .disconnect-server:disabled { opacity: .55; }
 .active-server[data-focused="true"] { border-color: var(--ring); }
 .rail-server[aria-current="true"] strong { color: var(--foreground); }
-.rail-unread {
-  flex: none;
-  min-width: 20px;
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-size: var(--type-caption);
-  font-weight: 600;
-  text-align: center;
-}
 .rail-tile, .server-tile, .heading-icon, .dialog-icon {
   display: grid;
   flex: none;
@@ -576,15 +564,12 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
 /* A narrow channel pane compacts its top and bottom controls so they hold their
    shape instead of wrapping into tall, awkward stacks. */
 @container channel-pane (max-width: 300px) {
-  .channel-pane :is(.voice-toolbar, .channel-direct, .channel-search, .channel-footer) {
+  .channel-pane :is(.voice-toolbar, .channel-search, .channel-footer) {
     --control-height: 32px;
   }
   .channel-pane .voice-toolbar {
     gap: 4px;
     padding: 6px 8px;
-  }
-  .channel-pane .channel-direct {
-    padding-block: 6px;
   }
   .channel-pane .channel-search {
     margin: 8px;

@@ -15,6 +15,63 @@ type Page = { messages: Packet[]; next: Cursor | null };
 type Receipt = { messageId: string; queued?: boolean };
 type Inbox = { accountId: string; displayName: string; lastMessageAt: number }[];
 
+test("a DM block survives reconnects, clears queued messages, and can be removed", async () => {
+  const server = await fixture({ environment: { VOICE_MESSAGING_PERSISTENCE: "true" } });
+  try {
+    const alice = await server.owner();
+    const bobIdentity = testIdentity();
+    const bob = await server.register("Bobby", bobIdentity);
+    const carol = await server.register("Carol");
+    const sender = await server.ws(alice);
+    const carolSocket = await server.ws(carol);
+    const queued = envelope(bob.account.id);
+    const preserved = envelope(bob.account.id);
+    expect(await sender.rpc<Receipt>("direct.send", queued)).toMatchObject({ queued: true });
+    await carolSocket.rpc("direct.send", preserved);
+    const recipient = await server.ws(bob);
+    await recipient.rpc("direct.block", { accountId: alice.account.id, blocked: true });
+    const pending = await recipient.rpc<Packet[]>("direct.pending");
+    expect(pending.map(({ id }) => id)).toEqual([preserved.id]);
+    await expect(sender.rpc("direct.send", envelope(bob.account.id))).rejects.toThrow("FORBIDDEN");
+    await expect(sender.rpc("direct.poke", { accountId: bob.account.id })).rejects.toThrow("FORBIDDEN");
+    await expect(recipient.rpc("direct.send", envelope(alice.account.id))).rejects.toThrow("FORBIDDEN");
+    recipient.close();
+    await recipient.closed;
+    await expect(sender.rpc("direct.send", envelope(bob.account.id))).rejects.toThrow("FORBIDDEN");
+
+    const { payload: nextDevice } = await server.call<Device>("/api/v1/auth/identity/login", await server.proof("login", bobIdentity));
+    const returned = await server.ws(nextDevice);
+    expect((returned.state as { directMessages?: unknown }).directMessages).toMatchObject({ blockedAccounts: [alice.account.id] });
+    await returned.rpc("direct.block", { accountId: alice.account.id, blocked: false });
+    const allowed = envelope(bob.account.id);
+    await sender.rpc("direct.send", allowed);
+    await until(() => returned.received.some(({ type, payload }) => type === "direct.created" && payload.id === allowed.id), Boolean);
+  } finally { await server.cleanup(); }
+});
+
+test("contact proof is relayed only between the challenged account and the requesting socket", async () => {
+  const server = await fixture();
+  try {
+    const aliceIdentity = testIdentity();
+    const alice = await server.register("Alice", aliceIdentity);
+    const bob = await server.register("Bobby");
+    const carol = await server.register("Carol");
+    const { payload: anotherAlice } = await server.call<Device>("/api/v1/auth/identity/login", await server.proof("login", aliceIdentity));
+    const [requester, otherDevice, holder, bystander] = await Promise.all([server.ws(alice), server.ws(anotherAlice), server.ws(bob), server.ws(carol)]);
+    const nonce = randomBytes(32).toString("base64url");
+    const signature = randomBytes(64).toString("base64url");
+    await requester.rpc("direct.contactChallenge", { accountId: bob.account.id, nonce });
+    const event = await until(() => holder.received.find(({ type }) => type === "direct.contactProof"), Boolean);
+    expect(event?.payload).toEqual({ accountId: alice.account.id, nonce });
+    await expect(bystander.rpc("direct.contactProof", { nonce, signature })).rejects.toThrow("NOT_FOUND");
+    await holder.rpc("direct.contactProof", { nonce, signature });
+    const response = await until(() => requester.received.find(({ type }) => type === "direct.contactProof"), Boolean);
+    expect(response?.payload).toEqual({ accountId: bob.account.id, nonce, signature });
+    expect(otherDevice.received.some(({ type }) => type === "direct.contactProof")).toBe(false);
+    expect(bystander.received.some(({ type }) => type === "direct.contactProof")).toBe(false);
+  } finally { await server.cleanup(); }
+});
+
 test("direct messages reach only the two accounts and survive an offline recipient", async () => {
   const server = await fixture({ environment: { VOICE_MESSAGING_PERSISTENCE: "true" } });
   try {

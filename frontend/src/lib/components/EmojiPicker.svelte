@@ -18,6 +18,7 @@
     align = "end",
     onpick,
     customEmojis = [],
+    origin,
     oncustom,
     children,
   }: {
@@ -30,6 +31,7 @@
     onpick: (emoji: string) => void;
     /** The server's catalog. Its emojis get their own tab when `oncustom` is set. */
     customEmojis?: readonly CustomEmoji[];
+    origin?: string;
     oncustom?: (emoji: CustomEmoji) => void;
     children: Snippet;
   } = $props();
@@ -93,7 +95,7 @@
     {/if}
     {#if open && tab === "server" && serverEmojis.length > 0}
       <div class="server-emojis">
-        <CustomEmojiGrid items={serverEmojis} label={({ name }) => `:${name}:`} onpick={pickCustom} />
+        <CustomEmojiGrid items={serverEmojis} {origin} label={({ name }) => `:${name}:`} onpick={pickCustom} />
       </div>
     {:else if open}
       <div class="picker" {@attach mountPicker}></div>

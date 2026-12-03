@@ -195,7 +195,7 @@ export class ChatMessages {
     }
     hub.permissions.require(actor, "sendDirectMessages");
     if (actor.id === payload.accountId) fail("INVALID_REQUEST");
-    if (!isBanned(hub.db, payload.accountId)) {
+    if (!isBanned(hub.db, payload.accountId) && !hub.directMessages.blocksDelivery(actor.id, payload.accountId)) {
       hub.connections.broadcast(hub.activeDevices(payload.accountId), "chat.typing", { accountId: actor.id, displayName: actor.displayName });
     }
     return {};

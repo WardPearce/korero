@@ -6,8 +6,9 @@
   import * as Popover from "#lib/components/ui/popover/index.js";
   import CustomEmojiGrid from "./CustomEmojiGrid.svelte";
 
-  let { stickers, disabled = false, triggerClass, onpick }: {
+  let { stickers, origin, disabled = false, triggerClass, onpick }: {
     stickers: readonly CustomEmoji[];
+    origin?: string;
     disabled?: boolean;
     triggerClass?: string;
     onpick: (stickerId: string) => void;
@@ -32,7 +33,7 @@
     {#if open}
       <div class="stickers">
         {#if sorted.length}
-          <CustomEmojiGrid items={sorted} label={({ name }) => name} size="sticker" onpick={pick} />
+          <CustomEmojiGrid items={sorted} {origin} label={({ name }) => name} size="sticker" onpick={pick} />
         {:else}
           <p class="empty">{$_("chat.noStickers")}</p>
         {/if}
