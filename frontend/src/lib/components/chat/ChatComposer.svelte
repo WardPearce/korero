@@ -614,8 +614,7 @@
     font-size: var(--type-caption);
   }
   /* In the rich editor the strip sits on top of the editor as one control. */
-  .composer.formatted.replying .reply-draft { margin-bottom: -8px; border-bottom: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
-  .composer.formatted.replying :global(.rich-editor) { border-start-start-radius: 0; border-start-end-radius: 0; }
+  .composer.formatted.replying .reply-draft { margin-bottom: -8px; border-bottom: 0; border-radius: 0; }
   .reply-draft :global(svg) { flex: none; }
   .reply-draft > :global(svg) { color: var(--primary); }
   .reply-draft-label { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; }
@@ -643,6 +642,9 @@
   .composer :global([data-slot="input"]) { background: var(--card); }
   /* The card's background defines its edge, so drop the outlined border around it. */
   .composer :global(.rich-editor), .composer :global(.tipex-editor) { border: 0; }
+  /* It fills the bottom of the pane edge to edge, so square corners and no divider above the toolbar. */
+  .composer :global(.rich-editor), .composer :global([data-slot="input"]) { border-radius: 0; }
+  .composer :global(.rich-editor .editor-footer) { border-top: 0; }
   .mention-suggestions {
     position: absolute;
     inset-inline: 0;
