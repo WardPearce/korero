@@ -60,7 +60,7 @@
     </IconButton>
     <QuickAudio direction="input" />
   </div>
-  {#if audio.talking}<span class="text-xs font-medium text-[var(--success)]" role="status">{$_("voice.transmitting")}</span>{/if}
+  {#if audio.talking}<span class="voice-transmitting text-xs font-medium text-[var(--success)]" role="status">{$_("voice.transmitting")}</span>{/if}
   <div class="voice-split" role="group" aria-label={$_("audio.devices.playback")}>
     <IconButton label={ownMember?.adminDeafened ? $_("voice.serverDeafened") : ownMember?.deafened ? $_("voice.undeafen") : $_("voice.deafen")}
       disabled={!workspace.canSetVoicePresence("deafened")}
@@ -87,7 +87,10 @@
       <Button {...props} variant="outline" type="button" class="afk-main" disabled={!canSetAfk}
         aria-pressed={Boolean(ownMember?.afk)}
         onclick={() => workspace.setVoicePresence("afk")}>
-        {ownMember?.afk ? $_("voice.afkAway") : $_("voice.afk")}
+        {#if ownMember?.afk}
+          <!-- Only one label is displayed at a time, so only one is ever in the accessibility tree. -->
+          <span class="afk-full">{$_("voice.afkAway")}</span><span class="afk-short">{$_("voice.afk")}</span>
+        {:else}{$_("voice.afk")}{/if}
       </Button>
     {/snippet}</Tooltip>
     <DropdownMenu.Root>
@@ -118,4 +121,10 @@
   .voice-afk { display: inline-flex; flex: none; }
   .voice-afk :global(.afk-main) { border-start-end-radius: 0; border-end-end-radius: 0; }
   .voice-afk :global(.afk-menu) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
+  .afk-short { display: none; }
+  /* A cramped channel pane relies on the pressed styling to show AFK, keeping the toolbar on one row. */
+  @container channel-pane (max-width: 300px) {
+    .afk-full { display: none; }
+    .afk-short { display: inline; }
+  }
 </style>

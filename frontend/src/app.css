@@ -198,6 +198,14 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
   grid-template-columns: var(--rail-width) 6px var(--channel-width) 6px minmax(0, 1fr);
 }
 .shell[data-mobile-voice="true"] { grid-template-rows: minmax(0, 1fr) auto; }
+/* A contact conversation spans servers, so it takes over the channel pane's space. The pane stays
+   mounted (hidden) so voice controls and screen-share state survive until the user goes back. */
+@media (min-width: 761px) {
+  .shell[data-workspace="true"][data-contact-open="true"] {
+    grid-template-columns: var(--rail-width) 6px minmax(0, 1fr);
+  }
+  .shell[data-contact-open="true"] :is(.channel-pane, .pane-divider[aria-controls="channel-pane"]) { display: none; }
+}
 .server-rail, .channel-pane, .room-pane {
   display: flex;
   flex-direction: column;
@@ -571,13 +579,41 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
     gap: 4px;
     padding: 6px 8px;
   }
+  /* Slimmer dropdown chevrons let mic, deafen, AFK and whisper share a single row. */
+  .channel-pane .voice-toolbar :is(.quick-audio button, .afk-menu) { width: 20px; }
+  .channel-pane .voice-toolbar .afk-main { padding-inline: 8px; }
+  /* The "Transmitting" caption would wrap onto its own row; ring the mic instead and keep the
+     caption for screen readers. */
+  .channel-pane .voice-transmitting {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .channel-pane .voice-toolbar:has(.voice-transmitting) > .voice-split:first-child > .icon-button {
+    box-shadow: 0 0 0 2px var(--success);
+  }
   .channel-pane .channel-search {
     margin: 8px;
   }
+  /* Labelled footer actions can't share a narrow row, so they collapse to equal-width icon
+     buttons. Their text stays in the DOM (as the accessible name) and tooltips still label them. */
   .channel-pane .channel-footer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
     gap: 4px;
     padding: 6px 8px;
   }
+  .channel-pane .channel-footer button {
+    gap: 0;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    font-size: 0;
+  }
+  .channel-pane .channel-footer button svg { width: 18px; height: 18px; }
 }
 
 .breadcrumb { color: var(--muted-foreground); font-size: var(--type-caption); }

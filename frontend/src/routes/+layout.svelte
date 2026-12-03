@@ -1043,6 +1043,12 @@
   function selectServer(origin: string) {
     if (!identityReady || connectBusy || pending) return;
     if (isLive(origin)) {
+      // A contact conversation hides the channel pane, so picking any server (even the focused one) leaves it.
+      if (roomView === "contact") {
+        contactKey = null;
+        contactFocus = null;
+        roomView = "chat";
+      }
       focusServer(origin);
       openWorkspace("channels");
       return;
@@ -1724,6 +1730,7 @@
 {/if}
 
 <div class="shell" hidden={pictureInPicture && Boolean(voiceConnection)} data-pane={onWorkspace ? mobilePane : "room"} data-workspace={onWorkspace} data-mobile-voice={mobileVoice}
+  data-contact-open={onWorkspace && roomView === "contact" && Boolean(activeContact)}
   style:--rail-width={railWidth + "px"} style:--channel-width={channelWidth + "px"}
   {@attach viewport <= 760 ? swipePanes : undefined}>
   <ServerRail servers={railServers} {identityReady} {connectBusy} {pending} {username} {me} {online} {status}
