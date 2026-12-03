@@ -70,7 +70,7 @@ export function snapshot(hub: Hub, peer: Peer) {
     }),
     members: peer.channelId ? [...(connections.memberships.get(peer.channelId) ?? [])].map((member) => hub.member(member)) : [],
     channelMembers: Object.fromEntries(visible.filter(({ id }) => connections.memberships.has(id)).map(({ id }) =>
-      [id, [...connections.memberships.get(id)!].map((member) => hub.treeMember(member, id))])),
+      [id, [...connections.memberships.get(id)!].map((member) => hub.treeMember(member, id, peer))])),
     serverPermissions: permissions.filter((permission) => allowed(permission)),
     lowerRoles,
     assignableRoles: canManageRoles ? lowerRoles.filter((role) => hub.permissions.holdsRoleGrants(account, role)) : [],

@@ -460,7 +460,7 @@
                 <span {...props} class="channel-presence">
                   <span class="channel-presence-avatars">
                     {#each hiddenMembers.slice(0, collapsedPreviewLimit) as member (member.connectionId)}
-                      <Avatar name={member.displayName} accountId={member.accountId} small speaking={memberSpeaking(member, view)} />
+                      <Avatar name={member.displayName} accountId={member.accountId} small speaking={memberSpeaking(member, channel.id, view)} />
                     {/each}
                   </span>
                   {#if hiddenMembers.length > collapsedPreviewLimit}

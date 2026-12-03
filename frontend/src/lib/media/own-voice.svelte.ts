@@ -7,9 +7,10 @@ export function reportOwnVoice(next: typeof activity) {
   activity = next;
 }
 
-/** Whether to show a member as speaking. This client's own state comes from its microphone, without a server round trip. */
-export function memberSpeaking(member: Member, view: Pick<VoiceState, "speaking">) {
-  if (member.afk) return false;
+/** Whether to show a member of a channel as speaking. Only members of the channel this client has joined are shown speaking.
+ * This client's own state comes from its microphone, without a server round trip. */
+export function memberSpeaking(member: Member, channelId: string, view: Pick<VoiceState, "speaking" | "snapshot">) {
+  if (member.afk || channelId !== view.snapshot?.channelId) return false;
   if (activity && member.connectionId === activity.connectionId) return activity.speaking;
   return member.speaking ?? view.speaking.includes(member.connectionId);
 }
