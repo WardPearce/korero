@@ -9,7 +9,7 @@
   import { directAttachments, downloadAttachment, sealAttachments, uploadDirectAttachments, type AttachmentRef, type SealedAttachments } from "#lib/chat/chat-attachments";
   import TypingIndicator from "./TypingIndicator.svelte";
   import { createTypingThrottle } from "#lib/chat/typing";
-  import { followEmbeds } from "#lib/chat/follow-embeds";
+  import VirtualTimeline from "./VirtualTimeline.svelte";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
   import OlderMessages from "./OlderMessages.svelte";
@@ -20,8 +20,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { directRequest, isSameDirectMessage, messageFrom, type DirectMessage, type DirectMessageChange,
     type DirectMessageReference } from "#lib/connection/client";
-  import { archiveMessages, countSince, openConversation, watchConversation, withoutDeleted,
-    type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
+  import { archiveMessages, openConversation, readConversationPage, watchConversationRange, watchConversationTail, withoutDeleted,
+    type ArchiveCursor, type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
   import { encodeDirectContent, type DirectAttachment, type DirectCursor, type DirectPacket, type DirectPage, type DirectPeer } from "#lib/chat/direct-crypto";
   import { preferences } from "#lib/preferences";
   import { getWorkspace } from "#lib/workspace";
@@ -69,12 +69,16 @@
   let historyReady = $state(false);
   let changesDuringHistory: DirectMessageChange[] | undefined;
   let next = $state.raw<DirectCursor | null>(null);
-  let list: HTMLDivElement | undefined;
-  let lastMessageId: string | undefined;
-  let limit = pageSize;
+  let list = $state<HTMLDivElement>();
+  let timelineView = $state<{ latest(): Promise<void>; reveal(key: string): Promise<void> }>();
   let stopArchive: (() => void) | undefined;
   let active = true;
-  let archived = $state.raw<{ messages: ArchivedDirectMessage[]; total: number }>({ messages: [], total: 0 });
+  let recent = $state.raw<ArchivedDirectMessage[]>([]);
+  let pages = $state.raw<ReadonlyMap<string, ArchivedDirectMessage[]>>(new Map());
+  const stopPages: (() => void)[] = [];
+  let tailFloor: ArchiveCursor | undefined;
+  let historyFloor: ArchiveCursor | undefined;
+  let archiveHasOlder = $state(false);
   let archiveReady = $state(false);
   /** Packets that failed verification or decryption. They are shown but never archived. */
   let failed = $state.raw<DirectMessage[]>([]);
@@ -88,10 +92,13 @@
   const messages = $derived.by(() => {
     const entries = new Map<string, Entry>();
     for (const message of failed) entries.set(messageKey(message), { message });
-    for (const content of archived.messages) entries.set(messageKey(content), { message: content, content });
+    for (const page of pages.values()) {
+      for (const content of page) entries.set(messageKey(content), { message: content, content });
+    }
+    for (const content of recent) entries.set(messageKey(content), { message: content, content });
     return [...entries.values()].sort((a, b) => a.message.createdAt - b.message.createdAt || a.message.id.localeCompare(b.message.id));
   });
-  const hasOlder = $derived(Boolean(next) || archived.total > archived.messages.length);
+  const hasOlder = $derived(Boolean(next) || archiveHasOlder);
   const pokes = getPokes();
   let loggedPokes = $state.raw<LoggedPoke[]>([]);
   const peerName = $derived(peer?.displayName ?? $_("dm.conversation.contact"));
@@ -139,25 +146,80 @@
     return () => {
       active = false;
       stopArchive?.();
+      for (const stop of stopPages) stop();
       unwatch();
     };
   });
+
+  function cursor({ createdAt, key }: ArchivedDirectMessage): ArchiveCursor {
+    return { createdAt, key };
+  }
+
+  function watchPage(from: ArchiveCursor, before: ArchiveCursor, rows: ArchivedDirectMessage[]) {
+    pages = new Map(pages).set(from.key, rows);
+    const subscription = watchConversationRange(scope, accountId, { from, before }).subscribe({
+      next: (messages) => { pages = new Map(pages).set(from.key, messages); },
+      error: (cause) => { error = messageFrom(cause); },
+    });
+    stopPages.push(() => subscription.unsubscribe());
+  }
 
   function readArchive() {
     stopArchive?.();
     if (!active) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
-      const subscription = watchConversation(scope.serverId, scope.ownerId, accountId, limit).subscribe({
-        next: (value) => { archived = value; archiveReady = true; resolve(); },
-        error: (cause) => { archiveReady = false; reject(cause); },
-      });
+      const floor = tailFloor;
+      const failed = (cause: unknown) => { archiveReady = false; reject(cause); };
+      const subscription = floor
+        ? watchConversationRange(scope, accountId, { from: floor }, pageSize * 2).subscribe({
+          next: (rows) => {
+            recent = rows;
+            archiveReady = true;
+            resolve();
+            if (rows.length === pageSize * 2) {
+              // Freeze one page so later messages don't reread the historical range.
+              tailFloor = cursor(rows[pageSize]!);
+              watchPage(floor, tailFloor, rows.slice(0, pageSize));
+              void readArchive().catch((cause) => { error = messageFrom(cause); });
+            }
+          },
+          error: failed,
+        })
+        : watchConversationTail(scope, accountId, pageSize).subscribe({
+          next: (page) => {
+            recent = page.messages;
+            archiveHasOlder = page.more;
+            archiveReady = true;
+            resolve();
+          },
+          error: failed,
+        });
       stopArchive = () => { subscription.unsubscribe(); resolve(); };
     });
   }
 
+  async function readOlderArchive() {
+    const before = historyFloor ?? (recent[0] && cursor(recent[0]));
+    if (!before) return false;
+    // Once a historical page is open, keep the tail contiguous as new messages arrive.
+    if (!tailFloor) {
+      tailFloor = historyFloor = before;
+      await readArchive();
+    }
+    const page = await readConversationPage(scope, accountId, pageSize, before);
+    if (!active) return false;
+    archiveHasOlder = page.more;
+    if (!page.messages.length) return false;
+    historyFloor = cursor(page.messages[0]!);
+    watchPage(historyFloor, before, page.messages);
+    return true;
+  }
+
+  const sessionDirectMessages = $derived(workspace.view.directMessages);
+
   $effect(() => {
     // The workspace archives live packets too. This pass only finds the ones that fail to verify.
-    const live = (workspace.view.directMessages ?? []).filter((message) => isInConversation(message, ownId));
+    const live = (sessionDirectMessages ?? []).filter((message) => isInConversation(message, ownId));
     if (!conversation || !live.length) return;
     void archiveMessages(scope, live).then(addFailed);
   });
@@ -175,31 +237,9 @@
     return `${senderId}/${recipientId}/${id}`;
   }
 
-  $effect.pre(() => {
-    const latest = timeline.at(-1)?.key;
-    if (latest && latest !== lastMessageId && !highlighted && list && list.scrollHeight - list.scrollTop - list.clientHeight < 90) {
-      void scrollToBottom();
-    }
-    lastMessageId = latest;
-  });
-
-  function attachLog(element: HTMLDivElement) {
-    list = element;
-    let atLatest = true;
-    const record = () => { atLatest = element.scrollHeight - element.scrollTop - element.clientHeight < 2; };
-    element.addEventListener("scroll", record);
-    const stopFollowing = followEmbeds(element, () => atLatest);
-    void scrollToBottom();
-    return () => {
-      element.removeEventListener("scroll", record);
-      stopFollowing();
-      if (list === element) list = undefined;
-    };
-  }
-
   async function scrollToBottom() {
     await tick();
-    if (list) list.scrollTop = list.scrollHeight;
+    await timelineView?.latest();
   }
 
   async function open() {
@@ -233,10 +273,16 @@
   }
 
   async function showFocus(target: { id: string; createdAt: number }) {
-    limit = Math.max(limit, await countSince(scope.serverId, scope.ownerId, accountId, target.createdAt) + 10);
     highlighted = target.id;
     await readArchive();
+    while (active && archiveHasOlder && !messages.some(({ message }) => message.id === target.id) &&
+      (historyFloor?.createdAt ?? recent[0]?.createdAt ?? -Infinity) >= target.createdAt) {
+      if (!await readOlderArchive()) break;
+    }
     await tick();
+    const item = timeline.find((item) => item.kind === "message" && item.entry.message.id === target.id);
+    if (!item) return;
+    await timelineView?.reveal(item.key);
     const element = document.getElementById(`chat-message-${target.id}`);
     if (element && list?.contains(element)) {
       element.tabIndex = -1;
@@ -299,12 +345,9 @@
       return true;
     }
     if (!hasOlder) return false;
-    const shown = archived.messages.length;
     // Fetch from the server only once the archive has nothing older to show.
-    if (next && archived.total <= shown) await loadHistory(next);
-    limit = Math.max(limit, shown + pageSize);
-    await readArchive();
-    return true;
+    if (next && !archiveHasOlder) await loadHistory(next);
+    return readOlderArchive();
   }
 
   function confirmLink(url: string) {
@@ -427,61 +470,66 @@
   <FileDropZone class="workspace chat-workspace" aria-label={$_("dm.conversation.label")}
     label={$_("dm.conversation.dropFiles", { name: peerName })}
     accepts={() => composer?.acceptsFiles() ?? false} ondropfiles={(files) => composer?.dropFiles(files)}>
-    <div class="chat-log" data-infinite-wrapper {@attach attachLog} role="log" aria-label={$_("dm.conversation.log")}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable history needs a keyboard entry point.) -->
+    <div class="chat-log" data-timeline tabindex="0" bind:this={list} role="log" aria-label={$_("dm.conversation.log")}>
       {#if historyReady}
-        <OlderMessages available={hasOlder || !archiveReady || (policy.persistent && !historyLoaded)} load={loadOlder} />
+        <OlderMessages viewport={list} available={hasOlder || !archiveReady || (policy.persistent && !historyLoaded)} load={loadOlder} />
       {/if}
-      {#each timeline as item (item.key)}
-        {#if item.kind === "poke"}
-          {@const poke = item.poke}
-          {@const pokeText = $_(poke.direction === "sent" ? "dm.conversation.youPoked" : "dm.conversation.pokedYou", { name: peerName })}
-          <p class="poke-line">
-            <BellRing size={14} aria-hidden="true" />
-            <span class="min-w-0 wrap-anywhere">
-              {#if poke.message}
-                <!-- The message goes in as a marker so its links stay clickable inside the translated wording. -->
-                {@const [before, after = ""] = $_("dm.conversation.pokeMessage", { text: pokeText, message: "\u0000" }).split("\u0000")}
-                {before}<LinkedText text={poke.message} onlink={confirmLink} />{after}
-              {:else}{pokeText}{/if}
-            </span>
-            <time datetime={new Date(poke.createdAt).toISOString()}>{$messageTime.format(poke.createdAt)}</time>
-          </p>
-        {:else}
-        {@const { message, content } = item.entry}
-        {@const name = message.senderId === snapshot.account.id ? snapshot.account.displayName : peer?.displayName ?? content?.peerName ?? $_("dm.conversation.contact")}
-        {@const own = message.senderId === snapshot.account.id}
-        {@const previous = item.previous}
-        {#if content}
-          <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
-            editing={editing?.message.id === message.id} speechText={content.stickerId ? undefined : content.text}
-            onedit={own && canSendDirectMessages && !content.stickerId
-              ? () => { editing = { message, text: content.text, html: content.html, attachments: content.attachments }; } : undefined}
-            ondelete={own ? () => remove(message) : undefined}>
-            {#if content.stickerId}
-              <StickerMessage stickerId={content.stickerId} />
+      {#if timeline.length}
+        <VirtualTimeline bind:this={timelineView} viewport={list} items={timeline} keyFor={(item) => item.key}>
+          {#snippet row(item)}
+            {#if item.kind === "poke"}
+              {@const poke = item.poke}
+              {@const pokeText = $_(poke.direction === "sent" ? "dm.conversation.youPoked" : "dm.conversation.pokedYou", { name: peerName })}
+              <p class="poke-line">
+                <BellRing size={14} aria-hidden="true" />
+                <span class="min-w-0 wrap-anywhere">
+                  {#if poke.message}
+                    <!-- The message goes in as a marker so its links stay clickable inside the translated wording. -->
+                    {@const [before, after = ""] = $_("dm.conversation.pokeMessage", { text: pokeText, message: "\u0000" }).split("\u0000")}
+                    {before}<LinkedText text={poke.message} onlink={confirmLink} />{after}
+                  {:else}{pokeText}{/if}
+                </span>
+                <time datetime={new Date(poke.createdAt).toISOString()}>{$messageTime.format(poke.createdAt)}</time>
+              </p>
             {:else}
-              <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
+            {@const { message, content } = item.entry}
+            {@const name = message.senderId === snapshot.account.id ? snapshot.account.displayName : peer?.displayName ?? content?.peerName ?? $_("dm.conversation.contact")}
+            {@const own = message.senderId === snapshot.account.id}
+            {@const previous = item.previous}
+            {#if content}
+              <ChatMessage {message} {previous} {name} messageId={message.id} highlighted={highlighted === message.id}
+                editing={editing?.message.id === message.id} speechText={content.stickerId ? undefined : content.text}
+                onedit={own && canSendDirectMessages && !content.stickerId
+                  ? () => { editing = { message, text: content.text, html: content.html, attachments: content.attachments }; } : undefined}
+                ondelete={own ? () => remove(message) : undefined}>
+                {#if content.stickerId}
+                  <StickerMessage stickerId={content.stickerId} />
+                {:else}
+                  <RichMessage text={content.text} html={content.html} edited={message.editedAt} onlink={confirmLink} />
+                {/if}
+                <MessageMedia text={content.text} html={content.html} origin={workspace.serverOrigin} onlink={confirmLink}
+                  attachments={content.attachments?.length ? {
+                    source: directAttachments(workspace.serverOrigin, scope.connectionId, message.id, content.attachments),
+                    names: content.attachments.map(({ name }) => name),
+                    disabled: false,
+                    ondownload: (file) => void downloadFile(file),
+                  } : undefined} />
+              </ChatMessage>
+            {:else}
+              <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>
+                <p class="form-error">{$_("dm.conversation.undecryptable")}</p>
+              </ChatMessage>
             {/if}
-            <MessageMedia text={content.text} html={content.html} origin={workspace.serverOrigin} onlink={confirmLink}
-              attachments={content.attachments?.length ? {
-                source: directAttachments(workspace.serverOrigin, scope.connectionId, message.id, content.attachments),
-                names: content.attachments.map(({ name }) => name),
-                disabled: false,
-                ondownload: (file) => void downloadFile(file),
-              } : undefined} />
-          </ChatMessage>
-        {:else}
-          <ChatMessage {message} {previous} {name} messageId={message.id} ondelete={own ? () => remove(message) : undefined}>
-            <p class="form-error">{$_("dm.conversation.undecryptable")}</p>
-          </ChatMessage>
-        {/if}
-        {/if}
+            {/if}
+          {/snippet}
+        </VirtualTimeline>
       {:else}
         <div class="chat-empty">
           <LockKeyhole size={23} />
           <p>{!historyReady ? $_("dm.conversation.loadingMessages") : $_("dm.conversation.empty")}</p>
         </div>
-      {/each}
+      {/if}
     </div>
     {#if error}<p class="form-error px-3" role="alert">{error}</p>{/if}
     {#if !canSendDirectMessages}

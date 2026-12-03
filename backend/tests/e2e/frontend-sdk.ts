@@ -76,6 +76,19 @@ async function send(page: Page, text: string, direct = false) {
   await until(() => box.evaluate((element) => element === document.activeElement), Boolean);
 }
 
+async function verifyOlderHistory(log: ReturnType<typeof channelLog>, oldest: string, latest: string) {
+  const older = log.getByText(oldest, { exact: true });
+  assert.equal(await older.count(), 0);
+  assert.ok(await log.getByText(latest, { exact: true }).isVisible());
+  await log.evaluate((element) => { element.scrollTop = 0; });
+  await until(() => log.evaluate((element) => element.scrollTop), (top) => top > 0);
+  await log.evaluate((element) => { element.scrollTop = 0; });
+  await older.waitFor();
+  assert.equal(await log.getByText(latest, { exact: true }).count(), 0, "Offscreen history must be unmounted");
+  await log.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await log.getByText(latest, { exact: true }).waitFor();
+}
+
 async function edit(page: Page, text: string, next: string, direct = false) {
   const log = direct ? directLog(page) : channelLog(page);
   await log.getByText(text, { exact: true }).click({ button: "right" });
@@ -357,7 +370,13 @@ try {
   await pinRow("Second pinned message").waitFor();
   await setPin("Second pinned message", false);
   await pinRow("Second pinned message").waitFor({ state: "hidden" });
+  await exactButton(alice, "Pinned messages").click();
+  await alice.getByRole("dialog", { name: "Pinned messages" }).getByRole("listitem").filter({ hasText: "First pinned message" })
+    .getByRole("button", { name: "Jump", exact: true }).click();
   await remove(alice, "First pinned message");
+  const aliceLatest = exactButton(alice, "Back to latest");
+  if (await aliceLatest.isVisible()) await aliceLatest.click();
+  await channelLog(alice).evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await pins.getByText("This channel doesn't have any pinned messages… yet.", { exact: true }).waitFor();
   await bob.keyboard.press("Escape");
   console.log("PASS multiple channel pins, a channel reader's jump to old history, and live unpin and deletion");
@@ -379,11 +398,7 @@ try {
   await bob.reload();
   const log = channelLog(bob);
   await log.getByText("Second pinned message", { exact: true }).waitFor();
-  const oldestChannelMessage = log.getByText("History message 1", { exact: true });
-  assert.equal(await oldestChannelMessage.count(), 0);
-  await log.evaluate((element) => { element.scrollTop = 0; });
-  await oldestChannelMessage.waitFor();
-  assert.ok(await log.evaluate((element) => element.scrollTop > 0), "Prepending channel history should preserve the viewport");
+  await verifyOlderHistory(log, "History message 1", "Second pinned message");
   console.log("PASS older channel messages load on scroll and preserve the viewport");
 
   await send(alice, "Reply target");
@@ -537,11 +552,7 @@ try {
 
   for (let index = 1; index <= 51; index++) await send(alice, `Direct history ${index}`, true);
   await directLog(bob).getByText("Direct history 51", { exact: true }).waitFor();
-  const oldestDirectMessage = directLog(bob).getByText("Direct history 1", { exact: true });
-  await oldestDirectMessage.waitFor({ state: "hidden" });
-  await directLog(bob).evaluate((element) => { element.scrollTop = 0; });
-  await oldestDirectMessage.waitFor();
-  assert.ok(await directLog(bob).evaluate((element) => element.scrollTop > 0), "Prepending direct history should preserve the viewport");
+  await verifyOlderHistory(directLog(bob), "Direct history 1", "Direct history 51");
   console.log("PASS older direct messages load on scroll and preserve the viewport");
 
   await bob.close();
@@ -651,11 +662,7 @@ try {
     await send(page, "SDK desktop mail");
     const desktopLog = channelLog(page);
     await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();
-    const oldestDesktopMessage = desktopLog.getByText("History message 1", { exact: true });
-    assert.equal(await oldestDesktopMessage.count(), 0);
-    await desktopLog.evaluate((element) => { element.scrollTop = 0; });
-    await oldestDesktopMessage.waitFor();
-    assert.ok(await desktopLog.evaluate((element) => element.scrollTop > 0), "Prepending desktop channel history should preserve the viewport");
+    await verifyOlderHistory(desktopLog, "History message 1", "SDK desktop mail");
     console.log("PASS older channel messages load on scroll through Electron IPC");
     await exactButton(page, "Pinned messages").click();
     await page.getByRole("dialog", { name: "Pinned messages" }).getByText("This channel doesn't have any pinned messages… yet.").waitFor();

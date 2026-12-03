@@ -1,5 +1,5 @@
 import { Node } from "@tiptap/core";
-import { isCustomEmojiId } from "./custom-emojis";
+import { customEmojiNodeName, isCustomEmojiId } from "./custom-emojis";
 
 /** Options for {@link CustomEmojiNode}. `image` resolves an emoji's data URL for the editor preview. */
 export interface CustomEmojiNodeOptions {
@@ -11,7 +11,7 @@ export interface CustomEmojiNodeOptions {
  * matching what the server accepts and what other clients render.
  */
 export const CustomEmojiNode = Node.create<CustomEmojiNodeOptions>({
-  name: "customEmoji",
+  name: customEmojiNodeName,
   group: "inline",
   inline: true,
   atom: true,

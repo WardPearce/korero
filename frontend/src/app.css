@@ -651,7 +651,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
 .chat-workspace .notice svg { color: var(--warning); }
 .chat-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .chat-log { position: relative; flex: 1; min-height: 0; overflow: auto; }
-.chat-log[data-infinite-wrapper] { overflow-anchor: none; }
+.chat-log[data-timeline] { overflow-anchor: none; }
 .chat-empty { display: grid; place-content: center; justify-items: center; gap: 10px; height: 100%; padding: var(--ui-gap); text-align: center; }
 .chat-empty svg { color: var(--info); }
 .chat-empty p { color: var(--muted-foreground); font-size: var(--type-small); }

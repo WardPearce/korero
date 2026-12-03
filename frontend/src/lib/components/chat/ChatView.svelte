@@ -13,7 +13,7 @@
   import OlderMessages from "./OlderMessages.svelte";
   import MessageMedia from "./MessageMedia.svelte";
   import FileDropZone from "./FileDropZone.svelte";
-  import { followEmbeds } from "#lib/chat/follow-embeds";
+  import VirtualTimeline from "./VirtualTimeline.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
@@ -43,10 +43,9 @@
   const view = $derived(workspace.view);
   const pending = $derived(workspace.pending);
   const actionError = $derived(workspace.actionError);
-  let messageList: HTMLDivElement | undefined;
-  let followingLatest = true;
+  let messageList = $state<HTMLDivElement>();
+  let timelineView = $state<{ latest(): Promise<void>; reveal(key: string): Promise<void> }>();
   let lastChatChannel: string | undefined;
-  let lastLatestMessage: string | undefined;
   let knownMessageIds = new Set<string>();
   let initializedMessages = false;
 
@@ -60,10 +59,11 @@
   let outsideChat = $derived(currentChannel?.canChat !== undefined);
   let canRead = $derived(online && (currentChannel?.canChat ?? isInRoom));
   let canChat = $derived(online && (currentChannel?.canChat ?? (isInRoom && snapshot?.canSendText !== false)));
-  let messages = $derived(currentChannel ? view.messages.filter(({ channelId }) => channelId === currentChannel.id) : []);
   const origin = $derived(workspace.serverOrigin);
   const connectionId = $derived(snapshot?.connectionId);
   const channelId = $derived(currentChannel?.id);
+  const sessionMessages = $derived(view.messages);
+  const messages = $derived(channelId ? sessionMessages.filter((message) => message.channelId === channelId) : []);
   /** Throttles typing pings separately for each channel. */
   const pingTyping = $derived.by(() => {
     const id = channelId;
@@ -112,13 +112,10 @@
   });
 
   $effect.pre(() => {
-    // Measure the old viewport before Svelte inserts messages.
     const channel = channelId && `${origin}/${connectionId}/${channelId}`;
     const channelChanged = channel !== lastChatChannel;
     lastChatChannel = channel;
     const latestId = messages.at(-1)?.id;
-    const latestChanged = latestId !== lastLatestMessage;
-    lastLatestMessage = latestId;
     if (initializedMessages && !channelChanged && canRead) {
       // History arrives in bulk after switching channels. Only a single fresh arrival is a new message.
       const arrivals = messages.filter(({ id }) => !knownMessageIds.has(id));
@@ -131,10 +128,6 @@
     }
     knownMessageIds = new Set(messages.map(({ id }) => id));
     initializedMessages = true;
-    if (!showingHistory && messages.length && messageList &&
-      (channelChanged || (latestChanged && (messageList.clientHeight ? distanceFromLatest(messageList) < 90 : followingLatest)))) {
-      void scrollMessages();
-    }
   });
 
   $effect(() => {
@@ -148,39 +141,9 @@
     void refreshHistory(history, revision);
   });
 
-  function attachMessageList(element: HTMLDivElement) {
-    messageList = element;
-    let viewportHeight = element.clientHeight;
-    function recordScrollPosition() {
-      // A resize can change the distance to the bottom before the observer runs.
-      if (viewportHeight && element.clientHeight === viewportHeight) {
-        followingLatest = distanceFromLatest(element) < 2;
-      }
-    }
-    const observer = new ResizeObserver(() => {
-      viewportHeight = element.clientHeight;
-      if (viewportHeight && followingLatest && !showingHistory) element.scrollTop = element.scrollHeight;
-    });
-    element.addEventListener("scroll", recordScrollPosition);
-    observer.observe(element);
-    const stopFollowing = followEmbeds(element, () => followingLatest && !showingHistory);
-    void scrollMessages();
-    return () => {
-      observer.disconnect();
-      stopFollowing();
-      element.removeEventListener("scroll", recordScrollPosition);
-      if (messageList === element) messageList = undefined;
-    };
-  }
-
-  function distanceFromLatest(element: HTMLDivElement) {
-    return element.scrollHeight - element.scrollTop - element.clientHeight;
-  }
-
   async function scrollMessages() {
-    followingLatest = true;
     await tick();
-    if (messageList) messageList.scrollTop = messageList.scrollHeight;
+    await timelineView?.latest();
   }
 
   function setPinsOpen(open: boolean) {
@@ -274,6 +237,7 @@
       else if (source === "search") setSearchOpen(false);
       highlight = { scope, messageId };
       await tick();
+      await timelineView?.reveal(messageId);
       const target = document.getElementById(`chat-message-${messageId}`);
       if (chatScope === scope && target && messageList?.contains(target)) {
         target.tabIndex = -1;
@@ -306,6 +270,7 @@
   async function openReply(messageId: string) {
     if (displayedMessages.some(({ id }) => id === messageId)) {
       highlight = chatScope && { scope: chatScope, messageId };
+      await timelineView?.reveal(messageId);
       document.getElementById(`chat-message-${messageId}`)?.scrollIntoView({ block: "center" });
       return;
     }
@@ -452,53 +417,58 @@
         <Button variant="outline" size="sm" onclick={returnToLatest}>{$_("chat.view.latest")}</Button>
       </div>
     {/if}
-    <div class="chat-log" data-infinite-wrapper {@attach attachMessageList} role="log" aria-label={$_("chat.view.messages")}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable history needs a keyboard entry point.) -->
+    <div class="chat-log" data-timeline tabindex="0" bind:this={messageList} role="log" aria-label={$_("chat.view.messages")}>
       {#if canRead && !showingHistory && connectionId && channelId}
         {@const scope = { origin, connectionId, channelId }}
         {#key `${scope.origin}/${scope.connectionId}/${scope.channelId}`}
-          <OlderMessages available={view.channelHistory?.[scope.channelId] === true}
+          <OlderMessages viewport={messageList} available={view.channelHistory?.[scope.channelId] === true}
             load={() => loadOlderChannelMessages(scope.origin, scope.connectionId, scope.channelId)} />
         {/key}
       {/if}
       {#if canRead && displayedMessages.length}
-        {#each displayedMessages as entry, index (entry.id)}
-          {@const own = entry.senderId === me?.id}
-          {@const reply = entry.replyTo}
-          <ChatMessage message={entry} messageId={entry.id} pinned={Boolean(entry.pinnedAt)}
-            highlighted={highlight !== null && highlight.scope === chatScope && highlight.messageId === entry.id}
-            mentioned={mentionsMe(entry, me?.id, myRoles)}
-            replyTo={reply} replyName={reply && "senderId" in reply ? authorName(reply) : undefined}
-            onopenreply={reply && "senderId" in reply && (chatScope || messages.some(({ id }) => id === reply.id))
-              ? () => void openReply(reply.id) : undefined}
-            reactions={entry.reactions}
-            onreact={canReact ? (emoji, reacted) => {
-              void run("message-react", "react_message", { channelId: entry.channelId, messageId: entry.id, emoji, reacted });
-            } : undefined}
-            onreply={canChat ? () => startReply(entry) : undefined}
-            sender={sender(entry.senderId)} speechText={entry.stickerId ? undefined : entry.text}
-            onmention={canChat ? () => void composer?.insertMention({ kind: "account", target: entry.senderId, label: authorName(entry) }) : undefined}
-            previous={displayedMessages[index - 1]} name={authorName(entry)}
-            editing={editDraft?.id === entry.id}
-            onedit={own && canChat && !entry.stickerId ? () => startEdit(entry) : undefined}
-            onpin={currentChannel?.canPinMessages && !pending ? () => {
-              void run("message-pin", "pin_message", { channelId: entry.channelId, messageId: entry.id, pinned: !entry.pinnedAt });
-            } : undefined}
-            ondelete={own || currentChannel?.canDeleteMessages
-              ? () => changeMessage("message-delete", "delete_message", { messageId: entry.id }) : undefined}>
-            {#if entry.stickerId}
-              <StickerMessage stickerId={entry.stickerId} />
-            {:else}
-              <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
-            {/if}
-            <MessageMedia text={entry.text} html={entry.html} origin={workspace.serverOrigin}
-              attachments={entry.attachments?.length && snapshot ? {
-                source: channelAttachments(workspace.serverOrigin, snapshot.connectionId, entry.id),
-                names: entry.attachments.map(({ name }) => name),
-                disabled: !canChat || Boolean(pending),
-                ondownload: (file) => workspace.runAction("attachment-download", () => downloadAttachment(file)),
-              } : undefined} />
-          </ChatMessage>
-        {/each}
+        {#key `${origin}/${connectionId}/${channelId}/${showingHistory}`}
+          <VirtualTimeline bind:this={timelineView} viewport={messageList} items={displayedMessages} keyFor={(entry) => entry.id}>
+            {#snippet row(entry, index)}
+              {@const own = entry.senderId === me?.id}
+              {@const reply = entry.replyTo}
+              <ChatMessage message={entry} messageId={entry.id} pinned={Boolean(entry.pinnedAt)}
+                highlighted={highlight !== null && highlight.scope === chatScope && highlight.messageId === entry.id}
+                mentioned={mentionsMe(entry, me?.id, myRoles)}
+                replyTo={reply} replyName={reply && "senderId" in reply ? authorName(reply) : undefined}
+                onopenreply={reply && "senderId" in reply && (chatScope || messages.some(({ id }) => id === reply.id))
+                  ? () => void openReply(reply.id) : undefined}
+                reactions={entry.reactions}
+                onreact={canReact ? (emoji, reacted) => {
+                  void run("message-react", "react_message", { channelId: entry.channelId, messageId: entry.id, emoji, reacted });
+                } : undefined}
+                onreply={canChat ? () => startReply(entry) : undefined}
+                sender={sender(entry.senderId)} speechText={entry.stickerId ? undefined : entry.text}
+                onmention={canChat ? () => void composer?.insertMention({ kind: "account", target: entry.senderId, label: authorName(entry) }) : undefined}
+                previous={displayedMessages[index - 1]} name={authorName(entry)}
+                editing={editDraft?.id === entry.id}
+                onedit={own && canChat && !entry.stickerId ? () => startEdit(entry) : undefined}
+                onpin={currentChannel?.canPinMessages && !pending ? () => {
+                  void run("message-pin", "pin_message", { channelId: entry.channelId, messageId: entry.id, pinned: !entry.pinnedAt });
+                } : undefined}
+                ondelete={own || currentChannel?.canDeleteMessages
+                  ? () => changeMessage("message-delete", "delete_message", { messageId: entry.id }) : undefined}>
+                {#if entry.stickerId}
+                  <StickerMessage stickerId={entry.stickerId} />
+                {:else}
+                  <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
+                {/if}
+                <MessageMedia text={entry.text} html={entry.html} origin={workspace.serverOrigin}
+                  attachments={entry.attachments?.length && snapshot ? {
+                    source: channelAttachments(workspace.serverOrigin, snapshot.connectionId, entry.id),
+                    names: entry.attachments.map(({ name }) => name),
+                    disabled: !canChat || Boolean(pending),
+                    ondownload: (file) => workspace.runAction("attachment-download", () => downloadAttachment(file)),
+                  } : undefined} />
+              </ChatMessage>
+            {/snippet}
+          </VirtualTimeline>
+        {/key}
       {:else}
         <div class="chat-empty">
           <MessageCircle size={23} strokeWidth={1.5} />

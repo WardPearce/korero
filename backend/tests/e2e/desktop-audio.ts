@@ -125,12 +125,16 @@ try {
       const { connectionId, targetAudioBitrate } = state;
       const channelId = state.channels.find(({ name }) => name === "Lobby")!.id;
 
+      const throttled = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.getBackgroundThrottling());
+      if (!await throttled()) throw new Error("An idle desktop window must throttle background work");
+
       // The renderer restores the signed-in session and handles subsequent channel changes.
       await page.reload();
       const command = (kind: string, payload: Record<string, unknown> = {}) => page.evaluate(
         ({ kind, args }) => window.koreroDesktop.invoke(kind, args), { kind, args: { origin: server.origin, ...payload } });
       const producers = () => peer.evaluate(() => window.harness.rpc<{ connectionId: string; producerId: string }[]>("media.producers"));
       await command("join_channel", { channelId });
+      await until(throttled, (enabled) => enabled === false);
       const producer = await until(async () => (await producers()).find((entry) => entry.connectionId === connectionId), Boolean);
       if (!producer) throw new Error("Electron did not publish a producer");
       const microphoneEnabled = (enabled: boolean) => page.waitForFunction((expected) => window.voiceConnections.some(
@@ -325,6 +329,7 @@ try {
       if (await activeScreens() !== 2) throw new Error("Navigating away stopped a live screen share");
 
       await page.getByRole("button", { name: "Leave voice", exact: true }).first().click();
+      await until(throttled, Boolean);
       await stopWatching.waitFor({ state: "hidden" });
       await until(activeScreens, (count) => count === 0);
       await page.waitForFunction(() => window.screenCaptures.every(({ readyState }) => readyState === "ended") &&

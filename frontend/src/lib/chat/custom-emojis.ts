@@ -1,5 +1,7 @@
 import type { CustomEmoji } from "korero-chat/source";
 
+export const customEmojiNodeName = "customEmoji";
+
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const shortcode = /:([a-z0-9_]{2,32}):/g;
 

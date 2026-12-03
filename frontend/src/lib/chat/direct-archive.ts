@@ -172,20 +172,34 @@ export function withoutDeleted(messages: DirectMessage[], changes: readonly Dire
   return messages.filter((message) => !deleted.some((reference) => isSameDirectMessage(message, reference)));
 }
 
-/** Watches the latest `limit` archived messages of a conversation, oldest first, and how many are archived in total. */
-export function watchConversation(serverId: string, ownerId: string, peerId: string, limit: number) {
-  return liveQuery(async () => {
-    const range = () => database.messages.where("[serverId+ownerId+peerId+createdAt]")
-      .between([serverId, ownerId, peerId, Dexie.minKey], [serverId, ownerId, peerId, Dexie.maxKey]);
-    const [rows, total] = await Promise.all([range().reverse().limit(limit).toArray(), range().count()]);
-    return { messages: rows.reverse(), total };
+export type ArchiveCursor = Pick<ArchivedDirectMessage, "createdAt" | "key">;
+type ArchiveBounds = { from?: ArchiveCursor; before?: ArchiveCursor };
+
+/** Indexed by timestamp; the primary key breaks ties when a page splits a millisecond. */
+function conversationRange({ serverId, ownerId }: ArchiveScope, peerId: string, { from, before }: ArchiveBounds) {
+  const scope = [serverId, ownerId, peerId];
+  const range = database.messages.where("[serverId+ownerId+peerId+createdAt]")
+    .between([...scope, from?.createdAt ?? Dexie.minKey], [...scope, before?.createdAt ?? Dexie.maxKey], true, true);
+  return from || before ? range.filter(({ key, createdAt }) => (!from || createdAt !== from.createdAt || key >= from.key) &&
+      (!before || createdAt !== before.createdAt || key < before.key)) : range;
+}
+
+/** Pages backwards from the most recent record or from a previously loaded page. */
+export async function readConversationPage(scope: ArchiveScope, peerId: string, limit: number, before?: ArchiveCursor) {
+  const rows = await conversationRange(scope, peerId, { before }).reverse().limit(limit + 1).toArray();
+  return { messages: rows.slice(0, limit).reverse(), more: rows.length > limit };
+}
+
+/** Watches a stable historical page or a bounded tail that rolls forward as live messages come in. */
+export function watchConversationRange(scope: ArchiveScope, peerId: string, bounds: ArchiveBounds, limit?: number) {
+  return liveQuery(() => {
+    const range = conversationRange(scope, peerId, bounds);
+    return (limit === undefined ? range : range.limit(limit)).toArray();
   });
 }
 
-/** Counts archived messages in a conversation at or after `createdAt`, to size a view that includes it. */
-export function countSince(serverId: string, ownerId: string, peerId: string, createdAt: number) {
-  return database.messages.where("[serverId+ownerId+peerId+createdAt]")
-    .between([serverId, ownerId, peerId, createdAt], [serverId, ownerId, peerId, Dexie.maxKey]).count();
+export function watchConversationTail(scope: ArchiveScope, peerId: string, limit: number) {
+  return liveQuery(() => readConversationPage(scope, peerId, limit));
 }
 
 /** Finds archived messages containing `query` across every conversation, newest first. */

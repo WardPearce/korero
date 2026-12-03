@@ -35,8 +35,17 @@ export class Desktop {
   #shortcuts = new GlobalShortcuts();
   #joining = Promise.resolve();
   #closed = false;
+  #stateRevision = 0;
 
   constructor(emit) { this.emit = emit; }
+
+  get hasActiveVoice() {
+    return [...this.#servers.values()].some(({ session }) => Boolean(session?.channelId));
+  }
+
+  #publishState(origin, changes) {
+    this.emit("korero:state", { origin, changes, revision: ++this.#stateRevision });
+  }
 
   async #inspect(address) {
     const contact = await inspectServer(address);
@@ -53,7 +62,7 @@ export class Desktop {
     const current = this.#servers.get(origin);
     const entry = { server };
     this.#servers.set(origin, entry);
-    this.emit("korero:state", offlineView(origin));
+    this.#publishState(origin, offlineView(origin));
     if (current) await this.#closeEntry(current);
     return origin;
   }
@@ -104,7 +113,9 @@ export class Desktop {
       if (response.status < 200 || response.status >= 300) return response;
       const credentials = readCredentials(response.body);
       const session = new DesktopSession(entry.server, credentials, (event, payload) => {
-        if (this.#servers.get(origin) === entry && entry.session === session) this.emit(event, payload);
+        if (this.#servers.get(origin) !== entry || entry.session !== session) return;
+        if (event === "korero:state") this.#publishState(origin, payload.changes);
+        else this.emit(event, payload);
       });
       if (this.#servers.get(origin) !== entry) {
         await session.close();
@@ -154,7 +165,7 @@ export class Desktop {
   async #disconnect(origin) {
     const entry = this.#servers.get(origin);
     this.#servers.delete(origin);
-    this.emit("korero:state", offlineView(origin));
+    this.#publishState(origin, offlineView(origin));
     if (entry) await this.#closeEntry(entry);
   }
 
@@ -176,7 +187,10 @@ export class Desktop {
       case "export_identity": return exportIdentity(args.privateKey, args.passphrase);
       case "import_identity": return importIdentity(args.blob, args.passphrase);
       case "start_session": return this.#session(origin).start();
-      case "voice_state": return [...this.#servers.values()].flatMap(({ session }) => session ? [session.view] : []);
+      case "voice_state": {
+        const sessions = [...this.#servers.values()].flatMap(({ session }) => session ? [session.view] : []);
+        return args.withRevision === true ? { revision: this.#stateRevision, sessions } : sessions;
+      }
       case "disconnect": return this.#disconnect(origin);
       case "join_channel": return this.#join(origin, channelId, args.password);
       case "leave_channel": return this.#session(origin).leave();

@@ -9,20 +9,18 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import EmojiPicker from "#lib/components/EmojiPicker.svelte";
   import TimestampPicker from "#lib/components/chat/TimestampPicker.svelte";
-  import RichTextEditor from "#lib/components/chat/RichTextEditor.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import DraftAttachments from "#lib/components/chat/DraftAttachments.svelte";
   import StickerPicker from "#lib/components/chat/StickerPicker.svelte";
   import VoiceMemoButton from "#lib/components/chat/VoiceMemoButton.svelte";
   import { memoClock } from "#lib/media/voice-memo";
-  import { CustomEmojiNode } from "#lib/chat/custom-emoji-node";
-  import { replaceTypedShortcodes } from "#lib/chat/custom-emojis";
+  import { customEmojiNodeName, replaceTypedShortcodes } from "#lib/chat/custom-emojis";
   import type { CustomEmoji } from "korero-chat/source";
   import { uploadAttachments } from "#lib/chat/chat-attachments";
-  import { maxAttachmentsPerMessage } from "#lib/connection/client";
+  import { maxAttachmentsPerMessage, messageFrom } from "#lib/connection/client";
   import { maxChatHtmlLength, maxChatTextLength, sanitizeChatHtml } from "#lib/chat/rich-chat";
   import { editorCharBefore, editorText, formattedHtml, paddedTimestamp, plainDocument, type RichEditor } from "#lib/chat/rich-editor";
-  import { collectMentions, MentionNode, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
+  import { collectMentions, mentionCandidates, mentionQuery, parseMention, type MentionCandidate, type MessageMentions } from "#lib/chat/mentions";
   import { shouldPing } from "#lib/chat/typing";
   import { getWorkspace } from "#lib/workspace";
 
@@ -342,10 +340,17 @@
       await insertText(`:${emoji.name}:`);
       return;
     }
-    editor.chain().focus().insertContent({ type: CustomEmojiNode.name, attrs: { id: emoji.id, name: emoji.name } }).run();
+    editor.chain().focus().insertContent({ type: customEmojiNodeName, attrs: { id: emoji.id, name: emoji.name } }).run();
   }
 
-  const customEmojiNode = CustomEmojiNode.configure({ image: (id) => workspace.customEmojiImage(id) });
+  async function loadRichEditor() {
+    const [{ default: RichTextEditor }, { MentionNode }, { CustomEmojiNode }] = await Promise.all([
+      import("./RichTextEditor.svelte"),
+      import("#lib/chat/mention-node"),
+      import("#lib/chat/custom-emoji-node"),
+    ]);
+    return { RichTextEditor, extensions: [MentionNode, CustomEmojiNode.configure({ image: (id) => workspace.customEmojiImage(id) })] };
+  }
 
   /** Sends a sticker on its own, straight away, answering the reply draft if there is one. */
   async function sendSticker(stickerId: string) {
@@ -570,13 +575,17 @@
     <DraftAttachments {files} disabled={busy} onremove={(removed) => { files = files.filter((file) => file !== removed); }} />
   {/if}
   {#if rich}
-    <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} extensions={[MentionNode, customEmojiNode]}
-      onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
-        message = editorText(draft);
-        draftError = "";
-        trackEditorMention(draft);
-        draftChanged();
-      }} />
+    {#await loadRichEditor() then { RichTextEditor, extensions }}
+      <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} {extensions}
+        onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
+          message = editorText(draft);
+          draftError = "";
+          trackEditorMention(draft);
+          draftChanged();
+        }} />
+    {:catch error}
+      <p class="form-error" role="alert">{messageFrom(error)}</p>
+    {/await}
     {#if draftError}<p class="draft-limit" role="alert">{draftError}</p>{/if}
     {#if draftTooLong}<p class="draft-limit" role="status">Messages can contain up to {textLimit} characters.</p>{/if}
   {:else}
