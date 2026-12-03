@@ -575,13 +575,14 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
   .channel-pane :is(.voice-toolbar, .channel-search, .channel-footer) {
     --control-height: 32px;
   }
+  /* Slimmer chevrons, padding and gaps keep mic, deafen, AFK and whisper on a single row
+     down to the pane's 222px minimum (about 194px of controls in 209px). */
   .channel-pane .voice-toolbar {
-    gap: 4px;
-    padding: 6px 8px;
+    gap: 3px;
+    padding: 6px;
   }
-  /* Slimmer dropdown chevrons let mic, deafen, AFK and whisper share a single row. */
-  .channel-pane .voice-toolbar :is(.quick-audio button, .afk-menu) { width: 20px; }
-  .channel-pane .voice-toolbar .afk-main { padding-inline: 8px; }
+  .channel-pane .voice-toolbar :is(.quick-audio button, .afk-menu) { width: 18px; }
+  .channel-pane .voice-toolbar .afk-main { padding-inline: 6px; }
   /* The "Transmitting" caption would wrap onto its own row; ring the mic instead and keep the
      caption for screen readers. */
   .channel-pane .voice-transmitting {
