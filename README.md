@@ -28,31 +28,43 @@
 
 # App previews
 
-![Desktop workspace with members in voice channels, a pinned chat message, reactions, and replies](docs/previews/voice-and-chat.png)
+![Desktop workspace with members in voice channels, a pinned message, reactions, a reply and an inline voice memo](docs/previews/voice-and-chat.png)
+
+| Watch Party | Collaborative Whiteboard |
+| :---: | :---: |
+| [![Watch Party with playback controls below a YouTube video, a shared queue and a SponsorBlock toggle](docs/previews/watch-party.png)](docs/previews/watch-party.png) | [![Two participants planning a game night on a Whiteboard with shapes, arrows and a shared cursor](docs/previews/whiteboard.png)](docs/previews/whiteboard.png) |
 
 |                                                                                                   Server settings                                                                                                   |                                                                                   Encrypted direct messages on mobile                                                                                   |
 | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| <a href="docs/previews/server-settings.png"><img src="docs/previews/server-settings.png" width="288" alt="Server settings showing the message of the day, default role, voice bitrate, and attachment limit" /></a> | <a href="docs/previews/mobile-direct-messages.png"><img src="docs/previews/mobile-direct-messages.png" width="240" alt="Mobile direct message conversation with the safety code control visible" /></a> |
+| <a href="docs/previews/server-settings.png"><img src="docs/previews/server-settings.png" width="288" alt="Server settings showing the message of the day, default role, voice bitrate, attachment limit and AFK timer" /></a> | <a href="docs/previews/mobile-direct-messages.png"><img src="docs/previews/mobile-direct-messages.png" width="240" alt="Mobile encrypted conversation showing the safety code control and a file attachment" /></a> |
 
 # Features
 
 - **Voice**
   - WebRTC SFU with Opus, configurable per server and per channel
-  - Automatic voice activation, push-to-talk or toggle-to-talk, with optional system-wide shortcuts
+  - Automatic voice activation, push-to-talk or toggle-to-talk, with system-wide talk, whisper and voice controls on desktop while in a voice channel
   - Noise suppression (FastEnhancer on desktop) and a noise gate
   - Whisper to another channel while staying in your room
+  - Speaking indicators within your voice channel and a configurable automatic AFK timer
 - **Video**
   - Screenshare with resolution, frame rate, bitrate and source audio options
   - Share audio from selected applications on Windows 11 and Linux, with live per-app volume and mute
   - Camera video alongside screenshare, and pop-out windows for shared screens
+- **Voice-channel activities**
+  - Play chess, backgammon and tic-tac-toe with ready-up lobbies, spectators and rematches
+  - Watch Party synchronises YouTube and direct HTTPS video playback, with a shared queue, fullscreen and optional skipping of YouTube sponsor segments via SponsorBlock
+  - Whiteboard supports live collaborative drawing with shapes, text, sticky notes, shared cursors and PNG or SVG export
+  - Server and channel permissions control who can start, join, spectate and manage activities
 - **Chat**
   - Rich-text composer with replies, reactions, mentions, pins, search and message editing
   - Custom emojis and stickers, managed per server
   - Up to 10 file attachments per message
   - Link previews and rich embeds, including X/Twitter posts
-  - Typing indicators, pokes and custom notification sounds
+  - Typing indicators, pokes and individually configurable notification sounds
+  - Hold-to-record voice memos and inline audio playback in channels and direct messages
+  - Read messages aloud and turn pokes and notifications into speech with on-device Kokoro text-to-speech
   - Chat in any channel you can read, without joining it
-  - End-to-end encrypted direct messages with safety codes
+  - End-to-end encrypted direct messages and attachments, with safety codes
   - Offline delivery and optional message persistence with paged history
 - **Accounts and identity**
   - Public-key (Ed25519) accounts and persistent device sessions
@@ -228,3 +240,5 @@ Contributions are welcome. Start with these guides:
 Korero.chat is licensed under the [AGPL-3.0](LICENSE).
 
 Watch Party's controlling client requests segment timings for the current YouTube video from [SponsorBlock](https://sponsor.ajay.app/). The data is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+The Watch Party preview shows *Big Buck Bunny*, © 2008 Blender Foundation / [Big Buck Bunny](https://peach.blender.org/), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
