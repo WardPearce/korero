@@ -22,6 +22,7 @@
         "@tiptap/pm": "3.35.1",
         "@tiptap/starter-kit": "3.35.1",
         "@videojs/html": "10.7.0",
+        "@videojs/youtube-video": "10.7.0",
         "bits-ui": "2.22.0",
         "clsx": "^2.1.1",
         "cropperjs": "^2.3.1",
@@ -524,6 +525,8 @@
     "@videojs/store": ["@videojs/store@10.7.0", "", { "dependencies": { "@videojs/utils": "10.7.0" }, "peerDependencies": { "@videojs/element": "10.7.0", "react": "^18.0.0 || ^19.0.0" }, "optionalPeers": ["@videojs/element", "react"] }, "sha512-q36pxYfLgZlKgl5RfMD3QilFLMJpzHlxN2+njAKV1mCBhaAuUhhFQAZhdIcdgiYDVxbJY/beHQNDifKn8fJU6A=="],
 
     "@videojs/utils": ["@videojs/utils@10.7.0", "", {}, "sha512-jKO/wWaZzV5XmK7rgJW6qmubWMvZYax0CNdeRSRj+qEo565p5zWGBKIiGX0SXfSqOWG0ze419wHbkfntxo22Yw=="],
+
+    "@videojs/youtube-video": ["@videojs/youtube-video@10.7.0", "", { "dependencies": { "@videojs/media": "10.7.0", "@videojs/utils": "10.7.0" } }, "sha512-Tv/FIYbEFgphy74Cxl8pEUoWHGxVa+crw9iDIbagDH+RSsKMrQoduOHtJ8S3Pl11/MR0cCAaI5/yqkTH/IfahA=="],
 
     "@xmldom/xmldom": ["@xmldom/xmldom@0.9.12", "", {}, "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A=="],
 

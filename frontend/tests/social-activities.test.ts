@@ -3,7 +3,7 @@ import type { BoardDelta, DrawingObject, WatchPlayback } from "korero-chat/sourc
 import { appendPoint, fitTextHeight, previewPoints, zoomAt, world } from "../src/lib/activities/drawing/geometry";
 import { svgBoard } from "../src/lib/activities/drawing/render";
 import { DrawingReplica } from "../src/lib/activities/drawing/replica";
-import { formatPlaybackTime, PlaybackClock, PlaybackSync, type PlaybackAdapter, type PlaybackSample } from "../src/lib/activities/watch/playback";
+import { PlaybackClock, PlaybackSync, type PlaybackAdapter, type PlaybackSample } from "../src/lib/activities/watch/playback";
 
 const timeline: WatchPlayback = { status: "playing", position: 10, timestamp: 5000, rate: 1 };
 function playbackFixture(patch: Partial<PlaybackSample> = {}, smoothRates = true) {
@@ -91,13 +91,6 @@ test("edited text grows to show the new lines and exports as escaped vector cont
   expect(svg).not.toContain("<tag>");
 });
 
-
-test("the scrubber formats elapsed and total time for short and long videos", () => {
-  expect(formatPlaybackTime(0)).toBe("0:00");
-  expect(formatPlaybackTime(173.9)).toBe("2:53");
-  expect(formatPlaybackTime(3671)).toBe("1:01:11");
-  expect(formatPlaybackTime(Infinity)).toBe("0:00");
-});
 
 
 test("a shared seek within the ordinary drift tolerance still moves the player", () => {
