@@ -9,8 +9,8 @@ import { createUpdater } from "./updater.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const dist = resolve(directory, "../dist");
-// Kept out of `dist` so mobile builds do not carry the 34 MB model.
-const deepFilterModel = new URL("./vendor/deepfilternet/df_bg.wasm", import.meta.url);
+// Ship the enhanced noise suppression model in the desktop app.
+const suppressionModel = new URL("./vendor/fastenhancer/fastenhancer_b.onnx", import.meta.url);
 const development = !app.isPackaged && process.argv.includes("--dev");
 const appUrl = development ? "http://127.0.0.1:1420/" : "korero://app/";
 const devProfile = development ? (process.env.KORERO_DEV_PROFILE || process.argv.find((a) => a.startsWith("--profile="))?.slice("--profile=".length) || process.argv[process.argv.indexOf("--profile") + 1]) : undefined;
@@ -321,7 +321,7 @@ else {
           case "application_audio_start": return await applicationAudio.start(args.applications);
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
-          case "deep_filter_model": return await readFile(deepFilterModel);
+          case "noise_suppression_model": return await readFile(suppressionModel);
           case "hosted_account_request": return await hostedAccountRequest(args);
           case "update_state": return updates.getState();
           case "update_check": return await updates.check();

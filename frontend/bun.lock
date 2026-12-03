@@ -55,6 +55,7 @@
         "@types/bun": "1.4.5",
         "electron": "45.5.0",
         "electron-builder": "26.18.0",
+        "onnxruntime-common": "1.22.0-dev.20250409-89f8206ba4",
         "smol-toml": "1.9.1",
         "svelte-check": "4.7.8",
         "tailwind-variants": "^4.1.0",

@@ -2,7 +2,7 @@ import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import type { Snapshot, VoiceState } from "../connection/client";
 import { defaultAudio, type AudioPreferences } from "../preferences";
-import { deepFilterProcessor, disposeDeepFilter, microphoneProcessor, openMicrophone, usesDeepFilter } from "./desktop-audio";
+import { enhancedSuppressionProcessor, disposeEnhancedSuppression, microphoneProcessor, openMicrophone, usesEnhancedSuppression } from "./desktop-audio";
 import type { MobileCallAudio } from "./mobile-call-audio";
 import type { MediaRequest } from "./screen-media";
 import { speakerphone } from "./speakerphone.svelte";
@@ -304,9 +304,9 @@ export class WebVoice {
       const route = this.whisper;
       const profile = this.profile;
       const processor = await microphoneProcessor(this.audio, profile, Boolean(route), false, !route);
-      const filter = usesDeepFilter(profile) ? await deepFilterProcessor(this.audio).catch((error: unknown) => {
+      const filter = usesEnhancedSuppression(profile) ? await enhancedSuppressionProcessor(this.audio).catch((error: unknown) => {
         // Fall back to the browser's noise suppression.
-        console.warn("Could not load DeepFilterNet noise suppression:", error);
+        console.warn("Could not load FastEnhancer noise suppression:", error);
         return undefined;
       }) : undefined;
       let track: MediaStreamTrack;
@@ -341,9 +341,9 @@ export class WebVoice {
         if (filter) {
           const fallback = (error: unknown) => {
             if (!current() || this.capture?.filter !== filter) return;
-            console.warn("DeepFilterNet noise suppression is unavailable:", error);
+            console.warn("FastEnhancer noise suppression is unavailable:", error);
             source.disconnect(filter);
-            disposeDeepFilter(filter);
+            disposeEnhancedSuppression(filter);
             this.capture.filter = undefined;
             microphone.enabled = true;
             source.connect(processor);
@@ -358,7 +358,7 @@ export class WebVoice {
       } finally {
         if (this.capture?.processor !== processor) {
           processor.port.close();
-          if (filter) disposeDeepFilter(filter);
+          if (filter) disposeEnhancedSuppression(filter);
         }
       }
       const opened = await this.open("send", current, route);
@@ -420,7 +420,7 @@ export class WebVoice {
       const { source, filter, processor, track } = this.capture;
       track.stop();
       source.disconnect();
-      if (filter) disposeDeepFilter(filter);
+      if (filter) disposeEnhancedSuppression(filter);
       processor.disconnect();
       processor.port.close();
       this.capture = undefined;

@@ -39,7 +39,7 @@
 - **Voice**
   - WebRTC SFU with Opus, configurable per server and per channel
   - Automatic voice activation, push-to-talk or toggle-to-talk, with optional system-wide shortcuts
-  - Noise suppression (DeepFilterNet3 on desktop) and a noise gate
+  - Noise suppression (FastEnhancer on desktop) and a noise gate
   - Whisper to another channel while staying in your room
 - **Video**
   - Screenshare with resolution, frame rate, bitrate and source audio options

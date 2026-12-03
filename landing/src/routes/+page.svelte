@@ -39,7 +39,7 @@
 		{
 			title: 'Voice that feels like the same room',
 			body: 'Hop between channels and just talk. Let automatic voice activation decide when you are speaking, or use push-to-talk or toggle-to-talk with shortcuts that keep working while you are in a game. Noise suppression keeps the fan and the keyboard out of it. Whisper to another channel without leaving your own.',
-			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. DeepFilterNet3 noise suppression on desktop.'
+			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. FastEnhancer noise suppression on desktop.'
 		},
 		{
 			title: 'Show your screen and your face',

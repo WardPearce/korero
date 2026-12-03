@@ -41,7 +41,7 @@ try {
       page.setDefaultTimeout(8000);
       page.on("pageerror", (error) => pageErrors.push(error));
       page.on("console", (message) => {
-        if (message.type() === "warning" && message.text().includes("DeepFilterNet")) console.warn(message.text());
+        if (message.type() === "warning" && message.text().includes("FastEnhancer")) console.warn(message.text());
       });
       await page.addInitScript(() => {
         window.capturedMicrophones = [];
@@ -174,7 +174,7 @@ try {
 
       await page.getByRole("link", { name: "Account settings", exact: true }).click();
       await page.getByRole("link", { name: "Audio", exact: true }).click();
-      const enhancedSuppression = page.getByRole("checkbox", { name: "Enhanced (DeepFilterNet)" });
+      const enhancedSuppression = page.getByRole("checkbox", { name: "Enhanced (FastEnhancer)" });
       const waitForSuppression = (enabled: boolean, browserSuppression: boolean) => page.waitForFunction(
         ({ enabled, browserSuppression }) => {
           const mic = window.capturedMicrophones.at(-1);
