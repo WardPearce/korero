@@ -1,24 +1,23 @@
+import { YouTubeAdapter, type YouTubePlayerApi } from "@videojs/youtube-video";
 import type { MediaSource } from "korero-chat/source";
-import { loadYouTube, type YouTubePlayer } from "./youtube";
 import type { PlaybackAdapter } from "./playback";
 
 interface PlayerOptions {
   title: string;
-  nativeControls: boolean;
 }
 
-type PlayerState = "error" | "blocked" | "ready";
+type PlayerState = "error" | "blocked" | "ready" | "changed" | "time";
 const videoRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+export type WatchMedia = HTMLVideoElement | YouTubeAdapter;
 
 interface PlaybackProvider<T extends MediaSource> {
-  attach(container: HTMLElement, source: T, options: PlayerOptions, notify: (state: PlayerState) => void): PlaybackAdapter;
+  attach(container: HTMLElement, source: T, options: PlayerOptions, notify: (state: PlayerState) => void): PlaybackAdapter & { media: WatchMedia };
 }
 
 const video: PlaybackProvider<Extract<MediaSource, { provider: "video" }>> = {
   attach(container, source, { title }, notify) {
     const element = document.createElement("video");
     element.playsInline = true;
-    element.controls = true;
     element.preload = "auto";
     element.setAttribute("aria-label", title);
     const listeners = new AbortController();
@@ -26,10 +25,15 @@ const video: PlaybackProvider<Extract<MediaSource, { provider: "video" }>> = {
     element.addEventListener("loadedmetadata", () => notify("ready"), options);
     element.addEventListener("playing", () => notify("ready"), options);
     element.addEventListener("error", () => notify("error"), options);
+    for (const event of ["durationchange", "waiting", "seeked", "ended"]) {
+      element.addEventListener(event, () => notify("changed"), options);
+    }
+    element.addEventListener("timeupdate", () => notify("time"), options);
     element.src = source.url;
     container.append(element);
     let pending = false;
     return {
+      media: element,
       smoothRates: true,
       sample: () => element.readyState >= 1 ? { position: element.currentTime, duration: Number.isFinite(element.duration) ? element.duration : 0,
         paused: element.paused, buffering: !element.paused && (element.readyState < 3 || element.seeking),
@@ -61,73 +65,94 @@ const video: PlaybackProvider<Extract<MediaSource, { provider: "video" }>> = {
 };
 
 const youtube: PlaybackProvider<Extract<MediaSource, { provider: "youtube" }>> = {
-  attach(container, source, { title, nativeControls }, notify) {
+  attach(container, source, { title }, notify) {
     const frame = document.createElement("iframe");
     frame.title = title;
     frame.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
     frame.allowFullscreen = true;
     frame.sandbox.add("allow-scripts", "allow-same-origin", "allow-presentation", "allow-popups", "allow-popups-to-escape-sandbox");
     frame.referrerPolicy = "strict-origin-when-cross-origin";
-    const query = new URLSearchParams({
-      enablejsapi: "1", playsinline: "1", rel: "0", controls: nativeControls ? "1" : "0",
-      fs: nativeControls ? "1" : "0", disablekb: nativeControls ? "0" : "1",
-    });
-    if (location.protocol === "https:" || location.protocol === "http:") query.set("origin", location.origin);
-    frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(source.videoId)}?${query}`;
+    // Keep the permission boundary on the iframe while Video.js drives its media state.
+    const player = new YouTubeAdapter();
+    // YouTube's own menu handles quality and captions. Keep it available without reloading the video.
+    player.controls = true;
+    const origin = location.protocol === "https:" || location.protocol === "http:" ? location.origin : undefined;
+    player.source = {
+      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(source.videoId)}`,
+      engine: { youtube: { origin, fs: 0, disablekb: 1 } },
+    };
     container.append(frame);
-    let player: YouTubePlayer | undefined;
-    let ready = false;
-    let disposed = false;
     let visible = false;
     const visibility = new IntersectionObserver(([entry]) => { visible = (entry?.intersectionRatio ?? 0) > 0.5; }, { threshold: [0.5, 0.51] });
     visibility.observe(frame);
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let buffering = false;
     let volume = 1;
     let muted = false;
+    let rates: readonly number[] = [1];
 
-    function localAudio() {
-      if (!ready || !player) return;
-      player.setVolume(volume * 100);
-      if (muted) player.mute();
-      else player.unMute();
+    function availableRates() {
+      const engine: (YouTubePlayerApi & { getAvailablePlaybackRates?(): number[] }) | null = player.engine;
+      rates = engine?.getAvailablePlaybackRates?.() ?? [1];
     }
 
-    const timeout = setTimeout(() => { if (!disposed && !ready) notify("error"); }, 20_000);
-    void loadYouTube().then((api) => {
-      if (disposed) return;
-      player = new api.Player(frame, {
-        events: {
-          onReady: () => {
-            ready = true;
-            clearTimeout(timeout);
-            localAudio();
-            notify("ready");
-          },
-          onStateChange: () => { if (player?.getPlayerState() === 1) notify("ready"); },
-          onError: () => { ready = false; clearTimeout(timeout); notify("error"); },
-          onAutoplayBlocked: () => notify("blocked"),
-        },
+    const timeout = setTimeout(() => notify("error"), 20_000);
+    player.addEventListener("loadedmetadata", () => {
+      clearTimeout(timeout);
+      availableRates();
+      player.volume = volume;
+      player.muted = muted;
+      // Video.js does not expose YouTube's blocked-autoplay event as a media event.
+      player.engine?.addEventListener("onAutoplayBlocked", () => {
+        if (!listeners.signal.aborted) notify("blocked");
       });
-    }).catch(() => { if (!disposed) notify("error"); });
+      notify("ready");
+    }, options);
+    player.addEventListener("playing", () => {
+      buffering = false;
+      availableRates();
+      notify("ready");
+    }, options);
+    player.addEventListener("waiting", () => { buffering = true; notify("changed"); }, options);
+    player.addEventListener("pause", () => { buffering = false; }, options);
+    player.addEventListener("error", () => { clearTimeout(timeout); notify("error"); }, options);
+    for (const event of ["durationchange", "seeked", "ended"]) {
+      player.addEventListener(event, () => notify("changed"), options);
+    }
+    player.addEventListener("timeupdate", () => notify("time"), options);
+    player.attach(frame);
 
     return {
+      media: player,
       smoothRates: false,
       sample() {
-        if (!ready || !player) return undefined;
-        const state = player.getPlayerState();
-        return { position: player.getCurrentTime(), duration: player.getDuration(), rate: player.getPlaybackRate(),
-          rates: player.getAvailablePlaybackRates() ?? [1], paused: state !== 1 && state !== 3, buffering: state === 3, ended: state === 0 };
+        if (player.readyState < 1) return undefined;
+        return { position: player.currentTime, duration: Number.isFinite(player.duration) ? player.duration : 0,
+          rate: player.playbackRate, rates, paused: player.paused, buffering, ended: player.ended };
       },
-      play: () => { if (ready && visible && !document.hidden) player?.playVideo(); },
-      pause: () => { if (ready) player?.pauseVideo(); },
-      seek: (value) => { if (ready) player?.seekTo(value, true); },
-      rate: (value) => { if (ready) player?.setPlaybackRate(value); },
-      volume(value, mute) { volume = value; muted = mute; localAudio(); },
+      play: () => {
+        if (!player.readyState || !visible || document.hidden) return;
+        void player.play().catch(() => {
+          if (!listeners.signal.aborted) notify("blocked");
+        });
+      },
+      pause: () => player.pause(),
+      seek: (value) => { player.currentTime = value; },
+      rate: (value) => { player.playbackRate = value; },
+      volume(value, mute) {
+        volume = value;
+        muted = mute;
+        if (player.readyState) {
+          player.volume = value;
+          player.muted = mute;
+        }
+      },
       dispose() {
-        disposed = true;
-        ready = false;
+        listeners.abort();
         visibility.disconnect();
         clearTimeout(timeout);
-        player?.destroy();
+        player.destroy();
         frame.remove();
       },
     };

@@ -1,52 +1,61 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { prefersReducedMotion } from "svelte/motion";
-  import { fade } from "svelte/transition";
-  import { desktopApp, watchDesktop } from "#lib/connection/platform";
-  import { ArrowDown, ArrowUp, Film, ListVideo, Maximize, Minimize, Pause, Play, Plus, RefreshCw, Settings2, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from "@lucide/svelte";
-  import type { WatchItem, WatchView } from "korero-chat/source";
+  import { ArrowDown, ArrowUp, Film, ListVideo, Play, Plus, RefreshCw, SkipBack, SkipForward, Trash2 } from "@lucide/svelte";
+  import { expectedPlayback, type WatchItem, type WatchView } from "korero-chat/source";
   import { _ } from "#lib/i18n";
+  import { desktopApp, watchDesktop } from "#lib/connection/platform";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { ActivityRendererProps } from "../catalog";
-  import { formatPlaybackTime, PlaybackClock, PlaybackSync, type PlaybackAdapter } from "./playback";
+  import { PlaybackClock, PlaybackSync, type PlaybackAdapter, type PlaybackSample } from "./playback";
+  import { connectPlayerUi, prepareSkin, updateSkin } from "./player-ui";
   import { attachPlayback } from "./providers";
+  import { loadSponsors, sponsorAt, type SponsorSegment } from "./sponsor-block";
 
   let { detail, accountId, act, sampleClock }: ActivityRendererProps = $props();
   const view = $derived(detail.view as WatchView);
   const generation = $derived(view.generation);
   const item = $derived(view.queue.find(({ id }) => id === view.current));
+  const youtube = $derived(item?.source.provider === "youtube");
   const index = $derived(view.queue.findIndex(({ id }) => id === view.current));
   const canControl = $derived(detail.you.controlling && (view.controls === "everyone" || accountId === view.controllerId));
   const canAdd = $derived(detail.you.controlling && (view.additions === "everyone" || canControl));
   const canAdminister = $derived(detail.permissions.administer);
+  const isController = $derived(detail.you.controlling && accountId === view.controllerId);
+  const sponsorVideo = $derived(view.skipSponsors && isController && item?.source.provider === "youtube" ? item.source.videoId : undefined);
   let container: HTMLDivElement;
-  let playerCard: HTMLElement;
-  const fullscreenControlsDelay = 2400;
-  let fullscreen = $state(false);
-  let controlsVisible = $state(true);
-  let hideControlsTimer: ReturnType<typeof setTimeout> | undefined;
-  let showProviderControls = $state(false);
+  let stage: HTMLDivElement;
+  let skin = $state<HTMLElement>();
+  let playerUi = $state<HTMLElementTagNameMap["watch-party-player"]>();
+  let fullscreenError = $state(false);
   let requestUrl = $state("");
   let error = $state(false);
   let clear = $state(false);
   let clearRevision: number;
   let wide = $state(false);
-  let volume = $state(1);
-  let muted = $state(false);
+  const queueOpenByDefault = $derived(wide || !item);
+  let volume = 1;
+  let muted = false;
   let status = $state("loading");
   let blocked = $state(false);
   let failed = $state(false);
+  const playerNotice = $derived(error ? "actionError" : fullscreenError ? "fullscreenError"
+    : failed ? "status.error" : blocked ? "status.blocked" : undefined);
   let position = $state(0);
   let duration = $state(0);
   let seeking = $state<number | null>(null);
+  let dragging = false;
+  let cancelledDrag = false;
+  let pendingSeek = $state.raw<{ position: number; stateRevision?: number } | null>(null);
   let rates = $state.raw<readonly number[]>([]);
-  const elapsed = $derived(Math.min(duration || Infinity, Math.max(0, seeking ?? (item ? position : 0))));
-  const progress = $derived(duration ? elapsed / duration * 100 : 0);
-  const elapsedLabel = $derived(formatPlaybackTime(elapsed));
-  const durationLabel = $derived(duration ? formatPlaybackTime(duration) : "–:–");
+  const canSeek = $derived(canControl && !!item && duration > 0 && !failed);
+  const elapsed = $derived(Math.min(duration || Infinity, Math.max(0,
+    (canSeek ? seeking ?? pendingSeek?.position : undefined) ?? (item ? position : 0))));
   let retry = $state(0);
+  let savingSponsorSetting = $state(false);
+  let sponsors: { videoId: string; segments: SponsorSegment[] } | undefined;
+  let lastSponsorSkip: { generation: number; seekRevision: number; end: number } | undefined;
   let adapter: PlaybackAdapter | undefined;
   let sync = new PlaybackSync();
   let appliedSeek = 0;
@@ -62,8 +71,8 @@
 
   async function send(action: Record<string, unknown>) {
     error = false;
-    try { await act(action); return true; }
-    catch { error = true; return false; }
+    try { return await act(action); }
+    catch { error = true; return undefined; }
   }
 
   function playback(type: string, fields: Record<string, unknown> = {}) {
@@ -83,19 +92,51 @@
       if (sample.rates.join() !== rates.join()) rates = sample.rates;
     }
     const now = performance.now();
-    status = sync.reconcile(adapter, view, Date.now() + clock.offset, now, {
-      seekNow: resume || appliedSeek !== view.seekRevision,
+    const sharedSeek = appliedSeek !== view.seekRevision;
+    const serverTime = Date.now() + clock.offset;
+    status = sync.reconcile(adapter, view, serverTime, now, {
+      seekNow: resume || sharedSeek,
       resume,
       blocked,
     });
-    if (sample) appliedSeek = view.seekRevision;
-    if (sample?.ended && view.status === "playing" && accountId === view.controllerId && detail.you.controlling &&
+    if (sample && sharedSeek) {
+      appliedSeek = view.seekRevision;
+      position = adapter.sample()?.position ?? sample.position;
+    }
+    if (pendingSeek?.stateRevision !== undefined && detail.stateRevision >= pendingSeek.stateRevision) {
+      pendingSeek = null;
+    }
+    if (sample && !sharedSeek) skipSponsor(sample, serverTime);
+    if (sample?.ended && view.status === "playing" && isController &&
         sample.duration > 0 && (endGeneration !== view.generation || now - endReportAt > 3000)) {
       endGeneration = view.generation;
       endReportAt = now;
       void playback("ended", { duration: sample.duration });
     }
   }
+
+  function skipSponsor(sample: PlaybackSample, serverTime: number) {
+    if (!sponsorVideo || sponsors?.videoId !== sponsorVideo || view.status !== "playing" ||
+        blocked || sample.paused || sample.buffering || sample.ended || dragging || pendingSeek) return;
+    const sharedPosition = expectedPlayback(view, serverTime);
+    if (Math.abs(sample.position - sharedPosition) >= 1) return;
+    const segment = sponsorAt(sponsors.segments, Math.min(sample.position, sharedPosition), sample.duration);
+    if (!segment || Math.max(sample.position, sharedPosition) >= segment.end) return;
+    if (lastSponsorSkip?.generation === generation && lastSponsorSkip.seekRevision === view.seekRevision && lastSponsorSkip.end === segment.end) return;
+    lastSponsorSkip = { generation, seekRevision: view.seekRevision, end: segment.end };
+    void act({ type: "skipSponsor", ...lastSponsorSkip, start: segment.start }).catch(() => {});
+  }
+
+  $effect(() => {
+    const videoId = sponsorVideo;
+    sponsors = undefined;
+    if (!videoId) return;
+    let current = true;
+    void loadSponsors(videoId).then((segments) => {
+      if (current) sponsors = { videoId, segments };
+    }).catch(() => {});
+    return () => { current = false; };
+  });
 
   function maintainPlayer(element: HTMLDivElement) {
     container = element;
@@ -106,9 +147,11 @@
     } catch { /* Storage can be unavailable. */ }
     clock.offset = detail.serverTime - Date.now();
     let active = true;
-    let stopPointer: (() => void) | undefined;
-    if (desktopApp()) void watchDesktop<undefined>("korero:fullscreen-pointer", revealControls).then((stop) => {
-      if (active) stopPointer = stop;
+    let stopDesktopPointer: (() => void) | undefined;
+    if (desktopApp()) void watchDesktop("korero:fullscreen-pointer", () => {
+      if (active && youtube && document.fullscreenElement === stage) playerUi?.store.toggleControls(true);
+    }).then((stop) => {
+      if (active) stopDesktopPointer = stop;
       else stop();
     }).catch(() => {});
     const calibrate = () => {
@@ -124,8 +167,7 @@
       active = false;
       clearInterval(timer);
       clearInterval(clockTimer);
-      clearTimeout(hideControlsTimer);
-      stopPointer?.();
+      stopDesktopPointer?.();
     };
   }
 
@@ -133,24 +175,60 @@
     generation;
     retry;
     const source = untrack(() => item?.source);
-    const nativeControls = source?.provider === "youtube" && showProviderControls;
     return untrack(() => {
       sync = new PlaybackSync();
       appliedSeek = view.seekRevision;
       status = "loading";
       blocked = failed = false;
-      seeking = null;
+      seeking = pendingSeek = null;
+      dragging = cancelledDrag = false;
       position = duration = 0;
       rates = [];
-      if (!source) return;
-      const player = attachPlayback(container, source, { title: label(item!), nativeControls }, (state) => {
-        blocked = state === "blocked";
-        failed = state === "error";
-        update();
+      if (!source) {
+        if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
+        return;
+      }
+      let disposed = false;
+      let updateScheduled = false;
+      const player = attachPlayback(container, source, { title: label(item!) }, (state) => {
+        if (state === "time") {
+          position = adapter?.sample()?.position ?? position;
+          return;
+        }
+        if (state !== "changed") {
+          blocked = state === "blocked";
+          failed = state === "error";
+        }
+        if (updateScheduled) return;
+        updateScheduled = true;
+        queueMicrotask(() => {
+          updateScheduled = false;
+          if (!disposed) update();
+        });
       });
       adapter = player;
       adapter.volume(volume, muted);
-      return () => { adapter = undefined; player.dispose(); };
+      const disconnectUi = connectPlayerUi(container, player.media, {
+        async play() {
+          if (canControl && view.status !== "playing") await playback("play");
+        },
+        pause() {
+          if (canControl && view.status === "playing") void playback("pause");
+        },
+        seek: requestSeek,
+        rate(rate) {
+          if (canControl && rates.includes(rate)) void playback("rate", { rate });
+        },
+        saveVolume,
+        fullscreenError(failed) { fullscreenError = failed; },
+        fullscreenTarget: stage,
+      });
+      return () => {
+        disposed = true;
+        adapter = undefined;
+        disconnectUi();
+        player.dispose();
+      };
     });
   });
 
@@ -163,10 +241,72 @@
     untrack(() => update());
   });
 
-  function setVolume(next: number, mute: boolean) {
+  $effect(() => {
+    playerUi?.store.updateParty({
+      paused: view.status !== "playing",
+      ended: view.status === "ended",
+      started: elapsed > 0 || view.status === "playing",
+      waiting: status === "buffering",
+      currentTime: elapsed,
+      duration,
+      seeking: pendingSeek !== null,
+      playbackRate: view.rate,
+      playbackRates: rates,
+      playbackRateAvailability: rates.length > 1 ? "available" : "unavailable",
+    });
+  });
+
+  $effect(() => {
+    if (skin) updateSkin(skin, {
+      canPlay: !!item && canControl,
+      canSeek,
+      keepControlsVisible: view.status !== "playing" || !!playerNotice,
+    });
+  });
+
+  function trackControlActivity(element: HTMLElement) {
+    const root = element.shadowRoot;
+    const bar = root?.querySelector("media-controls-content");
+    if (!bar) return;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    let hovering = false;
+    let release: (() => void) | undefined;
+
+    const updateLock = () => {
+      if (listeners.signal.aborted) return;
+      const focus = root?.activeElement ?? document.activeElement;
+      if (hovering || (bar.matches(":focus-within") && focus?.matches(":focus-visible"))) {
+        release ??= playerUi?.store.requestControlsLock();
+      } else {
+        release?.();
+        release = undefined;
+      }
+    };
+
+    element.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "touch") playerUi?.store.toggleControls(true);
+    }, options);
+    bar.addEventListener("pointerenter", (event) => {
+      if (!(event instanceof PointerEvent) || event.pointerType === "touch") return;
+      hovering = true;
+      updateLock();
+    }, options);
+    bar.addEventListener("pointerleave", () => {
+      hovering = false;
+      updateLock();
+    }, options);
+    bar.addEventListener("focusin", updateLock, options);
+    bar.addEventListener("focusout", () => queueMicrotask(updateLock), options);
+    return () => {
+      listeners.abort();
+      release?.();
+    };
+  }
+
+  function saveVolume(next: number, mute: boolean) {
     volume = next;
     muted = mute;
-    adapter?.volume(volume, muted);
     try {
       localStorage.setItem("korero-watch-volume", String(volume));
       localStorage.setItem("korero-watch-muted", String(muted));
@@ -179,33 +319,58 @@
     if (url && await send({ type: "add", url }) && requestUrl.trim() === url) requestUrl = "";
   }
 
+  async function changeSponsorSetting(event: Event & { currentTarget: HTMLInputElement }) {
+    const input = event.currentTarget;
+    const enabled = input.checked;
+    input.checked = !!view.skipSponsors;
+    if (!canAdminister || savingSponsorSetting) return;
+    savingSponsorSetting = true;
+    try { await send({ type: "sponsorBlock", enabled }); }
+    finally { savingSponsorSetting = false; }
+  }
+
   function measureWorkspace(element: HTMLDivElement) {
     const observer = new ResizeObserver(([entry]) => { wide = (entry?.contentRect.width ?? 0) >= 768; });
     observer.observe(element);
     return () => observer.disconnect();
   }
 
-  function revealControls() {
-    if (!fullscreen) return;
-    controlsVisible = true;
-    clearTimeout(hideControlsTimer);
-    hideControlsTimer = setTimeout(() => {
-      if (!playerCard.querySelector(".player-panel :focus-visible")) controlsVisible = false;
-    }, fullscreenControlsDelay);
+  async function requestSeek(time: number) {
+    if (!canSeek || cancelledDrag) return elapsed;
+    if (dragging) seeking = time;
+    else await commitSeek(time);
+    return elapsed;
   }
 
-  function syncFullscreen() {
-    fullscreen = document.fullscreenElement === playerCard;
-    if (fullscreen) revealControls();
-    else {
-      clearTimeout(hideControlsTimer);
-      controlsVisible = true;
+  async function commitSeek(time: number) {
+    if (!canSeek) return;
+    const target = { position: time };
+    pendingSeek = target;
+    const result = await playback("seek", target);
+    if (pendingSeek === target) {
+      pendingSeek = result && result.revision > detail.stateRevision ? { ...target, stateRevision: result.revision } : null;
     }
   }
 
-  function changeFullscreen() {
-    if (document.fullscreenElement === playerCard) void document.exitFullscreen().catch(() => {});
-    else void playerCard.requestFullscreen?.().catch(() => {});
+  function trackScrubbing(playerSkin: HTMLElement) {
+    const slider = playerSkin.shadowRoot?.querySelector("media-time-slider");
+    if (!slider) return;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    slider.addEventListener("pointerdown", () => { cancelledDrag = false; }, options);
+    slider.addEventListener("keydown", () => { cancelledDrag = false; }, options);
+    slider.addEventListener("pointercancel", () => { cancelledDrag = true; }, options);
+    slider.addEventListener("drag-start", () => { dragging = true; }, options);
+    slider.addEventListener("drag-end", () => {
+      dragging = false;
+      const time = seeking;
+      seeking = null;
+      if (time !== null && !cancelledDrag) void commitSeek(time);
+    }, options);
+    return () => {
+      dragging = cancelledDrag = false;
+      listeners.abort();
+    };
   }
 
   function resync() {
@@ -215,97 +380,56 @@
   }
 </script>
 
-<svelte:window onkeydown={revealControls} />
-<svelte:document onvisibilitychange={() => { if (!document.hidden) update(); }} onfullscreenchange={syncFullscreen} />
+<svelte:document onvisibilitychange={() => { if (!document.hidden) update(); }}
+  onfullscreenchange={() => { if (document.fullscreenElement === stage) playerUi?.store.toggleControls(true); }} />
 
 <div class="watch-workspace" {@attach measureWorkspace}>
-  <section class="watch-main" aria-label={$_("activities.watch.media")} bind:this={playerCard}
-    onpointermove={revealControls} onpointerdown={revealControls} onfocusin={revealControls} onfocusout={revealControls}>
-    <div class="screen">
-      <div class="player" {@attach (element) => untrack(() => maintainPlayer(element))}></div>
-      {#if !item}
-        <div class="screen-message">
-          <Film size={30} aria-hidden="true" />
-          <p>{$_("activities.watch.empty")}</p>
-        </div>
-      {/if}
-    </div>
-
-    {#if !fullscreen || controlsVisible}
-      <div class="player-panel" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
-        <div class="media-heading">
-          <h3 class="truncate" title={item ? label(item) : undefined}>{item ? label(item) : $_("activities.watch.media")}</h3>
-          {#if item}
-            <p class="sync-status" class:synced={!failed && status === "synced"} aria-live="polite">
-              <span aria-hidden="true"></span>{$_(`activities.watch.status.${failed ? "error" : status}`)}
-            </p>
+  <watch-party-player class="watch-main" bind:this={playerUi}>
+    {#if item}
+      <header class="media-heading">
+        <h3 class="truncate" title={label(item)}>{label(item)}</h3>
+        <p class={["sync-status", { synced: !failed && status === "synced" }]} aria-live="polite">
+          <span aria-hidden="true"></span>{$_(`activities.watch.status.${failed ? "error" : status}`)}
+        </p>
+      </header>
+    {/if}
+    <div class={["player-stage", { "embedded-player": youtube }]} role="region" aria-label={$_("activities.watch.media")} bind:this={stage}>
+      <video-neutral-skin class={["watch-skin", { "embedded-player": youtube, "has-notice": playerNotice }]} bind:this={skin}
+        {@attach prepareSkin} {@attach trackScrubbing} {@attach trackControlActivity}>
+        <div class="screen">
+          <div class="player" {@attach (element) => untrack(() => maintainPlayer(element))}></div>
+          {#if !item}
+            <div class="screen-message">
+              <Film size={30} aria-hidden="true" />
+              <p>{$_("activities.watch.empty")}</p>
+            </div>
           {/if}
         </div>
-        {#if error}<p role="alert" class="form-error">{$_("activities.watch.actionError")}</p>{/if}
-        <div class="timeline">
-          <span class="time" aria-hidden="true">{elapsedLabel}</span>
-          <input class="seek" type="range" min={0} max={duration || Math.max(1, elapsed)} step={0.1} value={elapsed}
-            style:--progress={`${progress}%`} aria-label={$_("activities.watch.seek")}
-            aria-valuetext={duration ? $_("activities.watch.seekTime", { elapsed: elapsedLabel, total: durationLabel }) : elapsedLabel}
-            disabled={!canControl || !item || !duration} oninput={(event) => { seeking = event.currentTarget.valueAsNumber; }}
-            onchange={(event) => {
-              const target = event.currentTarget.valueAsNumber;
-              void playback("seek", { position: target }).finally(() => { seeking = null; });
-            }} />
-          <span class="time" aria-hidden="true">{durationLabel}</span>
-        </div>
+        {#if item}
+          <button class="player-button" type="button" slot="previous-video"
+            title={$_("activities.watch.previous")} aria-label={$_("activities.watch.previous")}
+            disabled={!canControl || index < 1} onclick={() => void playback("previous")}>
+            <SkipBack size={17} aria-hidden="true" />
+          </button>
+          <button class="player-button" type="button" slot="next-video"
+            title={$_("activities.watch.next")} aria-label={$_("activities.watch.next")}
+            disabled={!canControl || index >= view.queue.length - 1} onclick={() => void playback("skip")}>
+            <SkipForward size={17} aria-hidden="true" />
+          </button>
+          {@const recovery = failed ? "retry" : blocked ? "resumeLocal" : "resync"}
+          <button class="player-button" type="button" slot="party-options" title={$_(`activities.watch.${recovery}`)}
+            aria-label={$_(`activities.watch.${recovery}`)} onclick={resync}>
+            {#if blocked}<Play size={17} aria-hidden="true" />{:else}<RefreshCw size={17} aria-hidden="true" />{/if}
+          </button>
+        {/if}
+        {#if playerNotice}
+          <p class="player-notice" slot="party-notice" role="alert">{$_(`activities.watch.${playerNotice}`)}</p>
+        {/if}
+      </video-neutral-skin>
+    </div>
+  </watch-party-player>
 
-        <div class="player-actions">
-          <div class="controls transport" role="group" aria-label={$_("activities.watch.sharedControls")}>
-            <IconButton label={$_("activities.watch.previous")} disabled={!canControl || index < 1} onclick={() => void playback("previous")}><SkipBack size={17} /></IconButton>
-            <Button size="icon" aria-label={$_(`activities.watch.${view.status === "playing" ? "pause" : "play"}`)}
-              disabled={!canControl || !item} onclick={() => {
-                if (view.status !== "playing" && blocked) { blocked = false; adapter?.play(); }
-                void playback(view.status === "playing" ? "pause" : "play");
-              }}>
-              {#if view.status === "playing"}<Pause size={19} />{:else}<Play size={19} />{/if}
-            </Button>
-            <IconButton label={$_("activities.watch.next")} disabled={!canControl || index < 0 || index >= view.queue.length - 1}
-              onclick={() => void playback("skip")}><SkipForward size={17} /></IconButton>
-            {#if rates.length > 1}
-              <select class="speed" aria-label={$_("activities.watch.speed")} value={view.rate} disabled={!canControl}
-                onchange={(event) => void playback("rate", { rate: Number(event.currentTarget.value) })}>
-                {#each rates as rate (rate)}<option value={rate}>{rate}×</option>{/each}
-              </select>
-            {/if}
-          </div>
-          <div class="controls local-controls" role="group" aria-label={$_("activities.watch.localControls")}>
-            <div class="controls audio-controls">
-              <IconButton label={$_(`activities.watch.${muted ? "unmute" : "mute"}`)} onclick={() => setVolume(volume, !muted)}>
-                {#if muted}<VolumeX size={17} />{:else}<Volume2 size={17} />{/if}
-              </IconButton>
-              <input class="volume" type="range" min={0} max={1} step={0.01} value={muted ? 0 : volume} aria-label={$_("activities.watch.volume")}
-                oninput={(event) => setVolume(event.currentTarget.valueAsNumber, false)} />
-            </div>
-            {#if item?.source.provider === "youtube"}
-              <IconButton label={$_("activities.watch.providerControls")} active={showProviderControls} disabled={!item}
-                onclick={() => { showProviderControls = !showProviderControls; }}><Settings2 size={17} /></IconButton>
-            {/if}
-            {#if blocked || failed}
-              <Button variant="outline" disabled={!item} onclick={resync}><RefreshCw size={16} />
-                {$_(`activities.watch.${blocked ? "resumeLocal" : "retry"}`)}
-              </Button>
-            {:else}
-              <IconButton label={$_("activities.watch.resync")} disabled={!item} onclick={resync}><RefreshCw size={17} /></IconButton>
-            {/if}
-            <IconButton label={$_(`activities.watch.${fullscreen ? "exitFullscreen" : "fullscreen"}`)} disabled={!item}
-              onclick={changeFullscreen}>
-              {#if fullscreen}<Minimize size={17} />{:else}<Maximize size={17} />{/if}
-            </IconButton>
-          </div>
-        </div>
-      </div>
-    {:else}
-      <div class="fullscreen-reveal" aria-hidden="true"></div>
-    {/if}
-  </section>
-
-  <details class="queue" open={wide || !item}>
+  <details class="queue" open={queueOpenByDefault}>
     <summary><ListVideo size={17} aria-hidden="true" />{$_("activities.watch.queue", { count: view.queue.length })}</summary>
     {#if canAdd}
       <form onsubmit={add}>
@@ -345,6 +469,15 @@
         </select>
       </label>
     {/if}
+    {#if view.skipSponsors !== undefined && (canAdminister || view.skipSponsors)}
+      <div class="sponsor-setting">
+        <label>
+          <input type="checkbox" checked={view.skipSponsors} disabled={!canAdminister || savingSponsorSetting} onchange={changeSponsorSetting} />
+          {$_("activities.watch.skipSponsors")}
+        </label>
+        <a href="https://sponsor.ajay.app/" target="_blank" rel="noreferrer">SponsorBlock</a>
+      </div>
+    {/if}
   </details>
 </div>
 
@@ -357,41 +490,55 @@
 <style>
   .watch-workspace { display: grid; align-items: start; gap: var(--ui-gap); grid-template-columns: minmax(0, 1fr); }
   .watch-main, .queue { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
-  .watch-main { overflow: hidden; }
-  .screen { position: relative; overflow: hidden; background: #101014; color: white; aspect-ratio: 16 / 9; min-height: 200px; }
-  .player, .player :global(video), .player :global(iframe) { width: 100%; height: 100%; border: 0; display: block; }
-  .player { position: absolute; inset: 0; }
+  .watch-main { display: block; overflow: hidden; }
+  .player-stage { container-type: inline-size; }
+  .watch-skin {
+    display: block; position: relative; width: 100%;
+    height: max(12.5rem, 56.25cqi);
+    --media-accent-color: var(--primary);
+    --media-accent-text-color: var(--primary-foreground);
+    --media-border-color: var(--border);
+    --media-border-radius: var(--radius-md);
+    --media-focus-ring-color: var(--ring);
+    --media-font-family: inherit;
+    --media-scale-unit: calc(14px * var(--text-scale));
+    --media-controls-before-start: visible;
+    --youtube-controls-height: calc(var(--media-scale-unit) * 5.25);
+  }
+  .watch-skin.embedded-player { height: calc(max(12.5rem, 56.25cqi) + var(--youtube-controls-height)); }
+  .screen, .player { position: absolute; inset: 0; background: #111114; color: white; }
+  .embedded-player .screen { bottom: var(--youtube-controls-height); }
+  .player :global(video), .player :global(iframe) { width: 100%; height: 100%; border: 0; display: block; }
   .player :global(video) { object-fit: contain; }
-  .screen-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .7rem; padding: 1rem; text-align: center; }
+  .screen-message {
+    position: absolute; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center;
+    gap: .7rem; padding: 1rem; text-align: center; background: #111114;
+  }
   .screen-message :global(svg) { color: color-mix(in srgb, var(--primary) 70%, white); }
-  .player-panel { display: grid; gap: .6rem; padding: .8rem clamp(.7rem, 2cqi, 1.15rem) .95rem; }
-  .media-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .65rem; }
+  .media-heading {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: .25rem .75rem; padding: .65rem clamp(.65rem, 2cqi, 1.15rem);
+  }
   h3 { min-width: 0; font-weight: 650; }
   .sync-status { display: flex; align-items: baseline; gap: .4rem; color: var(--muted-foreground); font-size: var(--type-caption); }
-  .sync-status span { align-self: center; width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; }
+  .sync-status span { flex: none; align-self: center; width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; }
   .sync-status.synced { color: var(--success); }
-  .timeline { display: grid; grid-template-columns: auto minmax(3rem, 1fr) auto; align-items: center; gap: clamp(.35rem, 1.6cqi, .8rem); }
-  .time { color: var(--muted-foreground); font-size: var(--type-small); font-variant-numeric: tabular-nums; }
-  .seek { width: 100%; height: 1.85rem; cursor: pointer; appearance: none; background: transparent; }
-  .seek:disabled { cursor: default; }
-  .seek::-webkit-slider-runnable-track {
-    height: .3rem; border-radius: 1rem;
-    background: linear-gradient(to right, var(--primary) 0 var(--progress), var(--border) var(--progress) 100%);
+  .player-button {
+    display: inline-grid; flex: none; place-items: center;
+    width: calc(var(--media-scale-unit) * 2.25); height: calc(var(--media-scale-unit) * 2.25);
+    border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer;
   }
-  .seek::-moz-range-track {
-    height: .3rem; border-radius: 1rem;
-    background: linear-gradient(to right, var(--primary) 0 var(--progress), var(--border) var(--progress) 100%);
+  .player-button:hover:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
+  .player-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .player-button:disabled { opacity: .4; cursor: default; }
+  .player-notice {
+    position: absolute; z-index: 25; inset: .6rem .6rem auto; width: fit-content; max-width: calc(100% - 1.2rem);
+    padding: .25rem .45rem; border-radius: var(--radius-sm); background: var(--card); color: var(--card-foreground);
+    font-size: var(--type-caption);
   }
-  .seek::-webkit-slider-thumb {
-    appearance: none; width: .88rem; height: .88rem; margin-top: -.29rem; border-radius: 50%; background: var(--primary);
-  }
-  .seek::-moz-range-thumb { width: .88rem; height: .88rem; border: 0; border-radius: 50%; background: var(--primary); }
-  .player-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .55rem .8rem; }
+  .watch-skin.embedded-player.has-notice { --youtube-controls-height: calc(var(--media-scale-unit) * 5.25 + 3rem); }
+  .embedded-player .player-notice { top: calc(100% - var(--youtube-controls-height) + .3rem); }
   .controls, form { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; }
-  .local-controls { justify-content: flex-end; }
-  .audio-controls { flex-wrap: nowrap; }
-  .volume { width: clamp(2.6rem, 12cqi, 5.5rem); accent-color: var(--primary); }
-  .speed { min-height: var(--control-height); max-width: 5.2rem; }
   form input { flex: 1; min-width: 5rem; }
   input[type="url"], select { padding: .4rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--background); color: var(--foreground); }
   .queue { padding: .75rem; }
@@ -402,15 +549,11 @@
   .queue li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; padding: .45rem; border-radius: var(--radius-sm); }
   .queue-label, .queue label { display: grid; gap: .25rem; overflow-wrap: anywhere; }
   .queue small { color: var(--muted-foreground); }
+  .sponsor-setting, .sponsor-setting label { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  .sponsor-setting a { color: var(--muted-foreground); font-size: var(--type-caption); text-decoration: underline; }
   .queue li.current { background: var(--muted); }
-  .watch-main:fullscreen {
-    display: flex; flex-direction: column; border: 0; border-radius: 0; overflow: auto; background: #101014;
-  }
-  .watch-main:fullscreen .screen { flex: 1; min-width: 0; aspect-ratio: auto; }
-  .watch-main:fullscreen .player-panel {
-    width: min(100%, 70rem); align-self: center; flex-shrink: 0; background: var(--card);
-  }
-  /* Keep a pointer target outside the cross-origin player for browser clients. */
-  .fullscreen-reveal { width: 100%; flex: 0 0 12px; }
+
+  .player-stage:fullscreen { display: flex; flex-direction: column; background: black; }
+  .player-stage:fullscreen .watch-skin { flex: 1; height: 0; --media-border-radius: 0; }
   @container activity (min-width: 48rem) { .watch-workspace { grid-template-columns: minmax(0, 1fr) minmax(15rem, 28%); } }
 </style>

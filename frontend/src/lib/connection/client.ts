@@ -74,8 +74,19 @@ export function startSession(origin: string, memberVolumes: Record<string, numbe
 
 export type DesktopSessionState = Omit<VoiceState, "voice" | "voiceError" | "whisperChannelId">;
 
-export function watchDesktopSession(onState: (state: DesktopSessionState) => void) {
-  return watchDesktop<DesktopSessionState>("korero:state", onState);
+export type DesktopStateUpdate = {
+  origin: string;
+  changes: Partial<DesktopSessionState>;
+  revision: number;
+};
+
+export type DesktopStateSnapshot = {
+  revision: number;
+  sessions: (DesktopSessionState & { origin: string })[];
+};
+
+export function watchDesktopSession(onState: (state: DesktopStateUpdate) => void) {
+  return watchDesktop<DesktopStateUpdate>("korero:state", onState);
 }
 
 export function apiFor(origin: string) {

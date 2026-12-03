@@ -7,7 +7,8 @@
   import { Tipex, type TipexEditor } from "@friendofsvelte/tipex";
   import IconButton from "#lib/components/IconButton.svelte";
   import { sanitizeChatHtml } from "#lib/chat/rich-chat";
-  import { richEditorExtensions, richFormatting, type RichEditor } from "#lib/chat/rich-editor";
+  import type { RichEditor } from "#lib/chat/rich-editor";
+  import { richEditorExtensions, richFormatting } from "#lib/chat/rich-editor-extensions";
 
   /** The chat-markup editor surface: TipTap with the formatting toolbar, plus caller actions beside it. */
   let { editor = $bindable(), label, placeholder, editable = true, extensions = [], id, onkeydown, oncreate, onupdate, onselection, actions }: {

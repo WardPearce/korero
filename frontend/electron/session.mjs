@@ -38,7 +38,7 @@ function withoutTyping(typing = [], channelId, accountId) {
 }
 
 export function offlineView(origin) {
-  return { origin, phase: "offline", snapshot: null, messages: [], channelHistory: {}, messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], activity: null, speaking: [], error: null };
+  return { origin, phase: "offline", snapshot: null, messages: [], channelHistory: {}, messageRevisions: {}, directMessages: [], lastPoke: null, lastMention: null, typing: [], activity: null, activitySignals: [], speaking: [], error: null };
 }
 
 export function readCredentials(value) {
@@ -82,12 +82,13 @@ export class DesktopSession {
 
   #show({ activityClosed, ...patch }, directChange) {
     if (this.#abort.signal.aborted) return;
-    if (patch.snapshot?.customEmojis) this.#customEmojis = new Map(patch.snapshot.customEmojis.map((emoji) => [emoji.id, emoji]));
-    else if (patch.snapshot?.customEmojiCatalog && this.#customEmojis) {
+    if (patch.snapshot?.customEmojis && patch.snapshot.customEmojis !== this.view.snapshot?.customEmojis) {
+      this.#customEmojis = new Map(patch.snapshot.customEmojis.map((emoji) => [emoji.id, emoji]));
+    } else if (patch.snapshot?.customEmojiCatalog && !patch.snapshot.customEmojis && this.#customEmojis) {
       patch = { ...patch, snapshot: { ...patch.snapshot, customEmojis: [...this.#customEmojis.values()] } };
     }
     this.view = { ...this.view, ...patch };
-    this.emit("korero:state", directChange || activityClosed ? { ...this.view, directChange, activityClosed } : this.view);
+    this.emit("korero:state", { origin: this.view.origin, changes: { ...patch, directChange, activityClosed } });
   }
 
   #enqueue(work) {

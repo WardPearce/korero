@@ -31,11 +31,10 @@
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";
   import CallPictureInPicture from "#lib/components/media/CallPictureInPicture.svelte";
   import { callPip } from "#lib/media/call-pip";
-  import ServerAdministration from "#lib/components/server/ServerAdministration.svelte";
   import ServerRail from "#lib/components/server/ServerRail.svelte";
   import {
     apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession, watchDesktopSession,
-    type DesktopSessionState, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
+    type DesktopStateSnapshot, type DesktopStateUpdate, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
@@ -439,14 +438,25 @@
       if (mounted) stopMedia = stop;
       else stop();
     }).catch((error) => { if (mounted) actionError = messageFrom(error); });
+    let receivedBeforeRestore: DesktopStateUpdate[] | undefined = [];
+    let desktopRevision = 0;
+    function receiveDesktopUpdate({ origin, changes, revision }: DesktopStateUpdate) {
+      if (revision <= desktopRevision) return;
+      desktopRevision = revision;
+      const previous = connections.get(origin)?.view;
+      if (!previous) return;
+      applyView(origin, { ...previous, directChange: undefined, activityClosed: undefined, ...changes });
+    }
     watchDesktopSession((state) => {
-      if (mounted) applyView(state.origin, { ...offline, ...state });
+      if (!mounted) return;
+      if (receivedBeforeRestore) receivedBeforeRestore.push(state);
+      else receiveDesktopUpdate(state);
     }).then(async (stop) => {
       if (!mounted) return stop();
       unlisten = stop;
-      await audio.load();
-      const sessions = await call<(DesktopSessionState & { origin: string })[]>("voice_state");
+      const { revision, sessions } = await call<DesktopStateSnapshot>("voice_state", { withRevision: true });
       if (!mounted) return;
+      desktopRevision = revision;
       for (const state of sessions) {
         if (connections.has(state.origin)) continue;
         setConnection(state.origin, {});
@@ -459,7 +469,11 @@
           setConnection(state.origin, { memberVolumes }, false);
         }).catch(() => {});
       }
+      for (const state of receivedBeforeRestore ?? []) receiveDesktopUpdate(state);
+      receivedBeforeRestore = undefined;
+      await audio.load();
     }).catch((error: unknown) => {
+      receivedBeforeRestore = undefined;
       if (mounted) actionError = messageFrom(error);
     }).finally(resolveRestored);
     return () => {
@@ -699,7 +713,7 @@
   function archiveDirectMessages(entry: ServerConnection, previous: VoiceState, state: VoiceState) {
     const serverId = entry.info?.serverId;
     const snapshot = state.snapshot;
-    if (!serverId || !snapshot) return;
+    if (!serverId || !snapshot || (previous.directMessages === state.directMessages && !state.directChange)) return;
     const scope = { serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
     const key = ({ id, senderId, recipientId }: DirectMessageReference) => `${senderId}/${recipientId}/${id}`;
     const seen = new Set(previous.directMessages?.map(key));
@@ -1221,7 +1235,7 @@
     const member = voiceAvailable && voiceConnection ? ownVoiceMember : undefined;
     void callPip.update(member ? {
       active: true,
-      muted: member.muted || member.adminMuted,
+      muted: Boolean(member.muted || member.adminMuted || member.deafened || member.adminDeafened),
       deafened: Boolean(member.deafened || member.adminDeafened),
       canMute: canSetVoicePresence("muted"),
       canDeafen: canSetVoicePresence("deafened"),
@@ -1596,9 +1610,16 @@
 {#snippet serverSettings()}
   {#if serverInfo}
     {#key serverOrigin}
-      <ServerAdministration origin={serverOrigin} title={serverTitle} permissions={serverPermissions}
-        extended={Boolean(serverInfo.extendedServerAdministration)}
-        bannerSupported={serverInfo.bannerImageUrl !== undefined} {bannerImageUrl} onclose={showChat} />
+      {#await import("#lib/components/server/ServerAdministration.svelte") then { default: ServerAdministration }}
+        <ServerAdministration origin={serverOrigin} title={serverTitle} permissions={serverPermissions}
+          extended={Boolean(serverInfo.extendedServerAdministration)}
+          bannerSupported={serverInfo.bannerImageUrl !== undefined} {bannerImageUrl} onclose={showChat} />
+      {:catch error}
+        <div class="workspace">
+          <p class="form-error" role="alert">{messageFrom(error)}</p>
+          <Button onclick={showChat}>{$_("admin.backToChat")}</Button>
+        </div>
+      {/await}
     {/key}
   {/if}
 {/snippet}

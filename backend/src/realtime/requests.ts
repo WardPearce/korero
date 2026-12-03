@@ -29,7 +29,9 @@ export async function handleRequest(realtime: Realtime, peer: Peer, actor: Accou
     case "presence.set": {
       const { muted, deafened, afk, afkMessage } = request.payload;
       peer.muted = muted ?? peer.muted;
-      peer.deafened = deafened ?? peer.deafened;
+      // Deafening also mutes, so unmuting while deafened undeafens. `peer.muted` keeps the person's own
+      // mute choice, which comes back when they undeafen.
+      peer.deafened = deafened ?? (muted === false ? false : peer.deafened);
       peer.afk = afk ?? peer.afk;
       if (afkMessage !== undefined) peer.afkMessage = afkMessage.trim();
       return hub.applyPresence(peer);

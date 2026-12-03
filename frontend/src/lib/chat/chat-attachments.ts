@@ -97,24 +97,70 @@ export async function downloadAttachment(file: AttachmentRef) {
   await downloadFile(file.name, new Blob([bytes], { type: "application/octet-stream" }));
 }
 
-/** Previewed attachments, least recently used first. Components make their own object URLs from these. */
-const previews = new Map<string, Promise<Blob>>();
+/** Keeps compressed preview bytes within a budget; mounted rows own their object URLs. */
+const previews = new Map<string, Blob>();
+const previewBytesLimit = 24 * 1024 * 1024;
 const previewLimit = 40;
+const maxConcurrentPreviews = 3;
+const downloading = new Map<string, PreviewDownload>();
+const queued: (() => void)[] = [];
+let previewBytes = 0;
+let concurrentPreviews = 0;
+type PreviewDownload = { result: Promise<Blob>; readers: Set<AbortSignal | undefined> };
 
-/** Loads an image, video or audio attachment with its media type, reusing a recent download of the same file. */
-export function attachmentPreview(file: AttachmentRef) {
+function rememberPreview(key: string, blob: Blob) {
+  if (blob.size > previewBytesLimit) return;
+  while (previews.size >= previewLimit || previewBytes + blob.size > previewBytesLimit) {
+    const oldest = previews.keys().next().value!;
+    previewBytes -= previews.get(oldest)!.size;
+    previews.delete(oldest);
+  }
+  previewBytes += blob.size;
+  previews.set(key, blob);
+}
+
+function startPreviews() {
+  while (concurrentPreviews < maxConcurrentPreviews && queued.length) queued.shift()!();
+}
+
+/** Loads a preview once, sharing its pending request and skipping queued work from rows that have gone away. */
+export function attachmentPreview(file: AttachmentRef, signal?: AbortSignal) {
   const type = mediaType(file.name) ?? audioType(file.name);
   if (!type) return Promise.reject(new Error(t("errors.invalidAttachment")));
+  if (signal?.aborted) return Promise.reject(signal.reason);
   const key = `${file.source.key} ${file.index}`;
   const cached = previews.get(key);
   if (cached) {
     previews.delete(key);
     previews.set(key, cached);
-    return cached;
+    return Promise.resolve(cached);
   }
-  const blob = file.source.bytes(file.index).then((bytes) => new Blob([bytes], { type }));
-  blob.catch(() => { if (previews.get(key) === blob) previews.delete(key); });
-  while (previews.size >= previewLimit) previews.delete(previews.keys().next().value!);
-  previews.set(key, blob);
-  return blob;
+  let download = downloading.get(key);
+  if (!download) {
+    const readers = new Set<AbortSignal | undefined>();
+    const result = new Promise<Blob>((resolve, reject) => {
+      queued.push(() => {
+        if (![...readers].some((reader) => !reader?.aborted)) {
+          downloading.delete(key);
+          reject(new DOMException("Preview no longer in view", "AbortError"));
+          return;
+        }
+        concurrentPreviews++;
+        Promise.resolve().then(() => file.source.bytes(file.index)).then((bytes) => {
+          const blob = new Blob([bytes], { type });
+          rememberPreview(key, blob);
+          resolve(blob);
+        }).catch(reject).finally(() => {
+          downloading.delete(key);
+          concurrentPreviews--;
+          startPreviews();
+        });
+      });
+    });
+    download = { result, readers };
+    downloading.set(key, download);
+  }
+  download.readers.add(signal);
+  startPreviews();
+  return download.result;
 }

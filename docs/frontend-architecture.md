@@ -79,12 +79,13 @@ media signaling for the renderer, which uses `mediasoup-client` for voice, camer
 and screen sharing. Electron supplies microphone and camera permissions and the
 screen or window picker.
 
-Enhanced noise suppression in Audio settings runs DeepFilterNet3 on the
+Enhanced noise suppression in Audio settings runs FastEnhancer Base on the
 microphone before voice activity detection and the noise gate. Electron bundles
-the 34 MB [WASM model and licences](../frontend/electron/vendor/deepfilternet/)
-with the main process. The renderer requests it on demand and compiles it for
-the `korero-deep-filter` audio worklet. If the filter fails, capture falls back
-to Chromium's noise suppression.
+the 450 KB [48 kHz ONNX model](../frontend/electron/vendor/fastenhancer/). A
+dedicated worker runs the model with the app's bundled ONNX Runtime WebAssembly.
+The audio worklet exchanges 512-sample mono frames with the worker and applies a
+fixed three-hop delay of 32 ms. Capture restores Chromium noise suppression on
+initialization failure or sustained missed audio deadlines.
 
 Install Bun 1.4.5 and Node.js 22.12 or newer.
 If you previously selected individual audio devices, choose them again in Audio

@@ -14,7 +14,7 @@
   const channel = $derived(snapshot?.channels.find(({ id }) => id === snapshot.channelId));
   const members = $derived(snapshot?.members ?? []);
   const own = $derived(members.find(({ connectionId }) => connectionId === snapshot?.connectionId));
-  const speakers = $derived(members.filter((member) => memberSpeaking(member, view)));
+  const speakers = $derived(members.filter((member) => memberSpeaking(member, snapshot?.channelId ?? "", view)));
   // Profile pictures are cached for the focused server only; other servers show initials.
   const pictures = $derived(origin === workspace.serverOrigin);
 </script>

@@ -39,6 +39,33 @@ test("playback anchors preserve position on rate changes and advance after a ver
   expect(state).toMatchObject({ current: 2, generation: 2, position: 0, rate: 1, status: "playing" });
 });
 
+test("Watch Party enables SponsorBlock by default and only the active controller can skip a current segment", () => {
+  const rules = watchParty({ social_participants: 4, watch_queue: 2, watch_url_bytes: 512 });
+  const alice = { seat: 0, accountId: "alice", displayName: "Alice" };
+  const bob = { seat: 1, accountId: "bob", displayName: "Bob" };
+  const access = { organiserId: "alice", controllerId: "alice", administer: true };
+  let state = rules.create(rules.validateSettings({ controls: "everyone" }), [alice, bob], createContext(1000));
+  function act(action: unknown, now: number, player = alice) {
+    state = rules.onAction(state, rules.validateAction(action), player, createContext(now),
+      { ...access, administer: player === alice });
+  }
+  const skip = { type: "skipSponsor", generation: 1, seekRevision: 0, start: 3, end: 20 };
+  expect(state.skipSponsors).toBe(true);
+  act({ type: "add", url: "https://youtu.be/M7lc1UVf-VE" }, 1000);
+  act({ type: "play", generation: 1 }, 1000);
+  expect(() => act(skip, 4000, bob)).toThrow("Operation not permitted");
+  act(skip, 1500);
+  expect(state.seekRevision).toBe(0);
+  act(skip, 4000);
+  expect(state).toMatchObject({ position: 20, status: "playing", seekRevision: 1 });
+  act({ type: "seek", generation: 1, position: 3 }, 4100);
+  act(skip, 4200);
+  expect(state).toMatchObject({ position: 3, seekRevision: 2 });
+  act({ type: "sponsorBlock", enabled: false }, 4300);
+  act({ ...skip, seekRevision: 2 }, 4400);
+  expect(state).toMatchObject({ position: 3, seekRevision: 2, skipSponsors: false });
+});
+
 test("whiteboard snapshots page past a single realtime response; pages remain stable as edits arrive", () => {
   const limits = { board_objects: 4, board_points: 8192, board_bytes: 2_000_000, board_history: 8, board_action_bytes: 8192 };
   let board = createBoard(drawingSettings({}));

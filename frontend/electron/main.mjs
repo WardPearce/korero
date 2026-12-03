@@ -9,8 +9,8 @@ import { createUpdater } from "./updater.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const dist = resolve(directory, "../dist");
-// Kept out of `dist` so mobile builds do not carry the 34 MB model.
-const deepFilterModel = new URL("./vendor/deepfilternet/df_bg.wasm", import.meta.url);
+// Ship the enhanced noise suppression model in the desktop app.
+const suppressionModel = new URL("./vendor/fastenhancer/fastenhancer_b.onnx", import.meta.url);
 const development = !app.isPackaged && process.argv.includes("--dev");
 const appUrl = development ? "http://127.0.0.1:1420/" : "korero://app/";
 const devProfile = development ? (process.env.KORERO_DEV_PROFILE || process.argv.find((a) => a.startsWith("--profile="))?.slice("--profile=".length) || process.argv[process.argv.indexOf("--profile") + 1]) : undefined;
@@ -86,7 +86,13 @@ async function hostedAccountRequest(args) {
 }
 
 function sendToWindow(event, payload) {
-  if (window && !window.webContents.isDestroyed()) window.webContents.send(event, payload);
+  const contents = window?.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  if (event === "korero:state" && Object.hasOwn(payload.changes, "snapshot")) {
+    const throttle = !desktop.hasActiveVoice;
+    if (contents.getBackgroundThrottling() !== throttle) contents.setBackgroundThrottling(throttle);
+  }
+  contents.send(event, payload);
 }
 
 const pendingCaptures = new Map();
@@ -211,7 +217,8 @@ function openWindow(bounds) {
     // Windows and Linux render their own top bar; macOS keeps the native traffic lights.
     ...(nativeTitleBar || process.platform === "darwin" ? {} : { frame: false }),
     webPreferences: {
-      backgroundThrottling: false,
+      // Active voice relies on timely push-to-talk leases and media control timers.
+      backgroundThrottling: !desktop?.hasActiveVoice,
       preload: join(directory, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -226,7 +233,7 @@ function openWindow(bounds) {
   let lastFullscreenPointer = -Infinity;
   contents.on("enter-html-full-screen", () => { htmlFullscreen = true; });
   contents.on("leave-html-full-screen", () => { htmlFullscreen = false; });
-  // Renderer pointer events stop at embedded players. Forward fullscreen activity without pointer coordinates.
+  // Pointer motion inside a cross-origin iframe never reaches the renderer's player controls.
   contents.on("before-mouse-event", (_event, mouse) => {
     if (!htmlFullscreen || mouse.type !== "mouseMove") return;
     const now = performance.now();
@@ -314,7 +321,7 @@ else {
           case "application_audio_start": return await applicationAudio.start(args.applications);
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
-          case "deep_filter_model": return await readFile(deepFilterModel);
+          case "noise_suppression_model": return await readFile(suppressionModel);
           case "hosted_account_request": return await hostedAccountRequest(args);
           case "update_state": return updates.getState();
           case "update_check": return await updates.check();

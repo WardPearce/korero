@@ -1,5 +1,146 @@
 # Noise suppression research
 
+## 2026-12-03 update — replacing DeepFilterNet3
+
+Korero's previous opt-in desktop suppressor was DeepFilterNet3. The desktop voice
+context runs at 48 kHz, and the renderer compiles the bundled 34.1 MB WASM module
+and sends it to an AudioWorklet ahead of voice activity detection and gating.
+The worklet adds 448 samples (9.3 ms) of buffering, and the original model paper
+reports 40 ms of algorithmic latency. Chromium suppression is available when the
+neural filter fails. [Desktop context](../frontend/src/lib/media/desktop-voice.ts),
+[filter loading](https://github.com/WardPearce/korero/blob/bf4e39bfc51712d9de0f0fc05d02bd5a3cdb4a6a/frontend/src/lib/media/desktop-audio.ts),
+[worklet](https://github.com/WardPearce/korero/blob/bf4e39bfc51712d9de0f0fc05d02bd5a3cdb4a6a/frontend/src/lib/media/deep-filter-processor.js),
+[voice graph](../frontend/src/lib/media/web-voice.ts),
+[bundled build](https://github.com/WardPearce/korero/tree/bf4e39bfc51712d9de0f0fc05d02bd5a3cdb4a6a/frontend/electron/vendor/deepfilternet),
+[DeepFilterNet3 paper](https://arxiv.org/pdf/2305.08227).
+
+### Korero's replacement
+
+Korero uses FastEnhancer Base for enhanced desktop suppression. The official
+450 KB ONNX model replaces the 34.1 MB DeepFilterNet3 WASM module. Inference runs
+in a dedicated worker using the WASM runtime already shipped for Kokoro. The
+model delays output by 512 samples, and Korero budgets two hops for delivering
+processed frames, for a total of 1,536 samples (32 ms) before activity detection.
+The prior bundled processor delayed the measured clips by 1,888 samples (39.3
+ms), including worklet buffering. [Model provenance](../frontend/electron/vendor/fastenhancer/README.md),
+[worker](../frontend/src/lib/media/noise-suppression.worker.ts),
+[worklet](../frontend/src/lib/media/noise-suppression-processor.js).
+
+An offline comparison used 27 matched 48 kHz test pairs from two speakers in
+VoiceBank+DEMAND. The sample included the first 11 pairs in archive order and
+eight additional pairs per speaker drawn with Python's `Random(12)` from sorted
+names. Each utterance started with fresh model state. DeepFilterNet3 ran through
+Korero's previous worklet in 128-sample blocks. FastEnhancer ran one frame at a
+time with single-threaded ONNX Runtime WebAssembly. Outputs were aligned by
+cross-correlation before scoring. PESQ-WB was measured after resampling to 16
+kHz. [Edinburgh test set](https://datashare.ed.ac.uk/handle/10283/2791),
+[FastEnhancer 48 kHz models](https://github.com/aask1357/fastenhancer/releases/tag/onnx-48khz-v1).
+
+| Filter | PESQ-WB | STOI | SI-SDR (dB) | p99 processing call on Ryzen 7 7800X3D |
+| --- | ---: | ---: | ---: | ---: |
+| Noisy input | 2.09 | 0.930 | 9.26 | |
+| Previous DeepFilterNet3, 100 dB limit | 2.20 | 0.862 | 8.66 | 0.76 ms |
+| DeepFilterNet3, 25 dB limit | 2.40 | 0.882 | 9.14 | 0.75 ms |
+| FastEnhancer Base | 2.96 | 0.951 | 18.10 | 1.78 ms |
+| FastEnhancer Small | 3.04 | 0.952 | 18.30 | 2.69 ms |
+
+Base uses less CPU than Small and fits the worker's 10.67 ms scheduling budget
+on the test host. These are objective scores on a limited sample and timings
+from a single machine. Real microphone recordings and load tests on slower
+desktops would give a better estimate of perceived quality and underruns.
+
+### Other candidates
+
+**FastEnhancer Base at 48 kHz** is the first candidate to try for lower delay and
+size. Its 512-sample hop (10.67 ms) fits four 128-sample render quanta. The
+authors publish a 450 KB ONNX export and report a single-thread native real-time
+factor of 0.026 on an Apple M5. The independent `fastenhancer-web` 0.1.1 package
+includes a SIMD AudioWorklet and embedded weights. Its README reports 1.63 ms median and
+1.89 ms p99 per Base frame and a 391 KB gzip footprint for Base. Its Small
+variant reports 4.77 ms p99, so a single synchronous inference can exceed a
+2.67 ms render quantum at 48 kHz. These are different timing environments from
+Korero. The upstream paper's quality tables use 16 kHz checkpoints, and no
+matched native 48 kHz comparison against Korero's model was found for Base.
+Both projects identify their code as MIT. The FastEnhancer ONNX release has no
+separate weights licence statement, and the Web package's linked GitHub repo
+returned 404. The published Web package contains compiled WASM and JavaScript.
+Korero uses the ONNX model from the upstream MIT repository's release and
+includes its licence notice.
+[FastEnhancer model profiles](https://github.com/aask1357/fastenhancer#48khz),
+[48 kHz weights](https://github.com/aask1357/fastenhancer/releases/tag/onnx-48khz-v1),
+[upstream licence](https://github.com/aask1357/fastenhancer/blob/main/LICENSE),
+[Web package metadata](https://registry.npmjs.org/fastenhancer-web/0.1.1),
+[published package README](https://cdn.jsdelivr.net/npm/fastenhancer-web@0.1.1/README.md),
+[Web Audio render size](https://www.w3.org/TR/webaudio-1.1/#enumdef-audiocontextrendersizecategory).
+
+**GigaEdge Enhance `hybrid48`** is the easiest candidate to try with a supported
+Web SDK. GigaEdge ships the SDK and pretrained models under MIT. Its AudioWorklet
+sends audio to an ONNX Runtime WASM Worker using `MessageChannel` when shared
+memory is unavailable. The model has 16 ms of output alignment delay. The
+version 1.0.0 SDK also starts with 64 ms of output buffering and can increase it
+in 32 ms steps. In the authors' one-thread headless Chromium file benchmark,
+hybrid inference plus associated DSP and copies took 3.81 ms median and 5.81 ms
+p99 per 16 ms of audio. On EARS–WHAM v2,
+`hybrid48` scored 1.90 PESQ-WB and 2.93 DNSMOS OVRL. DPDFNet2 HR scored 2.21
+and 2.99, respectively. DeepFilterNet3 was absent from the comparison. The
+23.7 MB compressed Web SDK archive includes all three models. The SDK accepts
+local model data and allows Korero to keep its existing echo cancellation and
+gain control. [GigaEdge paper, §§4–6](https://arxiv.org/html/2611.13243v4),
+[version 1.0.0 Web SDK](https://raw.githubusercontent.com/salute-developers/giga-edge-enhance/v1.0.0/web/packages/web-sdk/README.md),
+[release](https://github.com/salute-developers/giga-edge-enhance/releases/tag/v1.0.0),
+[SDK licence](https://github.com/salute-developers/giga-edge-enhance/blob/v1.0.0/LICENSE.txt),
+[model licence](https://huggingface.co/ai-sage/GigaEdge-Enhance#license).
+
+**DPDFNet2 HR** has full-band quality measurements alongside DeepFilterNet3.
+Ceva publishes Apache-2.0 weights, including a 10 MB ONNX model, and sherpa-onnx
+exposes stateful native inference at 48 kHz. The model alignment delay reported in the GigaEdge
+comparison is 40 ms. In WorkAdventure's 50-clip VoiceBank+DEMAND experiment,
+DeepFilterNet3 scored 3.22 PESQ-WB against 3.13 for DPDFNet2 HR and 3.02 for
+DPDFNet8 HR. The 8–24 kHz log-spectral distances were 8.9, 16.2 and 17.7 dB,
+respectively (lower is better). Both DPDFNet variants had higher DNSMOS OVRL
+than DeepFilterNet3 on the experiment's three real clips, which were 16 kHz
+recordings. The DPDFNet2 HR native run used 20% of the audio duration on one M4
+core, and WorkAdventure did not complete a browser port. The headline DPDFNet
+paper results use the models trained on 16 kHz speech. [Ceva model card](https://huggingface.co/Ceva-IP/DPDFNet),
+[DPDFNet paper](https://arxiv.org/html/2512.16420v3),
+[streaming runtime](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html),
+[WorkAdventure experiment](https://github.com/workadventure/noise-suppression/blob/main/docs/experiments/fullband-denoisers/README.md),
+[delay measurement](https://arxiv.org/html/2611.13243v4#S5.SS1).
+
+**Inworld Voice Isolator realtime** is a reference for speech preservation.
+Inworld's private full-band VIBE evaluation scores it at 0.718, ahead of streaming
+DeepFilterNet3 (0.510) and FastEnhancer-L (0.589). Inworld explicitly licenses
+both code and weights under Apache-2.0. The model has 58.2 million parameters,
+a 233 MB checkpoint and 63 ms of model latency with the default 20 ms of
+look-ahead. The official runtime is PyTorch. A community ONNX export measured
+9.3 times real time on its CPU path at 40 ms pushes, and needed 80 ms pushes to
+keep up on a laptop RTX 3080 on average. Use it as a listening reference when
+testing speech preservation. [Inworld benchmark](https://inworld.ai/blog/introducing-voice-isolator),
+[official model card](https://huggingface.co/inworld/voice-isolator),
+[checkpoint size](https://huggingface.co/inworld/voice-isolator/tree/main),
+[ONNX export benchmark](https://huggingface.co/moonbox-dev/voice-isolator-realtime-ONNX).
+
+RNNoise remains the lightweight 48 kHz comparison with shipping AudioWorklet
+examples. RNNoise 0.2 scored 1.53 PESQ-WB and 2.81 DNSMOS OVRL in GigaEdge's
+EARS–WHAM v2 test. The GTCRN WASM port runs a 16 kHz model even when it accepts
+48 kHz input, so it reduces the voice bandwidth to 8 kHz. [RNNoise worklet](https://github.com/jitsi/rnnoise#usage),
+[GigaEdge paper, Table 3](https://arxiv.org/html/2611.13243v4#S6.SS1),
+[GTCRN WASM](https://github.com/sapphi-red/gtcrn-wasm).
+
+Use the previous DeepFilterNet3 build as the control in a blind listening test
+against FastEnhancer Base and the GigaEdge hybrid. Include a DeepFilterNet3
+render with a 25 dB attenuation limit. Korero previously used 100 dB (unlimited),
+and WorkAdventure heard pumping and dropouts on its restaurant recording with
+that setting. Its trials with 12–30 dB limits eliminated gaps after start-up.
+Compare quiet speech, first syllables after a pause, keyboard, fan, room reverb
+and nearby voices. Measure the delay from worklet input to output and count
+dropouts with screen sharing active on a low-end desktop client. A replacement
+for sound quality should win the listening test and keep its audio deadlines.
+[Korero attenuation setting](https://github.com/WardPearce/korero/blob/bf4e39bfc51712d9de0f0fc05d02bd5a3cdb4a6a/frontend/src/lib/media/desktop-audio.ts),
+[WorkAdventure listening experiment](https://github.com/workadventure/noise-suppression/blob/main/docs/experiments/fullband-denoisers/README.md#attenuation-limit-required).
+
+## Original evaluation
+
 Research date: 2026-11-29. This note compares ML noise suppressors that can run
 in the Electron renderer and mobile WebViews through WebAssembly. Every claim links
 to a primary source: upstream repositories, published packages, papers or specs.

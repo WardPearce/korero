@@ -76,6 +76,19 @@ async function send(page: Page, text: string, direct = false) {
   await until(() => box.evaluate((element) => element === document.activeElement), Boolean);
 }
 
+async function verifyOlderHistory(log: ReturnType<typeof channelLog>, oldest: string, latest: string) {
+  const older = log.getByText(oldest, { exact: true });
+  assert.equal(await older.count(), 0);
+  assert.ok(await log.getByText(latest, { exact: true }).isVisible());
+  await log.evaluate((element) => { element.scrollTop = 0; });
+  await until(() => log.evaluate((element) => element.scrollTop), (top) => top > 0);
+  await log.evaluate((element) => { element.scrollTop = 0; });
+  await older.waitFor();
+  assert.equal(await log.getByText(latest, { exact: true }).count(), 0, "Offscreen history must be unmounted");
+  await log.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await log.getByText(latest, { exact: true }).waitFor();
+}
+
 async function edit(page: Page, text: string, next: string, direct = false) {
   const log = direct ? directLog(page) : channelLog(page);
   await log.getByText(text, { exact: true }).click({ button: "right" });
@@ -160,10 +173,30 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   console.log("PASS collaborative Whiteboard creation, editing existing text, participant undo and reopening");
 
   const mediaRequests: string[] = [];
+  const sponsorRequests: Page[] = [];
   for (const page of [alice, bob]) {
+    await page.route(/^https:\/\/sponsor\.ajay\.app\/api\/skipSegments\?/, (route) => {
+      sponsorRequests.push(page);
+      const { searchParams } = new URL(route.request().url());
+      assert.equal(searchParams.get("categories"), '["sponsor"]');
+      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
+        json: searchParams.get("videoID") === "M7lc1UVf-VE"
+          ? [{ UUID: "test-sponsor", category: "sponsor", segment: [3, 18], videoDuration: 120 }]
+          : [] });
+    });
     await page.route("https://www.youtube-nocookie.com/embed/**", (route) => {
-      mediaRequests.push(route.request().url());
-      return route.fulfill({ contentType: "text/html", body: "<title>Test video</title>" });
+      const url = route.request().url();
+      mediaRequests.push(url);
+      return route.fulfill({ contentType: "text/html", body: new URL(url).searchParams.get("controls") === "0"
+        ? "<title>Test video</title>"
+        : `<title>Test video</title>
+          <div style="position:absolute;bottom:4px;right:8px">
+            <button onclick="document.querySelector('details').open = true">YouTube settings</button>
+            <details><summary>Settings</summary>
+              <button onclick="this.textContent = 'Captions selected'">Captions</button>
+              <button onclick="this.textContent = 'Quality selected'">Quality</button>
+            </details>
+          </div>` });
     });
     await page.route("https://www.youtube.com/iframe_api", (route) => route.fulfill({
       contentType: "application/javascript",
@@ -173,23 +206,31 @@ async function verifySocialActivities(alice: Page, bob: Page) {
           this.position = 0;
           this.state = 2;
           this.rate = 1;
+          this.volume = 100;
+          this.muted = false;
+          this.listeners = new Map();
           queueMicrotask(events.onReady);
         }
+        addEventListener(type, listener) { this.listeners.set(type, listener); }
+        emit(type, data) { this.listeners.get(type)?.({ data }); }
         getCurrentTime() { return this.position + (this.state === 1 ? (performance.now() - this.anchor) / 1000 : 0); }
         getDuration() { return 120; }
+        getVideoLoadedFraction() { return 1; }
         getPlayerState() { return this.state; }
         getPlaybackRate() { return this.rate; }
         getAvailablePlaybackRates() { return [1, 2]; }
         seekTo(position) { this.position = position; this.anchor = performance.now(); }
-        playVideo() { this.state = 1; this.anchor = performance.now(); }
-        pauseVideo() { this.position = this.getCurrentTime(); this.state = 2; }
-        setPlaybackRate(rate) { this.rate = rate; }
-        setVolume() {}
-        mute() {}
-        unMute() {}
+        getOption() {}
+        playVideo() { this.state = 1; this.anchor = performance.now(); this.emit("onStateChange", 1); }
+        pauseVideo() { this.position = this.getCurrentTime(); this.state = 2; this.emit("onStateChange", 2); }
+        setPlaybackRate(rate) { this.rate = rate; this.frame.dataset.rate = String(rate); this.emit("onPlaybackRateChange"); }
+        getVolume() { return this.volume; }
+        setVolume(volume) { this.volume = volume; this.frame.dataset.volume = String(volume); this.emit("onVolumeChange"); }
+        isMuted() { return this.muted; }
+        mute() { this.muted = true; this.emit("onVolumeChange"); }
+        unMute() { this.muted = false; this.emit("onVolumeChange"); }
         destroy() { this.frame.remove(); }
-      } };
-      window.onYouTubeIframeAPIReady();`,
+      }, ready(callback) { callback(); } };`,
     }));
   }
   await exactButton(alice, "Activities").click();
@@ -202,32 +243,91 @@ async function verifySocialActivities(alice: Page, bob: Page) {
   await exactButton(alice, "Pause").waitFor();
   await exactButton(bob, "Open activity").click();
   await exactButton(bob, "Join activity").click();
-  await bob.getByText("In sync", { exact: true }).waitFor();
   assert.equal(await exactButton(bob, "Pause").isEnabled(), false);
   assert.equal(mediaRequests.length, 2);
-  assert.ok(mediaRequests.every((url) => new URL(url).searchParams.get("controls") === "0"));
+  assert.ok(mediaRequests.every((url) => {
+    const params = new URL(url).searchParams;
+    return params.get("controls") !== "0" && params.get("fs") === "0";
+  }));
   const scrubber = alice.getByRole("slider", { name: "Seek" });
-  assert.match((await scrubber.getAttribute("aria-valuetext")) ?? "", /^0:\d{2} of 2:00$/);
-  await exactButton(alice, "YouTube captions and quality controls").click();
-  await until(() => mediaRequests.some((url) => new URL(url).searchParams.get("controls") === "1"), Boolean);
+  const observerScrubber = bob.getByRole("slider", { name: "Seek" });
+  const seekTime = async (slider: typeof scrubber) => Number(await slider.getAttribute("aria-valuenow"));
+  await until(() => seekTime(observerScrubber), (time) => time >= 18);
+  await until(async () => Math.abs(await seekTime(scrubber) - await seekTime(observerScrubber)), (drift) => drift < 1);
+  assert.equal(sponsorRequests.length, 1);
+  assert.ok(sponsorRequests[0] === alice);
+  assert.match((await scrubber.getAttribute("aria-valuetext")) ?? "", /of 2 minutes/);
+  assert.ok(await observerScrubber.isDisabled());
+  assert.equal(await alice.locator("video-neutral-skin media-pip-button").isVisible(), false);
+  assert.equal(await alice.locator("video-neutral-skin media-captions-button").isVisible(), false);
+  await exactButton(alice, "Settings").click();
+  await alice.getByRole("menuitem", { name: /^Speed/ }).click();
+  await alice.locator('media-playback-rate-radio-group [data-rate="2"]').click();
+  await until(() => bob.locator("watch-party-player iframe").getAttribute("data-rate"), (rate) => rate === "2");
+  await alice.locator("video-neutral-skin media-container").press("Escape");
+  await alice.locator("video-neutral-skin media-container").press("ArrowDown");
+  await until(() => alice.evaluate(() => localStorage.getItem("korero-watch-volume")), (value) => Number(value) === 0.95);
+  assert.equal(await bob.evaluate(() => localStorage.getItem("korero-watch-volume")), null);
+  await until(() => alice.locator("watch-party-player iframe").getAttribute("data-volume"), (volume) => volume === "95");
+  const embedded = alice.frameLocator("watch-party-player iframe");
+  await embedded.getByRole("button", { name: "YouTube settings" }).click();
+  await embedded.getByRole("button", { name: "Captions", exact: true }).click();
+  await embedded.getByRole("button", { name: "Quality", exact: true }).click();
+  await embedded.getByRole("button", { name: "Captions selected" }).waitFor();
+  await embedded.getByRole("button", { name: "Quality selected" }).waitFor();
+  assert.equal(mediaRequests.length, 2, "YouTube settings must stay available without reloading playback");
+  for (const label of ["Previous video", "Skip to next video", "Resynchronise"]) {
+    assert.ok(await exactButton(alice, label).evaluate((button) => !!button.assignedSlot?.closest("media-controls-content")),
+      `${label} belongs in the Video.js control bar`);
+  }
   await exactButton(alice, "Pause").click();
   await exactButton(bob, "Play").waitFor();
-  await exactButton(alice, "Fullscreen").click();
+  await until(() => scrubber.isEnabled(), Boolean);
+  const rail = (await alice.locator("media-time-slider").boundingBox())!;
+  await alice.mouse.move(rail.x + rail.width * 0.5125, rail.y + rail.height / 2);
+  await alice.locator(".media-time-slider-value").getByText("1:01", { exact: true }).waitFor();
+  await alice.mouse.down();
+  await alice.mouse.move(rail.x + rail.width * 0.7625, rail.y + rail.height / 2);
+  await alice.locator(".media-time-slider-value").getByText("1:31", { exact: true }).waitFor();
+  assert.ok(await seekTime(observerScrubber) < 60);
+  await alice.mouse.up();
+  await until(() => seekTime(observerScrubber), (time) => time >= 91 && time < 92);
+  await scrubber.press("Home");
+  await until(() => seekTime(observerScrubber), (time) => time === 0);
+  const queue = alice.locator(".watch-workspace .queue");
+  if (!await queue.evaluate((element: HTMLDetailsElement) => element.open)) await queue.locator("summary").click();
+  const skipSponsors = queue.getByRole("checkbox", { name: "Skip sponsors for everyone" });
+  assert.ok(await skipSponsors.isChecked());
+  await skipSponsors.click();
+  await until(() => skipSponsors.isChecked(), (checked) => !checked);
+  await alice.getByRole("textbox", { name: "YouTube or HTTPS video URL" }).fill("https://youtu.be/dQw4w9WgXcQ");
+  await exactButton(alice, "Add video").click();
+  await until(() => exactButton(alice, "Skip to next video").isEnabled(), Boolean);
+  assert.ok(await exactButton(bob, "Skip to next video").isDisabled());
+  await exactButton(alice, "Enter fullscreen").click();
   await exactButton(alice, "Exit fullscreen").waitFor();
   const player = alice.getByRole("region", { name: "Shared video", exact: true });
-  const panel = player.locator(".player-panel");
+  const panel = player.locator("media-controls-content");
   const screen = player.locator(".screen");
   const height = (locator: typeof panel) => locator.evaluate((element) => element.getBoundingClientRect().height);
   const playingHeight = await height(screen);
-  await panel.waitFor({ state: "detached" });
-  assert.ok(await height(screen) > playingHeight + 20, "The video should reclaim the fullscreen bar's space");
-  const reveal = (await player.locator(".fullscreen-reveal").boundingBox())!;
-  await alice.mouse.move(reveal.x + reveal.width / 2, reveal.y + reveal.height / 2);
-  await panel.waitFor({ state: "visible" });
+  await exactButton(alice, "Play").click();
+  await alice.mouse.move(1, 1);
+  const controlsOpacity = () => panel.evaluate((element) => getComputedStyle(element).opacity);
+  await until(controlsOpacity, (opacity) => opacity === "0");
+  assert.equal(await height(screen), playingHeight, "YouTube fullscreen must keep the video and controls in place");
+  const bounds = (await screen.boundingBox())!;
+  await alice.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height + 10);
+  await until(controlsOpacity, (opacity) => opacity === "1");
+  const position = await until(() => seekTime(observerScrubber), (time) => time >= 4);
+  assert.ok(position < 18, "Turning SponsorBlock off should let the party watch the sponsor");
+  await exactButton(alice, "Skip to next video").click();
+  await bob.getByRole("heading", { name: /dQw4w9WgXcQ/ }).waitFor();
+  await exactButton(alice, "Exit fullscreen").waitFor();
+  assert.ok(await exactButton(alice, "Previous video").isEnabled());
   await exactButton(alice, "Exit fullscreen").click();
-  await exactButton(alice, "Fullscreen").waitFor();
-  console.log("PASS fullscreen playback controls hide on idle and return on pointer movement");
-  console.log("PASS Watch Party automatically loads the video, synchronises late joins, and keeps controller permissions");
+  await exactButton(alice, "Enter fullscreen").waitFor();
+  console.log("PASS Watch Party syncs playback and hides and restores the docked YouTube controls");
 }
 
 try {
@@ -357,7 +457,13 @@ try {
   await pinRow("Second pinned message").waitFor();
   await setPin("Second pinned message", false);
   await pinRow("Second pinned message").waitFor({ state: "hidden" });
+  await exactButton(alice, "Pinned messages").click();
+  await alice.getByRole("dialog", { name: "Pinned messages" }).getByRole("listitem").filter({ hasText: "First pinned message" })
+    .getByRole("button", { name: "Jump", exact: true }).click();
   await remove(alice, "First pinned message");
+  const aliceLatest = exactButton(alice, "Back to latest");
+  if (await aliceLatest.isVisible()) await aliceLatest.click();
+  await channelLog(alice).evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await pins.getByText("This channel doesn't have any pinned messages… yet.", { exact: true }).waitFor();
   await bob.keyboard.press("Escape");
   console.log("PASS multiple channel pins, a channel reader's jump to old history, and live unpin and deletion");
@@ -379,11 +485,7 @@ try {
   await bob.reload();
   const log = channelLog(bob);
   await log.getByText("Second pinned message", { exact: true }).waitFor();
-  const oldestChannelMessage = log.getByText("History message 1", { exact: true });
-  assert.equal(await oldestChannelMessage.count(), 0);
-  await log.evaluate((element) => { element.scrollTop = 0; });
-  await oldestChannelMessage.waitFor();
-  assert.ok(await log.evaluate((element) => element.scrollTop > 0), "Prepending channel history should preserve the viewport");
+  await verifyOlderHistory(log, "History message 1", "Second pinned message");
   console.log("PASS older channel messages load on scroll and preserve the viewport");
 
   await send(alice, "Reply target");
@@ -537,11 +639,7 @@ try {
 
   for (let index = 1; index <= 51; index++) await send(alice, `Direct history ${index}`, true);
   await directLog(bob).getByText("Direct history 51", { exact: true }).waitFor();
-  const oldestDirectMessage = directLog(bob).getByText("Direct history 1", { exact: true });
-  await oldestDirectMessage.waitFor({ state: "hidden" });
-  await directLog(bob).evaluate((element) => { element.scrollTop = 0; });
-  await oldestDirectMessage.waitFor();
-  assert.ok(await directLog(bob).evaluate((element) => element.scrollTop > 0), "Prepending direct history should preserve the viewport");
+  await verifyOlderHistory(directLog(bob), "Direct history 1", "Direct history 51");
   console.log("PASS older direct messages load on scroll and preserve the viewport");
 
   await bob.close();
@@ -651,11 +749,7 @@ try {
     await send(page, "SDK desktop mail");
     const desktopLog = channelLog(page);
     await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();
-    const oldestDesktopMessage = desktopLog.getByText("History message 1", { exact: true });
-    assert.equal(await oldestDesktopMessage.count(), 0);
-    await desktopLog.evaluate((element) => { element.scrollTop = 0; });
-    await oldestDesktopMessage.waitFor();
-    assert.ok(await desktopLog.evaluate((element) => element.scrollTop > 0), "Prepending desktop channel history should preserve the viewport");
+    await verifyOlderHistory(desktopLog, "History message 1", "SDK desktop mail");
     console.log("PASS older channel messages load on scroll through Electron IPC");
     await exactButton(page, "Pinned messages").click();
     await page.getByRole("dialog", { name: "Pinned messages" }).getByText("This channel doesn't have any pinned messages… yet.").waitFor();

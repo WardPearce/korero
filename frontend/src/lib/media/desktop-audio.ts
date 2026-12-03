@@ -1,19 +1,19 @@
 import { t } from "#lib/i18n";
 import { call, desktopApp } from "../connection/platform";
 import type { AudioPreferences } from "../preferences";
-import deepFilterUrl from "./deep-filter-processor.js?url&no-inline";
+import suppressionUrl from "./noise-suppression-processor.js?url&no-inline";
 import workletUrl from "./voice-processor.js?url&no-inline";
 
-export function usesDeepFilter(profile: AudioPreferences) {
+export function usesEnhancedSuppression(profile: AudioPreferences) {
   return desktopApp() && profile.noiseSuppression && profile.deepFilter;
 }
 
-/** `deepFilter` turns off the browser's noise suppression, which would otherwise run first. */
-export async function openMicrophone(profile: AudioPreferences, deepFilter = false) {
+/** Enhanced suppression takes the place of Chromium's suppressor in the capture graph. */
+export async function openMicrophone(profile: AudioPreferences, enhancedSuppression = false) {
   const constraints: MediaTrackConstraints = {
     channelCount: 1,
     echoCancellation: profile.echoCancellation,
-    noiseSuppression: profile.noiseSuppression && !deepFilter,
+    noiseSuppression: profile.noiseSuppression && !enhancedSuppression,
     autoGainControl: profile.automaticGain,
   };
   if (profile.input) {
@@ -42,34 +42,40 @@ function loadWorklet(audio: AudioContext, url: string) {
   return module;
 }
 
-let deepFilterModel: Promise<WebAssembly.Module> | undefined;
+let suppressionModel: Promise<Uint8Array> | undefined;
+const suppressionWorkers = new WeakMap<AudioWorkletNode, Worker>();
 
-/** Creates the DeepFilterNet3 node. The 34 MB model ships with the desktop app only, not in `dist`. */
-export async function deepFilterProcessor(audio: AudioContext) {
-  deepFilterModel ??= call<Uint8Array<ArrayBuffer>>("deep_filter_model").then((bytes) => WebAssembly.compile(bytes)).catch((error) => {
-    deepFilterModel = undefined;
+export async function enhancedSuppressionProcessor(audio: AudioContext) {
+  suppressionModel ??= call<Uint8Array>("noise_suppression_model").catch((error: unknown) => {
+    suppressionModel = undefined;
     throw error;
   });
-  const [module] = await Promise.all([deepFilterModel, loadWorklet(audio, deepFilterUrl)]);
-  const node = new AudioWorkletNode(audio, "korero-deep-filter", {
+  const [model] = await Promise.all([suppressionModel, loadWorklet(audio, suppressionUrl)]);
+  const node = new AudioWorkletNode(audio, "korero-noise-suppression", {
     channelCount: 1,
     channelCountMode: "explicit",
     outputChannelCount: [1],
-    // 100 dB leaves the attenuation unlimited.
-    processorOptions: { module, attenuationLimit: 100 },
   });
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
+    const worker = new Worker(new URL("./noise-suppression.worker.ts", import.meta.url), { type: "module" });
+    suppressionWorkers.set(node, worker);
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error(t("errors.deepFilterTimeout"))), 5000);
-      node.onprocessorerror = () => reject(new Error(t("errors.deepFilterFailed")));
+      const failed = () => reject(new Error(t("errors.enhancedSuppressionFailed")));
+      timeout = setTimeout(() => reject(new Error(t("errors.enhancedSuppressionTimeout"))), 5000);
+      node.onprocessorerror = failed;
+      worker.onerror = failed;
       node.port.onmessage = ({ data }: MessageEvent<{ type: "ready" } | { type: "error"; message: string }>) => {
         if (data.type === "ready") resolve();
         else reject(new Error(data.message));
       };
+      const { port1, port2 } = new MessageChannel();
+      node.port.postMessage(port1, [port1]);
+      worker.postMessage({ model, port: port2 }, [port2]);
     });
+    worker.onerror = () => node.dispatchEvent(new Event("processorerror"));
   } catch (error) {
-    disposeDeepFilter(node);
+    disposeEnhancedSuppression(node);
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -79,12 +85,14 @@ export async function deepFilterProcessor(audio: AudioContext) {
   return node;
 }
 
-export function disposeDeepFilter(node: AudioWorkletNode) {
+export function disposeEnhancedSuppression(node: AudioWorkletNode) {
   node.onprocessorerror = null;
   node.port.onmessage = null;
   node.disconnect();
   node.port.postMessage("dispose");
   node.port.close();
+  suppressionWorkers.get(node)?.terminate();
+  suppressionWorkers.delete(node);
 }
 
 export async function microphoneProcessor(audio: AudioContext, profile: AudioPreferences, whisper: boolean, reportActivity = false,

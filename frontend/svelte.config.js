@@ -9,7 +9,7 @@ export default {
     csp: {
       mode: "auto",
       directives: {
-        // DeepFilterNet compiles its bundled model. Watch Party loads the official IFrame API when it displays a YouTube source.
+        // On-device inference compiles WebAssembly. Watch Party loads the official IFrame API when it displays a YouTube source.
         "script-src": ["self", "wasm-unsafe-eval", "https://www.youtube.com/iframe_api", "https://www.youtube.com/s/player/", "https://s.ytimg.com/yts/"],
         "worker-src": ["self", "blob:"], // Tone.js creates a Blob worker for UI sounds.
         "object-src": ["none"],

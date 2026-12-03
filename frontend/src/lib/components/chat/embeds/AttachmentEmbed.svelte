@@ -5,7 +5,7 @@
   import { attachmentPreview, type AttachmentRef } from "#lib/chat/chat-attachments";
   import { getChatDisplay } from "#lib/chat/chat-display";
   import { mediaKind } from "#lib/chat/embeds";
-  import { announceEmbedSize } from "#lib/chat/follow-embeds";
+  import { nearChatViewport } from "#lib/chat/preview-viewport";
   import ImageEmbed from "./ImageEmbed.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
 
@@ -15,6 +15,7 @@
   const name = $derived(file.name);
   const kind = $derived(mediaKind(name));
   let requested = $state(false);
+  let nearby = $state(false);
   let url = $state<string>();
   let failed = $state(false);
   const showing = $derived(Boolean(kind) && (display.value.previewMedia || requested));
@@ -24,18 +25,20 @@
 
   // Keyed on the source and index: edits and reactions replace the message object without changing the file.
   $effect(() => {
-    if (!showing) return;
+    if (!showing || (!requested && !nearby)) return;
     void sourceKey;
+    const request = new AbortController();
     const ref = { source: untrack(() => file.source), index, name: untrack(() => file.name) };
     let current = true;
     let objectUrl: string | undefined;
     failed = false;
-    attachmentPreview(ref).then((blob) => {
+    attachmentPreview(ref, request.signal).then((blob) => {
       if (!current) return;
       objectUrl = URL.createObjectURL(blob);
       url = objectUrl;
     }, () => { if (current) failed = true; });
     return () => {
+      request.abort();
       current = false;
       url = undefined;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -44,7 +47,7 @@
 </script>
 
 {#if kind && !failed}
-  <div class="chat-attachment-preview" {@attach announceEmbedSize}>
+  <div class="chat-attachment-preview" {@attach (element) => nearChatViewport(element, () => { nearby = true; })}>
     {#if !showing}
       <button type="button" class="chat-embed-request" onclick={() => { requested = true; }}>
         <Image size={14} aria-hidden="true" />{$_(kind === "image" ? "chat.embed.showImage" : "chat.embed.showVideo")}

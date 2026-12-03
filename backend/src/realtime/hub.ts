@@ -139,20 +139,21 @@ export class Hub {
     const { id, displayName, role, roles, badge } = peer.account!;
     return { connectionId: peer.id, accountId: id, displayName, role, roles, badge,
       afk: peer.afk, afkMessage: peer.afk ? peer.afkMessage : "",
-      muted: peer.muted || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
+      muted: peer.muted || peer.deafened || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
       adminDeafened: peer.adminDeafened };
   }
 
-  /** A member as listed in the channel tree, with whether they are speaking. */
-  treeMember(peer: Peer, channelId: string) {
-    return { ...this.member(peer), speaking: this.media.isSpeaking(channelId, peer.id) };
+  /** A member as listed in the channel tree. Only viewers in the same channel learn whether they are speaking. */
+  treeMember(peer: Peer, channelId: string, viewer: Peer) {
+    return viewer.channelId === channelId
+      ? { ...this.member(peer), speaking: this.media.isSpeaking(channelId, peer.id) } : this.member(peer);
   }
 
   memberChanged(peer: Peer) {
     if (!peer.channelId) return;
     const channelId = peer.channelId;
     this.connections.broadcast(this.connections.memberships.get(channelId), "channel.userChanged", { channelId, ...this.member(peer) });
-    this.broadcastVisible(channelId, "channel.member", { channelId, ...this.treeMember(peer, channelId) });
+    this.broadcastVisible(channelId, "channel.member", { channelId, ...this.member(peer) });
   }
 
   /** Sends to every account that can see the channel in its tree. */
@@ -276,7 +277,7 @@ export class Hub {
     members.add(peer);
     this.connections.memberships.set(channel.id, members);
     audit(this.db, peer.account!.id, "voice.joined", channel.id, { channelName: channel.name });
-    this.broadcastVisible(channel.id, "channel.member", { channelId: channel.id, ...this.treeMember(peer, channel.id) });
+    this.broadcastVisible(channel.id, "channel.member", { channelId: channel.id, ...this.member(peer) });
     this.connections.broadcast(members, "channel.userJoined", { channelId: channel.id, ...this.member(peer) }, peer);
     for (const observer of this.observers) observer.voiceJoined?.(peer, channel);
   }

@@ -80,9 +80,8 @@ export class Realtime {
         const { connectionId, speaking } = payload as { connectionId: string; speaking: boolean };
         const speaker = hub.connections.connected.get(connectionId);
         if (speaking && speaker) speaker.lastActiveAt = Date.now();
-        hub.broadcastVisible(channelId, type, payload);
       }
-      else hub.connections.broadcast(hub.connections.memberships.get(channelId), type, payload);
+      hub.connections.broadcast(hub.connections.memberships.get(channelId), type, payload);
     };
     media.peerEvent = (peerId, type, payload) => {
       const peer = hub.connections.connected.get(peerId);

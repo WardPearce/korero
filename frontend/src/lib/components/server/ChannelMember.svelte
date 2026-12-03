@@ -27,7 +27,7 @@
     const id = displayedRoleId(snapshot?.roles, member);
     return id && roleName(snapshot?.roles, id, $_("roles.unknown"));
   });
-  const speaking = $derived(memberSpeaking(member, workspace.view));
+  const speaking = $derived(memberSpeaking(member, channel.id, workspace.view));
   const sharingScreen = $derived(snapshot?.channelId === channel.id &&
     snapshot.screens?.some(({ connectionId }) => connectionId === member.connectionId));
 

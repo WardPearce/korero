@@ -1,4 +1,4 @@
-import * as Tone from "tone";
+import type * as ToneTypes from "tone";
 import { parseCue, readCustomSounds, type BuiltInInstrument, type Cue, type Sound } from "./custom-sounds";
 import { getSoundFile } from "./preferences";
 import { defaultSoundSettings, fileLimits, readSoundSettings, sourceFor, type SoundSettings } from "./sound-settings";
@@ -44,13 +44,14 @@ const cues: Record<Sound, Cue> = {
 };
 
 type Voices = {
-  instruments: Record<Instrument, Tone.PolySynth>;
-  swish: Tone.NoiseSynth;
-  swishFilter: Tone.Filter;
+  tone: typeof ToneTypes;
+  instruments: Record<Instrument, ToneTypes.PolySynth>;
+  swish: ToneTypes.NoiseSynth;
+  swishFilter: ToneTypes.Filter;
   /** Where a custom cue's own synths connect, so they share the built-in filter, reverb and limiter. */
-  input: Tone.Filter;
+  input: ToneTypes.Filter;
   /** The master volume, which every sound and audio file passes through. */
-  master: Tone.Gain;
+  master: ToneTypes.Gain;
 };
 
 /** The built-in cue, for the custom sound editor to start from. */
@@ -111,7 +112,8 @@ export function forgetSoundFile(sound: Sound) {
 }
 
 /** Decodes an audio file; rejects if the browser can't play it. `data` is left intact. */
-export function decodeSoundFile(data: ArrayBuffer) {
+export async function decodeSoundFile(data: ArrayBuffer) {
+  const Tone = await loadTone();
   return Tone.getContext().decodeAudioData(data.slice(0));
 }
 
@@ -129,7 +131,14 @@ const repeatWindowMs = 90;
 const lastPlayed = new Map<Sound, number>();
 let voicesReady: Promise<Voices> | undefined;
 
+let loadedTone: typeof ToneTypes | undefined;
+
+async function loadTone() {
+  return loadedTone ??= await import("tone");
+}
+
 async function createVoices(): Promise<Voices> {
+  const Tone = await loadTone();
   await Tone.start();
   // The master volume can go above 1, so a last limiter keeps loud cues and files from clipping.
   const safety = new Tone.Limiter(-1).toDestination();
@@ -140,7 +149,7 @@ async function createVoices(): Promise<Voices> {
   const tone = new Tone.Filter({ type: "lowpass", frequency: 5200, rolloff: -12 }).connect(reverb);
   await reverb.ready;
 
-  const instruments: Record<Instrument, Tone.PolySynth> = {
+  const instruments: Record<Instrument, ToneTypes.PolySynth> = {
     bell: new Tone.PolySynth(Tone.FMSynth, {
       harmonicity: 3.01,
       modulationIndex: 1.6,
@@ -175,7 +184,7 @@ async function createVoices(): Promise<Voices> {
     volume: -24,
   }).connect(swishFilter);
 
-  return { instruments, swish, swishFilter, input: tone, master };
+  return { tone: Tone, instruments, swish, swishFilter, input: tone, master };
 }
 
 function loadVoices() {
@@ -189,14 +198,14 @@ function loadVoices() {
 /** How long a cue's own synths live after its last note ends, so their release tails can finish. */
 const customTailSeconds = 2.5;
 
-function schedule(cue: Cue, { instruments, swish, swishFilter, input }: Voices) {
+function schedule(cue: Cue, { tone: Tone, instruments, swish, swishFilter, input }: Voices) {
   const start = Tone.now() + 0.01;
-  const extra: Record<string, Tone.PolySynth> = {};
+  const extra: Record<string, ToneTypes.PolySynth> = {};
   try {
     for (const [name, { synth, options }] of Object.entries(cue.instruments ?? {})) {
       // `synth` is checked against a fixed list of Tone's monophonic synths by `parseCue`.
       const Voice = Tone[synth] as unknown as typeof Tone.Synth;
-      const poly = new Tone.PolySynth(Voice, options as Partial<Tone.SynthOptions> | undefined);
+      const poly = new Tone.PolySynth(Voice, options as Partial<ToneTypes.SynthOptions> | undefined);
       poly.maxPolyphony = 16;
       extra[name] = poly.connect(input);
     }
@@ -219,7 +228,7 @@ function schedule(cue: Cue, { instruments, swish, swishFilter, input }: Voices) 
   }
 }
 
-function playBuffer(buffer: AudioBuffer, { master }: Voices) {
+function playBuffer(buffer: AudioBuffer, { tone: Tone, master }: Voices) {
   const player = new Tone.Player(buffer).connect(master);
   const seconds = Math.min(buffer.duration, fileLimits.seconds);
   player.start(Tone.now() + 0.01, 0, seconds);
@@ -265,7 +274,7 @@ export interface SpeechPlayback { end: number; stop(): void }
  * so consecutive sentences can be queued back to back.
  */
 export async function playSpeech(samples: Float32Array, sampleRate: number, at = 0): Promise<SpeechPlayback> {
-  const { master } = await loadVoices();
+  const { tone: Tone, master } = await loadVoices();
   const buffer = Tone.getContext().createBuffer(1, samples.length, sampleRate);
   buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
   const player = new Tone.Player(buffer).connect(master);
@@ -290,7 +299,7 @@ export async function playSpeech(samples: Float32Array, sampleRate: number, at =
 }
 
 /** Tone's current time, for queueing speech. */
-export const audioNow = () => Tone.now();
+export const audioNow = () => loadedTone?.now() ?? 0;
 
 /** Plays `cue` straight away, for the custom sound editor. Resolves false if Tone rejects it. */
 export async function previewCue(cue: Cue) {

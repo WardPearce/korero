@@ -5,7 +5,7 @@
   import { attachmentPreview, type AttachmentRef } from "#lib/chat/chat-attachments";
   import { getChatDisplay } from "#lib/chat/chat-display";
   import type { MediaKind } from "#lib/chat/embeds";
-  import { announceEmbedSize } from "#lib/chat/follow-embeds";
+  import { nearChatViewport } from "#lib/chat/preview-viewport";
   import MediaViewer from "./MediaViewer.svelte";
 
   /** Images and videos sent together in one message, shown as a grid that opens a viewer. */
@@ -13,6 +13,7 @@
 
   const display = getChatDisplay();
   let requested = $state(false);
+  let nearby = $state(false);
   const showing = $derived(display.value.previewMedia || requested);
   let urls = $state<Record<number, string>>({});
   let failed = $state<Record<number, true>>({});
@@ -26,15 +27,16 @@
 
   // Keyed on the message's source: edits and reactions replace the message object without changing its files.
   $effect(() => {
-    if (!showing) return;
+    if (!showing || (!requested && !nearby)) return;
     void sourceKey;
+    const request = new AbortController();
     const list = untrack(() => files);
     let active = true;
     const made: string[] = [];
     urls = {};
     failed = {};
     for (const file of list) {
-      attachmentPreview(file).then((blob) => {
+      attachmentPreview(file, request.signal).then((blob) => {
         if (!active) return;
         const url = URL.createObjectURL(blob);
         made.push(url);
@@ -42,6 +44,7 @@
       }, () => { if (active) failed[file.index] = true; });
     }
     return () => {
+      request.abort();
       active = false;
       urls = {};
       for (const url of made) URL.revokeObjectURL(url);
@@ -59,7 +62,7 @@
 </script>
 
 {#if shown.length}
-  <div class="chat-gallery-wrap" {@attach announceEmbedSize}>
+  <div class="chat-gallery-wrap" {@attach (element) => nearChatViewport(element, () => { nearby = true; })}>
     {#if !showing}
       <button type="button" class="chat-embed-request" onclick={() => { requested = true; }}>
         <Image size={14} aria-hidden="true" />{$_("chat.embed.showGallery", { count: shown.length })}

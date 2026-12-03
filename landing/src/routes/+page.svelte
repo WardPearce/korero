@@ -9,6 +9,10 @@
 	import Headphones from '@lucide/svelte/icons/headphones';
 	import Italic from '@lucide/svelte/icons/italic';
 	import List from '@lucide/svelte/icons/list';
+	import ListOrdered from '@lucide/svelte/icons/list-ordered';
+	import Paperclip from '@lucide/svelte/icons/paperclip';
+	import SquareCode from '@lucide/svelte/icons/square-code';
+	import Sticker from '@lucide/svelte/icons/sticker';
 	import Mail from '@lucide/svelte/icons/mail';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import Mic from '@lucide/svelte/icons/mic';
@@ -39,7 +43,7 @@
 		{
 			title: 'Voice that feels like the same room',
 			body: 'Hop between channels and just talk. Let automatic voice activation decide when you are speaking, or use push-to-talk or toggle-to-talk with shortcuts that keep working while you are in a game. Noise suppression keeps the fan and the keyboard out of it. Whisper to another channel without leaving your own.',
-			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. DeepFilterNet3 noise suppression on desktop.'
+			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. FastEnhancer noise suppression on desktop.'
 		},
 		{
 			title: 'Show your screen and your face',
@@ -412,29 +416,34 @@
 							</div>
 						{/each}
 					</div>
-					<div class="border-t border-border bg-muted p-3">
-						<div class="rounded-lg border border-input bg-background">
-							<p class="px-3 py-3 text-muted-foreground">Message #Lobby</p>
-							<div
-								class="flex items-center gap-4 border-t border-border px-3 py-2 text-muted-foreground"
-							>
-								<Bold size={16} /><Italic size={16} /><Underline size={16} /><Strikethrough
-									size={16}
-								/><Code size={16} /><Quote size={16} class="max-sm:hidden" /><List
-									size={16}
-									class="max-sm:hidden"
-								/>
-								<span class="ml-auto flex gap-2">
-									<span class="grid size-9 place-items-center rounded-lg border border-border">
-										<Smile size={16} />
-									</span>
+					<div class="bg-card">
+						<p class="px-3 py-2.5 text-sm text-muted-foreground">Message #Lobby</p>
+						<div class="flex items-center gap-1 px-2 pb-2 text-muted-foreground">
+							<span class="flex min-w-0 items-center gap-3.5 px-1">
+								<Bold size={14} /><Italic size={14} /><Underline size={14} /><Strikethrough
+									size={14}
+								/><Code size={14} class="hidden @2xl/mock:block" /><SquareCode
+									size={14}
+									class="hidden @3xl/mock:block"
+								/><Quote size={14} class="hidden @3xl/mock:block" /><List
+									size={14}
+									class="hidden @3xl/mock:block"
+								/><ListOrdered size={14} class="hidden @3xl/mock:block" />
+							</span>
+							<span class="ml-auto flex shrink-0 gap-1.5">
+								{#each [Paperclip, Smile, Sticker, Mic] as Icon, i (i)}
 									<span
-										class="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground"
+										class="grid size-8 place-items-center rounded-lg border border-border text-foreground"
 									>
-										<Send size={16} />
+										<Icon size={14} />
 									</span>
+								{/each}
+								<span
+									class="grid size-8 place-items-center rounded-lg bg-primary/60 text-primary-foreground"
+								>
+									<Send size={14} />
 								</span>
-							</div>
+							</span>
 						</div>
 					</div>
 				</div>

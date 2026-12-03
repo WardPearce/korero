@@ -8,7 +8,6 @@
   import { LoaderCircle, Pause, Play } from "@lucide/svelte";
   import { tick } from "svelte";
   import { attachmentPreview, type AttachmentRef } from "#lib/chat/chat-attachments";
-  import { announceEmbedSize } from "#lib/chat/follow-embeds";
   import { memoClock as clock, playFailure } from "#lib/media/voice-memo";
 
   /** An audio attachment, such as a voice memo. Its bytes load the first time it is played. */
@@ -93,7 +92,7 @@
   }
 </script>
 
-<div class="audio-attachment" {@attach announceEmbedSize}>
+<div class="audio-attachment">
   <audio bind:this={audio} src={url} preload="metadata" onplay={started} onpause={() => { paused = true; }}
     onended={() => { paused = true; position = 0; if (audio) audio.currentTime = 0; }}
     ontimeupdate={() => { if (audio && Number.isFinite(audio.duration)) position = audio.currentTime; }}

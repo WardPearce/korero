@@ -23,7 +23,7 @@ export interface AudioPreferences {
   gateAttenuationDb: number;
   gateHoldMs: number;
   noiseSuppression: boolean;
-  /** Desktop only: use DeepFilterNet3 instead of the browser's noise suppression. */
+  /** Desktop enhanced noise suppression. Keep the stored key for existing profiles. */
   deepFilter: boolean;
   automaticGain: boolean;
   echoCancellation: boolean;

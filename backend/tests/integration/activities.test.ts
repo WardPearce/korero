@@ -266,6 +266,7 @@ test("Watch Party starts immediately, orders controls and survives organiser dep
   const view = detail.view!;
   expect(view.queue.map(({ source }) => source)).toEqual(Array(2).fill({ provider: "youtube", videoId: "M7lc1UVf-VE" }));
   expect(view.queue.map(({ id }) => id)).toEqual([1, 2]);
+  expect(view.skipSponsors).toBe(true);
   const play = { type: "play", generation: view.generation };
   await expect(sendAction(bob, created.id, detail.stateRevision, play)).rejects.toThrow("FORBIDDEN");
   await expect(sendAction(owner, created.id, detail.stateRevision, play)).rejects.toThrow("FORBIDDEN");
