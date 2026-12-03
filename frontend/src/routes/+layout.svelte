@@ -1730,7 +1730,7 @@
 {/if}
 
 <div class="shell" hidden={pictureInPicture && Boolean(voiceConnection)} data-pane={onWorkspace ? mobilePane : "room"} data-workspace={onWorkspace} data-mobile-voice={mobileVoice}
-  data-contact-open={onWorkspace && roomView === "contact" && Boolean(activeContact)}
+  data-contact-open={onWorkspace && ((roomView === "contact" && Boolean(activeContact)) || (roomView === "directMessages" && Boolean(directAccountId)))}
   style:--rail-width={railWidth + "px"} style:--channel-width={channelWidth + "px"}
   {@attach viewport <= 760 ? swipePanes : undefined}>
   <ServerRail servers={railServers} {identityReady} {connectBusy} {pending} {username} {me} {online} {status}

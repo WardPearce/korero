@@ -198,7 +198,7 @@ html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
   grid-template-columns: var(--rail-width) 6px var(--channel-width) 6px minmax(0, 1fr);
 }
 .shell[data-mobile-voice="true"] { grid-template-rows: minmax(0, 1fr) auto; }
-/* A contact conversation spans servers, so it takes over the channel pane's space. The pane stays
+/* A contact or direct conversation takes over the channel pane's space. The pane stays
    mounted (hidden) so voice controls and screen-share state survive until the user goes back. */
 @media (min-width: 761px) {
   .shell[data-workspace="true"][data-contact-open="true"] {

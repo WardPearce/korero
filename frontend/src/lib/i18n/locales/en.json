@@ -1444,7 +1444,7 @@
   "dm": {
     "contacts": {
       "title": "Contacts",
-      "back": "Back to contacts",
+      "back": "Back to chat",
       "options": "Conversation options",
       "close": "Close DM",
       "block": "Block user",
@@ -1517,7 +1517,7 @@
       "codesDiffer": "The safety codes differ. Check the code you received from your contact.",
       "identityChanged": "The verified identity changed on this device.",
       "tooLong": "Messages can use up to {{bytes}} bytes on this server. Shorten this message or remove formatting.",
-      "back": "Back to direct messages",
+      "back": "Back to chat",
       "breadcrumb": "{{server}} · Direct messages",
       "safetyCode": "Safety code",
       "verifySafetyCode": "Verify safety code",

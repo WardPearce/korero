@@ -32,7 +32,6 @@
                 <span class="contact-name min-w-0 flex-1 truncate text-start">{contact.name}</span>
                 {#if contact.blocked}<Ban size={13} class="text-muted-foreground" aria-label={$_("dm.contacts.blocked")} />{/if}
                 {#if serverLocal?.keyChanged}<ShieldAlert size={15} aria-label={$_("dm.conversation.identityChanged")} />{/if}
-                {#if serverLocal}<span class="max-w-[40%] truncate text-xs text-muted-foreground">{workspace.serverName(serverLocal.origin)}</span>{/if}
                 {#if contact.unread}<span class="unread" aria-label={$_("dm.unread", { count: contact.unread })}>{contact.unread}</span>{/if}
               </button>
             {/snippet}

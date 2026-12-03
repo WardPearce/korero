@@ -199,12 +199,6 @@
     }
     workspace.showDirectMessages(accountId);
   }
-
-  function back() {
-    workspace.showDirectMessages();
-    void loadInbox();
-    void loadVerified();
-  }
 </script>
 
 {#snippet person(contact: (typeof contacts)[number])}
@@ -227,7 +221,7 @@
 
 {#if workspace.directAccountId}
   {#key workspace.directAccountId}
-    <DirectConversation accountId={workspace.directAccountId} focus={workspace.directFocus ?? undefined} onback={back} />
+    <DirectConversation accountId={workspace.directAccountId} focus={workspace.directFocus ?? undefined} onback={workspace.closeContact} />
   {/key}
 {:else}
   <header class="workspace-header">
