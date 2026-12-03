@@ -6,7 +6,10 @@ import { fail, ProtocolError, RateLimit } from "../../security/errors";
 import { responseByteBudget } from "../constants";
 import type { Hub } from "../hub";
 import { withinBudget } from "../response";
-import type { RequestPayload } from "../types";
+import type { Peer, RequestPayload } from "../types";
+
+const proofLifetime = 30_000;
+const proofLimit = 2048;
 
 /**
  * Direct messages between two accounts. Message bodies are end-to-end encrypted by clients;
@@ -14,12 +17,49 @@ import type { RequestPayload } from "../types";
  */
 export class Direct {
   private readonly pokeRate = new RateLimit(6);
+  private readonly contactProofRate = new RateLimit(30);
+  private readonly contactReplyRate = new RateLimit(120);
+  private readonly contactChallenges = new Map<string, { requester: Peer; accountId: string; expiresAt: number }>();
 
   constructor(private readonly hub: Hub) {}
 
   private get store() { return this.hub.directMessages; }
 
   identities(actor: Account, accountId: string) { return this.store.identities(actor.id, accountId); }
+
+  block(actor: Account, { accountId, blocked }: RequestPayload<"direct.block">) {
+    if (accountId === actor.id) fail("INVALID_REQUEST");
+    this.store.setBlock(actor.id, accountId, blocked);
+    this.hub.connections.broadcast(this.hub.activeDevices(actor.id), "state.invalidated", {});
+    return {};
+  }
+
+  contactChallenge(requester: Peer, actor: Account, { accountId, nonce }: RequestPayload<"direct.contactChallenge">) {
+    this.contactProofRate.take(actor.id);
+    this.store.peer(actor.id, accountId);
+    const recipients = this.hub.activeDevices(accountId);
+    if (!recipients.length || isBanned(this.hub.db, accountId)) fail("NOT_FOUND");
+    const now = Date.now();
+    for (const [pendingNonce, pending] of this.contactChallenges) {
+      if (pending.expiresAt <= now || pending.requester.closed) this.contactChallenges.delete(pendingNonce);
+    }
+    if (this.contactChallenges.has(nonce)) fail("CONFLICT");
+    if (this.contactChallenges.size >= proofLimit) fail("LIMIT");
+    this.contactChallenges.set(nonce, { requester, accountId, expiresAt: now + proofLifetime });
+    this.hub.connections.broadcast(recipients, "direct.contactProof", { accountId: actor.id, nonce });
+    return {};
+  }
+
+  contactProof(actor: Account, { nonce, signature }: RequestPayload<"direct.contactProof">) {
+    const challenge = this.contactChallenges.get(nonce);
+    if (!challenge || challenge.accountId !== actor.id || challenge.expiresAt <= Date.now() || challenge.requester.closed) {
+      fail("NOT_FOUND");
+    }
+    this.contactReplyRate.take(actor.id);
+    // Multiple devices can answer. The requesting client consumes the first valid signature.
+    this.hub.connections.event(challenge.requester, "direct.contactProof", { accountId: actor.id, nonce, signature });
+    return {};
+  }
   inbox(actor: Account) { return this.store.inbox(actor.id); }
   history(actor: Account, { accountId, before }: RequestPayload<"direct.history">) { return this.store.history(actor.id, accountId, before); }
   pending(actor: Account) { return withinBudget(this.store.pending(actor.id), responseByteBudget); }
@@ -33,6 +73,7 @@ export class Direct {
     this.hub.messageRate.take(actor.id);
     this.store.peer(actor.id, accountId);
     if (isBanned(this.hub.db, accountId)) fail("NOT_FOUND");
+    if (this.store.blocksDelivery(actor.id, accountId)) fail("FORBIDDEN");
     const recipients = this.hub.activeDevices(accountId);
     const message = this.store.send(actor.id, payload, recipients.length > 0, files);
     if (message) this.hub.connections.broadcast([...this.hub.activeDevices(actor.id), ...recipients], "direct.created", message);
@@ -64,6 +105,7 @@ export class Direct {
 
   edit(actor: Account, payload: RequestPayload<"direct.edit">) {
     this.authorizeSend(actor);
+    if (this.store.blocksDelivery(actor.id, payload.accountId)) fail("FORBIDDEN");
     const recipients = this.hub.activeDevices(payload.accountId);
     const message = this.store.edit(actor.id, payload, recipients.length > 0);
     this.hub.connections.broadcast([...this.hub.activeDevices(actor.id), ...recipients], "direct.edited", message);
@@ -83,6 +125,7 @@ export class Direct {
   poke(actor: Account, { accountId, message }: RequestPayload<"direct.poke">) {
     this.hub.permissions.require(actor, "sendDirectMessages");
     if (actor.id === accountId) fail("INVALID_REQUEST");
+    if (this.store.blocksDelivery(actor.id, accountId)) fail("FORBIDDEN");
     const recipients = this.hub.activeDevices(accountId);
     if (!recipients.length || isBanned(this.hub.db, accountId)) {
       throw new ProtocolError("CONFLICT", "The recipient is offline.");

@@ -7,9 +7,10 @@
   import { isCustomEmojiId } from "#lib/chat/custom-emojis";
   import { getWorkspace } from "#lib/workspace";
 
-  let { text, html, edited, onlink, mention }: {
+  let { text, html, edited, onlink, mention, origin }: {
     text: string;
     html?: string;
+    origin?: string;
     /** When the message was last edited; shows an "(edited)" label at the end of its text. */
     edited?: number | null;
     onlink?: (url: string) => void;
@@ -68,7 +69,7 @@
       const id = span.dataset.emoji;
       if (!isCustomEmojiId(id)) continue;
       span.classList.add("custom-emoji-text");
-      void workspace.customEmojiImage(id).then((source) => {
+      void workspace.customEmojiImage(id, origin).then((source) => {
         if (!source || !span.isConnected) return;
         const image = document.createElement("img");
         image.className = "custom-emoji";

@@ -105,6 +105,9 @@ export async function handleRequest(realtime: Realtime, peer: Peer, actor: Accou
 
     // Direct messages
     case "direct.peer": return direct.identities(actor, request.payload.accountId);
+    case "direct.block": return direct.block(actor, request.payload);
+    case "direct.contactChallenge": return direct.contactChallenge(peer, actor, request.payload);
+    case "direct.contactProof": return direct.contactProof(actor, request.payload);
     case "direct.inbox": return direct.inbox(actor);
     case "direct.history": return direct.history(actor, request.payload);
     case "direct.send": return direct.send(actor, request.payload);

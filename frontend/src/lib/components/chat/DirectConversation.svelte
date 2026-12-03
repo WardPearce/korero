@@ -12,6 +12,7 @@
   import VirtualTimeline from "./VirtualTimeline.svelte";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
+  import ConversationActions from "./ConversationActions.svelte";
   import OlderMessages from "./OlderMessages.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
@@ -20,7 +21,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { directRequest, isSameDirectMessage, messageFrom, type DirectMessage, type DirectMessageChange,
     type DirectMessageReference } from "#lib/connection/client";
-  import { archiveMessages, openConversation, readConversationPage, watchConversationRange, watchConversationTail, withoutDeleted,
+  import { archiveMessages, openConversation, readConversationPage, rememberSentContact, watchConversationRange, watchConversationTail, withoutDeleted,
     type ArchiveCursor, type ArchivedDirectMessage, type OpenedConversation } from "#lib/chat/direct-archive";
   import { encodeDirectContent, type DirectAttachment, type DirectCursor, type DirectPacket, type DirectPage, type DirectPeer } from "#lib/chat/direct-crypto";
   import { preferences } from "#lib/preferences";
@@ -29,6 +30,7 @@
   import { getPokes, pokeAvailability } from "#lib/pokes/pokes.svelte";
   import { _, t } from "#lib/i18n";
   import { messageTime } from "#lib/time-format";
+  import { getIdentity } from "#lib/identity/identity";
 
   const pageSize = 50;
   let { accountId, focus, onback }: {
@@ -41,7 +43,10 @@
   const snapshot = $derived(workspace.view.snapshot!);
   const policy = $derived(snapshot.directMessages!);
   const online = $derived(snapshot.presence.some((peer) => peer.accountId === accountId));
-  const canSendDirectMessages = $derived(policy.canSend ?? snapshot.serverPermissions.includes("text"));
+  let peer = $state.raw<DirectPeer>();
+  const peerName = $derived(peer?.displayName ?? $_("dm.conversation.contact"));
+  const contact = $derived(workspace.contactForPeer(accountId, peerName));
+  const canSendDirectMessages = $derived(!contact?.blocked && (policy.canSend ?? snapshot.serverPermissions.includes("text")));
   const canSend = $derived(canSendDirectMessages && (online || policy.persistent || policy.offlineDelivery === true));
   const canAttach = $derived(policy.canAttachFiles === true);
   /** Throttles typing pings separately for each conversation. They are only sent while the partner is online. */
@@ -49,7 +54,6 @@
     const partner = accountId;
     return createTypingThrottle(() => workspace.sendTyping({ accountId: partner }));
   });
-  let peer = $state.raw<DirectPeer>();
   let conversation = $state.raw<OpenedConversation["conversation"]>();
   let mode = $state<"loading" | "unverified" | "verified" | "error">("loading");
   let pinKey = "";
@@ -86,7 +90,7 @@
   let composer = $state<ReturnType<typeof ChatComposer>>();
   const ownId = $derived(snapshot.account.id);
   // The conversation belongs to the session it opened in. A reconnect remounts it.
-  const scope = untrack(() => ({ serverId: workspace.serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId }));
+  const scope = untrack(() => ({ origin: workspace.serverOrigin, serverId: workspace.serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId }));
   const safetyCode = $derived(conversation?.safetyCode.match(/.{4}/g)?.join(" ") ?? "");
   type Entry = { message: DirectMessageReference & { createdAt: number; editedAt?: number | null }; content?: ArchivedDirectMessage };
   const messages = $derived.by(() => {
@@ -101,7 +105,6 @@
   const hasOlder = $derived(Boolean(next) || archiveHasOlder);
   const pokes = getPokes();
   let loggedPokes = $state.raw<LoggedPoke[]>([]);
-  const peerName = $derived(peer?.displayName ?? $_("dm.conversation.contact"));
   const pokeState = $derived(pokeAvailability(snapshot, accountId));
   const pokeWait = $derived(pokes.cooldown(workspace.serverOrigin));
   const pokeLabel = $derived(pokeState === "offline" ? $_("dm.conversation.pokeOffline", { name: peerName })
@@ -129,7 +132,7 @@
   });
 
   $effect(() => {
-    const subscription = watchPokes(scope.serverId, scope.ownerId, accountId).subscribe({
+    const subscription = watchPokes(scope.origin, scope.serverId, scope.ownerId, accountId).subscribe({
       next: (value) => { loggedPokes = value; },
       error: () => { loggedPokes = []; },
     });
@@ -137,7 +140,7 @@
   });
 
   onMount(() => {
-    const unwatch = workspace.watchDirectChanges(scope.connectionId, (change) => {
+    const unwatch = workspace.watchDirectChanges(scope.origin, scope.connectionId, (change) => {
       if (!isInConversation(change.message, scope.ownerId)) return;
       changesDuringHistory?.push(change);
       if (change.type === "delete") failed = failed.filter((message) => !isSameDirectMessage(message, change.message));
@@ -220,8 +223,8 @@
   $effect(() => {
     // The workspace archives live packets too. This pass only finds the ones that fail to verify.
     const live = (sessionDirectMessages ?? []).filter((message) => isInConversation(message, ownId));
-    if (!conversation || !live.length) return;
-    void archiveMessages(scope, live).then(addFailed);
+    if (!conversation || !live.length || contact?.blocked) return;
+    void archiveMessages(scope, live, { live: true }).then(({ failed }) => addFailed(failed));
   });
 
   function addFailed(messages: DirectMessage[]) {
@@ -329,7 +332,7 @@
     try {
       const page = await directRequest<DirectPage>(scope.connectionId, "direct.history", { accountId, before });
       // A delete can arrive while the server's history response is in flight.
-      addFailed(await archiveMessages(scope, withoutDeleted(page.messages, changesDuringHistory)));
+      addFailed((await archiveMessages(scope, withoutDeleted(page.messages, changesDuringHistory))).failed);
       next = page.next;
       historyLoaded = true;
     } finally {
@@ -412,6 +415,8 @@
     }
     pending = true;
     error = "";
+    const identity = getIdentity()?.publicKey;
+    const recipient = peer;
     try {
       let prepared = retry && sameDraft(retry.draft, draft) ? retry : undefined;
       if (!prepared) {
@@ -426,6 +431,7 @@
       }
       if (prepared.sealed) await uploadDirectAttachments(workspace.serverOrigin, scope.connectionId, prepared.packet, prepared.sealed.data);
       else await directRequest(scope.connectionId, "direct.send", prepared.packet);
+      if (identity && recipient) void rememberSentContact(scope, identity, recipient).catch(() => {});
       retry = undefined;
       highlighted = null;
       await scrollToBottom();
@@ -445,7 +451,7 @@
     <div class="breadcrumb truncate">{$_("dm.conversation.breadcrumb", { server: workspace.serverTitle })}</div>
     <h2 class="truncate">{peer?.displayName ?? $_("dm.conversation.conversation")}</h2>
   </div>
-  {#if pokeState !== "unavailable"}
+  {#if pokeState !== "unavailable" && !contact?.blocked}
     <!-- The wrapper keeps the explanation visible on hover while the button is disabled. -->
     <Tooltip text={pokeLabel}>{#snippet child({ props })}
     <span {...props}>
@@ -464,6 +470,7 @@
   {:else}
     <LockKeyhole size={18} aria-label={$_("dm.conversation.encryption")} />
   {/if}
+  {#if contact}<ConversationActions {contact} />{/if}
 </header>
 
 {#if (mode === "verified" || mode === "unverified") && conversation}
@@ -532,14 +539,16 @@
       {/if}
     </div>
     {#if error}<p class="form-error px-3" role="alert">{error}</p>{/if}
-    {#if !canSendDirectMessages}
+    {#if contact?.blocked}
+      <p class="px-3 text-sm text-muted-foreground">{$_("dm.contacts.blockedHint", { name: peerName })}</p>
+    {:else if !canSendDirectMessages}
       <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.roleCannotSend")}</p>
     {:else if !online && !policy.persistent && !policy.offlineDelivery}
       <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineNotRetained")}</p>
     {:else if !online}
       <p class="px-3 text-sm text-muted-foreground">{$_("dm.conversation.offlineQueued")}</p>
     {/if}
-    <TypingIndicator target={{ accountId }} />
+    <TypingIndicator target={{ accountId }} received={contact?.blocked ? [] : undefined} />
     <ChatComposer bind:this={composer} enabled={canSend} direct={{ busy: pending, maxBytes: policy.maxBytes, canAttach, send }} autofocus={!focus}
       editing={editing ? { id: editing.message.id, text: editing.text, html: editing.html, attachment: Boolean(editing.attachments?.length) } : undefined}
       oncanceledit={() => { editing = null; }}

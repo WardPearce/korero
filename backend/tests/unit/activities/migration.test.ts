@@ -17,7 +17,8 @@ test("upgrading grants activity permissions by existing voice and moderation gra
     await cp(migrations, before, { recursive: true });
     const journalPath = join(before, "meta/_journal.json");
     const journal = JSON.parse(await readFile(journalPath, "utf8")) as { entries: { tag: string }[] };
-    journal.entries = journal.entries.filter(({ tag }) => tag !== "0032_activity_permissions");
+    // Drop this migration and every later one: drizzle skips migrations older than the last applied.
+    journal.entries = journal.entries.slice(0, journal.entries.findIndex(({ tag }) => tag === "0032_activity_permissions"));
     await writeFile(journalPath, JSON.stringify(journal));
     const client = new Database(join(root, "server.db"));
     const db = drizzle(client);

@@ -20,6 +20,18 @@ and finish the connect dialog. Voice uses one channel at a time. Joining a
 channel leaves any channel on another server, and push-to-talk follows the
 server you are talking on.
 
+Contacts below the server list appear when this device sends or receives a direct
+message. The client groups accounts that prove possession of the same identity key
+and shows their messages in one timeline. Each message keeps its original server.
+For new messages the client prefers a verified online peer on a shared server and
+uses an eligible offline queue when needed. An uncertain send can be retried on its
+original server with the same encrypted packet.
+
+Closing a DM hides it from Contacts on this device until another message is sent
+or received. Blocking applies to the contact’s verified routes and is sent to
+each supporting server when it is connected. The client also filters messages
+from locally blocked contacts during reconnects and on older servers.
+
 Right-click a message to edit or delete it. Senders can edit their own messages, and
 a member with `deleteChannels` in the channel can delete another member's message.
 Direct messages follow the same rules for their sender. The client shows the

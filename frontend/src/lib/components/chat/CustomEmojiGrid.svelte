@@ -4,11 +4,12 @@
   import { SvelteSet } from "svelte/reactivity";
   import CustomEmojiImage from "./CustomEmojiImage.svelte";
 
-  let { items, label, size = "emoji", onpick }: {
+  let { items, label, size = "emoji", origin, onpick }: {
     items: readonly CustomEmoji[];
     /** The accessible name of each item's button and image. */
     label: (item: CustomEmoji) => string;
     size?: "emoji" | "sticker";
+    origin?: string;
     onpick: (item: CustomEmoji) => void;
   } = $props();
 
@@ -35,7 +36,7 @@
     <Tooltip text={name}>{#snippet child({ props })}
     <button {...props} type="button" class="custom-item" aria-label={name} onclick={() => onpick(item)} {@attach reveal(item.id)}>
       {#if visible.has(item.id)}
-        <CustomEmojiImage id={item.id} alt={name}>
+        <CustomEmojiImage id={item.id} {origin} alt={name}>
           {#snippet fallback()}<span class="custom-placeholder" aria-hidden="true"></span>{/snippet}
         </CustomEmojiImage>
       {:else}

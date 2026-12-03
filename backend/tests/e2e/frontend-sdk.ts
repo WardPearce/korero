@@ -27,6 +27,10 @@ const menuItem = (page: Page, name: string) => page.locator('[data-slot="context
   .getByRole("menuitem", { name, exact: true });
 const channelLog = (page: Page) => page.getByRole("log", { name: "Channel messages" });
 const directLog = (page: Page) => page.getByRole("log", { name: "Direct messages" });
+async function openDirectInbox(page: Page) {
+  await page.locator("#server-rail .rail-server[aria-current]").click({ button: "right" });
+  await menuItem(page, "Direct messages").click();
+}
 const animatedGif = Buffer.from("R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAHgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQBHgABACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7", "base64");
 
 function monitor(page: Page) {
@@ -128,7 +132,7 @@ async function playVoiceMemo(log: ReturnType<typeof channelLog>) {
 }
 
 async function safetyCode(page: Page, peer: string) {
-  await page.getByRole("button", { name: /^Direct messages/ }).click();
+  await openDirectInbox(page);
   await page.getByRole("button", { name: new RegExp(peer + ".*Online") }).click();
   await exactButton(page, "Verify safety code").click();
   return (await page.getByRole("dialog", { name: "Compare safety codes" }).locator(".key-display").textContent())!.trim();
@@ -650,14 +654,14 @@ try {
   monitor(returnedBob);
   observeSuccessfulRequest(returnedBob, "direct.ack", () => signals.add("ack"));
   await returnedBob.goto(webOrigin);
-  await returnedBob.getByRole("button", { name: /^Direct messages/ }).click();
+  await openDirectInbox(returnedBob);
   await returnedBob.getByRole("button", { name: /Alice SDK.*Online/ }).click();
   await directLog(returnedBob).getByText("SDK queued offline", { exact: true }).waitFor();
   await until(() => signals.has("ack"), Boolean);
   console.log("PASS offline direct-message queue, reconnect, acknowledgement, and saved safety code");
 
   await returnedBob.reload();
-  await returnedBob.getByRole("button", { name: /^Direct messages/ }).click();
+  await openDirectInbox(returnedBob);
   await returnedBob.getByRole("searchbox", { name: "Search your direct messages" }).fill("QUEUED off");
   await returnedBob.getByRole("button", { name: /Alice SDK.*SDK queued offline/ }).click();
   const archived = directLog(returnedBob).getByRole("article").filter({ has: returnedBob.getByText("SDK queued offline", { exact: true }) });

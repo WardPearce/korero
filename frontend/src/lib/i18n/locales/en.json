@@ -1442,6 +1442,35 @@
     "renameRoleHint": "This role's permissions are fixed, but you can change its name."
   },
   "dm": {
+    "contacts": {
+      "title": "Contacts",
+      "back": "Back to contacts",
+      "options": "Conversation options",
+      "close": "Close DM",
+      "block": "Block user",
+      "unblock": "Unblock user",
+      "blocked": "Blocked",
+      "blockedHint": "You blocked {{name}}. Unblock them to exchange messages.",
+      "empty": "Send or receive a direct message to add a contact.",
+      "deliveryRoute": "Delivery route",
+      "noRoute": "No route available",
+      "routeMenu": "Delivery routes",
+      "routeMenuFor": "Delivery routes, using {{server}}",
+      "messageRoute": "via {{server}}",
+      "automaticRoute": "Korero chooses a shared server automatically.",
+      "openRoute": "Open the conversation on {{server}}",
+      "routeStatus": {
+        "currentOnline": "Current route · Online",
+        "currentQueue": "Current route · Queues until online",
+        "available": "Available · Online",
+        "canQueue": "Available · Can queue messages",
+        "disconnected": "Disconnected",
+        "checkingIdentity": "Checking identity",
+        "unavailable": "Delivery unavailable"
+      },
+      "noEligibleServer": "No shared server can deliver this message right now.",
+      "retrySameServer": "Reconnect to the original server to retry this message."
+    },
     "unknown": "Unknown member",
     "copyError": "Could not copy your account ID. Try again.",
     "noClipboard": "Clipboard unavailable.",

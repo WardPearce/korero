@@ -4,10 +4,11 @@ import type { DirectMessageChange, Member, MemberRequest, VoiceState } from "./c
 import type { DeviceLink } from "./identity/device-link";
 import type { VoicePresence } from "./media/voice-shortcuts";
 import type { Appearance } from "./theme";
+import type { ContactRoute, ContactSession, DirectContact } from "./chat/contact-routes";
 
 export type MobilePane = "servers" | "channels" | "room";
 /** What fills the channel content pane. `activity` shows the voice channel's game in place of its chat. */
-export type RoomView = "chat" | "directMessages" | "channelSettings" | "serverSettings" | "activity";
+export type RoomView = "chat" | "directMessages" | "contact" | "channelSettings" | "serverSettings" | "activity";
 export type ChannelPlacement = "before" | "after" | "inside";
 
 interface Workspace {
@@ -37,7 +38,10 @@ interface Workspace {
   readonly customEmojis: readonly CustomEmoji[];
   readonly customEmojiLimits: CustomEmojiLimits | undefined;
   /** A data URL for a custom emoji or sticker on the focused server, or undefined when it can't be loaded. */
-  customEmojiImage(id: string): Promise<string | undefined>;
+  customEmojiImage(id: string, origin?: string): Promise<string | undefined>;
+  customEmojisFor(origin: string): readonly CustomEmoji[];
+  attachmentLimitFor(origin: string): number;
+  serverName(origin: string): string;
   readonly maxAttachmentBytes: number;
   readonly richChat: boolean;
   readonly maxWebSocketBytes: number | undefined;
@@ -58,9 +62,19 @@ interface Workspace {
   readonly directAccountId: string | null;
   /** The message to scroll to when the direct conversation opens, such as a search result. */
   readonly directFocus: { id: string; createdAt: number } | null;
+  readonly contacts: readonly DirectContact[];
+  readonly contact: DirectContact | undefined;
+  readonly contactSessions: readonly ContactSession[];
+  readonly contactFocus: { id: string; createdAt: number; origin: string } | null;
+  contactProofCurrent(route: ContactRoute, session: ContactSession): boolean;
+  showContact(contact: DirectContact): void;
+  closeContact(): void;
+  contactForPeer(accountId: string, name: string): DirectContact | undefined;
+  hideDirectContact(contact: DirectContact): Promise<void>;
+  blockDirectContact(contact: DirectContact, blocked: boolean): Promise<void>;
+  showServerDirectMessages(origin: string, accountId: string): void;
   readonly unreadDirectCounts: ReadonlyMap<string, number>;
-  readonly unreadDirectCount: number;
-  watchDirectChanges(connectionId: string, listener: (change: DirectMessageChange) => void): () => void;
+  watchDirectChanges(origin: string, connectionId: string, listener: (change: DirectMessageChange) => void): () => void;
   showDirectMessages(accountId?: string, focus?: { id: string; createdAt: number }): void;
   /** Opens the poke dialog for writing a message. */
   showPoke(member: Pick<Member, "accountId" | "displayName">): void;
@@ -73,10 +87,10 @@ interface Workspace {
   /** Follows a channel's live chat on the focused server without joining it. Pass null to stop. */
   viewChannel(connectionId: string, channelId: string | null): void;
   /**
-   * Tells a channel's readers or a direct conversation partner on the focused server that this device is typing.
+   * Tells a channel's readers or a direct conversation partner on the given server that this device is typing.
    * Does nothing when the server lacks typing indicators or this device has turned sending them off.
    */
-  sendTyping(target: { channelId: string } | { accountId: string }): void;
+  sendTyping(target: { channelId: string } | { accountId: string }, origin?: string): void;
   canSetVoicePresence(field: VoicePresence): boolean;
   setVoicePresence(field: VoicePresence, value?: boolean, afkMessage?: string): Promise<boolean>;
   runAction(action: string, work: () => Promise<unknown>): Promise<boolean>;
