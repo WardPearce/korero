@@ -75,6 +75,7 @@ export class Channels {
       position: payload.position ?? current?.position ?? 0, capacity: payload.capacity !== undefined ? payload.capacity : current?.capacity ?? null,
       temporary: "temporary" in payload ? !!payload.temporary : current?.temporary ?? false, passwordHash, backgroundImageUrl, icon,
       audioBitrate: payload.audioBitrate !== undefined ? payload.audioBitrate : current?.audioBitrate ?? null,
+      neededTalkPower: payload.neededTalkPower ?? current?.neededTalkPower ?? 0,
     };
     if (channel.temporary && !current) permissions.require(actor, "join", channel);
     hub.db.transaction((tx) => {

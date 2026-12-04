@@ -9,7 +9,7 @@ import { registrationGrants } from "./constants";
 import type { Channel } from "./types";
 
 type Holder = { roles: readonly Role[] };
-type RoleDetails = { name: string; grants: Set<Permission>; mentionable: boolean; badgeHidden: boolean };
+type RoleDetails = { name: string; grants: Set<Permission>; mentionable: boolean; badgeHidden: boolean; talkPower: number };
 const overrideKey = (role: Role, permission: Permission) => `${role}/${permission}`;
 
 /**
@@ -26,14 +26,17 @@ export class Permissions {
   private readonly mentionableRoles = new Set<Role>();
   /** Roles clients leave out of member badges. */
   private readonly badgeHiddenRoles = new Set<Role>();
+  /** Each role's talk power. Roles not listed have none. */
+  private readonly talkPowers = new Map<Role, number>();
   /** Overrides by channel ID, keyed by `role/permission`. */
   private readonly overrides = new Map<string, Map<string, boolean>>();
   /** Memoised results keyed by role set, channel and permission. Cleared whenever grants, overrides or the channel tree change. */
   private readonly cache = new Map<string, boolean>();
 
   constructor(db: Store, private readonly catalog: ChannelCatalog) {
-    for (const { id, name, rank, mentionable, badgeHidden } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
+    for (const { id, name, rank, mentionable, badgeHidden, talkPower } of db.select().from(rolesTable).orderBy(desc(rolesTable.rank)).all()) {
       this.names.set(id, name);
+      this.talkPowers.set(id, talkPower);
       if (rank < 0) this.customRoles.set(id, rank);
       if (mentionable) this.mentionableRoles.add(id);
       if (badgeHidden) this.badgeHiddenRoles.add(id);
@@ -73,8 +76,9 @@ export class Permissions {
     return Math.min(0, ...this.customRoles.values()) - 1;
   }
 
-  addCustomRole(id: Role, rank: number, { name, grants, mentionable, badgeHidden }: RoleDetails) {
+  addCustomRole(id: Role, rank: number, { name, grants, mentionable, badgeHidden, talkPower }: RoleDetails) {
     this.customRoles.set(id, rank);
+    this.talkPowers.set(id, talkPower);
     this.updateRole(id, { name, badgeHidden });
     this.regrant(id, grants, mentionable);
   }
@@ -97,6 +101,7 @@ export class Permissions {
     this.customRoles.delete(id);
     this.mentionableRoles.delete(id);
     this.badgeHiddenRoles.delete(id);
+    this.talkPowers.delete(id);
     this.grants.delete(id);
     for (const overrides of this.overrides.values()) {
       for (const key of overrides.keys()) if (key.startsWith(`${id}/`)) overrides.delete(key);
@@ -107,7 +112,17 @@ export class Permissions {
   /** A role's name, grants and display flags, as clients see them. */
   definition(id: Role) {
     return { id, name: this.names.get(id)!, permissions: [...this.grants.get(id) ?? []], mentionable: this.mentionableRoles.has(id),
-      badgeHidden: this.badgeHiddenRoles.has(id) };
+      badgeHidden: this.badgeHiddenRoles.has(id), talkPower: this.talkPower(id) };
+  }
+
+  // Talk power
+
+  talkPower(role: Role) { return this.talkPowers.get(role) ?? 0; }
+  setTalkPower(role: Role, talkPower: number) { this.talkPowers.set(role, talkPower); }
+
+  /** The highest talk power among the account's roles, or 0 without any. */
+  accountTalkPower(account: Holder) {
+    return Math.max(0, ...account.roles.map((role) => this.talkPower(role)));
   }
 
   /** Every role, highest rank first. Custom roles sit between Moderator and Administrator. */

@@ -1,6 +1,6 @@
 import { getSchemaValidator, t } from "elysia";
 import { invisibleNameCharacters } from "../../../sdk/src/names";
-import { channelPermissions, permissions } from "../database";
+import { channelPermissions, MAX_TALK_POWER, permissions } from "../database";
 import { fail } from "../security/errors";
 
 const object = <P extends Parameters<typeof t.Object>[0]>(properties: P) => t.Object(properties, { additionalProperties: false });
@@ -17,6 +17,7 @@ export const token = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
 const displayName = t.String({ minLength: 1, maxLength: 80, pattern: `^(?=.*\\S)[^\\u0000-\\u001f\\u007f${invisibleNameCharacters}]+$` });
 const deviceName = displayName;
 const roleName = t.String({ minLength: 1, maxLength: 80, pattern: `^(?=.*\\S)[^/\\u0000-\\u001f\\u007f${invisibleNameCharacters}]+$` });
+const talkPower = int(0, MAX_TALK_POWER);
 /** Roles are referenced by ID; names are editable labels. */
 const roleId = id;
 const requestId = int(1, Number.MAX_SAFE_INTEGER);
@@ -59,12 +60,14 @@ export const httpBodies = {
   serverPassword: object({ password: nullable(password) }),
   invitationUpdate: object({ expiresAt: optional(nullable(invitationExpiry)), usesLeft: optional(nullable(int(0, 10000))) }),
   roleCreate: object({ name: roleName, permissions: list(t.UnionEnum([...permissions]), permissions.length),
-    mentionable: optional(t.Boolean()), badgeHidden: optional(t.Boolean()) }),
+    mentionable: optional(t.Boolean()), badgeHidden: optional(t.Boolean()), talkPower: optional(talkPower) }),
   /** Omitted fields keep their current value. */
   roleEdit: object({ id: roleId, name: optional(roleName),
     permissions: optional(list(t.UnionEnum([...permissions]), permissions.length)), mentionable: optional(t.Boolean()),
     /** Hidden roles are left out of member badges; clients show the next held role instead. */
-    badgeHidden: optional(t.Boolean()) }),
+    badgeHidden: optional(t.Boolean()),
+    /** Members may speak where a channel's needed talk power is at most their highest role's. */
+    talkPower: optional(talkPower) }),
   accountBadge: object({ accountId: id, badge: nullable(t.String({
     minLength: 1, maxLength: 32, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
   })) }),
@@ -164,6 +167,7 @@ const channelDetails = {
   backgroundImageUrl: optional(nullable(text(512))),
   icon: optional(nullable(channelIcon)),
   audioBitrate: optional(nullable(int(32000, 128000))),
+  neededTalkPower: optional(talkPower),
 };
 const directAccount = { accountId: id };
 const directCursor = object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) });

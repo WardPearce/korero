@@ -9,7 +9,7 @@ import { configurableRoles, registrationGrants } from "../constants";
 import type { Hub } from "../hub";
 import type { AccountFilter } from "../types";
 
-type RoleChanges = { name?: string; permissions?: Permission[]; mentionable?: boolean; badgeHidden?: boolean };
+type RoleChanges = { name?: string; permissions?: Permission[]; mentionable?: boolean; badgeHidden?: boolean; talkPower?: number };
 
 /** Defining roles, assigning them to accounts, and the account listing role managers work from. */
 export class Roles {
@@ -113,7 +113,7 @@ export class Roles {
   }
 
   /** New roles are not mentionable and show their badge unless asked. */
-  createRole(accountId: string, name: string, grants: Permission[], mentionable = false, badgeHidden = false) {
+  createRole(accountId: string, name: string, grants: Permission[], mentionable = false, badgeHidden = false, talkPower = 0) {
     const actor = this.authorizeAdministrator(accountId);
     this.requireUniqueName(name);
     const id = randomUUID();
@@ -121,12 +121,12 @@ export class Roles {
     this.authorizeGrants(actor, id, unique);
     const rank = this.permissions.nextCustomRank();
     this.hub.db.transaction((tx) => {
-      tx.insert(rolesTable).values({ id, name, rank, mentionable, badgeHidden }).run();
+      tx.insert(rolesTable).values({ id, name, rank, mentionable, badgeHidden, talkPower }).run();
       if (unique.size) tx.insert(rolePermissions).values([...unique].map((permission) => ({ role: id, permission }))).run();
       audit(tx, actor.id, "role.created", id, { name, previousPermissions: [], permissions: [...unique], previousMentionable: false, mentionable,
-        ...badgeHidden ? { badgeHidden } : {} });
+        ...badgeHidden ? { badgeHidden } : {}, ...talkPower ? { talkPower } : {} });
     }, { behavior: "immediate" });
-    this.permissions.addCustomRole(id, rank, { name, grants: unique, mentionable, badgeHidden });
+    this.permissions.addCustomRole(id, rank, { name, grants: unique, mentionable, badgeHidden, talkPower });
     this.hub.recheckAll();
     return this.permissions.definition(id);
   }
@@ -162,7 +162,12 @@ export class Roles {
       this.authorizeGrants(actor, id, unique);
     }
     const regranting = !sameGrants || nextMentionable !== previousMentionable;
-    if (!renaming && !redisplaying && !regranting) return permissions.definition(id);
+    const previousTalkPower = permissions.talkPower(id);
+    const talkPower = changes.talkPower ?? previousTalkPower;
+    const retalking = talkPower !== previousTalkPower;
+    // Any role ranked below the actor may have its talk power tuned, including Administrator for an Owner.
+    if (retalking && !permissions.canManageRole(actor, id)) fail("FORBIDDEN");
+    if (!renaming && !redisplaying && !regranting && !retalking) return permissions.definition(id);
     this.hub.db.transaction((tx) => {
       if (renaming) {
         tx.update(rolesTable).set({ name }).where(eq(rolesTable.id, id)).run();
@@ -181,10 +186,15 @@ export class Roles {
           ...nextMentionable !== previousMentionable ? { previousMentionable, mentionable: nextMentionable } : {},
         });
       }
+      if (retalking) {
+        tx.update(rolesTable).set({ talkPower }).where(eq(rolesTable.id, id)).run();
+        audit(tx, actor.id, "role.talk_power_changed", id, { name, previousTalkPower, talkPower });
+      }
     }, { behavior: "immediate" });
     permissions.updateRole(id, { name, badgeHidden });
-    if (regranting) {
-      permissions.regrant(id, unique, nextMentionable);
+    if (retalking) permissions.setTalkPower(id, talkPower);
+    if (regranting) permissions.regrant(id, unique, nextMentionable);
+    if (regranting || retalking) {
       this.hub.recheckAll();
     } else this.hub.connections.invalidateAll();
     return permissions.definition(id);

@@ -37,7 +37,8 @@ export function snapshot(hub: Hub, peer: Peer) {
     const canEdit = allowed("editChannels", channel);
     return { id, name, parentId: parentId && visibleIds.has(parentId) ? parentId : null, description, position, capacity,
       temporary, passwordRequired: !!passwordHash, backgroundImageUrl: settings.visibleImage(backgroundImageUrl), icon,
-      audioBitrate: channel.audioBitrate,
+      audioBitrate: channel.audioBitrate, neededTalkPower: channel.neededTalkPower,
+      canGrantTalk: allowed("grantTalkPower", channel),
       canWhisperTo: id !== peer.channelId && canWhisper && allowed("speak", channel) && allowed("whisper", channel),
       canSetAudioBitrate: allowed("manageSettings") && canEdit,
       canDeleteMessages: allowed("deleteChannels", channel),
