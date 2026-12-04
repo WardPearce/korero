@@ -9,7 +9,7 @@ COPY backend/src/security/files.ts ./src/security/files.ts
 COPY backend/scripts/worker.ts backend/scripts/worker-rtp-limits.hpp ./scripts/
 RUN bun run prepare:worker
 COPY backend/src ./src
-COPY sdk/src/activities.ts sdk/src/drawing.ts sdk/src/watch-party.ts /sdk/src/
+COPY sdk/src/activities.ts sdk/src/drawing.ts sdk/src/names.ts sdk/src/watch-party.ts /sdk/src/
 COPY backend/scripts ./scripts
 COPY backend/licenses ./licenses
 RUN bun run build /out/voice-server \

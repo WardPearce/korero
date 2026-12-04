@@ -1792,7 +1792,7 @@
                 "name": {
                   "minLength": 1,
                   "maxLength": 80,
-                  "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+                  "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
                   "type": "string"
                 }
               }
@@ -5424,7 +5424,7 @@
         "deviceName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "origin": {
@@ -5469,13 +5469,13 @@
         "displayName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "deviceName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "invitation": {
@@ -5537,13 +5537,13 @@
         "displayName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "deviceName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "password": {
@@ -5581,7 +5581,7 @@
         "displayName": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         }
       }
@@ -5692,7 +5692,7 @@
         "name": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "permissions": {
@@ -5754,7 +5754,7 @@
         "name": {
           "minLength": 1,
           "maxLength": 80,
-          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$",
+          "pattern": "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]+$",
           "type": "string"
         },
         "permissions": {

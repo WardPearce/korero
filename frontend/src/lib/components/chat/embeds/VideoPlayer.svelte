@@ -9,16 +9,28 @@
 
 <script lang="ts">
   import { _ } from "#lib/i18n";
+  import { Play } from "@lucide/svelte";
+  import { flushSync } from "svelte";
 
-  let { src, title, poster }: { src: string; title: string; poster?: string } = $props();
+  let { src, title, poster, deferUntilPlay = false }: { src: string; title: string; poster?: string; deferUntilPlay?: boolean } = $props();
   let ready = $state(false);
   let failed = $state(false);
+  let video = $state<HTMLVideoElement>();
+  let requestedSource = $state<string>();
+  const waitingForPlay = $derived(deferUntilPlay && requestedSource !== src);
+  const source = $derived(waitingForPlay ? undefined : src);
 
   $effect(() => {
     let current = true;
     loadElements().then(() => { if (current) ready = true; }, () => { if (current) failed = true; });
     return () => { current = false; };
   });
+
+  function play() {
+    // Set the source before play() so the browser can use this click's activation.
+    flushSync(() => { requestedSource = src; });
+    void video?.play().catch(() => {});
+  }
 
   /**
    * Pauses any playback the viewer did not ask for. There is no autoplay attribute, but a player script or browser
@@ -48,18 +60,26 @@
   }
 </script>
 
-<!-- Video never plays on its own: no autoplay, only metadata loads, and playback nobody asked for is paused. -->
-<div class="chat-video" role="group" aria-label={title} {@attach playOnlyOnRequest}>
-  {#if failed}
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video {src} {poster} controls preload="metadata" playsinline></video>
-  {:else if ready}
-    <video-player>
-      <video-neutral-skin class="chat-video-skin">
+<div class="chat-video" role="group" aria-label={title} {@attach (element) => deferUntilPlay ? undefined : playOnlyOnRequest(element)}>
+  {#if ready || failed}
+    <div class="chat-video-content" inert={waitingForPlay}>
+      {#if failed}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video {src} {poster} preload="metadata" playsinline aria-label={title}></video>
-      </video-neutral-skin>
-    </video-player>
+        <video bind:this={video} src={source} {poster} controls preload="metadata" playsinline aria-label={title}></video>
+      {:else}
+        <video-player>
+          <video-neutral-skin class="chat-video-skin">
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video bind:this={video} src={source} {poster} preload="metadata" playsinline aria-label={title}></video>
+          </video-neutral-skin>
+        </video-player>
+      {/if}
+    </div>
+    {#if waitingForPlay}
+      <button type="button" class="chat-video-play" aria-label={$_("chat.embed.playVideo", { name: title })} onclick={play}>
+        <span class="chat-video-play-icon" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
+      </button>
+    {/if}
   {:else}
     <div class="chat-video-loading" aria-label={$_("chat.embed.loading")}></div>
   {/if}
@@ -67,14 +87,19 @@
 
 <style>
   .chat-video {
+    position: relative;
     width: min(100%, 28rem);
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-md);
     background: black;
     overflow: hidden;
   }
+  .chat-video-content { width: 100%; height: 100%; }
   .chat-video video { width: 100%; height: 100%; }
   .chat-video-loading { width: 100%; height: 100%; background: var(--muted); }
+  .chat-video-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; color: white; }
+  .chat-video-play:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-ring-offset) - 2px); }
+  .chat-video-play-icon { display: grid; place-items: center; width: 3.4rem; aspect-ratio: 1; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); }
   .chat-video :global(.chat-video-skin) {
     display: block;
     width: 100%;

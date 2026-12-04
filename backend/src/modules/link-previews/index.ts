@@ -21,13 +21,25 @@ const cacheEntries = 1024;
 const cacheMs = 60 * 60_000;
 const failureCacheMs = 10 * 60_000;
 const maxConcurrent = 8;
+/** The largest image the server fetches for a preview, and how many bytes of them it keeps cached. */
+export const maxPreviewImageBytes = 4 * 1024 * 1024;
+const imageCacheBytes = 64 * 1024 * 1024;
+const imageAccept = "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9";
 const userAgent = "Mozilla/5.0 (compatible; KoreroLinkPreview/1.0; +https://korero.chat)";
+
+/** A preview image fetched by the server, base64 encoded, so clients need not contact the image's host. */
+export type PreviewImage = { mime: PreviewImageType; data: string };
+type PreviewImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif";
+type CachedImage = { expires: number; size: number; image: Promise<PreviewImage | null> };
 
 type Lookup = (hostname: string, options: { all: true }, callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
 
 export class LinkPreviews {
   private readonly cache = new Map<string, { expires: number; preview: Promise<LinkPreview | null> }>();
   private active = 0;
+  private readonly images = new Map<string, CachedImage>();
+  private imageBytes = 0;
+  private activeImages = 0;
   private readonly allowAddress: (address: string) => boolean;
   private readonly lookup: Lookup;
   private readonly ports: readonly string[];
@@ -70,6 +82,59 @@ export class LinkPreviews {
     return entry.preview;
   }
 
+  /**
+   * Fetches an image a preview shows, or one a message links to, with the same address checks as pages. Only PNG,
+   * JPEG, GIF, WebP and AVIF are returned, recognised by their bytes, so the result is always safe to show as an image.
+   */
+  image(value: string): Promise<PreviewImage> {
+    if (!this.enabled) fail("NOT_FOUND");
+    const url = previewableUrl(value, this.ports) ?? fail("INVALID_REQUEST");
+    const now = Date.now();
+    const cached = this.images.get(url.href);
+    if (cached && cached.expires > now) {
+      this.images.delete(url.href);
+      this.images.set(url.href, cached);
+      return cached.image.then((image) => image ?? fail("NOT_FOUND"));
+    }
+    if (cached) this.forgetImage(url.href);
+    if (this.activeImages >= maxConcurrent) fail("RATE_LIMITED");
+    this.activeImages++;
+    const entry: CachedImage = { expires: now + cacheMs, size: 0, image: Promise.resolve(null) };
+    entry.image = this.fetchImage(url).catch(() => null).then((image) => {
+      if (!image) entry.expires = Date.now() + failureCacheMs;
+      else if (this.images.get(url.href) === entry) {
+        entry.size = image.data.length;
+        this.imageBytes += entry.size;
+        while (this.imageBytes > imageCacheBytes && this.images.size > 1) this.forgetImage(this.images.keys().next().value!);
+      }
+      return image;
+    }).finally(() => { this.activeImages--; });
+    while (this.images.size >= cacheEntries) this.forgetImage(this.images.keys().next().value!);
+    this.images.set(url.href, entry);
+    return entry.image.then((image) => image ?? fail("NOT_FOUND"));
+  }
+
+  private forgetImage(href: string) {
+    const entry = this.images.get(href);
+    if (!entry) return;
+    this.imageBytes -= entry.size;
+    this.images.delete(href);
+  }
+
+  private async fetchImage(start: URL): Promise<PreviewImage | null> {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const fetched = await this.followRedirects(start, deadline, imageAccept);
+    if (!fetched) return null;
+    const { response } = fetched;
+    if (response.statusCode !== 200 || Number(response.headers["content-length"]) > maxPreviewImageBytes) {
+      response.destroy();
+      return null;
+    }
+    const bytes = await readBytes(response, deadline, maxPreviewImageBytes);
+    const mime = bytes && imageType(bytes);
+    return mime ? { mime, data: bytes.toString("base64") } : null;
+  }
+
   private async fetchPreview(start: URL) {
     const deadline = AbortSignal.timeout(timeoutMs);
     const postId = this.xApi ? xPostId(start) : undefined;
@@ -78,33 +143,38 @@ export class LinkPreviews {
       const post = await this.fetchPost(postId, deadline).catch(() => null);
       if (post) return postPreview(post);
     }
+    const fetched = await this.followRedirects(start, deadline);
+    if (!fetched) return null;
+    const { response, url } = fetched;
+    if (response.statusCode !== 200) {
+      response.destroy();
+      return null;
+    }
+    const type = (response.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+    if (/^(image\/(?:png|jpeg|gif|webp|avif))$/.test(type) || /^video\/(?:mp4|webm|ogg)$/.test(type)) {
+      response.destroy();
+      return { ...empty, url: url.href, kind: type.startsWith("image/") ? "image" : "video" } satisfies LinkPreview;
+    }
+    if (type !== "text/html" && type !== "application/xhtml+xml") {
+      response.destroy();
+      return null;
+    }
+    const html = await readBody(response, deadline, maxHtmlBytes, true);
+    const preview = await parsePreview(html, url);
+    return preview.title || preview.description || preview.image ? preview : null;
+  }
+
+  private async followRedirects(start: URL, signal: AbortSignal, accept?: string) {
     let url = start;
     for (let redirect = 0; ; redirect++) {
-      const response = await this.get(url, deadline);
+      const response = await this.get(url, signal, accept);
       const status = response.statusCode ?? 0;
-      if (status >= 300 && status < 400 && response.headers.location) {
-        response.destroy();
-        const next = redirect < maxRedirects ? previewableUrl(new URL(response.headers.location, url).href, this.ports) : undefined;
-        if (!next) return null;
-        url = next;
-        continue;
-      }
-      if (status !== 200) {
-        response.destroy();
-        return null;
-      }
-      const type = (response.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
-      if (/^(image\/(?:png|jpeg|gif|webp|avif))$/.test(type) || /^video\/(?:mp4|webm|ogg)$/.test(type)) {
-        response.destroy();
-        return { ...empty, url: url.href, kind: type.startsWith("image/") ? "image" : "video" } satisfies LinkPreview;
-      }
-      if (type !== "text/html" && type !== "application/xhtml+xml") {
-        response.destroy();
-        return null;
-      }
-      const html = await readBody(response, deadline, maxHtmlBytes, true);
-      const preview = await parsePreview(html, url);
-      return preview.title || preview.description || preview.image ? preview : null;
+      const { location } = response.headers;
+      if (status < 300 || status >= 400 || !location) return { response, url };
+      response.destroy();
+      const next = redirect < maxRedirects ? previewableUrl(new URL(location, url).href, this.ports) : undefined;
+      if (!next) return null;
+      url = next;
     }
   }
 
@@ -152,6 +222,34 @@ export class LinkPreviews {
       request.end();
     });
   }
+}
+
+/** Reads the whole body, or returns null when it is larger than `limit` bytes. */
+async function readBytes(response: IncomingMessage, signal: AbortSignal, limit: number) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  try {
+    for await (const chunk of response as AsyncIterable<Buffer>) {
+      signal.throwIfAborted();
+      bytes += chunk.length;
+      if (bytes > limit) return null;
+      chunks.push(chunk);
+    }
+  } finally {
+    response.destroy();
+  }
+  return Buffer.concat(chunks);
+}
+
+/** The image format the bytes start with, among those clients may show. */
+export function imageType(bytes: Buffer): PreviewImageType | undefined {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  const head = bytes.toString("latin1", 0, 12);
+  if (head.startsWith("GIF87a") || head.startsWith("GIF89a")) return "image/gif";
+  if (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP") return "image/webp";
+  // An ISO media file whose major brand is AVIF, as an image or an image sequence.
+  if (head.slice(4, 8) === "ftyp" && (head.slice(8, 12) === "avif" || head.slice(8, 12) === "avis")) return "image/avif";
 }
 
 /** Reads the body up to `limit` bytes, or for HTML only until its head ends. A JSON body over the limit fails to parse. */

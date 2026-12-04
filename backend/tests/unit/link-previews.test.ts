@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { isPublicAddress, LinkPreviews, parsePost, parsePreview, previewableUrl, xPostId } from "../../src/modules/link-previews";
-import { ProtocolError } from "../../src/security/errors";
+import { imageType, isPublicAddress, LinkPreviews, maxPreviewImageBytes, parsePost, parsePreview, previewableUrl, xPostId } from "../../src/modules/link-previews";
+import { InFlight, ProtocolError } from "../../src/security/errors";
+
+/** The smallest valid PNG: one transparent pixel. */
+const pngBytes = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64"));
 
 describe("link preview address checks", () => {
   test("only publicly routable addresses are allowed", () => {
@@ -141,6 +144,10 @@ describe("link preview fetching", () => {
         if (pathname === "/private-redirect") return Response.redirect("http://10.0.0.1/page", 302);
         if (pathname === "/loop") return Response.redirect(`${base}/loop`, 302);
         if (pathname === "/image") return new Response(new Uint8Array(8), { headers: { "content-type": "image/png" } });
+        if (pathname === "/photo.png") return new Response(pngBytes, { headers: { "content-type": "image/png" } });
+        if (pathname === "/photo-redirect") return Response.redirect(`${base}/photo.png`, 302);
+        if (pathname === "/disguised.png") return new Response("<svg onload=alert(1)>", { headers: { "content-type": "image/png" } });
+        if (pathname === "/huge.png") return new Response(new Uint8Array(maxPreviewImageBytes + 1).fill(137), { headers: { "content-type": "image/png" } });
         if (pathname === "/json") return Response.json({ title: "no" });
         if (pathname === "/empty") return new Response("<html><head></head></html>", { headers: { "content-type": "text/html" } });
         if (pathname === "/fx/status/123") return Response.json({ code: 200, tweet: fxPost() });
@@ -200,8 +207,45 @@ describe("link preview fetching", () => {
     expect(await previews.preview("https://x.com/aroha/status/456")).toBeNull();
   });
 
+  test("fetches preview images itself and returns only recognised image bytes", async () => {
+    const previews = local();
+    expect(await previews.image(`${base}/photo.png`)).toEqual({ mime: "image/png", data: Buffer.from(pngBytes).toString("base64") });
+    expect(await previews.image(`${base}/photo-redirect`)).toMatchObject({ mime: "image/png" });
+    for (const path of ["/disguised.png", "/huge.png", "/page", "/missing"]) {
+      await expect(previews.image(`${base}${path}`)).rejects.toThrow("Resource not found");
+    }
+    const defaults = new LinkPreviews(true, { ports: [String(server.port)] });
+    await expect(defaults.image(`http://127.0.0.1:${server.port}/photo.png`)).rejects.toThrow("Resource not found");
+    await expect(defaults.image(`http://localhost:${server.port}/photo.png`)).rejects.toThrow("Resource not found");
+    expect(() => new LinkPreviews(false).image("https://example.com/a.png")).toThrow(ProtocolError);
+  });
+
   test("rejects invalid URLs and requests when disabled", () => {
     expect(() => local().preview("ftp://example.com/")).toThrow(ProtocolError);
     expect(() => new LinkPreviews(false).preview("https://example.com/")).toThrow(ProtocolError);
+  });
+});
+
+describe("preview image checks", () => {
+  test("recognises image formats by their bytes, not their claimed type", () => {
+    expect(imageType(Buffer.from(pngBytes))).toBe("image/png");
+    expect(imageType(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
+    expect(imageType(Buffer.from("GIF89a......"))).toBe("image/gif");
+    expect(imageType(Buffer.from("RIFF\0\0\0\0WEBPVP8 "))).toBe("image/webp");
+    expect(imageType(Buffer.from("\0\0\0\x1cftypavif"))).toBe("image/avif");
+    for (const bytes of ["<svg onload=alert(1)>", "<!doctype html>", "\0\0\0\x1cftypmp42", ""]) expect(imageType(Buffer.from(bytes))).toBeUndefined();
+  });
+
+  test("one account can wait on only a few requests at once", async () => {
+    const inFlight = new InFlight(2);
+    let release = () => {};
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const first = inFlight.run("a", () => blocked);
+    const second = inFlight.run("a", () => blocked);
+    await expect(inFlight.run("a", async () => "third")).rejects.toThrow("Too many requests");
+    expect(await inFlight.run("b", async () => "other account")).toBe("other account");
+    release();
+    await Promise.all([first, second]);
+    expect(await inFlight.run("a", async () => "after")).toBe("after");
   });
 });

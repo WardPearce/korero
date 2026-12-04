@@ -1,3 +1,4 @@
+import { defaultTreeAdapter, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { uuid, uuidBody } from "../protocol";
 
 // Server-side mirror of the client's DOMPurify allowlist (frontend/src/lib/chat/rich-chat.ts).
@@ -39,9 +40,37 @@ const rewriter = new HTMLRewriter()
     doctype() {},
   });
 
+/** The text a reader sees in sanitized markup, parsed with the same character reference and tree rules as a browser. */
+function visibleText(clean: string) {
+  const { childNodes } = parseFragment(clean);
+  const text: string[] = [];
+  const parents: { children: DefaultTreeAdapterTypes.ChildNode[]; index: number }[] = [{ children: childNodes, index: 0 }];
+  // A message can nest many tags; walk iteratively so its depth cannot overflow the call stack.
+  while (parents.length) {
+    const parent = parents.at(-1)!;
+    const node = parent.children[parent.index++];
+    if (!node) parents.pop();
+    else if (defaultTreeAdapter.isTextNode(node)) text.push(node.value);
+    else if (defaultTreeAdapter.isElementNode(node) && node.childNodes.length) parents.push({ children: node.childNodes, index: 0 });
+  }
+  return text.join("");
+}
+
 /** Returns allowlisted chat markup, or null when nothing visible remains. */
 export function sanitizeChatHtml(html: string): string | null {
   const clean = rewriter.transform(html);
-  const visible = new HTMLRewriter().on("*", { element(element) { element.removeAndKeepContent(); } }).transform(clean);
-  return visible.replace(/&nbsp;|&#160;|&#xa0;/gi, " ").trim() ? clean : null;
+  return visibleText(clean).trim() ? clean : null;
+}
+
+const withoutWhitespace = (value: string) => value.replace(/\s+/gu, "");
+
+/**
+ * Sanitized markup for a message whose plain form is `text`, or null when the markup shows something else. Notifications,
+ * reply previews and search read `text`, so markup that says something different could hide what the sender wrote.
+ * Only whitespace may differ, since blocks and line breaks become markup.
+ */
+export function sanitizeChatHtmlFor(text: string, html: string): string | null {
+  const clean = rewriter.transform(html);
+  const visible = withoutWhitespace(visibleText(clean));
+  return visible && visible === withoutWhitespace(text) ? clean : null;
 }

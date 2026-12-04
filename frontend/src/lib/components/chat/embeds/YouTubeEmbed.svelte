@@ -1,16 +1,19 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
   import { Play } from "@lucide/svelte";
+  import PreviewImage from "./PreviewImage.svelte";
 
-  let { id, start = 0, title, thumbnail }: {
+  let { origin, id, start = 0, title, thumbnail }: {
+    origin: string;
     id: string;
     start?: number;
     title?: string | null;
-    /** Show YouTube's thumbnail before playing; without it nothing is requested from YouTube until the click. */
+    /** Ask the server for YouTube's thumbnail before playing. */
     thumbnail: boolean;
   } = $props();
   let playing = $state(false);
   const label = $derived(title || $_("chat.embed.youtube"));
+  const poster = $derived(thumbnail ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg` : undefined);
   // The privacy-enhanced host sets no cookies until playback. Autoplay is only requested after the
   // reader presses play, so the video starts without a second click.
   const embed = $derived(`https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?${new URLSearchParams({
@@ -25,11 +28,13 @@
       sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"></iframe>
   {:else}
     <button type="button" class="chat-youtube-poster" aria-label={$_("chat.embed.playVideo", { name: label })} onclick={() => { playing = true; }}>
-      {#if thumbnail}
-        <img src="https://i.ytimg.com/vi/{encodeURIComponent(id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-      {/if}
-      <span class="chat-youtube-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
-      {#if !thumbnail}<span class="chat-youtube-hint">{$_("chat.embed.youtubeHint")}</span>{/if}
+      <PreviewImage {origin} url={poster}>
+        {#snippet children(src)}
+          {#if src}<img {src} alt="" decoding="async" />{/if}
+          <span class="chat-youtube-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
+          {#if !src}<span class="chat-youtube-hint">{$_("chat.embed.youtubeHint")}</span>{/if}
+        {/snippet}
+      </PreviewImage>
     </button>
   {/if}
 </div>

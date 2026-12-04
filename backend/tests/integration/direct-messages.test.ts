@@ -72,6 +72,23 @@ test("contact proof is relayed only between the challenged account and the reque
   } finally { await server.cleanup(); }
 });
 
+test("contact challenges do not cross a DM block in either direction", async () => {
+  const server = await fixture();
+  try {
+    const alice = await server.register("Alice");
+    const bob = await server.register("Bobby");
+    const [aliceSocket, bobSocket] = await Promise.all([server.ws(alice), server.ws(bob)]);
+    const challenge = () => ({ nonce: randomBytes(32).toString("base64url") });
+    await bobSocket.rpc("direct.block", { accountId: alice.account.id, blocked: true });
+    await expect(aliceSocket.rpc("direct.contactChallenge", { accountId: bob.account.id, ...challenge() })).rejects.toThrow("NOT_FOUND");
+    await expect(bobSocket.rpc("direct.contactChallenge", { accountId: alice.account.id, ...challenge() })).rejects.toThrow("NOT_FOUND");
+    expect(bobSocket.received.some(({ type }) => type === "direct.contactProof")).toBe(false);
+    await bobSocket.rpc("direct.block", { accountId: alice.account.id, blocked: false });
+    await aliceSocket.rpc("direct.contactChallenge", { accountId: bob.account.id, ...challenge() });
+    await until(() => bobSocket.received.find(({ type }) => type === "direct.contactProof"), Boolean);
+  } finally { await server.cleanup(); }
+});
+
 test("direct messages reach only the two accounts and survive an offline recipient", async () => {
   const server = await fixture({ environment: { VOICE_MESSAGING_PERSISTENCE: "true" } });
   try {

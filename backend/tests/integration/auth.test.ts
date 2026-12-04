@@ -304,3 +304,41 @@ test("clients that only speak protocol 1 are refused, because roles are referenc
     expect(await current.rpc("connection.authenticate", { ticket: await ticket(), versions: [1, 2] })).toHaveProperty("roles");
   } finally { await server.cleanup(); }
 });
+
+test("a flood of sign-in attempts from new addresses does not lock out clients that already signed in", async () => {
+  // The server-wide sign-in budget is 240 a minute with these limits.
+  const server = await fixture({ environment: { VOICE_SERVER_TRUSTED_PROXIES: '["127.0.0.1"]',
+    VOICE_LIMITS_AUTH_PER_MINUTE: "3", VOICE_SERVER_MAX_USERS: "1" } });
+  try {
+    const key = testIdentity();
+    const user = await server.register("Existing member", key);
+    const statuses = await Promise.all(Array.from({ length: 300 }, (_, index) =>
+      fetch(server.origin + base + "refresh", {
+        method: "POST", tls: server.tls, body: JSON.stringify({ refreshToken: "A".repeat(43) }),
+        headers: { "content-type": "application/json", "x-forwarded-for": `10.1.${index >> 8}.${index & 255}` },
+      }).then((response) => response.status)));
+    expect(statuses).toContain(401);
+    expect(statuses).toContain(429);
+    // The member's address signed in before the flood, so it draws on the returning clients' budget.
+    const { response, payload } = await server.call<Device>(base + "identity/login", await server.proof("login", key));
+    expect(response.status).toBe(200);
+    expect(payload.account.id).toBe(user.account.id);
+  } finally { await server.cleanup(); }
+});
+
+test("names cannot hide bidirectional or zero-width characters, but emoji sequences still work", async () => {
+  const server = await fixture();
+  try {
+    const owner = await server.owner();
+    for (const displayName of ["Admin‮", "Ad​min", "⁦Admin⁩", "Ad­min"]) {
+      const key = testIdentity();
+      expect((await server.fail(base + "register", {
+        displayName, deviceName: "Test", identity: await server.proof("register", key),
+      })).status).toBe(400);
+      expect((await server.fail("/api/v1/account", { displayName }, owner.accessToken, "PATCH")).status).toBe(400);
+    }
+    const family = "\u{1F468}‍\u{1F469}‍\u{1F467} family";
+    const { payload } = await server.call<{ displayName: string }>("/api/v1/account", { displayName: family }, owner.accessToken, "PATCH");
+    expect(payload.displayName).toBe(family);
+  } finally { await server.cleanup(); }
+});

@@ -760,6 +760,28 @@ test("Capacitor origins can be explicitly allowed without opening access to othe
   } finally { await server.cleanup(); }
 });
 
+test("preview images are fetched by the server only for signed-in people and never from private hosts", async () => {
+  const path = (url: string) => `/api/v1/chat/link-preview/image?url=${encodeURIComponent(url)}`;
+  const server = await fixture();
+  try {
+    const owner = await server.owner();
+    expect((await server.fail(path("https://example.com/a.png"))).status).toBe(401);
+    expect((await server.fail(path("ftp://example.com/a.png"), undefined, owner.accessToken)).status).toBe(400);
+    for (const url of ["https://localhost/a.png", "http://127.0.0.1/a.png", "http://[::1]/a.png", "http://169.254.169.254/latest"]) {
+      expect((await server.fail(path(url), undefined, owner.accessToken)).status).toBe(404);
+    }
+  } finally {
+    await server.cleanup();
+  }
+  const disabled = await fixture({ environment: { VOICE_MESSAGING_LINK_PREVIEWS: "false" } });
+  try {
+    const owner = await disabled.owner();
+    expect((await disabled.fail(path("https://example.com/a.png"), undefined, owner.accessToken)).status).toBe(404);
+  } finally {
+    await disabled.cleanup();
+  }
+});
+
 test("link previews require a session, refuse private hosts and follow the server setting", async () => {
   const path = (url: string) => `/api/v1/chat/link-preview?url=${encodeURIComponent(url)}`;
   const server = await fixture({ environment: { VOICE_LIMITS_LINK_PREVIEWS_PER_MINUTE: "3" } });

@@ -444,7 +444,7 @@
       "groupMessages": "Group consecutive messages",
       "groupHint": "Groups messages from the same person sent within five minutes of each other.",
       "previewMedia": "Preview media automatically",
-      "previewMediaHint": "Shows images, videos and link cards as messages appear. Images and link cards load from the sites they link to, which can see your IP address. When off, each message has a button to show its media. YouTube videos always wait until you press play.",
+      "previewMediaHint": "Shows images, videos and link cards as messages appear. Your server fetches link cards and their images. Video hosts can see your IP address when you press play. When off, each message has a button to show its media.",
       "preview": "Live preview",
       "sampleOne": "Anyone joining voice later?",
       "sampleTwo": "I’ll be in the Lounge.",

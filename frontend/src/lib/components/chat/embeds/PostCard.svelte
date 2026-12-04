@@ -6,13 +6,16 @@
   import { describeTimestamp, formatTimestamp } from "#lib/chat/chat-timestamps";
   import { compactCount, previewSeconds, type LinkPreviewPost } from "#lib/chat/link-previews";
   import ImageEmbed from "./ImageEmbed.svelte";
+  import PreviewImage from "./PreviewImage.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
 
-  let { post, url, thumbnails, open }: {
+  let { post, url, origin, thumbnails, open }: {
     post: LinkPreviewPost;
     /** The link as written in the message. */
     url: string;
-    /** Load the avatar and media from X's servers. */
+    /** The server that fetches the post's images. Videos contact X when the reader presses play. */
+    origin: string;
+    /** Load the avatar and media. */
     thumbnails: boolean;
     open: (url: string) => void;
   } = $props();
@@ -31,8 +34,11 @@
 <article class="chat-post-card" aria-label={name}>
   <header class="chat-post-author">
     {#if thumbnails && post.authorAvatar && !avatarFailed}
-      <img class="chat-post-avatar" src={post.authorAvatar} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
-        onerror={() => { avatarFailed = true; }} />
+      <PreviewImage {origin} url={post.authorAvatar} onerror={() => { avatarFailed = true; }}>
+        {#snippet children(src)}
+          {#if src}<img class="chat-post-avatar" {src} alt="" decoding="async" onerror={() => { avatarFailed = true; }} />{/if}
+        {/snippet}
+      </PreviewImage>
     {/if}
     <div class="chat-post-names">
       <button type="button" role="link" class="chat-post-name truncate" onclick={() => open(url)}>{post.authorName}</button>
@@ -47,11 +53,20 @@
     <div class={["chat-post-media", { grid: media.length > 1 }]}>
       {#each media as item, index (item.url)}
         {#if item.type === "image"}
-          <ImageEmbed src={item.url} alt={$_("chat.embed.post.media", { index: index + 1, name: post.authorName })}
-            onopenoriginal={() => open(item.url)} onerror={() => { failedMedia = [...failedMedia, item.url]; }} />
+          <PreviewImage {origin} url={item.url} onerror={() => { failedMedia = [...failedMedia, item.url]; }}>
+            {#snippet children(src)}
+              {#if src}
+                <ImageEmbed {src} alt={$_("chat.embed.post.media", { index: index + 1, name: post.authorName })}
+                  onopenoriginal={() => open(item.url)} onerror={() => { failedMedia = [...failedMedia, item.url]; }} />
+              {/if}
+            {/snippet}
+          </PreviewImage>
         {:else}
-          <VideoPlayer src={item.url} title={$_("chat.embed.post.media", { index: index + 1, name: post.authorName })}
-            poster={item.thumbnail ?? undefined} />
+          <PreviewImage {origin} url={item.thumbnail}>
+            {#snippet children(poster)}
+              <VideoPlayer src={item.url} title={$_("chat.embed.post.media", { index: index + 1, name: post.authorName })} {poster} deferUntilPlay />
+            {/snippet}
+          </PreviewImage>
         {/if}
       {/each}
     </div>
