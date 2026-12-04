@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { Config } from "../config";
-import { audit, type Permission, type Store } from "../database";
+import { audit, roleIds, type Permission, type Store } from "../database";
 import { channels } from "../database/schema";
-import { isBanned, type Auth, type Session } from "../modules/auth";
+import { isBanned, type Account, type Auth, type Session } from "../modules/auth";
 import { CustomEmojis } from "../modules/custom-emojis";
 import { DirectMessages } from "../modules/direct-messages";
 import { LiveMessageIndex } from "../modules/live-message-index";
@@ -140,7 +140,13 @@ export class Hub {
     return { connectionId: peer.id, accountId: id, displayName, role, roles, badge,
       afk: peer.afk, afkMessage: peer.afk ? peer.afkMessage : "",
       muted: peer.muted || peer.deafened || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
-      adminDeafened: peer.adminDeafened };
+      adminDeafened: peer.adminDeafened, canTalk: this.talkState(peer),
+      talkGranted: peer.talkGrant ? { expiresAt: peer.talkGrant.expiresAt } : null, talkRequest: peer.talkRequest };
+  }
+
+  private talkState(peer: Peer) {
+    const channel = peer.channelId ? this.catalog.get(peer.channelId) : undefined;
+    return !channel || this.hasTalkPower(peer, channel);
   }
 
   /** A member as listed in the channel tree. Only viewers in the same channel learn whether they are speaking. */
@@ -217,7 +223,16 @@ export class Hub {
   }
 
   canSpeak(peer: Peer, channel: Channel) {
-    return this.placed(peer, channel) || this.permissions.allowed(peer.account!, "speak", channel);
+    return (this.placed(peer, channel) || this.permissions.allowed(peer.account!, "speak", channel)) && this.hasTalkPower(peer, channel);
+  }
+
+  /** Whether the account's talk power reaches the channel's bar. Only the channel's own grant stands in for it. */
+  reachesTalkPower(account: Account, channel: Channel) {
+    return account.roles.includes(roleIds.Owner) || this.permissions.accountTalkPower(account) >= channel.neededTalkPower;
+  }
+
+  hasTalkPower(peer: Peer, channel: Channel) {
+    return peer.talkGrant?.channelId === channel.id || this.reachesTalkPower(peer.account!, channel);
   }
 
   /**
@@ -236,7 +251,7 @@ export class Hub {
     const permissions = this.permissions;
     return !!peer.channelId && !!channel && channel.id !== peer.channelId && channel.passwordHash === passwordHash &&
       Boolean(this.connections.memberships.get(channelId)?.size) && permissions.allowed(account, "join", channel) &&
-      permissions.allowed(account, "speak", channel) && permissions.allowed(account, "whisper", channel) &&
+      permissions.allowed(account, "speak", channel) && this.reachesTalkPower(account, channel) && permissions.allowed(account, "whisper", channel) &&
       permissions.allowed(account, "whisper", this.catalog.find(peer.channelId));
   }
 
@@ -273,6 +288,7 @@ export class Hub {
     this.leave(peer);
     if (peer.closed || !this.catalog.has(channel.id)) fail("CONFLICT");
     peer.channelId = channel.id;
+    peer.canTalk = this.hasTalkPower(peer, channel);
     peer.membershipEpoch++;
     members.add(peer);
     this.connections.memberships.set(channel.id, members);
@@ -288,6 +304,9 @@ export class Hub {
     peer.channelId = null;
     peer.placedChannelId = null;
     peer.placementMuted = false;
+    peer.talkGrant = null;
+    peer.talkRequest = null;
+    peer.canTalk = true;
     peer.membershipEpoch++;
     audit(this.db, peer.account!.id, "voice.left", channelId, { channelName: this.catalog.get(channelId)?.name ?? null });
     const members = this.connections.memberships.get(channelId);
@@ -341,6 +360,11 @@ export class Hub {
       return;
     }
     const account = peer.account!;
+    const canTalk = this.hasTalkPower(peer, channel);
+    if (canTalk !== peer.canTalk) {
+      peer.canTalk = canTalk;
+      this.memberChanged(peer);
+    }
     const canSpeak = this.canSpeak(peer, channel);
     if (!canSpeak) this.media.stopSending(peer.id);
     this.media.recheckVideo(peer.id, (source) => canSpeak && this.permissions.allowed(account, videoPermissions[source], channel));

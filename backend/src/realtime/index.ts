@@ -122,6 +122,7 @@ export class Realtime {
       viewChannelId: null, connectedAt: 0, latencyMs: null,
       afk: false, afkMessage: "", lastActiveAt: Date.now(),
       muted: false, deafened: false, adminMuted: false, adminDeafened: false, placedChannelId: null, placementMuted: false,
+      talkGrant: null, talkRequest: null, canTalk: true,
       deadline: Date.now() + authenticationTimeoutMs, closed: false,
       pending: 0, queue: Promise.resolve(), latest: 0, replayBytes: 0, replies: new Map() });
   }
