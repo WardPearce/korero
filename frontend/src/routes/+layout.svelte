@@ -9,7 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { AudioLines, ListTree, Server, Settings2 } from "@lucide/svelte";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
   import { voiceShortcutActions, type VoicePresence } from "#lib/media/voice-shortcuts";
@@ -48,7 +48,7 @@
   import { createCustomEmojiImageCache } from "#lib/chat/custom-emojis";
   import { browserServerOrigin, browserSessions } from "#lib/connection/browser-session";
   import { certificateApproval, inspectServer, trustServer, type CertificateContact } from "#lib/connection/server-trust";
-  import { applyAppearance, readAppearance, saveAppearance, type Appearance } from "#lib/theme";
+  import { applyAppearance, readAppearance, saveAppearance, systemPrefersDark, type Appearance } from "#lib/theme";
   import { readChatDisplay, saveChatDisplay, setChatDisplay, type ChatDisplay } from "#lib/chat/chat-display";
   import { mobilePaneSwipe } from "#lib/mobile-pane-swipe";
   import { setWorkspace, type ChannelPlacement, type MobilePane, type RoomView } from "#lib/workspace";
@@ -484,6 +484,14 @@
     if (previous && !current && previous.channelId === (activities.scope?.channel.id ?? previous.channelId)) {
       playUiSound("activityEnd");
     }
+  });
+
+  // Swap between the light and dark picks when the device's colour scheme changes.
+  let systemDark: boolean | undefined;
+  $effect(() => {
+    const dark = systemPrefersDark();
+    if (systemDark !== undefined && systemDark !== dark) untrack(() => { if (appearance.followSystem) applyAppearance(appearance); });
+    systemDark = dark;
   });
 
   // Keep the desktop window's frame in step with the appearance preference.

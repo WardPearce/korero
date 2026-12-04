@@ -1,13 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { ArrowRight, Circle, Copy, Download, Eraser, Focus, Hand, Highlighter, Minus, MousePointer2, Pencil, PenLine,
-    Plus, Redo2, RotateCcw, Square, StickyNote, Trash2, Type, Undo2 } from "@lucide/svelte";
+  import { ArrowRight, ChevronDown, Circle, Copy, Download, Eraser, Focus, Hand, Highlighter, Layers, Lock,
+    Minus, MousePointer2, Pencil, PenLine, Plus, Redo2, Settings2, Square, StickyNote, Trash2, Type, Undo2 } from "@lucide/svelte";
   import { activityActionId, drawingKinds, type BoardDelta, type BoardPage, type BoardView, type DrawingKind,
     type DrawingObject, type DrawingPresence, type DrawingShape, type DrawingStyle } from "korero-chat/source";
   import { _ } from "#lib/i18n";
-  import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
-  import { Button } from "#lib/components/ui/button/index.js";
+  import Tooltip from "#lib/components/Tooltip.svelte";
+  import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
+  import * as Popover from "#lib/components/ui/popover/index.js";
   import { downloadFile } from "#lib/download-file";
   import type { ActivityRendererProps } from "../catalog";
   import { appendPoint, bounds, contentBounds, cursorColor, fit, fitTextHeight, hit, isStroke, presenceInterval, presenceLifetime,
@@ -15,14 +16,22 @@
   import { paint, pngBoard, svgBoard } from "./render";
   import { DrawingReplica } from "./replica";
 
-  let { detail, accountId, signals, act, read, signal }: ActivityRendererProps = $props();
+  let { detail, signals, act, read, signal }: ActivityRendererProps = $props();
   const settings = $derived(detail.view as BoardView);
   const administer = $derived(detail.permissions.administer === true);
   const editable = $derived(detail.you.controlling && (settings.mode === "everyone" || (settings.mode === "organiser" && administer)));
   const tools = { select: MousePointer2, pen: PenLine, pencil: Pencil, highlighter: Highlighter, eraser: Eraser, line: Minus,
     arrow: ArrowRight, rectangle: Square, ellipse: Circle, text: Type, sticky: StickyNote, pan: Hand };
   type Tool = keyof typeof tools;
-  const toolList = Object.keys(tools) as Tool[];
+  const toolGroups = [
+    { label: "navigation", tools: ["select", "pan"] },
+    { label: "freehand", tools: ["pen", "pencil", "highlighter", "eraser"] },
+    { label: "shapes", tools: ["line", "arrow", "rectangle", "ellipse"] },
+    { label: "annotations", tools: ["text", "sticky"] },
+  ] as const;
+  const shortcuts: Partial<Record<Tool, string>> = { select: "v", pan: "h", pen: "p", eraser: "e", rectangle: "r", text: "t" };
+  const toolsByShortcut = new Map(Object.entries(shortcuts).map(([tool, key]) => [key, tool as Tool]));
+  const geometryFields = ["x", "y", "w", "h"] as const;
   type Gesture =
     | { pointer: number; kind: "pan"; last: Point }
     | { pointer: number; kind: "erase"; removed: Map<string, DrawingObject> }
@@ -32,13 +41,19 @@
   const replica = new DrawingReplica();
   let objects = $state.raw<ReadonlyMap<string, DrawingObject>>(new Map());
   const ordered = $derived([...objects.values()].sort((first, second) => first.layer - second.layer));
+  const objectCount = $derived($_("activities.drawing.objects", { count: ordered.length }));
   let selection = $state("");
   const selected = $derived(objects.get(selection));
   let tool = $state<Tool>("pen");
+  const drawingTool = $derived(drawingKinds.some((kind) => kind === tool));
+  const shapeTool = $derived(tool === "rectangle" || tool === "ellipse");
+  const textTool = $derived(tool === "text" || tool === "sticky");
+  const textSelection = $derived(selected?.kind === "text" || selected?.kind === "sticky" ? selected : undefined);
   let color = $state("#242634");
   let width = $state(4);
   let opacity = $state(1);
   let fill = $state("#fff3a3");
+  let noteColor = $state("#fff3a3");
   let filled = $state(false);
   let outline = $state(true);
   let textSize = $state(22);
@@ -50,6 +65,8 @@
   let editingText = $state.raw<DrawingObject | null>(null);
   let showCursors = $state(true);
   let viewportOnly = $state(false);
+  let settingsOpen = $state(false);
+  let objectsOpen = $state(false);
   let clearRevision = $state<number | null>(null);
   let clearOpen = $state(false);
   let active = false;
@@ -58,6 +75,7 @@
   let error = $state("");
   let exporting = $state(false);
   let viewport = $state.raw<Viewport>({ x: 0, y: 0, scale: 1 });
+  const zoom = $derived(`${Math.round(viewport.scale * 100)}%`);
   let element: HTMLCanvasElement | undefined;
   let canvasWidth = 1;
   let canvasHeight = 1;
@@ -205,7 +223,7 @@
   function startShape(kind: DrawingKind, at: Point): DrawingShape {
     const style: DrawingStyle = { color, width: kind === "highlighter" ? Math.min(width * 3, 100) : kind === "pencil" ? Math.max(.5, width * .5) : width,
       opacity: kind === "highlighter" ? Math.max(.05, opacity * .35) : opacity,
-      fill: filled || (!outline && (kind === "rectangle" || kind === "ellipse")) ? fill : null, outline, textSize };
+      fill: kind === "sticky" ? noteColor : filled || (!outline && (kind === "rectangle" || kind === "ellipse")) ? fill : null, outline, textSize };
     return { id: activityActionId(), kind, x: Math.round(at.x), y: Math.round(at.y), w: 0, h: 0, style,
       points: isStroke(kind) ? [] : undefined };
   }
@@ -432,18 +450,14 @@
       target.closest("input, textarea, select, button, [contenteditable], [role=dialog]"))) return;
     if (!element?.closest(".drawing-workspace")?.contains(document.activeElement)) return;
     const key = event.key.toLowerCase();
+    const next = toolsByShortcut.get(key);
     if (key === "escape") { cancel(); selection = ""; }
     else if (key === " ") space = true;
     else if ((event.ctrlKey || event.metaKey) && key === "z") history(event.shiftKey ? "redo" : "undo");
     else if (event.ctrlKey || event.metaKey || event.altKey) return;
     else if (key === "enter" && selected && (selected.kind === "text" || selected.kind === "sticky")) editText(selected);
     else if (key === "delete" && selected) editObject(selected, "delete");
-    else if (key === "v") changeTool("select");
-    else if (key === "p" && editable) changeTool("pen");
-    else if (key === "e" && editable) changeTool("eraser");
-    else if (key === "h") changeTool("pan");
-    else if (key === "t" && editable) changeTool("text");
-    else if (key === "r" && editable) changeTool("rectangle");
+    else if (next && (editable || next === "select" || next === "pan")) changeTool(next);
     else if (key === "arrowleft") viewport = { ...viewport, x: viewport.x + 48 };
     else if (key === "arrowright") viewport = { ...viewport, x: viewport.x - 48 };
     else if (key === "arrowup") viewport = { ...viewport, y: viewport.y + 48 };
@@ -538,119 +552,232 @@
 
 <svelte:window onkeydown={keyboard} onkeyup={(event) => { if (event.key === " ") space = false; }} onblur={() => { space = false; cancel(); }} />
 
-<section class="drawing-workspace" aria-label={$_("activities.games.whiteboard.name")}>
-  <div class="board-toolbar" role="group" aria-label={$_("activities.drawing.tools")}>
-    {#each toolList as name (name)}
-      {@const Icon = tools[name]}
-      <IconButton label={$_(`activities.drawing.tool.${name}`)} active={tool === name} disabled={name !== "select" && name !== "pan" && !editable}
-        onclick={() => changeTool(name)}><Icon size={18} /></IconButton>
-    {/each}
-    <IconButton label={$_("activities.drawing.undo")} disabled={!editable || !ready} onclick={() => history("undo")}><Undo2 size={18} /></IconButton>
-    <IconButton label={$_("activities.drawing.redo")} disabled={!editable || !ready} onclick={() => history("redo")}><Redo2 size={18} /></IconButton>
-  </div>
+{#snippet control(Icon: typeof PenLine | undefined, label: string, onclick: () => void, options?: {
+  active?: boolean; disabled?: boolean; shortcut?: string; text?: string;
+})}
+  <Tooltip text={label}>
+    {#snippet child({ props })}
+      <Button {...props} class="board-control" variant="ghost" size={options?.text ? "default" : "icon"}
+        aria-label={label} aria-pressed={options?.active} aria-keyshortcuts={options?.shortcut}
+        disabled={options?.disabled} {onclick}>
+        {#if Icon}<Icon size={18} aria-hidden="true" />{:else}{options?.text}{/if}
+      </Button>
+    {/snippet}
+  </Tooltip>
+{/snippet}
 
-  {#if editable}
-    <div class="style-tools" role="group" aria-label={$_("activities.drawing.style")}>
-      <label>{$_("activities.drawing.color")} <input type="color" bind:value={color} /></label>
-      <label>{$_("activities.drawing.width")} <input type="range" min={.5} max={40} step={.5} bind:value={width} /></label>
-      <label>{$_("activities.drawing.opacity")} <input type="range" min={.05} max={1} step={.05} bind:value={opacity} /></label>
-      {#if tool === "rectangle" || tool === "ellipse" || tool === "sticky"}
-        <label><input type="checkbox" bind:checked={filled} /> {$_("activities.drawing.useFill")}</label>
-        <label>{$_("activities.drawing.fill")} <input type="color" bind:value={fill} /></label>
-        <label><input type="checkbox" bind:checked={outline} /> {$_("activities.drawing.outline")}</label>
-      {/if}
-      {#if tool === "text" || tool === "sticky"}
-        <label>{$_("activities.drawing.textSize")} <input type="range" min={8} max={96} bind:value={textSize} /></label>
-      {/if}
-      {#if selected && (selected.kind === "text" || selected.kind === "sticky")}
-        <Button variant="outline" size="sm" disabled={!ready} onclick={() => editText(selected!)}><Type size={16} />
-          {$_("activities.drawing.editText")}
-        </Button>
-      {/if}
-      {#if drawingKinds.some((name) => name === tool)}
-        <Button variant="outline" size="sm" disabled={!ready} onclick={addAtCenter}>{$_("activities.drawing.addCentered")}</Button>
+{#snippet panelTrigger(Icon: typeof Layers, label: string)}
+  <Popover.Trigger class={[buttonVariants({ variant: "ghost" }), "panel-trigger"]}>
+    <Icon size={16} aria-hidden="true" />
+    <span>{label}</span>
+    <ChevronDown size={14} class="panel-chevron" aria-hidden="true" />
+  </Popover.Trigger>
+{/snippet}
+
+<section class="drawing-workspace" aria-label={$_("activities.games.whiteboard.name")}>
+  <div class="control-deck">
+    <div class="toolbar" role="group" aria-label={$_("activities.drawing.tools")}>
+      {#each (editable ? toolGroups : toolGroups.slice(0, 1)) as group (group.label)}
+        <div class="control-group" role="group" aria-label={$_(`activities.drawing.groups.${group.label}`)}>
+          {#each group.tools as name (name)}
+            {@const shortcut = shortcuts[name]?.toUpperCase()}
+            {@const label = $_(`activities.drawing.tool.${name}`)}
+            {@render control(tools[name], shortcut ? `${label} (${shortcut})` : label, () => changeTool(name), {
+              active: (editable ? tool : tool === "pan" ? "pan" : "select") === name, shortcut,
+            })}
+          {/each}
+        </div>
+      {/each}
+      {#if editable}
+        <div class="control-group history" role="group" aria-label={$_("activities.drawing.history")}>
+          {@render control(Undo2, $_("activities.drawing.undo"), () => history("undo"), { disabled: !ready, shortcut: "Control+Z Meta+Z" })}
+          {@render control(Redo2, $_("activities.drawing.redo"), () => history("redo"), { disabled: !ready, shortcut: "Control+Shift+Z Meta+Shift+Z" })}
+        </div>
+      {:else}
+        <span class="view-only"><Lock size={14} aria-hidden="true" />{$_("activities.drawing.viewOnly")}</span>
       {/if}
     </div>
-  {/if}
+
+    {#if editable}
+      {@const Icon = tools[tool]}
+      <div class="tool-options" role="group" aria-label={$_("activities.drawing.style")}>
+        <span class="current-tool"><Icon size={16} aria-hidden="true" />{$_(`activities.drawing.tool.${tool}`)}</span>
+        {#if drawingTool}
+          <label class="swatch-field">
+            <input type="color" bind:value={color} />
+            {$_(textTool ? "activities.drawing.textColor" : "activities.drawing.color")}
+          </label>
+          {#if !textTool || tool === "sticky"}
+            <label class="range-field">
+              <span>{$_("activities.drawing.width")}</span>
+              <span class="field-value" aria-hidden="true">{$_("activities.drawing.pixels", { value: width })}</span>
+              <input type="range" min={.5} max={40} step={.5} bind:value={width}
+                aria-valuetext={$_("activities.drawing.pixels", { value: width })}
+                disabled={(shapeTool || tool === "sticky") && !outline} />
+            </label>
+          {/if}
+          <label class="range-field">
+            <span>{$_("activities.drawing.opacity")}</span>
+            <span class="field-value" aria-hidden="true">{Math.round(opacity * 100)}%</span>
+            <input type="range" min={.05} max={1} step={.05} bind:value={opacity} aria-valuetext={`${Math.round(opacity * 100)}%`} />
+          </label>
+          {#if textTool}
+            <label class="range-field">
+              <span>{$_("activities.drawing.textSize")}</span>
+              <span class="field-value" aria-hidden="true">{$_("activities.drawing.pixels", { value: textSize })}</span>
+              <input type="range" min={8} max={96} bind:value={textSize} aria-valuetext={$_("activities.drawing.pixels", { value: textSize })} />
+            </label>
+          {/if}
+          {#if shapeTool}
+            <label class="check-field"><input type="checkbox" checked={filled || !outline} disabled={!outline}
+              onchange={(event) => { filled = event.currentTarget.checked; }} />{$_("activities.drawing.useFill")}</label>
+            {#if filled || !outline}
+              <label class="swatch-field"><input type="color" bind:value={fill} />{$_("activities.drawing.fill")}</label>
+            {/if}
+          {:else if tool === "sticky"}
+            <label class="swatch-field"><input type="color" bind:value={noteColor} />{$_("activities.drawing.noteColor")}</label>
+          {/if}
+          {#if shapeTool || tool === "sticky"}
+            <label class="check-field"><input type="checkbox" bind:checked={outline} />{$_("activities.drawing.outline")}</label>
+          {/if}
+          <Button class="context-action" variant="outline" size="sm" disabled={!ready} onclick={addAtCenter}>
+            <Plus size={16} aria-hidden="true" />{$_("activities.drawing.addCentered")}
+          </Button>
+        {:else if tool === "select" && textSelection}
+          <Button class="context-action" variant="outline" size="sm" disabled={!ready} onclick={() => editText(textSelection)}>
+            <Type size={16} aria-hidden="true" />{$_("activities.drawing.editText")}
+          </Button>
+        {:else}
+          <span class="tool-hint">{$_(`activities.drawing.hint.${tool}`)}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
 
   {#if error}<p class="form-error" role="alert">{$_(`activities.drawing.${error}`)}</p>{/if}
-  {#if !ready}<p role="status">{$_("activities.drawing.loading")}</p>{/if}
   <div class="canvas-frame">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <canvas aria-label={$_("activities.drawing.canvas")} tabindex="0" {@attach (canvas) => untrack(() => attach(canvas))}
+    <canvas aria-label={$_("activities.drawing.canvas")} tabindex="0" data-tool={tool} aria-busy={!ready}
+      {@attach (canvas) => untrack(() => attach(canvas))}
       ondblclick={() => {
         if (tool === "select" && selected) editText(selected);
       }}
       onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={(event) => cancel(event.pointerId)}
       onlostpointercapture={(event) => { if (pointers.has(event.pointerId)) cancel(event.pointerId); }}
       onwheel={(event) => { event.preventDefault(); viewport = zoomAt(viewport, position(event), Math.exp(-event.deltaY * .002)); }}></canvas>
+    {#if !ready}<p class="canvas-status" role="status">{$_("activities.drawing.loading")}</p>{/if}
   </div>
 
-  <div class="board-toolbar" role="group" aria-label={$_("activities.drawing.view")}>
-    <IconButton label={$_("activities.drawing.zoomOut")} onclick={() => changeZoom(.8)}><Minus size={18} /></IconButton>
-    <output>{Math.round(viewport.scale * 100)}%</output>
-    <IconButton label={$_("activities.drawing.zoomIn")} onclick={() => changeZoom(1.25)}><Plus size={18} /></IconButton>
-    <IconButton label={$_("activities.drawing.fit")} onclick={recenter}><Focus size={18} /></IconButton>
-    <IconButton label={$_("activities.drawing.reset")} onclick={() => { viewport = { x: 0, y: 0, scale: 1 }; }}><RotateCcw size={18} /></IconButton>
-    <label><input type="checkbox" checked={showCursors} onchange={(event) => toggleCursors(event.currentTarget.checked)} /> {$_("activities.drawing.cursors")}</label>
-  </div>
-
-  <div class="details-row">
-    <details>
-      <summary>{$_("activities.drawing.objects", { count: ordered.length })}</summary>
-      <label>{$_("activities.drawing.selection")}
-        <select value={selection} onchange={(event) => { selection = event.currentTarget.value; }}>
-          <option value="">{$_("activities.drawing.noSelection")}</option>
-          {#each ordered as object, index (object.id)}
-            <option value={object.id}>{$_(`activities.drawing.tool.${object.kind}`)} {index + 1}{object.text ? ` · ${object.text.slice(0, 36)}` : ""}</option>
-          {/each}
-        </select>
-      </label>
-      {#if selected && editable}
-        <div class="object-tools">
-          {#each ["x", "y", "w", "h"] as field (field)}
-            {@const key = field as keyof Rect}
-            <label>{$_(`activities.drawing.geometry.${key}`)} <input type="number" value={selected[key]}
-              onchange={(event) => adjust(key, event.currentTarget.valueAsNumber)} /></label>
-          {/each}
-          <IconButton label={$_("activities.drawing.duplicate")} onclick={() => void create({ ...selected!, id: activityActionId(),
-            x: selected!.x + 24, y: selected!.y + 24 })}><Copy size={18} /></IconButton>
-          <IconButton label={$_("activities.drawing.delete")} onclick={() => editObject(selected!, "delete")}><Trash2 size={18} /></IconButton>
-          <Button size="sm" variant="outline" onclick={() => editObject(selected!, "front")}>{$_("activities.drawing.front")}</Button>
-          <Button size="sm" variant="outline" onclick={() => editObject(selected!, "back")}>{$_("activities.drawing.back")}</Button>
-        </div>
-      {/if}
-    </details>
-
-    <details>
-      <summary><Download size={15} /> {$_("activities.drawing.export")}</summary>
-      <label><input type="checkbox" bind:checked={viewportOnly} /> {$_("activities.drawing.viewportOnly")}</label>
-      <div class="object-tools">
-        <Button size="sm" variant="outline" disabled={exporting || !ready} onclick={() => void exportBoard("png", !viewportOnly)}>PNG</Button>
-        <Button size="sm" variant="outline" disabled={exporting || !ready} onclick={() => void exportBoard("svg", !viewportOnly)}>SVG</Button>
+  <div class="board-footer">
+    <div class="view-tools" role="group" aria-label={$_("activities.drawing.view")}>
+      <div class="control-group">
+        {@render control(Minus, $_("activities.drawing.zoomOut"), () => changeZoom(.8))}
+        {@render control(undefined, $_("activities.drawing.resetAtZoom", { zoom }), () => {
+          viewport = { x: 0, y: 0, scale: 1 };
+        }, { text: zoom })}
+        {@render control(Plus, $_("activities.drawing.zoomIn"), () => changeZoom(1.25))}
+        {@render control(Focus, $_("activities.drawing.fit"), recenter)}
+        <output class="sr-only">{zoom}</output>
       </div>
-    </details>
+      <label class="check-field"><input type="checkbox" checked={showCursors} onchange={(event) => toggleCursors(event.currentTarget.checked)} />
+        {$_("activities.drawing.cursors")}
+      </label>
+    </div>
 
-    {#if administer}
-      <details>
-        <summary>{$_("activities.drawing.settings")}</summary>
-        <label>{$_("activities.drawing.editMode")}
-          <select value={settings.mode} onchange={(event) => setting({ mode: event.currentTarget.value as BoardView["mode"] })}>
-            {#each ["everyone", "organiser", "readonly"] as mode (mode)}
-              <option value={mode}>{$_(`activities.drawing.mode.${mode}`)}</option>
-            {/each}
-          </select>
-        </label>
-        <label>{$_("activities.drawing.background")}
-          <input type="color" value={settings.background} onchange={(event) => setting({ background: event.currentTarget.value })} />
-        </label>
-        <label><input type="checkbox" checked={settings.grid} onchange={(event) => setting({ grid: event.currentTarget.checked })} /> {$_("activities.drawing.grid")}</label>
-        <Button variant="outline" size="sm" disabled={!ready || !ordered.length} onclick={() => {
-          clearRevision = replica.revision;
-          clearOpen = true;
-        }}>{$_("activities.drawing.clear")}</Button>
-      </details>
-    {/if}
+    <div class="board-panels">
+      <Popover.Root bind:open={objectsOpen}>
+        {@render panelTrigger(Layers, objectCount)}
+        <Popover.Content side="top" align="start" sideOffset={8} aria-label={objectCount} class="board-popover">
+          <div class="popover-fields">
+            {#if ordered.length}
+              <label class="stacked-field">{$_("activities.drawing.selection")}
+                <select value={selected?.id ?? ""} onchange={(event) => { selection = event.currentTarget.value; }}>
+                  <option value="">{$_("activities.drawing.noSelection")}</option>
+                  {#each ordered as object, index (object.id)}
+                    <option value={object.id}>{$_(`activities.drawing.tool.${object.kind}`)} {index + 1}{object.text ? ` · ${object.text.slice(0, 36)}` : ""}</option>
+                  {/each}
+                </select>
+              </label>
+            {:else}
+              <p class="panel-note">{$_("activities.drawing.emptyBoard")}</p>
+            {/if}
+            {#if selected && editable}
+              {@const object = selected}
+              <div class="geometry-fields">
+                {#each geometryFields as field (field)}
+                  <label class="stacked-field">{$_(`activities.drawing.geometry.${field}`)}
+                    <input type="number" value={object[field]} disabled={!ready}
+                      onchange={(event) => adjust(field, event.currentTarget.valueAsNumber)} />
+                  </label>
+                {/each}
+              </div>
+              <div class="panel-actions">
+                {#if textSelection}
+                  <Button size="sm" variant="outline" disabled={!ready} onclick={() => {
+                    objectsOpen = false;
+                    editText(object);
+                  }}><Type size={16} aria-hidden="true" />{$_("activities.drawing.editText")}</Button>
+                {/if}
+                <Button size="sm" variant="outline" disabled={!ready} onclick={() => void create({ ...object, id: activityActionId(),
+                  x: object.x + 24, y: object.y + 24 })}><Copy size={16} aria-hidden="true" />{$_("activities.drawing.duplicate")}</Button>
+                <Button size="sm" variant="destructive" disabled={!ready} onclick={() => editObject(object, "delete")}>
+                  <Trash2 size={16} aria-hidden="true" />{$_("activities.drawing.delete")}</Button>
+                <Button size="sm" variant="outline" disabled={!ready} onclick={() => editObject(object, "front")}>{$_("activities.drawing.front")}</Button>
+                <Button size="sm" variant="outline" disabled={!ready} onclick={() => editObject(object, "back")}>{$_("activities.drawing.back")}</Button>
+              </div>
+            {/if}
+          </div>
+        </Popover.Content>
+      </Popover.Root>
+
+      <Popover.Root>
+        {@render panelTrigger(Download, $_("activities.drawing.export"))}
+        <Popover.Content side="top" align="end" sideOffset={8} aria-label={$_("activities.drawing.export")} class="board-popover">
+          <div class="popover-fields">
+            <label class="stacked-field">{$_("activities.drawing.exportArea")}
+              <select bind:value={viewportOnly}>
+                <option value={false}>{$_("activities.drawing.allContent")}</option>
+                <option value={true}>{$_("activities.drawing.viewportOnly")}</option>
+              </select>
+            </label>
+            <div class="panel-actions">
+              <Button size="sm" variant="outline" disabled={exporting || !ready} onclick={() => void exportBoard("png", !viewportOnly)}>
+                <Download size={16} aria-hidden="true" />PNG</Button>
+              <Button size="sm" variant="outline" disabled={exporting || !ready} onclick={() => void exportBoard("svg", !viewportOnly)}>
+                <Download size={16} aria-hidden="true" />SVG</Button>
+            </div>
+          </div>
+        </Popover.Content>
+      </Popover.Root>
+
+      {#if administer}
+        <Popover.Root bind:open={settingsOpen}>
+          {@render panelTrigger(Settings2, $_("activities.drawing.settings"))}
+          <Popover.Content side="top" align="end" sideOffset={8} aria-label={$_("activities.drawing.settings")} class="board-popover">
+            <div class="popover-fields">
+              <label class="stacked-field">{$_("activities.drawing.editMode")}
+                <select value={settings.mode} onchange={(event) => setting({ mode: event.currentTarget.value as BoardView["mode"] })}>
+                  {#each ["everyone", "organiser", "readonly"] as mode (mode)}
+                    <option value={mode}>{$_(`activities.drawing.mode.${mode}`)}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="swatch-field"><input type="color" value={settings.background}
+                onchange={(event) => setting({ background: event.currentTarget.value })} />{$_("activities.drawing.background")}</label>
+              <label class="check-field"><input type="checkbox" checked={settings.grid}
+                onchange={(event) => setting({ grid: event.currentTarget.checked })} />{$_("activities.drawing.grid")}</label>
+              <div class="panel-actions destructive-actions">
+                <Button variant="destructive" size="sm" disabled={!ready || !ordered.length} onclick={() => {
+                  clearRevision = replica.revision;
+                  settingsOpen = false;
+                  clearOpen = true;
+                }}><Trash2 size={16} aria-hidden="true" />{$_("activities.drawing.clear")}</Button>
+              </div>
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      {/if}
+    </div>
   </div>
 </section>
 
@@ -671,23 +798,142 @@
 </Modal>
 
 <style>
-  .drawing-workspace { display: flex; flex: 1; flex-direction: column; gap: .5rem; min-height: 0; min-width: 0; }
-  .board-toolbar, .style-tools, .object-tools, .details-row { display: flex; align-items: center; flex-wrap: wrap; gap: .375rem; }
-  .board-toolbar :global(.icon-button) { min-width: 2.65rem; min-height: 2.65rem; }
-  .style-tools label, .board-toolbar label { display: inline-flex; align-items: center; gap: .3rem; }
-  .style-tools input[type="range"] { width: clamp(3rem, 8cqi, 6rem); }
-  .canvas-frame { position: relative; flex: 1; min-height: clamp(14rem, 40vh, 28rem); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+  .drawing-workspace {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: .5rem;
+    min-height: 0;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .control-deck, .board-footer {
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+  .toolbar, .tool-options, .board-footer, .view-tools, .board-panels, .panel-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .375rem;
+  }
+  .toolbar, .board-footer { padding: .375rem; }
+  .control-group {
+    display: flex;
+    align-items: center;
+    gap: .125rem;
+    padding: .125rem;
+    background: var(--muted);
+    border-radius: var(--radius-md);
+    max-width: 100%;
+  }
+  .control-group :global(.board-control) { min-width: 2.5rem; min-height: 2.5rem; }
+  .control-group :global(.board-control[aria-pressed="true"]) {
+    background: var(--control-selected);
+    color: var(--primary);
+  }
+  .history, .view-only, .tool-options :global(.context-action), .board-panels { margin-inline-start: auto; }
+  .tool-options {
+    border-top: 1px solid var(--border);
+    padding: .375rem .625rem;
+    gap: .375rem .875rem;
+    min-height: 3.25rem;
+    font-size: .8125rem;
+  }
+  .current-tool, .view-only, .swatch-field, .check-field {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    min-height: 2rem;
+  }
+  .current-tool { font-weight: 650; }
+  .view-only { padding: 0 .5rem; }
+  .view-only, .tool-hint, .field-value, .panel-note { color: var(--muted-foreground); }
+  .tool-options :global(.context-action) { min-height: 2rem; white-space: normal; }
+  .range-field {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0 .5rem;
+    min-width: 7.25rem;
+  }
+  .field-value { text-align: end; font-variant-numeric: tabular-nums; }
+  .range-field input { grid-column: 1 / -1; width: 100%; min-height: 1.25rem; }
+  .range-field input:disabled { opacity: .5; }
+  input[type="range"], input[type="checkbox"] { accent-color: var(--primary); }
+  input[type="checkbox"] { width: 1rem; height: 1rem; }
+  input[type="color"] {
+    width: 1.875rem;
+    height: 1.875rem;
+    padding: .2rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    cursor: pointer;
+  }
+  input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 3px; }
+  input[type="color"]::-moz-color-swatch { border: 0; border-radius: 3px; }
+  .canvas-frame {
+    position: relative;
+    flex: 1;
+    min-height: clamp(14rem, 40vh, 28rem);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   canvas:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-  output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
-  .details-row { align-items: flex-start; }
-  details { padding: .5rem .65rem; border: 1px solid var(--border); border-radius: var(--radius-md); max-width: 100%; }
-  details > :not(summary) { margin-top: .375rem; }
-  details label { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
-  summary { cursor: pointer; }
-  summary :global(svg) { display: inline; vertical-align: middle; }
-  select, input[type="number"], textarea { max-width: 100%; background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .3rem; }
-  input[type="number"] { width: 6rem; }
-  input[type="color"] { width: 2.25rem; height: 2rem; }
+  canvas:not([data-tool="select"]) { cursor: crosshair; }
+  canvas[data-tool="text"], canvas[data-tool="sticky"] { cursor: text; }
+  canvas[data-tool="pan"] { cursor: grab; }
+  canvas[data-tool="pan"]:active { cursor: grabbing; }
+  .canvas-status {
+    position: absolute;
+    top: .625rem;
+    inset-inline-start: .625rem;
+    padding: .375rem .625rem;
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    pointer-events: none;
+  }
+  .view-tools { gap: .625rem; font-size: .8125rem; }
+  .view-tools :global(.board-control) { font-variant-numeric: tabular-nums; }
+  .board-panels :global(.panel-trigger) { min-height: 2.5rem; }
+  .board-panels :global(.panel-chevron) { color: var(--muted-foreground); }
+  :global(.board-popover[data-slot="popover-content"]) {
+    width: min(19rem, calc(100vw - 1.5rem));
+    max-height: var(--bits-popover-content-available-height);
+    overflow: auto;
+    padding: .75rem;
+  }
+  .popover-fields, .stacked-field { display: grid; gap: .375rem; min-width: 0; }
+  .popover-fields { gap: .625rem; }
+  .geometry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .destructive-actions { border-top: 1px solid var(--border); padding-top: .625rem; }
+  select, input[type="number"], textarea {
+    width: 100%;
+    min-width: 0;
+    min-height: 2rem;
+    background: var(--background);
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: .375rem .5rem;
+  }
   .text-form { display: grid; gap: .65rem; }
+
+  @container (max-width: 39rem) {
+    .board-panels { margin-inline-start: 0; }
+  }
+  @container (max-width: 27rem) {
+    .toolbar, .board-footer { gap: .25rem; }
+    .toolbar .control-group :global(.board-control) { width: 2.25rem; min-width: 2.25rem; min-height: 2.75rem; }
+    .history, .tool-options :global(.context-action) { margin-inline-start: 0; }
+    .board-panels { gap: .125rem; }
+    .board-panels :global(.panel-trigger) { padding-inline: .375rem; }
+    .board-panels :global(.panel-chevron) { display: none; }
+  }
 </style>

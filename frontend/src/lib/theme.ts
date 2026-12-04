@@ -1,4 +1,5 @@
 import { browser } from "$app/environment";
+import { MediaQuery } from "svelte/reactivity";
 import { applySystemBars } from "./system-bars";
 import logo from "../../static/korero-logo.svg?raw";
 
@@ -30,6 +31,10 @@ export type Appearance = {
   /** Frosted glass strength, from `glassIntensityRange.min` (subtle) to `.max` (most see-through). */
   glassIntensity: number;
   nativeTitleBar: boolean;
+  /** Switch between `lightTheme` and `darkTheme` to match the device's light or dark mode, instead of using `active`. */
+  followSystem: boolean;
+  lightTheme: string;
+  darkTheme: string;
 };
 
 export const glassIntensityRange = { min: 10, max: 100, default: 60 } as const;
@@ -130,8 +135,9 @@ export const builtInThemes = [
     ["#c1eb36", "#ad7aff", "#ff76d2", "#80ca79", "#ff7b82", "#ffad56", "#63c8ff"], 4),
   preset("dim", "Dim", "dark", ["#222934", "#292f3a", "#303744", "#465062", "#71819a"],
     ["#7baaff", "#a996ce", "#f18bd9", "#75ca95", "#ff8b87", "#ffc37d", "#70cfff"]),
-  preset("dracula", "Dracula", "dark", ["#20212c", "#272837", "#2c2e40", "#484a62", "#766f9a"],
-    ["#bc9afa", "#f090be", "#cd8bfa", "#83e099", "#ff8e94", "#ffc986", "#8fe9f1"], 12),
+  // https://draculatheme.com/spec — muted text and red are lightened for contrast.
+  preset("dracula", "Dracula", "dark", ["#282a36", "#21222c", "#343746", "#44475a", "#6272a4", "#f8f8f2", "#b6bad0"],
+    ["#bd93f9", "#ff79c6", "#8be9fd", "#50fa7b", "#ff7575", "#ffb86c", "#8be9fd"], 12),
   preset("ghibli", "Ghibli", "light", ["#f7eedb", "#eee3ca", "#fff8e9", "#d4c6a7", "#8b7957"],
     ["#586c26", "#526179", "#008073", "#4c741a", "#bc3740", "#8e5e00", "#285faa"], 13),
   preset("midnight", "Midnight", "dark", ["#0e1627", "#131d34", "#192743", "#34466b", "#657ca7"],
@@ -140,8 +146,9 @@ export const builtInThemes = [
     ["#8bdb9d", "#c5bd7c", "#a0d1bd", "#8be1ad", "#ff9a91", "#edcb83", "#8bd3cf"], 8),
   preset("sandstone", "Sandstone", "light", ["#f8f0e5", "#eee0d2", "#fff8ef", "#d8c6b6", "#937c6e"],
     ["#945031", "#71596e", "#995141", "#496b33", "#ae373d", "#855400", "#386782"], 8),
-  preset("nord", "Nord", "dark", ["#252c38", "#2d3543", "#353e4f", "#505c70", "#8494ae"],
-    ["#9cd5ee", "#b6aacd", "#a4c4eb", "#b5d59e", "#ff9da8", "#f8d38f", "#a7dadd"]),
+  // https://www.nordtheme.com/docs/colors-and-palettes — Aurora red and the input border are lightened for contrast.
+  preset("nord", "Nord", "dark", ["#2e3440", "#2a2f3a", "#3b4252", "#4c566a", "#717d94", "#eceff4", "#d8dee9"],
+    ["#88c0d0", "#81a1c1", "#b48ead", "#a3be8c", "#d89fa4", "#ebcb8b", "#8fbcbb"]),
   preset("lavender", "Lavender", "light", ["#f9f6ff", "#eee8fa", "#fffcff", "#d9ccec", "#8872a5"],
     ["#6c48ad", "#985488", "#515bbb", "#327649", "#ac3a66", "#88530d", "#256e97"], 18),
   preset("ocean", "Ocean", "dark", ["#111e2a", "#162734", "#1e3141", "#374f62", "#608197"],
@@ -160,6 +167,55 @@ export const builtInThemes = [
     ["#e7b387", "#c0a0aa", "#deb98a", "#a7d298", "#ff9e94", "#f3d18a", "#98c8db"], 8),
   preset("terracotta", "Terracotta", "light", ["#f8ede5", "#eedbcf", "#fff8f1", "#d7b8a6", "#a37b68", "#452e26", "#6e5046"],
     ["#9b472f", "#785876", "#9d4b46", "#4e6f38", "#b72d45", "#875618", "#2f6385"], 10),
+  // Accessibility: maximum contrast on white, colour-vision-safe status colours, and a warm low-blue night theme.
+  preset("high-contrast-light", "High Contrast Light", "light", ["#ffffff", "#f0f0f0", "#ffffff", "#5c5c5c", "#3d3d3d", "#000000", "#2b2b2b"],
+    ["#0033b8", "#3a3a3a", "#7a0099", "#00661c", "#b00000", "#704400", "#00577f"], 2),
+  // Okabe–Ito hues: success is blue and danger is vermilion so they stay distinct with red-green colour blindness;
+  // primary is reddish purple so buttons never read as either status.
+  preset("colorblind-dark", "Color-blind Safe Dark", "dark", ["#16181d", "#1c1f26", "#232731", "#3a4050", "#687189", "#f1f3f8", "#b0b8c8"],
+    ["#d48ab5", "#9aa3b8", "#e69f00", "#56b4e9", "#ff7d3b", "#f0e442", "#c9a7dc"]),
+  preset("colorblind-light", "Color-blind Safe Light", "light", ["#f8f9fb", "#eceff4", "#ffffff", "#d3d8e2", "#7b8496", "#1d2230", "#4c5466"],
+    ["#a3437a", "#5d6475", "#9a5a00", "#0063a3", "#b44c00", "#7a5d00", "#6b4f9e"]),
+  preset("night-shift", "Night Shift", "dark", ["#1a1410", "#14100c", "#221a14", "#3d2f22", "#7a6248", "#f5d9b0", "#c9a77c"],
+    ["#f2a65a", "#c98a6b", "#e0b061", "#b5c26a", "#ff8a6b", "#f5c56b", "#d9b38c"], 8),
+  preset("graphite", "Graphite", "dark", ["#161616", "#1c1c1c", "#232323", "#3a3a3a", "#6b6b6b", "#ededed", "#a8a8a8"],
+    ["#e4e4e7", "#a1a1aa", "#d4d4d8", "#8fc79b", "#f29b9b", "#e6c98a", "#9fc0e0"], 6),
+  // Ports of well-known editor palettes. Where an official colour falls short of 4.5:1 (text, status) or 3:1 (inputs),
+  // it is moved toward white or black just far enough to pass, so the hue stays recognisable.
+  // https://github.com/morhetz/gruvbox
+  preset("gruvbox-dark", "Gruvbox Dark", "dark", ["#282828", "#1d2021", "#3c3836", "#504945", "#7c6f64", "#ebdbb2", "#bdae93"],
+    ["#fe8019", "#83a598", "#d3869b", "#b8bb26", "#fc7c6d", "#fabd2f", "#8ec07c"], 4),
+  preset("gruvbox-light", "Gruvbox Light", "light", ["#fbf1c7", "#ebdbb2", "#f9f5d7", "#d5c4a1", "#968875", "#3c3836", "#665c54"],
+    ["#af3a03", "#076678", "#8f3f71", "#67630c", "#9d0006", "#86570f", "#396b4d"], 4),
+  // https://ethanschoonover.com/solarized/
+  preset("solarized-dark", "Solarized Dark", "dark", ["#002b36", "#00212b", "#073642", "#0f4757", "#5f747b", "#eee8d5", "#93a1a1"],
+    ["#268bd2", "#6c71c4", "#d33682", "#8fa114", "#e87674", "#bc9417", "#39a89f"], 6),
+  preset("solarized-light", "Solarized Light", "light", ["#fdf6e3", "#eee8d5", "#fffbf0", "#ddd6c1", "#849191", "#073642", "#566c73"],
+    ["#268bd2", "#6c71c4", "#d33682", "#606e00", "#c42d2a", "#846400", "#1e746d"], 6),
+  // https://rosepinetheme.com/palette/
+  preset("rose-pine", "Rosé Pine", "dark", ["#191724", "#1f1d2e", "#26233a", "#403d52", "#6e6a86", "#e0def4", "#908caa"],
+    ["#ebbcba", "#31748f", "#c4a7e7", "#9ccfd8", "#eb6f92", "#f6c177", "#c4a7e7"], 12),
+  preset("rose-pine-moon", "Rosé Pine Moon", "dark", ["#232136", "#2a273f", "#393552", "#44415a", "#6e6a86", "#e0def4", "#a3a0b8"],
+    ["#ea9a97", "#3e8fb0", "#c4a7e7", "#9ccfd8", "#ed7f9e", "#f6c177", "#c4a7e7"], 12),
+  preset("rose-pine-dawn", "Rosé Pine Dawn", "light", ["#faf4ed", "#f2e9e1", "#fffaf3", "#dfdad9", "#8f8a9b", "#575279", "#6a6781"],
+    ["#c67874", "#286983", "#907aa9", "#417079", "#995468", "#8f6020", "#736287"], 12),
+  // https://github.com/folke/tokyonight.nvim
+  preset("tokyo-night", "Tokyo Night", "dark", ["#1a1b26", "#16161e", "#24283b", "#3b4261", "#5d658e", "#c0caf5", "#a9b1d6"],
+    ["#7aa2f7", "#bb9af7", "#7dcfff", "#9ece6a", "#f7768e", "#e0af68", "#2ac3de"], 8),
+  // https://github.com/sainnhe/everforest
+  preset("everforest", "Everforest", "dark", ["#2d353b", "#232a2e", "#343f44", "#475258", "#7a8478", "#d3c6aa", "#9faba2"],
+    ["#a7c080", "#7fbbb3", "#d699b6", "#83c092", "#e98f91", "#dbbc7f", "#7fbbb3"], 8),
+  // https://github.com/rebelot/kanagawa.nvim
+  preset("kanagawa", "Kanagawa", "dark", ["#1f1f28", "#16161d", "#2a2a37", "#363646", "#69697f", "#dcd7ba", "#c8c093"],
+    ["#7e9cd8", "#957fb8", "#d27e99", "#98bb6c", "#e56b79", "#e6c384", "#7fb4ca"], 6),
+  // https://github.com/atom/atom/tree/master/packages/one-dark-ui
+  preset("one-dark", "One Dark", "dark", ["#282c34", "#21252b", "#2c313a", "#3e4451", "#707681", "#d7dae0", "#9da5b4"],
+    ["#61afef", "#c678dd", "#56b6c2", "#98c379", "#e37981", "#e5c07b", "#56b6c2"], 6),
+  // https://primer.style/foundations/primitives/color
+  preset("github-dark", "GitHub Dark", "dark", ["#0d1117", "#010409", "#161b22", "#30363d", "#6e7681", "#e6edf3", "#9198a1"],
+    ["#4493f8", "#ab7df8", "#db61a2", "#3fb950", "#f85149", "#d29922", "#58a6ff"], 6),
+  preset("github-light", "GitHub Light", "light", ["#ffffff", "#f6f8fa", "#ffffff", "#d1d9e0", "#818b98", "#1f2328", "#59636e"],
+    ["#0969da", "#8250df", "#bf3989", "#1a7f37", "#d1242f", "#9a6700", "#0969da"], 6),
   ...playfulThemes,
 ];
 
@@ -204,10 +260,32 @@ export function parseTheme(value: unknown): Theme | undefined {
   return { name, scheme, colors, radius, density, textSize, image };
 }
 
-export function themeFor(appearance: Appearance): SavedTheme {
-  return builtInThemes.find(({ id }) => id === appearance.active)
-    ?? appearance.custom.find(({ id }) => id === appearance.active) ?? defaultTheme;
+const systemDark = browser ? new MediaQuery("(prefers-color-scheme: dark)", true) : undefined;
+const defaultLightTheme = builtInThemes.find(({ id }) => id === "light")!;
+
+/** Whether the device prefers dark mode. Reactive when read inside Svelte effects and deriveds. */
+export function systemPrefersDark() {
+  return systemDark?.current ?? true;
 }
+
+function themeById(appearance: Pick<Appearance, "custom">, id: string): SavedTheme | undefined {
+  return builtInThemes.find((theme) => theme.id === id) ?? appearance.custom.find((theme) => theme.id === id);
+}
+
+/** The theme on screen: the device's light or dark pick when following the system, otherwise `active`. */
+export function themeFor(appearance: Appearance): SavedTheme {
+  if (!appearance.followSystem) return themeById(appearance, appearance.active) ?? defaultTheme;
+  return systemPrefersDark()
+    ? themeById(appearance, appearance.darkTheme) ?? defaultTheme
+    : themeById(appearance, appearance.lightTheme) ?? defaultLightTheme;
+}
+
+/** Whether a theme is in use: the active theme, or either pick when following the system. */
+export function themeSelected(appearance: Appearance, id: string) {
+  return appearance.followSystem ? appearance.lightTheme === id || appearance.darkTheme === id : themeFor(appearance).id === id;
+}
+
+const systemDefaults = { followSystem: false, lightTheme: defaultLightTheme.id, darkTheme: defaultTheme.id };
 
 export function parseAppearance(value: unknown): Appearance | undefined {
   const data = record(value);
@@ -218,8 +296,18 @@ export function parseAppearance(value: unknown): Appearance | undefined {
     const theme = parseTheme(entry);
     if (theme && typeof id === "string" && /^custom-[\da-f-]{36}$/.test(id)) custom.set(id, { ...theme, id });
   }
-  const appearance = { active: data.active, custom: [...custom.values()], glassmorphism: data.glassmorphism === true, glassIntensity: glassIntensity(data.glassIntensity), nativeTitleBar: data.nativeTitleBar === true };
-  return { ...appearance, active: themeFor(appearance).id };
+  const themes = { custom: [...custom.values()] };
+  const known = (id: unknown, fallback: string) => typeof id === "string" && themeById(themes, id) ? id : fallback;
+  return {
+    ...themes,
+    active: known(data.active, defaultTheme.id),
+    glassmorphism: data.glassmorphism === true,
+    glassIntensity: glassIntensity(data.glassIntensity),
+    nativeTitleBar: data.nativeTitleBar === true,
+    followSystem: data.followSystem === true,
+    lightTheme: known(data.lightTheme, systemDefaults.lightTheme),
+    darkTheme: known(data.darkTheme, systemDefaults.darkTheme),
+  };
 }
 
 export function readAppearance(): Appearance {
@@ -238,12 +326,15 @@ export function readAppearance(): Appearance {
         glassmorphism: false,
         glassIntensity: glassIntensityRange.default,
         nativeTitleBar: false,
+        ...systemDefaults,
       };
     } catch {
       // An unavailable or damaged preference store falls back to the default appearance.
     }
   }
-  return { active: defaultTheme.id, custom: [], glassmorphism: false, glassIntensity: glassIntensityRange.default, nativeTitleBar: false };
+  return {
+    active: defaultTheme.id, custom: [], glassmorphism: false, glassIntensity: glassIntensityRange.default, nativeTitleBar: false, ...systemDefaults,
+  };
 }
 
 function luminance(color: string) {
