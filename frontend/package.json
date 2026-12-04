@@ -67,7 +67,7 @@
     "@capacitor/cli": "8.6.3",
     "@svelte-put/swipeable": "^1.2.1",
     "@sveltejs/adapter-static": "3.0.10",
-    "@sveltejs/kit": "2.70.3",
+    "@sveltejs/kit": "3.4.1",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "1.4.5",
