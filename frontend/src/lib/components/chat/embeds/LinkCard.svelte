@@ -4,12 +4,15 @@
   import { timeFormat } from "#lib/time-format";
   import { previewSeconds, type LinkPreview } from "#lib/chat/link-previews";
   import ImageEmbed from "./ImageEmbed.svelte";
+  import PreviewImage from "./PreviewImage.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
 
-  let { preview, url, thumbnails, open }: {
+  let { preview, url, origin, thumbnails, open }: {
     preview: LinkPreview;
     /** The link as written in the message; the preview may describe a redirect target. */
     url: string;
+    /** The server that fetches the preview's images, so their hosts do not see the reader. */
+    origin: string;
     thumbnails: boolean;
     open: (url: string) => void;
   } = $props();
@@ -27,8 +30,11 @@
   <div class="chat-link-text">
     <p class="chat-link-site">
       {#if thumbnails && preview.icon && !iconFailed}
-        <img class="chat-link-icon" src={preview.icon} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
-          onerror={() => { iconFailed = true; }} />
+        <PreviewImage {origin} url={preview.icon} onerror={() => { iconFailed = true; }}>
+          {#snippet children(src)}
+            {#if src}<img class="chat-link-icon" {src} alt="" decoding="async" onerror={() => { iconFailed = true; }} />{/if}
+          {/snippet}
+        </PreviewImage>
       {/if}
       <span class="truncate">{site}</span>
       {#if preview.author && preview.author !== site}<span aria-hidden="true">·</span><span class="truncate">{preview.author}</span>{/if}
@@ -44,11 +50,19 @@
     {/if}
   </div>
   {#if video}
-    <VideoPlayer src={video} title={preview.title ?? site} poster={showImage ? preview.image! : undefined} />
-  {:else if showImage && large}
-    <ImageEmbed src={preview.image!} alt={preview.title ?? site} onopenoriginal={() => open(url)} onerror={() => { imageFailed = true; }} />
+    <PreviewImage {origin} url={showImage ? preview.image : null} onerror={() => { imageFailed = true; }}>
+      {#snippet children(poster)}<VideoPlayer src={video} title={preview.title ?? site} {poster} deferUntilPlay />{/snippet}
+    </PreviewImage>
   {:else if showImage}
-    <img class="chat-link-thumbnail" src={preview.image} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => { imageFailed = true; }} />
+    <PreviewImage {origin} url={preview.image} onerror={() => { imageFailed = true; }}>
+      {#snippet children(src)}
+        {#if src && large}
+          <ImageEmbed {src} alt={preview.title ?? site} onopenoriginal={() => open(url)} onerror={() => { imageFailed = true; }} />
+        {:else if src}
+          <img class="chat-link-thumbnail" {src} alt="" decoding="async" onerror={() => { imageFailed = true; }} />
+        {/if}
+      {/snippet}
+    </PreviewImage>
   {/if}
 </article>
 

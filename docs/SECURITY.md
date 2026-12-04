@@ -75,11 +75,14 @@ transaction. Revoking a session closes its sockets and media transports.
 - Uploaded images, such as profile pictures, custom emojis and stickers, must parse
   as PNG, GIF or WebP, with checksums and dimensions checked (`src/security/images.ts`).
   The declared type is ignored.
-- Link previews are fetched by the server so the client's address isn't revealed.
+- Link preview pages and images are fetched by the server to keep the reader's
+  address from their hosts.
   The server connects only to publicly routable addresses and checks every resolved
   address, including after each redirect. It connects to the exact address it
   checked, so a changing DNS answer can't redirect the request to a private network.
-  It follows at most three redirects, stops after five seconds and reads at most 512 KiB.
+  It follows at most three redirects and stops after five seconds. It reads up to
+  512 KiB for a page and 4 MiB for an image. It recognises PNG, JPEG, GIF, WebP and
+  AVIF by their bytes.
 
 ### Limits
 
@@ -143,9 +146,9 @@ the device's IndexedDB storage. See [Protocol](protocol.md#encrypted-direct-mess
 Chat markup is sanitized with DOMPurify against the same allowlist the server
 uses, and links must be `http` or `https`. The build sets a content security policy
 that allows scripts only from the app itself, blocks plugins and `<base>`
-overrides, and allows only the `youtube-nocookie.com` player as a frame. The
-YouTube player loads only when the user presses play. Preview images load directly
-from their host, which can see the viewer's address. Turning off **Preview media
+overrides, and allows only the `youtube-nocookie.com` player as a frame. Link preview
+images, including YouTube thumbnails, come through the server. Video previews
+contact their hosts when the reader presses play. Turning off **Preview media
 automatically** stops previews from loading until requested.
 
 ### Electron

@@ -1,4 +1,5 @@
 import { getSchemaValidator, t } from "elysia";
+import { invisibleNameCharacters } from "../../../sdk/src/names";
 import { channelPermissions, permissions } from "../database";
 import { fail } from "../security/errors";
 
@@ -13,9 +14,9 @@ export const uuidBody = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 export const uuid = new RegExp(`^${uuidBody}$`);
 export const id = t.String({ pattern: uuid.source });
 export const token = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
-const displayName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$" });
+const displayName = t.String({ minLength: 1, maxLength: 80, pattern: `^(?=.*\\S)[^\\u0000-\\u001f\\u007f${invisibleNameCharacters}]+$` });
 const deviceName = displayName;
-const roleName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^/\\u0000-\\u001f\\u007f]+$" });
+const roleName = t.String({ minLength: 1, maxLength: 80, pattern: `^(?=.*\\S)[^/\\u0000-\\u001f\\u007f${invisibleNameCharacters}]+$` });
 /** Roles are referenced by ID; names are editable labels. */
 const roleId = id;
 const requestId = int(1, Number.MAX_SAFE_INTEGER);
@@ -152,8 +153,9 @@ const producerId = object({ producerId: id });
 const consumerId = object({ consumerId: id });
 const channelId = object({ channelId: id });
 const channelIcon = t.String({ minLength: 1, maxLength: 16, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$" });
+const channelName = t.String({ minLength: 1, maxLength: 80, pattern: "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$" });
 const channelDetails = {
-  name: displayName,
+  name: channelName,
   description: optional(text(1000, 0)),
   parentId: optional(nullable(id)),
   position: optional(int(0, 100000)),
@@ -175,7 +177,7 @@ export const payloads = {
   "heartbeat": empty,
   "state.get": empty,
   "channel.create": object({ ...channelDetails, temporary: optional(t.Boolean()) }),
-  "channel.edit": object({ ...channelDetails, name: optional(displayName), channelId: id }),
+  "channel.edit": object({ ...channelDetails, name: optional(channelName), channelId: id }),
   "channel.delete": channelId,
   "channel.join": object({ channelId: id, password: optional(text(128)) }),
   "channel.leave": empty,

@@ -4,6 +4,7 @@
   import ImageEmbed from "./ImageEmbed.svelte";
   import LinkCard from "./LinkCard.svelte";
   import PostCard from "./PostCard.svelte";
+  import PreviewImage from "./PreviewImage.svelte";
   import VideoPlayer from "./VideoPlayer.svelte";
   import YouTubeEmbed from "./YouTubeEmbed.svelte";
 
@@ -33,15 +34,19 @@
 </script>
 
 {#if youtube}
-  <YouTubeEmbed id={youtube.id} start={youtube.start} thumbnail={thumbnails} />
+  <YouTubeEmbed {origin} id={youtube.id} start={youtube.start} thumbnail={thumbnails} />
 {:else if (direct ?? preview?.kind) === "image"}
   {#if !imageFailed}
-    <ImageEmbed src={preview?.url ?? url} alt={name} onopenoriginal={() => open(url)} onerror={() => { imageFailed = true; }} />
+    <PreviewImage {origin} url={preview?.url ?? url} onerror={() => { imageFailed = true; }}>
+      {#snippet children(src)}
+        {#if src}<ImageEmbed {src} alt={name} onopenoriginal={() => open(url)} onerror={() => { imageFailed = true; }} />{/if}
+      {/snippet}
+    </PreviewImage>
   {/if}
 {:else if (direct ?? preview?.kind) === "video"}
-  <VideoPlayer src={preview?.url ?? url} title={name} />
+  <VideoPlayer src={preview?.url ?? url} title={name} deferUntilPlay />
 {:else if preview?.kind === "post" && preview.post}
-  <PostCard post={preview.post} {url} {thumbnails} {open} />
+  <PostCard post={preview.post} {url} {origin} {thumbnails} {open} />
 {:else if preview}
-  <LinkCard {preview} {url} {thumbnails} {open} />
+  <LinkCard {preview} {url} {origin} {thumbnails} {open} />
 {/if}

@@ -80,6 +80,53 @@ async function send(page: Page, text: string, direct = false) {
   await until(() => box.evaluate((element) => element === document.activeElement), Boolean);
 }
 
+async function verifyChatPreviews(sender: Page, reader: Page) {
+  const metadata = (url: URL) => url.pathname === "/api/v1/chat/link-preview";
+  const images = (url: URL) => url.pathname === "/api/v1/chat/link-preview/image";
+  const videoUrl = "https://preview.example.test/sample.mp4";
+  const log = channelLog(reader);
+  let pendingMetadata = 0;
+  let pendingImages = 0;
+  let peakMetadata = 0;
+  let peakImages = 0;
+  const headers = { "access-control-allow-origin": webOrigin };
+  await reader.route(metadata, async (route) => {
+    if (route.request().method() === "OPTIONS") return route.continue();
+    peakMetadata = Math.max(peakMetadata, ++pendingMetadata);
+    const url = new URL(route.request().url()).searchParams.get("url")!;
+    await Bun.sleep(30);
+    pendingMetadata--;
+    await route.fulfill({ headers, json: { preview: { url, kind: "page", title: "Example card", image: url + ".gif", icon: url + "-icon.gif" } } });
+  });
+  await reader.route(images, async (route) => {
+    if (route.request().method() === "OPTIONS") return route.continue();
+    peakImages = Math.max(peakImages, ++pendingImages);
+    await Bun.sleep(120);
+    pendingImages--;
+    await route.fulfill({ headers, json: { mime: "image/gif", data: animatedGif.toString("base64") } });
+  });
+  await reader.route(videoUrl, (route) => route.abort());
+  try {
+    await send(sender, [1, 2, 3].map((index) => `https://preview.example.test/page-${index}`).join(" "));
+    await until(() => log.locator('.chat-link-card img[src^="data:image/gif"]').count(), (count) => count === 6);
+    assert.ok(peakMetadata <= 2);
+    assert.ok(peakImages <= 4);
+
+    await send(sender, videoUrl);
+    const play = log.getByRole("button", { name: "Play sample.mp4", exact: true });
+    await play.waitFor();
+    assert.equal(await log.locator(".chat-video video").last().getAttribute("src"), null);
+    const requested = reader.waitForRequest(videoUrl);
+    await play.click();
+    await requested;
+  } finally {
+    await reader.unroute(metadata);
+    await reader.unroute(images);
+    await reader.unroute(videoUrl);
+  }
+  console.log("PASS link and image queues render every preview, and embedded video waits for play");
+}
+
 async function verifyOlderHistory(log: ReturnType<typeof channelLog>, oldest: string, latest: string) {
   const older = log.getByText(oldest, { exact: true });
   assert.equal(await older.count(), 0);
@@ -362,6 +409,7 @@ try {
   await enroll(alice, "Alice SDK", server.origin, server.setupToken);
   await enroll(bob, "Bobby SDK", server.origin);
   console.log("PASS local key generation, owner bootstrap, and member enrollment");
+  await verifyChatPreviews(alice, bob);
 
   if (process.argv.includes("--activities-only")) {
     await verifySocialActivities(alice, bob);
@@ -760,6 +808,13 @@ try {
     });
     const page = await desktop.firstWindow();
     await enroll(page, "Electron SDK", server.origin, undefined, true);
+    const previewResponse = await page.evaluate(async (origin) => {
+      const { koreroDesktop } = window as unknown as { koreroDesktop: { invoke(command: string, args: object): Promise<{ status: number }> } };
+      return await koreroDesktop.invoke("api_fetch", { origin, method: "GET",
+        path: "/api/v1/chat/link-preview/image?url=" + encodeURIComponent("ftp://preview.example.test/image.gif") });
+    }, server.origin);
+    assert.equal(previewResponse.status, 400);
+    console.log("PASS Electron relays authenticated preview image requests through IPC");
     await send(page, "SDK desktop mail");
     const desktopLog = channelLog(page);
     await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();

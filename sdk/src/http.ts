@@ -297,7 +297,12 @@ export function createApi(origin: string, send: Requester = (request) => webTran
     direct: { attachments: directAttachments },
     chat: {
       attachments,
-      linkPreview: { get: ({ query }: QueryOptions<{ url: string }>) => request<{ preview: LinkPreview | null }>("GET", "chat/link-preview", undefined, query) },
+      linkPreview: {
+        get: ({ query }: QueryOptions<{ url: string }>) => request<{ preview: LinkPreview | null }>("GET", "chat/link-preview", undefined, query),
+        /** A preview image fetched by the server, so its host does not see the reader's address. */
+        image: { get: ({ query }: QueryOptions<{ url: string }>) =>
+          request<{ mime: string; data: string }>("GET", "chat/link-preview/image", undefined, query) },
+      },
     },
     admin: {
       accounts: {

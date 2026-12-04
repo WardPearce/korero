@@ -49,3 +49,21 @@ export class RateLimit {
     return Math.max(0, Math.ceil((cost - available) * 60000 / this.capacity));
   }
 }
+
+/** Counts work in progress per key and refuses more than `limit` at once with `RATE_LIMITED`. */
+export class InFlight {
+  private readonly running = new Map<string, number>();
+
+  constructor(private readonly limit: number) {}
+
+  async run<T>(key: string, work: () => Promise<T>) {
+    const active = this.running.get(key) ?? 0;
+    if (active >= this.limit) fail("RATE_LIMITED");
+    this.running.set(key, active + 1);
+    try { return await work(); } finally {
+      const remaining = this.running.get(key)! - 1;
+      if (remaining) this.running.set(key, remaining);
+      else this.running.delete(key);
+    }
+  }
+}

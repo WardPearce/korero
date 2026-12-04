@@ -35,8 +35,11 @@ export class Direct {
   }
 
   contactChallenge(requester: Peer, actor: Account, { accountId, nonce }: RequestPayload<"direct.contactChallenge">) {
+    this.hub.permissions.require(actor, "sendDirectMessages");
     this.contactProofRate.take(actor.id);
     this.store.peer(actor.id, accountId);
+    // A blocked pair cannot reach each other's devices this way either; NOT_FOUND matches an offline recipient.
+    if (this.store.blocksDelivery(actor.id, accountId)) fail("NOT_FOUND");
     const recipients = this.hub.activeDevices(accountId);
     if (!recipients.length || isBanned(this.hub.db, accountId)) fail("NOT_FOUND");
     const now = Date.now();

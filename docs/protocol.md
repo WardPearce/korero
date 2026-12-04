@@ -59,6 +59,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | POST `/api/v1/chat/attachments` | Access token and matching connection | `connectionId, channelId, text, html?, replyTo?, mentions?, files` with 1–10 `{name, data}` | `{messageId}` |
 | GET `/api/v1/chat/attachments/:messageId` | Access token and matching connection | Query `connectionId`, `index?` (the file's position in the message, default 0) | `{data}` |
 | GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image`, `video` or `post`), `title, description, siteName, image, themeColor, author, publishedAt, icon, video, post`, each nullable, and `largeImage`, or `null` when the page has nothing to show |
+| GET `/api/v1/chat/link-preview/image` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{mime, data}`: a PNG, JPEG, GIF, WebP or AVIF image of at most 4 MiB, base64 encoded; `404` when it cannot be fetched or is not one of those formats |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
 | GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?` role ID, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after adding the role |
@@ -453,7 +454,8 @@ pre, blockquote, ul, ol, li, a, span`, with `href` on links to `http(s)` URLs, `
 ordered lists, and `data-mention` and `data-emoji` on `span`) before storing or relaying it.
 Write a custom emoji as `<span data-emoji="ID">:name:</span>`, and keep `:name:` in `text`.
 `data-emoji` must be a lowercase UUID. Show `:name:` when the ID is not in the catalog. Keep `text` as the
-plain-text representation. `maxWebSocketBytes` caps the UTF-8 request envelope.
+plain-text representation: the server drops `html` when its visible text, with character
+references decoded and whitespace ignored, differs from `text`, and keeps the message as plain text. `maxWebSocketBytes` caps the UTF-8 request envelope.
 Treat received markup as untrusted and render it only
 after sanitizing it against a strict formatting allowlist, or display `text`.
 Channel message objects have a null `recipientId`.
@@ -488,9 +490,14 @@ client asks for a preview. The server connects only to publicly routable address
 and checks every address a host name resolves to, including after redirects. It
 follows up to three redirects, gives up after five seconds and reads at most 512 KiB of
 the document's head. Results are cached for an hour, and failures for ten minutes.
-Each account may make 60 lookups per minute (`limits.link_previews_per_minute`), and
-`messaging.link_previews = false` turns the endpoint off. The `image`, `icon` and
-`video` it returns are `https` URLs that the client loads directly from their hosts.
+Each account may make 60 lookups per minute (`limits.link_previews_per_minute`) and wait
+on two at once, and `messaging.link_previews = false` turns the endpoint off. The `image`
+and `icon` it returns, direct image links, X photos, avatars and video thumbnails, and
+YouTube thumbnails load through `GET /api/v1/chat/link-preview/image`, so their
+hosts see the server rather than the reader. That endpoint applies the same address checks,
+redirect limit and timeout, recognises the image format from its bytes, caches results for
+an hour, and allows four times the lookup rate with four requests waiting per account.
+The client loads preview videos from their hosts when the reader presses play.
 `largeImage` is true when the page's `twitter:card` is `summary_large_image`, or when it
 names no summary card and its `og:image` is at least 400 pixels wide and wider than it is
 tall. `video` is an MP4 or WebM file named by `og:video`, never an embedded player.

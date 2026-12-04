@@ -63,10 +63,23 @@ restored instance starts with the same configuration.
 Ordinary settings use `VOICE_<SECTION>_<KEY>` over TOML over defaults. Supply JSON for
 environment booleans, numbers, lists and tables. Server name can also be persisted
 via the authorised WebSocket API. On restart, that saved value overrides TOML unless
-explicitly set by environment. Registration and `server.max_users` are host-only:
+explicitly set by environment. The server removes disallowed invisible characters
+from its TOML or environment name at runtime and uses the default name if nothing
+visible remains. Registration and `server.max_users` are host-only:
 set them in TOML or with `VOICE_SERVER_REGISTRATION` / `VOICE_SERVER_MAX_USERS`.
 The API cannot change them. Environment-managed values cannot be changed through
 the API.
+
+The default configuration accepts open registration with no shared password, which
+suits a private LAN. On a server reachable from the internet, set
+`server.registration = "invitation"` or a shared password before publishing its address.
+
+Banner and channel background images are loaded by clients straight from their hosts,
+which therefore see the address of everyone who views them. Set `server.image_hosts` to
+the hosts you trust, such as your own CDN. Images from other hosts are then refused, and
+stored ones stop being shown. The server fetches link preview images. Clients load
+preview videos from their hosts after the reader presses play. Watch Party media
+loads from its host.
 
 Edit the TOML on the host, or the `VOICE_CONFIG` value in the container environment,
 and restart to apply it. Set `VOICE_SERVER_PASSWORD` to
@@ -94,8 +107,13 @@ attachments are limited to 2 GiB per server and 256 MiB per sender by default
 `limits.stored_attachment_bytes_per_account`). HTTP sign-in requests are limited
 to 60 per client IP per minute (`limits.auth_per_minute`). Server-wide, they are
 also capped at the largest of 240, eight times that value and four per allowed
-user (`server.max_users`). Each source can hold up to 16 pending identity
-challenges. Valid refresh tokens and authenticated ticket requests have separate
+user (`server.max_users`). Addresses that have signed in, refreshed a session,
+received a connection ticket or used a hosted account in the last refresh lifetime draw on a second
+budget of the same size, so a flood of attempts from new addresses cannot lock out
+existing members. This record is kept in memory; after a restart, an address
+rejoins it when its client next refreshes a session. Each source can hold up to 16 pending identity
+challenges. The server holds up to 512 challenges, with 128 slots reserved for returning addresses.
+Valid refresh tokens and authenticated ticket requests have separate
 limits per device session and per account, respectively. Each account can hold up
 to 24 simultaneous WebSocket connections (`limits.connections_per_account`) by
 default, allowing headroom for three devices and overlapping reconnects.

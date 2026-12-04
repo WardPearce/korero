@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { resolve } from "node:path";
+import { invisibleNameCharacters } from "../../../sdk/src/names";
 
 const integer = (minimum: number, maximum: number) => t.Integer({ minimum, maximum });
 const port = integer(1, 65535);
@@ -132,6 +133,9 @@ export async function loadConfig(options: { file?: string; directory?: string } 
   }
   const settings = merged as Settings;
   const { server, tls, media, authentication, limits } = settings;
+  // Clean configured labels in memory so an existing TOML file or environment override still boots after an upgrade.
+  const serverName = server.name.replace(new RegExp(`[${invisibleNameCharacters}]`, "gu"), "");
+  server.name = serverName.trim() ? serverName : defaults.server.name;
   if (!isIP(server.host)) throw new Error("server.host must be an IPv4 or IPv6 literal");
   if (tls.mode === "proxy" && !server.trusted_proxies.length) {
     throw new Error("Proxy TLS requires the exact IP addresses of explicitly trusted proxies");

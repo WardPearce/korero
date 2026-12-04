@@ -1,8 +1,10 @@
 import { t } from "#lib/i18n";
+import { invisibleNameCharacters } from "korero-chat/source";
 import { preferences, type DeviceIdentity, type SavedServer } from "../preferences";
 import { browserIdentity, importBrowserIdentity } from "./browser-identity";
 
 export const identityModeKey = "korero:identity-mode";
+const invalidNameCharacters = new RegExp(`[\\u0000-\\u001f\\u007f${invisibleNameCharacters}]`, "u");
 
 export interface LocalProfile { identity: DeviceIdentity; username: string; servers: SavedServer[] }
 
@@ -30,7 +32,7 @@ export async function saveLocalIdentity(name: string, loadIdentity: () => Promis
   servers: SavedServer[] = []): Promise<LocalProfile> {
   const username = name.trim();
   const length = Array.from(username).length;
-  if (length < 4 || length > 32 || /[\u0000-\u001f\u007f]/.test(username)) {
+  if (length < 4 || length > 32 || invalidNameCharacters.test(username)) {
     throw new Error(t("errors.usernameLength"));
   }
   const candidate = await loadIdentity();

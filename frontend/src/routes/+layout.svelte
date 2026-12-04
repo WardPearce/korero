@@ -460,7 +460,7 @@
     if (detail && mine && !activities.visible && previous?.id === detail.id && !previous.mine && detail.revision > previous.revision) {
       gameAudio.notify("turn");
     }
-    // Cue when someone joins the activity lobby you are in.
+    // Cue when someone joins or leaves the activity lobby you are in.
     if (!detail || detail.phase !== "lobby") {
       lastLobbyPlayers = undefined;
       return;
@@ -471,6 +471,7 @@
     if (!previousPlayers) return;
     const selfId = activities.scope?.snapshot.account.id;
     if ([...ids].some((id) => !previousPlayers.has(id) && id !== selfId)) playUiSound("memberJoined");
+    if ([...previousPlayers].some((id) => !ids.has(id) && id !== selfId)) playUiSound("memberLeft");
   });
 
   // Play a sound when an activity in this voice channel closes.
@@ -891,6 +892,11 @@
       playUiSound("disconnect");
       return;
     }
+    // The desktop app reconnects by itself after a drop; a manual connect plays its cue in `finishConnection`.
+    if (before.phase === "reconnecting" && after.phase === "online") {
+      playUiSound("connect");
+      return;
+    }
     const was = before.snapshot;
     const now = after.snapshot;
     if (!was || !now || was.connectionId !== now.connectionId || was.channelId === now.channelId) return;
@@ -914,11 +920,13 @@
     else if (appeared("cameras")) playUiSound("cameraStart");
     if (disappeared("screens")) playUiSound("screenShareStop");
     else if (disappeared("cameras")) playUiSound("cameraStop");
-    if (after.screens?.some(({ producerId, connectionId, viewerAccountIds }) => {
-      if (connectionId !== after.connectionId || !viewerAccountIds?.length) return false;
-      const previous = before.screens?.find((share) => share.producerId === producerId)?.viewerAccountIds;
-      return previous && viewerAccountIds.some((id) => !previous.includes(id));
-    })) playUiSound("screenShareViewerJoined");
+    // Viewer lists exist only on your own shares. A share that just started or stopped counts as neither.
+    const hasNew = (list: string[] | undefined, than: string[] | undefined) => !!list && !!than && list.some((id) => !than.includes(id));
+    const ownShares = (after.screens ?? []).filter(({ connectionId }) => connectionId === after.connectionId).map(({ producerId, viewerAccountIds }) =>
+      ({ now: viewerAccountIds, was: before.screens?.find((share) => share.producerId === producerId)?.viewerAccountIds }));
+    if (ownShares.some(({ now, was }) => hasNew(now, was))) playUiSound("screenShareViewerJoined");
+    if (ownShares.some(({ now, was }) => hasNew(was, now))) playUiSound("screenShareViewerLeft");
+    announceModeration(before, after);
     const others = (snapshot: NonNullable<VoiceState["snapshot"]>) =>
       new Set(snapshot.members.map(({ connectionId }) => connectionId).filter((id) => id !== after.connectionId));
     const stayed = others(before);
@@ -927,6 +935,28 @@
     if ([...stayed].some((id) => !present.has(id))) playUiSound("memberLeft");
     const previousActivities = new Set((before.activities ?? []).map(({ id }) => id));
     if ((after.activities ?? []).some(({ id, channelId }) => !previousActivities.has(id) && channelId === after.channelId)) playUiSound("activityStart");
+  }
+
+  /** The AFK state this device just asked for, so the snapshot that confirms it doesn't cue a second time. */
+  let requestedAfk: boolean | undefined;
+
+  /**
+   * Cues a moderator muting, deafening or marking you AFK, and lifting a mute or deafen. Your own
+   * toggles cue in `setVoicePresence`; a moderator change that leaves you as you were stays silent.
+   */
+  function announceModeration(before: NonNullable<VoiceState["snapshot"]>, after: NonNullable<VoiceState["snapshot"]>) {
+    const self = (snapshot: NonNullable<VoiceState["snapshot"]>) => snapshot.members.find(({ connectionId }) => connectionId === after.connectionId);
+    const was = self(before);
+    const now = self(after);
+    if (!was || !now) return;
+    const deafened = (member: typeof now) => Boolean(member.deafened || member.adminDeafened);
+    const muted = (member: typeof now) => Boolean(member.muted || member.adminMuted || deafened(member));
+    if (was.adminDeafened !== now.adminDeafened && deafened(was) !== deafened(now)) playUiSound(deafened(now) ? "deafen" : "undeafen");
+    else if (was.adminMuted !== now.adminMuted && muted(was) !== muted(now)) playUiSound(muted(now) ? "mute" : "unmute");
+    if (Boolean(was.afk) !== Boolean(now.afk)) {
+      if (requestedAfk === Boolean(now.afk)) requestedAfk = undefined;
+      else if (now.afk) playUiSound("afk");
+    }
   }
 
   function updateDesktopVoice(origin: string) {
@@ -1351,7 +1381,9 @@
       : field === "deafened" ? ["deafen", next ? "deafen" : "undeafen"] as const
       : ["afk", next ? "afk" : "back"] as const;
     const args = field === "afk" ? { afk: next, afkMessage: afkMessage ?? "" } : { [field]: next };
+    if (field === "afk" && current !== next) requestedAfk = next;
     const success = await runFor(voiceConnection.origin, action, "set_presence", args);
+    if (field === "afk" && !success) requestedAfk = undefined;
     if (success && current !== next) playUiSound(sound);
     return success;
   }

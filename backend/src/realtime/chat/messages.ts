@@ -6,7 +6,7 @@ import { isBanned, type Account } from "../../modules/auth";
 import { attachmentUsage } from "../../modules/message-storage";
 import { customReaction } from "../../protocol";
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
-import { sanitizeChatHtml } from "../../security/html";
+import { sanitizeChatHtmlFor } from "../../security/html";
 import { maxReactionEmoji, replyPreviewLength } from "../constants";
 import { isEmoji } from "../emoji";
 import type { Hub } from "../hub";
@@ -39,7 +39,7 @@ export class ChatMessages {
     const replyTo = payload.replyTo ? this.replyTarget(channel, payload.replyTo) : undefined;
     const mentions = this.validMentions(payload.mentions);
     const message = { id: randomUUID(), channelId: channel.id, recipientId: null, senderId, createdAt: Date.now(), editedAt: null, text: stickerId ? "" : payload.text,
-      html: payload.text.trim() && payload.html ? sanitizeChatHtml(payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null, stickerId: stickerId ?? null };
+      html: payload.text.trim() && payload.html ? sanitizeChatHtmlFor(payload.text, payload.html) : null, pinnedAt: null, replyToId: replyTo?.id ?? null, stickerId: stickerId ?? null };
     const preview: ReplyPreview = { id: message.id, senderId, senderName, text: message.text.slice(0, replyPreviewLength), ...(stickerId ? { stickerId } : {}),
       ...(files[0] ? { attachmentName: files[0].name } : {}) };
     if (this.persistence) {
@@ -81,7 +81,7 @@ export class ChatMessages {
     const hasFile = Boolean(attachment) || Boolean(stored &&
       hub.db.select({ id: attachments.messageId }).from(attachments).where(eq(attachments.messageId, messageId)).get());
     if (text.length > hub.config.messaging.max_length || (!hasFile && !text.trim())) fail("INVALID_REQUEST");
-    const edited = { text, html: text.trim() && html ? sanitizeChatHtml(html) : null, editedAt: Date.now() };
+    const edited = { text, html: text.trim() && html ? sanitizeChatHtmlFor(text, html) : null, editedAt: Date.now() };
     if (stored) {
       hub.messageStorage.write((tx) => {
         tx.update(messages).set(edited).where(eq(messages.id, messageId)).run();

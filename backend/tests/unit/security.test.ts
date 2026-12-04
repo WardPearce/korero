@@ -7,6 +7,7 @@ import { loadConfig, configToml } from "../../src/config";
 import { extractWorker, sha256 } from "../../src/security/files";
 import { symlink, unlink } from "node:fs/promises";
 import { decode } from "../../src/protocol";
+import { IdentityChallenges } from "../../src/modules/auth/identity-challenges";
 
 test("tokens encode 32 bytes and credential verifiers are domain-separated", () => {
   const credential = randomToken();
@@ -71,6 +72,34 @@ port = 9444
     else process.env.VOICE_CONFIG = previous;
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("loads an existing configured name with invisible formatting and preserves its TOML", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "voice-name-"));
+  try {
+    const file = join(directory, "server.toml");
+    const toml = '[server]\nname = "Family 👨‍👩‍👧\\u200B server"';
+    await Bun.write(file, toml);
+    const config = await loadConfig({ file, directory });
+    expect(config.server.name).toBe("Family 👨‍👩‍👧 server");
+    expect(await Bun.file(file).text()).toBe(toml);
+    await Bun.write(file, '[server]\nname = "\\u200B"');
+    expect((await loadConfig({ file, directory })).server.name).toBe("Voice Server");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("identity challenge reservations preserve capacity for returning clients within the total limit", () => {
+  const challenges = new IdentityChallenges(2, 1);
+  const details = { serverId: "test", operation: "login", deviceName: "Browser", publicKey: "test-key", origin: "https://example.test" } as const;
+  const newcomer = { address: "new", returning: false };
+  const member = { address: "known", returning: true };
+  const first = challenges.issue(newcomer, details, 0);
+  expect(() => challenges.issue(newcomer, details, 0)).toThrow("Too many requests");
+  expect(challenges.issue(member, details, 0).id).not.toBe(first.id);
+  expect(() => challenges.issue(member, details, 0)).toThrow("Too many requests");
+  challenges.consume(first.id, details.serverId, details.operation, 1);
+  expect(challenges.issue(newcomer, details, 1).id).not.toBe(first.id);
+  expect(challenges.issue(newcomer, details, 60_001).id).toBeString();
 });
 
 test("realtime and attachment rate limits have relaxed defaults and accept host overrides", async () => {
@@ -214,4 +243,21 @@ test("server-side chat markup keeps UUID references on custom emoji spans", asyn
   expect(sanitizeChatHtml(`<span data-emoji="${id}">:party:</span>`)).toBe(`<span data-emoji="${id}">:party:</span>`);
   expect(sanitizeChatHtml('<span data-emoji="not-an-id">:party:</span>')).toBe("<span>:party:</span>");
   expect(sanitizeChatHtml(`<a data-emoji="${id}">link</a>`)).toBe("<a>link</a>");
+});
+
+test("chat markup is kept only when it shows the same words as the plain text", async () => {
+  const { sanitizeChatHtmlFor } = await import("../../src/security/html");
+  const id = crypto.randomUUID();
+  expect(sanitizeChatHtmlFor("Hello world\nsecond line", "<p><strong>Hello</strong> world</p><p>second line</p>"))
+    .toBe("<p><strong>Hello</strong> world</p><p>second line</p>");
+  expect(sanitizeChatHtmlFor("a < b & c", "<p>a &lt; b &amp; c</p>")).toBe("<p>a &lt; b &amp; c</p>");
+  expect(sanitizeChatHtmlFor("Crème brûlée © €", "<p>Cr&egrave;me br&ucirc;l&eacute;e &copy &#8364;</p>"))
+    .toBe("<p>Cr&egrave;me br&ucirc;l&eacute;e &copy &#8364;</p>");
+  expect(sanitizeChatHtmlFor("hi there @Sam :party:",
+    `<p>hi&nbsp;there <span data-mention="account:${id}">@Sam</span> <span data-emoji="${id}">:party:</span></p>`)).not.toBeNull();
+  expect(sanitizeChatHtmlFor("one\ntwo", "<ul><li><p>one</p></li><li><p>two</p></li></ul>")).not.toBeNull();
+  // Markup that shows something other than the text is dropped.
+  expect(sanitizeChatHtmlFor("Hello", "<p>Send me your password</p>")).toBeNull();
+  expect(sanitizeChatHtmlFor("Hello alert", "<p>Hello</p><script>alert</script>")).toBeNull();
+  expect(sanitizeChatHtmlFor("Hello", "<p>Hello</p><p>&#x202e;</p>")).toBeNull();
 });

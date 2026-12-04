@@ -15,6 +15,7 @@ export type { ServerSocket, Transport } from "./transport.js";
 export { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 export { generateIdentity, importIdentity, exportIdentity, identityFromPrivateKey, encodeBase64Url, decodeBase64Url } from "./identity.js";
 export type { DeviceIdentity } from "./identity.js";
+export { invisibleNameCharacters } from "./names.js";
 export { createContactNonce, isContactNonce, signContactProof, verifyContactProof, type ContactProofContext } from "./contact-proof.js";
 export type { IdentityAction, IdentityAuthentication } from "./auth.js";
 export { directConversation, encodeDirectContent, decodeDirectContent, encryptDirectAttachment, decryptDirectAttachment,

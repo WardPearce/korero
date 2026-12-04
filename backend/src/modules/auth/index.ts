@@ -7,24 +7,18 @@ import { Credentials, equalDigest, randomToken } from "../../security/credential
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
 import { PasswordWork } from "../../security/work";
 import { activeAt, findSession, getAccount, hasOwner, isBanned, sessionColumns, type Account, type Session } from "./accounts";
+import { IdentityChallenges, type AuthClient, type IdentityChallenge } from "./identity-challenges";
 import { Invitations } from "./invitations";
 import { decodeProfilePicture } from "./profile-picture";
 
 export { accountRoleIds, banExpiry, isBanned, type Account, type Session } from "./accounts";
 
-type IdentityOperation = "login" | "register" | "bootstrap";
 type IdentityProof = { id: string; signature: string };
-type IdentityChallenge = {
-  publicKey: string; operation: IdentityOperation;
-  deviceName: string; serverId: string; origin: string; expiresAt: number;
-};
 /** A single-use token that opens one WebSocket connection for a session. */
 type Ticket = { sessionId: string; accountId: string; expiresAt: number };
 type RevokedSession = { id: string };
 
 const passwordKey = "serverPasswordHash";
-const maxIdentityChallenges = 512;
-const maxIdentityChallengesPerSource = 16;
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 
 /**
@@ -32,7 +26,7 @@ const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 
  * and registration. Invitations live in `auth.invitations`.
  */
 export class Auth {
-  private readonly identityChallenges = new Map<string, IdentityChallenge & { source: string }>();
+  private readonly identityChallenges = new IdentityChallenges();
   private readonly tickets = new Map<string, Ticket>();
   private readonly ticketsByAccount = new Map<string, number>();
   private readonly refreshRate: RateLimit;
@@ -227,25 +221,12 @@ export class Auth {
     return { account: getAccount(db, id), ...credentials };
   }
 
-  challengeIdentity(source: string, serverId: string, operation: IdentityOperation, publicKey: string, deviceName: string, origin: string) {
-    const now = Date.now();
-    let pending = 0;
-    for (const [id, challenge] of this.identityChallenges) {
-      if (challenge.expiresAt <= now) this.identityChallenges.delete(id);
-      else if (challenge.source === source) pending++;
-    }
-    if (pending >= maxIdentityChallengesPerSource || this.identityChallenges.size >= maxIdentityChallenges) fail("RATE_LIMITED");
-    const id = randomToken();
-    const challenge = { serverId, operation, publicKey, deviceName, origin, expiresAt: now + 60_000 };
-    this.identityChallenges.set(id, { ...challenge, source });
-    return { id, ...challenge, binding: "" };
+  challengeIdentity(client: AuthClient, serverId: string, operation: IdentityChallenge["operation"], publicKey: string, deviceName: string, origin: string) {
+    return this.identityChallenges.issue(client, { serverId, operation, publicKey, deviceName, origin });
   }
 
-  private proveIdentity(serverId: string, operation: IdentityOperation, id: string, signature: string) {
-    const challenge = this.identityChallenges.get(id);
-    if (!challenge || challenge.serverId !== serverId || challenge.operation !== operation ||
-        challenge.expiresAt <= Date.now()) fail("AUTH_FAILED");
-    this.identityChallenges.delete(id);
+  private proveIdentity(serverId: string, operation: IdentityChallenge["operation"], id: string, signature: string) {
+    const challenge = this.identityChallenges.consume(id, serverId, operation);
     const { publicKey, deviceName, expiresAt, origin } = challenge;
     const raw = Buffer.from(publicKey, "base64url");
     const proof = Buffer.from(signature, "base64url");

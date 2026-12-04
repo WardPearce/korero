@@ -11,7 +11,7 @@ const endpoints = new Set([
   "PATCH /api/v1/admin/roles/definition", "DELETE /api/v1/admin/roles/definition", "PATCH /api/v1/admin/banner",
   "PATCH /api/v1/admin/password", "PATCH /api/v1/admin/preferences", "PATCH /api/v1/admin/badges",
   "PATCH /api/v1/channels/order", "POST /api/v1/admin/invitations", "POST /api/v1/admin/roles", "POST /api/v1/chat/attachments",
-  "GET /api/v1/emojis", "POST /api/v1/emojis", "GET /api/v1/chat/link-preview", "POST /api/v1/direct/attachments",
+  "GET /api/v1/emojis", "POST /api/v1/emojis", "GET /api/v1/chat/link-preview", "GET /api/v1/chat/link-preview/image", "POST /api/v1/direct/attachments",
 ]);
 const accountResource = /^\/api\/v1\/(?:account\/picture|connections|chat\/attachments|direct\/attachments|emojis)\/[\da-f-]{36}$/i;
 const accountSession = /^\/api\/v1\/account\/sessions\/[\da-f-]{36}$/i;
