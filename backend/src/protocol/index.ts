@@ -172,6 +172,7 @@ const channelDetails = {
 const directAccount = { accountId: id };
 const directCursor = object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) });
 export const pokeMaxLength = 200;
+export const talkRequestMaxLength = 100;
 const activityId = object({ activityId: id });
 const activityGameId = t.String({ pattern: "^[a-z0-9-]{1,32}$" });
 const base64url = (minLength: number, maxLength = minLength) => t.String({ minLength, maxLength, pattern: "^[A-Za-z0-9_-]+$" });
@@ -196,6 +197,12 @@ export const payloads = {
   "role.remove": object({ accountId: id, role: roleId }),
   "channel.override": object({ channelId: id, role: roleId, permission: t.UnionEnum([...channelPermissions]), allow: nullable(t.Boolean()) }),
   "moderation.mute": object({ connectionId: id, muted: t.Boolean() }),
+  "talk.request": object({ message: optional(text(talkRequestMaxLength, 0)) }),
+  "talk.cancelRequest": empty,
+  /** Without `expiresInSeconds` the grant lasts until the member leaves the channel or it is revoked. */
+  "talk.grant": object({ connectionId: id, expiresInSeconds: optional(nullable(int(1, 86400))) }),
+  "talk.revoke": object({ connectionId: id }),
+  "talk.dismissRequest": object({ connectionId: id }),
   "moderation.deafen": object({ connectionId: id, deafened: t.Boolean() }),
   "moderation.afk": object({ connectionId: id }),
   "moderation.kick": object({ accountId: id }),

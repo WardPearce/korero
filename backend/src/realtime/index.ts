@@ -20,6 +20,7 @@ import { Channels } from "./services/channels";
 import { Direct } from "./services/direct";
 import { Emojis } from "./services/emojis";
 import { Moderation } from "./services/moderation";
+import { TalkPower } from "./services/talk-power";
 import { Roles } from "./services/roles";
 import { VoiceMedia } from "./services/voice-media";
 import { snapshot } from "./snapshot";
@@ -39,6 +40,7 @@ export class Realtime {
   readonly channels: Channels;
   readonly channelPermissions: ChannelPermissions;
   readonly moderation: Moderation;
+  readonly talkPower: TalkPower;
   readonly administration: Administration;
   readonly history: ChatHistory;
   readonly messages: ChatMessages;
@@ -58,6 +60,7 @@ export class Realtime {
     this.channels = new Channels(hub);
     this.channelPermissions = new ChannelPermissions(hub);
     this.moderation = new Moderation(hub);
+    this.talkPower = new TalkPower(hub);
     this.administration = new Administration(hub);
     this.history = new ChatHistory(hub);
     this.messages = new ChatMessages(hub, this.history.stored);
@@ -275,6 +278,7 @@ export class Realtime {
       }
     }
     this.activities.sweep();
+    this.talkPower.expire(now);
     this.tick++;
     const everyMinute = this.tick === 60;
     this.auth.sweep(now, everyMinute);

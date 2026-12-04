@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fixture, until, type Device } from "../server";
+import { fixture, testIdentity, until, type Device } from "../server";
 import { LOBBY, roleIds } from "../../src/database";
 
 type Server = Awaited<ReturnType<typeof fixture>>;
@@ -123,4 +123,118 @@ test("only the owner bypasses talk power", () => withServer(async (server, _owne
   expect(await ownMember(admin)).toMatchObject({ canTalk: false });
   expect(await ownMember(ownerWs)).toMatchObject({ canTalk: true });
   admin.close();
+}));
+
+/** An owner, a moderator and a member, with the member and moderator in a channel needing 10 talk power. */
+async function room(server: Server, ownerWs: Socket, identity = testIdentity()) {
+  const channelId = await stage(ownerWs, 10);
+  const moderatorAccount = await server.register("Moderator");
+  await ownerWs.rpc("role.add", { accountId: moderatorAccount.account.id, role: roleIds.Moderator });
+  const moderator = await server.ws(moderatorAccount);
+  const memberAccount = await server.register("Member", identity);
+  const member = await server.ws(memberAccount);
+  await moderator.rpc("channel.join", { channelId });
+  const { connectionId } = await member.rpc<State>("channel.join", { channelId });
+  const seen = (socket: Socket, check: (member: Member) => boolean) => until(() => socket.received, (events) => events.some(({ type, payload }) =>
+    type === "channel.userChanged" && payload.connectionId === connectionId && check(payload as unknown as Member)));
+  return { channelId, moderator, member, memberAccount, connectionId, seen, close: () => { moderator.close(); member.close(); } };
+}
+
+test("members can request to talk and moderators can grant it", () => withServer(async (server, _owner, ownerWs) => {
+  const { moderator, member, connectionId, seen, close } = await room(server, ownerWs);
+  expect(await member.rpc("talk.request", { message: "  question  " })).toEqual({});
+  await seen(moderator, ({ talkRequest }) => talkRequest?.message === "question");
+  await expect(member.rpc("talk.request", { message: "x".repeat(101) })).rejects.toThrow("INVALID_REQUEST");
+  expect(await moderator.rpc("talk.grant", { connectionId })).toEqual({});
+  expect(await ownMember(member)).toMatchObject({ canTalk: true, talkGranted: { expiresAt: null }, talkRequest: null });
+  expect(await produce(member)).toHaveProperty("id");
+  await expect(member.rpc("talk.request", {})).rejects.toThrow("FORBIDDEN");
+  const audit = await ownerWs.rpc<unknown>("admin.audit", {});
+  expect(JSON.stringify(audit)).toContain("talk.granted");
+  close();
+}));
+
+test("members can cancel their request and moderators can dismiss one", () => withServer(async (server, _owner, ownerWs) => {
+  const { moderator, member, connectionId, seen, close } = await room(server, ownerWs);
+  await member.rpc("talk.request", {});
+  expect((await ownMember(member)).talkRequest).toMatchObject({ message: "" });
+  await member.rpc("talk.cancelRequest", {});
+  expect((await ownMember(member)).talkRequest).toBeNull();
+  await member.rpc("talk.request", {});
+  await moderator.rpc("talk.dismissRequest", { connectionId });
+  await seen(moderator, ({ talkRequest, canTalk }) => talkRequest === null && !canTalk);
+  close();
+}));
+
+test("revoking stops the speaker", () => withServer(async (server, _owner, ownerWs) => {
+  const { moderator, member, connectionId, close } = await room(server, ownerWs);
+  await moderator.rpc("talk.grant", { connectionId });
+  expect(await produce(member)).toHaveProperty("id");
+  await moderator.rpc("talk.revoke", { connectionId });
+  expect(await ownMember(member)).toMatchObject({ canTalk: false, talkGranted: null });
+  await expect(produce(member)).rejects.toThrow("FORBIDDEN");
+  expect(JSON.stringify(await ownerWs.rpc<unknown>("admin.audit", {}))).toContain("talk.revoked");
+  close();
+}));
+
+test("grants and requests end when leaving", () => withServer(async (server, _owner, ownerWs) => {
+  const { channelId, moderator, member, connectionId, close } = await room(server, ownerWs);
+  await moderator.rpc("talk.grant", { connectionId });
+  await member.rpc("channel.leave", {});
+  await member.rpc("channel.join", { channelId });
+  expect(await ownMember(member)).toMatchObject({ canTalk: false, talkGranted: null });
+  await member.rpc("talk.request", {});
+  await member.rpc("channel.leave", {});
+  await member.rpc("channel.join", { channelId });
+  expect((await ownMember(member)).talkRequest).toBeNull();
+  close();
+}));
+
+test("grants are per connection", () => withServer(async (server, _owner, ownerWs) => {
+  const identity = testIdentity();
+  const { channelId, moderator, connectionId, close } = await room(server, ownerWs, identity);
+  await moderator.rpc("talk.grant", { connectionId });
+  const { payload: device } = await server.call<Device>("/api/v1/auth/identity/login", await server.proof("login", identity));
+  const second = await server.ws(device);
+  await second.rpc("channel.join", { channelId });
+  expect(await ownMember(second)).toMatchObject({ canTalk: false });
+  second.close();
+  close();
+}));
+
+test("timed grants expire", () => withServer(async (server, _owner, ownerWs) => {
+  const { moderator, member, connectionId, seen, close } = await room(server, ownerWs);
+  await moderator.rpc("talk.grant", { connectionId, expiresInSeconds: 1 });
+  expect((await ownMember(member)).talkGranted?.expiresAt).toBeGreaterThan(Date.now() - 1000);
+  await seen(moderator, ({ canTalk, talkGranted }) => !canTalk && talkGranted === null);
+  await expect(produce(member)).rejects.toThrow("FORBIDDEN");
+  close();
+}));
+
+test("granting needs grantTalkPower and a higher rank", () => withServer(async (server, _owner, ownerWs) => {
+  const { channelId, moderator, member, connectionId, close } = await room(server, ownerWs);
+  const other = await server.ws(await server.register("Other"));
+  await other.rpc("channel.join", { channelId });
+  await expect(other.rpc("talk.grant", { connectionId })).rejects.toThrow("FORBIDDEN");
+  await ownerWs.rpc("channel.join", { channelId });
+  const ownerConnection = (await ownerWs.rpc<State>("state.get")).connectionId;
+  await expect(moderator.rpc("talk.grant", { connectionId: ownerConnection })).rejects.toThrow("FORBIDDEN");
+  await ownerWs.rpc("channel.override", { channelId, role: roleIds.Moderator, permission: "grantTalkPower", allow: false });
+  await expect(moderator.rpc("talk.grant", { connectionId })).rejects.toThrow("FORBIDDEN");
+  await expect(moderator.rpc("talk.dismissRequest", { connectionId })).rejects.toThrow("FORBIDDEN");
+  expect(await ownMember(member)).toMatchObject({ canTalk: false });
+  other.close();
+  close();
+}));
+
+test("talk requests are rate limited", () => withServer(async (server, _owner, ownerWs) => {
+  const { member, close } = await room(server, ownerWs);
+  for (let index = 0; index < 6; index++) await member.rpc("talk.request", { message: `${index}` });
+  await expect(member.rpc("talk.request", {})).rejects.toThrow("RATE_LIMITED");
+  close();
+}));
+
+test("the server advertises talk power", () => withServer(async (server) => {
+  const { payload } = await server.call<Record<string, unknown>>("/api/v1/server/info");
+  expect(payload.talkPower).toBe(true);
 }));
