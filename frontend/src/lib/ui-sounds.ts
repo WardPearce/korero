@@ -38,6 +38,8 @@ const cues: Record<Sound, Cue> = {
   screenShareStart: { swish: "up", notes: [["pluck", "G4", 0.05, 0.08, 0.45], ["pluck", "C5", 0.12, 0.08, 0.5], ["bell", "G5", 0.19, 0.35, 0.45]] },
   screenShareStop: { swish: "down", notes: [["bell", "G5", 0, 0.2, 0.35], ["pluck", "C5", 0.08, 0.08, 0.45], ["pluck", "G4", 0.15, 0.12, 0.45]] },
   screenShareViewerJoined: { notes: [["pluck", "E5", 0, 0.08, 0.45], ["bell", "A5", 0.09, 0.24, 0.4]] },
+  // Someone stops watching your stream: `screenShareViewerJoined` played downwards and a little softer.
+  screenShareViewerLeft: { notes: [["bell", "A5", 0, 0.16, 0.35], ["pluck", "E5", 0.09, 0.12, 0.4]] },
   cameraStart: { notes: [["bell", "D5", 0, 0.2, 0.4], ["bell", "A5", 0.08, 0.35, 0.45]] },
   cameraStop: { notes: [["bell", "A5", 0, 0.2, 0.4], ["bell", "D5", 0.08, 0.35, 0.4]] },
   activityStart: { notes: [["bell", "C5", 0, 0.14, 0.4], ["bell", "G5", 0.08, 0.24, 0.45], ["bell", "C6", 0.2, 0.32, 0.4]] },
