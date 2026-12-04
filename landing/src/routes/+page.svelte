@@ -13,7 +13,6 @@
 	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import SquareCode from '@lucide/svelte/icons/square-code';
 	import Sticker from '@lucide/svelte/icons/sticker';
-	import Mail from '@lucide/svelte/icons/mail';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import Mic from '@lucide/svelte/icons/mic';
 	import PhoneOff from '@lucide/svelte/icons/phone-off';
@@ -29,6 +28,7 @@
 	import Smile from '@lucide/svelte/icons/smile';
 	import Strikethrough from '@lucide/svelte/icons/strikethrough';
 	import Underline from '@lucide/svelte/icons/underline';
+	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
 	import MicOff from '@lucide/svelte/icons/mic-off';
 	import Monitor from '@lucide/svelte/icons/monitor';
@@ -105,6 +105,12 @@
 		{ name: 'Whānau Hangout', active: true },
 		{ name: 'Friday Night Games', active: false },
 		{ name: 'Studio Crew', active: false }
+	];
+
+	const mockContacts = [
+		{ name: 'cocomilk', online: true, unread: 1 },
+		{ name: 'FamiliarRuin', online: true, unread: 0 },
+		{ name: 'car3well', online: false, unread: 0 }
 	];
 
 	const mockChannels = [
@@ -275,6 +281,43 @@
 								</div>
 							{/each}
 						</div>
+						<div class="mt-4 rounded-lg border border-border bg-background">
+							<div class="flex h-10 items-center gap-2 px-2.5 text-sm font-semibold">
+								<UserRound size={16} class="text-muted-foreground" />
+								<span class="flex-1 truncate">Contacts</span>
+								<ChevronDown size={14} class="text-muted-foreground" />
+							</div>
+							<div class="border-t border-border p-1.5">
+								<div
+									class="flex h-8 items-center gap-2 rounded-md border border-input bg-muted px-2 text-sm text-muted-foreground"
+								>
+									<Search size={14} /> Search DMs
+								</div>
+							</div>
+							<div class="grid gap-0.5 border-t border-border p-1">
+								{#each mockContacts as contact (contact.name)}
+									<div
+										class="flex h-9 items-center gap-2 rounded-md p-1.5 text-sm {contact.unread
+											? 'font-semibold'
+											: ''}"
+									>
+										<span
+											class="mx-1 size-2 shrink-0 rounded-full {contact.online
+												? 'bg-success'
+												: 'bg-muted-foreground'}"
+										></span>
+										<span class="min-w-0 flex-1 truncate">{contact.name}</span>
+										{#if contact.unread}
+											<span
+												class="min-w-[1.125rem] rounded-full bg-primary px-1 text-center text-xs text-primary-foreground tabular-nums"
+											>
+												{contact.unread}
+											</span>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
 					</div>
 					<div class="flex items-center gap-2 border-t border-border p-2">
 						<span
@@ -317,18 +360,6 @@
 						>
 							AFK <ChevronDown size={14} />
 						</span>
-					</div>
-					<div class="border-b border-border p-2.5">
-						<div
-							class="flex h-9 items-center gap-2 rounded-lg bg-secondary px-3 text-sm font-semibold text-black"
-						>
-							<Mail size={16} /> Direct messages
-							<span
-								class="ml-auto rounded-full bg-black/80 px-1.5 text-xs font-semibold text-white"
-							>
-								1
-							</span>
-						</div>
 					</div>
 					<div class="min-h-0 flex-1 overflow-hidden p-2.5">
 						<div
