@@ -1,5 +1,6 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
+  import Avatar from "#lib/components/Avatar.svelte";
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
   import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
@@ -20,6 +21,7 @@
     stream?: MediaStream;
     loading: boolean;
     disabled: boolean;
+    viewerCount?: number;
     watch: () => Promise<void>;
     stop: () => Promise<void>;
   }
@@ -29,6 +31,8 @@
     title: string;
     stream: MediaStream;
     live: boolean;
+    viewerCount?: number;
+    viewers?: { accountId: string; name: string }[];
     status: string;
     error: boolean;
     edit: () => void;
@@ -47,6 +51,7 @@
     id: string;
     title: string;
     live: boolean;
+    viewerCount?: number;
     stream?: MediaStream;
     share?: Share;
     own?: OwnShare;
@@ -86,8 +91,10 @@
   // Your own shares are only shown inline on the channel page. The floating
   // picture-in-picture on other pages shows other members' shares only.
   const tiles: Tile[] = $derived([
-    ...(visible ? own.map((entry) => ({ id: entry.id, title: entry.title, live: entry.live, stream: entry.stream, own: entry })) : []),
-    ...entries.map((share) => ({ id: share.id, title: share.title, live: true, stream: share.stream, share })),
+    ...(visible ? own.map((entry) => ({ id: entry.id, title: entry.title, live: entry.live, stream: entry.stream,
+      viewerCount: entry.viewerCount, own: entry })) : []),
+    ...entries.map((share) => ({ id: share.id, title: share.title, live: true, stream: share.stream,
+      viewerCount: share.viewerCount, share })),
   ]);
   const shownTiles = $derived(tiles.filter(({ id }) => !hiddenShares.has(id)));
   const hiddenTiles = $derived(tiles.filter(({ id }) => hiddenShares.has(id)));
@@ -113,13 +120,15 @@
   // The grid pop-up shows every stream, including your own share, even on pages
   // where the inline or floating viewer hides it.
   const popoutTiles = $derived([
-    ...own.map((entry) => ({ id: entry.id, title: entry.title, stream: entry.stream, stoppable: false })),
-    ...entries.map((share) => ({ id: share.id, title: share.title, stream: share.stream, stoppable: true })),
+    ...own.map((entry) => ({ ...entry, stoppable: false })),
+    ...entries.map((share) => ({ ...share, stoppable: true })),
   ].filter((tile) => tile.stream && !popouts.has(tile.id)));
 
   $effect(() => {
     for (const [id, popup] of popouts) {
-      if (!tiles.some((tile) => tile.id === id && tile.stream === popup.stream)) popup.close();
+      const tile = tiles.find((tile) => tile.id === id && tile.stream === popup.stream);
+      if (tile) popup.setViewerCount(tile.viewerCount);
+      else popup.close();
     }
     for (const id of playback.keys()) {
       if (!tiles.some((tile) => tile.id === id && tile.stream)) playback.delete(id);
@@ -138,7 +147,8 @@
   $effect(() => {
     const popup = gridPopout;
     if (!popup) return;
-    popup.setTiles(popoutTiles.map(({ id, title, stream, stoppable }) => ({ id, title, stream: stream!, stoppable, ...playbackFor(id) })));
+    popup.setTiles(popoutTiles.map(({ id, title, stream, stoppable, viewerCount }) =>
+      ({ id, title, stream: stream!, stoppable, viewerCount, ...playbackFor(id) })));
   });
 
   // Dismissing the floating PiP only hides it; returning to the channel shows the stream again.
@@ -232,8 +242,10 @@
     const popup = openScreenPopout(tile.stream, tile.title, playbackFor(tile.id),
       () => popouts.delete(tile.id),
       tile.share?.stop, customTitleBar);
-    if (popup) popouts.set(tile.id, { ...popup, stream: tile.stream });
-    else popoutError = $_("screen.viewer.popoutError");
+    if (popup) {
+      popup.setViewerCount(tile.viewerCount);
+      popouts.set(tile.id, { ...popup, stream: tile.stream });
+    } else popoutError = $_("screen.viewer.popoutError");
   }
 
   function popOutGrid() {
@@ -451,6 +463,7 @@
   {@const canFocus = mode !== "focused"}
   {@const compact = mode === "strip"}
   {@const stream = tile.stream}
+  {@const viewers = tile.own?.viewers ?? []}
   {@const popup = popouts.get(id)}
   {@const volumeLabelId = `${id}-volume`}
   <ContextMenu.Root>
@@ -461,6 +474,12 @@
           <Tooltip text={tile.title} side="bottom">{#snippet child({ props })}
             <span {...props} class="tile-name truncate">{tile.title}</span>
           {/snippet}</Tooltip>
+          {#if tile.live && tile.viewerCount !== undefined}
+            {@const label = $_("screen.viewer.viewerCount", { count: tile.viewerCount })}
+            <span class="viewer-count" role="img" aria-label={label} title={label}>
+              <Eye size={14} aria-hidden="true" /> {tile.viewerCount}
+            </span>
+          {/if}
           {#if canFocus && !compact}
             <Tooltip text={$_("screen.viewer.hide")} side="bottom">{#snippet child({ props })}
               <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.hideNamed", { name: tile.title })}
@@ -542,6 +561,15 @@
               <button type="button" class="focus-preview reveal" aria-expanded={chromeShown}
                 aria-label={chromeShown ? $_("screen.viewer.hideControls") : $_("screen.viewer.showControls")}
                 onclick={toggleChrome}></button>
+            {/if}
+            {#if tile.live && viewers.length}
+              {@const names = viewers.map(({ name }) => name).join(", ")}
+              <div class="viewer-avatars" role="img" aria-label={names} title={names}>
+                {#each viewers.slice(0, 4) as viewer (viewer.accountId)}
+                  <Avatar small name={viewer.name} accountId={viewer.accountId} />
+                {/each}
+                {#if viewers.length > 4}<span class="viewer-overflow">+{viewers.length - 4}</span>{/if}
+              </div>
             {/if}
           </div>
         {:else if tile.share?.loading}
@@ -789,6 +817,7 @@
     border-bottom: 1px solid var(--border);
   }
   .floating {
+    -webkit-app-region: no-drag;
     position: fixed;
     z-index: 40;
     right: 12px;
@@ -867,6 +896,7 @@
   .tile-header { padding: 4px 6px 4px 8px; min-height: 39px; }
   .tile-name { flex: 1; min-width: 0; font-size: var(--type-small); font-weight: 600; }
   .live-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: var(--destructive); }
+  .viewer-count { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
   .tile-placeholder {
     display: flex;
     flex-wrap: wrap;
@@ -913,6 +943,19 @@
   .join-share-hint { font-size: var(--type-caption); color: var(--muted-foreground); overflow-wrap: anywhere; }
   .tile-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; font-size: var(--type-small); }
   .tile-video { position: relative; display: flex; flex-direction: column; }
+  .viewer-avatars {
+    position: absolute;
+    inset-inline-end: 6px;
+    bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 5px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / .72);
+    color: white;
+  }
+  .viewer-overflow { font-size: var(--type-caption); font-weight: 600; }
   .focus-preview { position: absolute; inset: 0; cursor: zoom-in; }
   .focus-preview.leave { cursor: zoom-out; }
   .focus-preview:focus-visible { outline: var(--focus-ring); outline-offset: -4px; }

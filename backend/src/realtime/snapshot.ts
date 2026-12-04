@@ -53,7 +53,7 @@ export function snapshot(hub: Hub, peer: Peer) {
 
   return { connectionId: peer.id, account, channelId: peer.channelId, totalUsers,
     whispers: peer.channelId ? media.whispers(peer.channelId) : [],
-    screens: peer.channelId ? media.screens(peer.channelId) : [],
+    screens: peer.channelId ? media.screens(peer.channelId, peer.id) : [],
     cameras: peer.channelId ? media.cameras(peer.channelId) : [],
     canSendText,
     canAttachFiles: canSendText && allowed("attachFiles", joinedChannel),

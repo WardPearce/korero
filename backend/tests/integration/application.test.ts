@@ -512,6 +512,65 @@ test("member moves enforce capacity and server mute members placed without chann
   } finally { await server.cleanup(); }
 });
 
+test("screen shares count active viewers and send their identities only to the broadcaster", async () => {
+  const server = await fixture();
+  try {
+    const streamer = await server.ws(await server.owner());
+    const viewerAccount = await server.register("Viewer");
+    const viewer = await server.ws(viewerAccount);
+    const secondDevice = await server.ws(viewerAccount);
+    const join = (socket: typeof streamer) => socket.rpc("channel.join", { channelId: LOBBY });
+    await Promise.all([join(streamer), join(viewer), join(secondDevice)]);
+
+    const transport = (socket: typeof streamer, direction: "send" | "receive") =>
+      socket.rpc<{ id: string }>("media.transport.create", { kind: "video", direction });
+    const { id: transportId } = await transport(streamer, "send");
+    const video = { mimeType: "video/VP8", clockRate: 90000, payloadType: 96 };
+    const audio = { mimeType: "audio/opus", clockRate: 48000, channels: 2, payloadType: 111 };
+    const publish = (kind: "video" | "audio", codec: typeof audio | typeof video, ssrc: number) =>
+      streamer.rpc<{ id: string }>("media.producer.create", {
+        transportId, kind, rtpParameters: { codecs: [codec], encodings: [{ ssrc }] },
+      });
+    const sourceAudio = await publish("audio", audio, 2001);
+    const screen = await publish("video", video, 2002);
+    const { codecs } = await viewer.rpc<{ codecs: unknown[] }>("media.capabilities", { kind: "video" });
+    const consume = (socket: typeof streamer, transportId: string, producerId: string) =>
+      socket.rpc<{ id: string }>("media.consumer.create", { transportId, producerId, rtpCapabilities: { codecs } });
+    const change = (socket: typeof streamer, action: "pause" | "resume" | "close", consumerId: string) =>
+      socket.rpc(`media.consumer.${action}`, { consumerId });
+    const screens = async (socket: typeof streamer) => (await socket.rpc<{
+      screens: { producerId: string; viewerCount: number; viewerAccountIds?: string[] }[];
+    }>("state.get")).screens;
+    const viewerTransport = await transport(viewer, "receive");
+    const consumer = await consume(viewer, viewerTransport.id, screen.id);
+    const audioConsumer = await consume(viewer, viewerTransport.id, sourceAudio.id);
+    await change(viewer, "resume", audioConsumer.id);
+    expect(await screens(streamer)).toMatchObject([{ producerId: screen.id, viewerCount: 0, viewerAccountIds: [] }]);
+
+    await change(viewer, "resume", consumer.id);
+    const update = (socket: typeof streamer, viewerCount: number) =>
+      until(() => socket.received.find(({ type, payload }) => type === "media.screenViewersChanged"
+        && payload.producerId === screen.id && payload.viewerCount === viewerCount), Boolean);
+    expect((await update(streamer, 1))?.payload.viewerAccountIds).toEqual([viewerAccount.account.id]);
+    expect((await update(viewer, 1))?.payload).not.toHaveProperty("viewerAccountIds");
+    expect((await screens(viewer))[0]).toMatchObject({ producerId: screen.id, viewerCount: 1 });
+    expect((await screens(viewer))[0]).not.toHaveProperty("viewerAccountIds");
+
+    const secondTransport = await transport(secondDevice, "receive");
+    const secondConsumer = await consume(secondDevice, secondTransport.id, screen.id);
+    await change(secondDevice, "resume", secondConsumer.id);
+    await change(viewer, "pause", consumer.id);
+    expect(await screens(streamer)).toMatchObject([{ viewerCount: 1, viewerAccountIds: [viewerAccount.account.id] }]);
+    await secondDevice.rpc("channel.leave");
+    expect((await update(streamer, 0))?.payload.viewerAccountIds).toEqual([]);
+    expect((await update(viewer, 0))?.payload).not.toHaveProperty("viewerAccountIds");
+    await change(viewer, "resume", consumer.id);
+    expect(await screens(streamer)).toMatchObject([{ viewerCount: 1 }]);
+    await change(viewer, "close", consumer.id);
+    expect(await screens(streamer)).toMatchObject([{ viewerCount: 0 }]);
+  } finally { await server.cleanup(); }
+});
+
 test("server deafen follows the moderation hierarchy and survives reconnects", async () => {
   const server = await fixture();
   const sockets: Awaited<ReturnType<typeof server.ws>>[] = [];

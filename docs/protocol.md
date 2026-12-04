@@ -695,8 +695,11 @@ direction. Publishing requires `speak` and `shareScreen` in the joined channel,
 reflected by the snapshot's `canShareScreen` field. Screen sharing uses VP8 and can include one Opus source-audio track.
 Publish optional source audio before publishing video. Discover both IDs in the
 snapshot's `screens` array or through `media.screenAvailable`. A repeat event for
-the same video producer updates its audio ID. Consuming screen media requires
-a screen receive transport. `media.producers` lists microphone audio.
+the same video producer updates its audio ID. Screen shares include a
+`viewerCount`, updated by `media.screenViewersChanged`. The count includes
+distinct accounts with an active screen-video consumer. Only the publishing connection receives the
+`viewerAccountIds` list. Consuming screen media requires a screen receive
+transport. `media.producers` lists microphone audio.
 
 A microphone send transport can set `whisperChannelId` to route only to a
 different occupied channel. The sender stays joined to their source channel.
@@ -749,8 +752,9 @@ in `cameras` or through `media.cameraAvailable`.
 | `media.producerAvailable` | `channelId, producerId, connectionId` |
 | `media.producerClosed` | `channelId, producerId` |
 | `media.producerState` | `producerId, paused` |
-| `media.screenAvailable` | `channelId, producerId, connectionId, audioProducerId?` |
+| `media.screenAvailable` | `channelId, producerId, connectionId, audioProducerId?, screenNumber?, viewerCount, viewerAccountIds?` |
 | `media.screenClosed` | `channelId, producerId` |
+| `media.screenViewersChanged` | `channelId, producerId, viewerCount, viewerAccountIds?` |
 | `media.screenTransportFailed` | `channelId, transportId, reason` |
 | `media.cameraAvailable` | `channelId, producerId, connectionId` |
 | `media.cameraClosed` | `channelId, producerId` |
