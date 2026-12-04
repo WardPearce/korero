@@ -65,8 +65,8 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after adding the role |
 | DELETE `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after removing the role |
 | PATCH `/api/v1/admin/badges` | `manageRoles` | `accountId, badge` | `{badge}` |
-| POST `/api/v1/admin/roles` | Administrator or Owner | `name, permissions, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
-| PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `id, name?, permissions?, mentionable?, badgeHidden?` | `{id, name, permissions, mentionable, badgeHidden}` |
+| POST `/api/v1/admin/roles` | Administrator or Owner | `name, permissions, mentionable?, badgeHidden?, talkPower?` | `{id, name, permissions, mentionable, badgeHidden, talkPower}` |
+| PATCH `/api/v1/admin/roles/definition` | Administrator or Owner | `id, name?, permissions?, mentionable?, badgeHidden?, talkPower?` | `{id, name, permissions, mentionable, badgeHidden, talkPower}` |
 | DELETE `/api/v1/admin/roles/definition` | Administrator or Owner | `id` | `{}` |
 | GET `/api/v1/admin/audit` | `viewAdmin` | Query `before?` audit ID, `actorId?`, `prefix?` event namespace | `{events, next}` |
 | GET `/api/v1/admin/metrics` | `viewAdmin` | — | `{sampledAt, connections, bandwidth, storage}`: online users and connections, live RTP bitrates against `media.max_rtp_egress_bitrate`, and bytes used against the message, attachment, hosted-account and custom emoji (with `count` and `countLimit`) storage budgets plus the database file size |
@@ -110,8 +110,8 @@ unassigned from all accounts and replaced as the default, if selected.
 
 Administrators and the Owner can update the grants for Guest, Member, Moderator,
 and custom roles through `PATCH /api/v1/admin/roles/definition`. Each `builtInRoles`
-entry has `id, name, permissions, mentionable, badgeHidden, editable, renamable, defaultPermissions`,
-and each `customRoles` entry has `id, name, permissions, mentionable, badgeHidden, renamable`.
+entry has `id, name, permissions, mentionable, badgeHidden, talkPower, editable, renamable, defaultPermissions`,
+and each `customRoles` entry has `id, name, permissions, mentionable, badgeHidden, talkPower, renamable`.
 `roles` and `allRoles` in the account listing, `role` and `roles` on each account,
 `defaultRole`, and `defaultRoles` in server preferences are role IDs. Create a role with
 its `name`; edit or delete it by `id`. Omitted edit fields keep their current value. Role grants apply to
@@ -130,6 +130,9 @@ show the member's highest held role that is not hidden instead. Every role start
 Changing it follows the rename rule: the Owner may change any role, and other
 administrators may change roles they manage. Changes are audited as `role.display_changed`,
 and the snapshot `roles` catalog carries `badgeHidden` for every role.
+`talkPower` (0–1000) is covered under [Talk power](#talk-power). Any role ranked below the
+caller may have it changed, including built-in roles whose grants are fixed. Changes are
+audited as `role.talk_power_changed` and apply to connected members immediately.
 
 An account holds 1–25 roles and always keeps Guest or Member. New accounts receive the
 registration default role. When that is a custom role they also receive Guest, and the
@@ -243,14 +246,15 @@ also get `accountsRevision`, which increases whenever any account's roles change
 callers receive `state.invalidated` on each change, so they can reload account listings.
 `lowerRoles` lists roles below the caller in the server hierarchy. `assignableRoles`
 lists roles the caller can assign to a subordinate account. Both hold role IDs. The channel list has
-`id, parentId, name, description, position, capacity, temporary, passwordRequired, canDeleteMessages, canChat, canAttachFiles, canMute, canMove, canReparent, canDelete, canManagePermissions`.
+`id, parentId, name, description, position, capacity, temporary, passwordRequired, canDeleteMessages, canChat, canAttachFiles, canMute, canMove, canReparent, canDelete, canManagePermissions, neededTalkPower, canGrantTalk`.
+`canGrantTalk` reports whether the caller has `grantTalkPower` in the channel.
 `canChat` reports whether the caller can read and send the channel's messages, joined or not.
 `canAttachFiles` adds the `attachFiles` permission. Clients that find `canChat` missing
 are talking to an older server and should only chat in the joined channel.
 `canMove` reports whether the caller has the server-wide `move` permission.
 `canManagePermissions` reports whether the caller can use the channel permissions endpoints.
 Invisible parents are represented as null. Members have `connectionId, accountId,
-displayName, role, roles, badge, muted, deafened, adminMuted, adminDeafened` and cover the socket's
+displayName, role, roles, badge, muted, deafened, adminMuted, adminDeafened, canTalk, talkGranted, talkRequest` and cover the socket's
 current channel. Presence entries have
 `accountId, displayName, connections`. On servers with `profilePictures`, accounts
 and presence entries include a nullable `avatarId` revision. Profile pictures are
@@ -282,7 +286,7 @@ password or permission-override fields.
 | `connection.renew` | `ticket` for the same device | `{expiresAt}` |
 | `heartbeat` | — | `{time, sessionExpiresAt}` |
 | `state.get` | — | Snapshot |
-| `channel.create` | `name, description?, parentId?, position?, capacity?, password?, backgroundImageUrl?, icon?, audioBitrate?, temporary?` | `{channelId, state}` |
+| `channel.create` | `name, description?, parentId?, position?, capacity?, password?, backgroundImageUrl?, icon?, audioBitrate?, neededTalkPower?, temporary?` | `{channelId, state}` |
 | `channel.edit` | `channelId` and editable creation fields other than `temporary` | `{channelId, state}` |
 | `channel.delete` | `channelId` | `{}` |
 | `channel.join` | `channelId, password?` | Snapshot |
@@ -297,6 +301,11 @@ password or permission-override fields.
 | `moderation.mute` | `connectionId, muted` | `{}` |
 | `moderation.deafen` | `connectionId, deafened` | `{}` |
 | `moderation.afk` | `connectionId` | `{}` |
+| `talk.request` | `message?` (up to 100 characters) | `{}` |
+| `talk.cancelRequest` | — | `{}` |
+| `talk.grant` | `connectionId, expiresInSeconds?` (1–86400, or null) | `{}` |
+| `talk.revoke` | `connectionId` | `{}` |
+| `talk.dismissRequest` | `connectionId` | `{}` |
 | `moderation.kick` | `accountId` | `{}` |
 | `moderation.ban` | `accountId, expiresInSeconds?` | `{}` |
 | `moderation.unban` | `accountId` | `{}` |
@@ -537,6 +546,30 @@ Channel pings require chat access to the channel and reach its chat readers,
 except the sender's own connections. Direct pings require `sendDirectMessages`
 and reach the recipient's online devices; they succeed without effect when the
 recipient is offline. Pings share a per-account limit of 40 per minute.
+
+## Talk power
+
+Servers that support talk power advertise `talkPower` in server info. Every channel has a
+`neededTalkPower` (0–1000, default 0) and every role a `talkPower` (0–1000). New servers
+start built-in roles at Guest 0, Member 0, Moderator 50, Administrator 75 and Owner 100.
+An account's talk power is the highest among its roles. Speaking, sharing a screen, using a
+camera and whispering into a channel need `speak` there and talk power at least the channel's
+`neededTalkPower`. The Owner always passes. Changing a channel's `neededTalkPower` needs the
+usual `editChannels` grant. A connection that falls below the bar stops sending at once.
+
+Members carry `canTalk`, which reports the talk power check alone (mutes are separate),
+`talkGranted` (`{expiresAt}` or null) and `talkRequest` (`{message, requestedAt}` or null).
+A member who may `speak` but lacks talk power can send `talk.request`, which replaces any
+earlier request and is limited to 6 a minute. `talk.cancelRequest` withdraws it.
+
+`talk.grant`, `talk.revoke` and `talk.dismissRequest` need `grantTalkPower` in the target's
+current channel, and the target must rank below the caller, as with `moderation.mute`. The
+permission is channel-scoped and by default held by Moderator and above. A grant lets the
+connection talk in that one channel and clears its request. It ends when the connection
+leaves the channel, when it is revoked, or `expiresInSeconds` after it was made; without
+that field it lasts until the connection leaves. Grants are per connection and are not
+stored, so a reconnect or restart ends them. Grants, revokes and dismissals are audited as
+`talk.granted`, `talk.revoked` and `talk.request_dismissed`.
 
 ## Encrypted direct messages
 

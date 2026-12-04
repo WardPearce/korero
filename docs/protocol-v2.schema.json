@@ -358,6 +358,22 @@
                     }
                   ]
                 },
+                "neededTalkPower": {
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "maximum": 1000,
+                      "type": "integer"
+                    }
+                  ]
+                },
                 "temporary": {
                   "type": "boolean"
                 }
@@ -522,6 +538,22 @@
                     },
                     {
                       "type": "null"
+                    }
+                  ]
+                },
+                "neededTalkPower": {
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "maximum": 1000,
+                      "type": "integer"
                     }
                   ]
                 },
@@ -1029,7 +1061,8 @@
                     "startActivities",
                     "joinActivities",
                     "spectateActivities",
-                    "manageActivities"
+                    "manageActivities",
+                    "grantTalkPower"
                   ]
                 },
                 "allow": {
@@ -1092,6 +1125,254 @@
                 },
                 "muted": {
                   "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "talk.request"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "properties": {
+                "message": {
+                  "minLength": 0,
+                  "maxLength": 100,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "talk.cancelRequest"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "properties": {}
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "talk.grant"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                },
+                "expiresInSeconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 1,
+                      "maximum": 86400,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 1,
+                          "maximum": 86400,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "talk.revoke"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
+              "const": "talk.dismissRequest"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                  "type": "string"
                 }
               }
             }
@@ -5697,7 +5978,7 @@
         },
         "permissions": {
           "minItems": 0,
-          "maxItems": 26,
+          "maxItems": 27,
           "type": "array",
           "items": {
             "default": "join",
@@ -5728,7 +6009,8 @@
               "startActivities",
               "joinActivities",
               "spectateActivities",
-              "manageActivities"
+              "manageActivities",
+              "grantTalkPower"
             ]
           }
         },
@@ -5737,6 +6019,22 @@
         },
         "badgeHidden": {
           "type": "boolean"
+        },
+        "talkPower": {
+          "minimum": 0,
+          "maximum": 1000,
+          "anyOf": [
+            {
+              "format": "integer",
+              "default": 0,
+              "type": "string"
+            },
+            {
+              "minimum": 0,
+              "maximum": 1000,
+              "type": "integer"
+            }
+          ]
         }
       }
     },
@@ -5759,7 +6057,7 @@
         },
         "permissions": {
           "minItems": 0,
-          "maxItems": 26,
+          "maxItems": 27,
           "type": "array",
           "items": {
             "default": "join",
@@ -5790,7 +6088,8 @@
               "startActivities",
               "joinActivities",
               "spectateActivities",
-              "manageActivities"
+              "manageActivities",
+              "grantTalkPower"
             ]
           }
         },
@@ -5799,6 +6098,22 @@
         },
         "badgeHidden": {
           "type": "boolean"
+        },
+        "talkPower": {
+          "minimum": 0,
+          "maximum": 1000,
+          "anyOf": [
+            {
+              "format": "integer",
+              "default": 0,
+              "type": "string"
+            },
+            {
+              "minimum": 0,
+              "maximum": 1000,
+              "type": "integer"
+            }
+          ]
         }
       }
     },
@@ -6017,7 +6332,8 @@
                   "startActivities",
                   "joinActivities",
                   "spectateActivities",
-                  "manageActivities"
+                  "manageActivities",
+                  "grantTalkPower"
                 ]
               },
               "allow": {
