@@ -78,8 +78,9 @@
   <div class="search">
     <div class="search-field">
       <Search size={15} aria-hidden="true" />
-      <Input class="search-input" type="search" placeholder={$_("dm.search")} aria-label={$_("dm.search")}
-        maxlength={100} spellcheck={false} autocomplete="off" bind:value={query} oninput={queue} {@attach (input) => input.focus()} />
+      <!-- svelte-ignore a11y_autofocus -->
+      <Input class="search-input" autofocus type="search" placeholder={$_("dm.search")} aria-label={$_("dm.search")}
+        maxlength={100} spellcheck={false} autocomplete="off" bind:value={query} oninput={queue} />
     </div>
     {#if error}<p class="form-error" role="alert">{error}</p>{/if}
     {#if results}

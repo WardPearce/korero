@@ -555,5 +555,4 @@
 
   .player-stage:fullscreen { display: flex; flex-direction: column; background: black; }
   .player-stage:fullscreen .watch-skin { flex: 1; height: 0; --media-border-radius: 0; }
-  @container activity (min-width: 48rem) { .watch-workspace { grid-template-columns: minmax(0, 1fr) minmax(15rem, 28%); } }
 </style>

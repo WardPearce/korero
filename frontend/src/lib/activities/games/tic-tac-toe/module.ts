@@ -304,7 +304,8 @@ class TicTacToeScene extends Phaser.Scene {
       const wrapWidth = Math.max(40 * this.ratio, this.dock.x + this.dock.width - labelX - 8 * this.ratio);
       this.dockLabel.setPosition(labelX, centre.y)
         .setText(enabled ? `Drag ${view.turn === 0 ? "X" : "O"} or tap a square` : `${view.turn === 0 ? "X" : "O"} to play`)
-        .setFontFamily(theme.font).setFontSize(Math.max(4 * this.ratio, this.dock.height * 0.06))
+        // Readable UI-sized text: grows a little with the dock but never drops below normal body size.
+        .setFontFamily(theme.font).setFontSize(Phaser.Math.Clamp(this.dock.height * 0.16, 13 * this.ratio, 20 * this.ratio))
         .setWordWrapWidth(wrapWidth, true)
         .setColor(cssColor(theme.mutedText)).setAlpha(enabled ? 1 : 0.6);
     } else {

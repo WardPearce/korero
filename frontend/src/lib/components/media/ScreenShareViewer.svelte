@@ -105,7 +105,8 @@
   const floatingHidden = $derived(floatingDismissed ? [] : active.filter(({ id }) => hiddenShares.has(id)));
   const gridTiles = $derived(visible ? shownTiles : floatingTiles);
   const gridHidden = $derived(visible ? hiddenTiles : floatingHidden);
-  const spotlightTile = $derived(gridTiles.find(({ id }) => id === spotlightShare));
+  const hasGrid = $derived(gridTiles.length > 1);
+  const spotlightTile = $derived(hasGrid ? gridTiles.find(({ id }) => id === spotlightShare) : undefined);
   const stripTiles = $derived(spotlightTile ? gridTiles.filter((tile) => tile !== spotlightTile) : []);
   const focusedTile = $derived(inlinePlaying.find(({ id }) => id === focusedShare));
   const stage = $derived(focusedTile ? [focusedTile] : inlinePlaying);
@@ -343,9 +344,8 @@
     };
   }
 
-  // A single stream fullscreen hides its controls so only the video shows. Pointing at the top
-  // edge or clicking the video brings them back, and they fade again after a moment of stillness.
-  const CHROME_REVEAL_EDGE = 96;
+  // In single-stream fullscreen, mouse movement anywhere or a click on the video reveals
+  // the controls. They fade again after a moment of stillness.
   const CHROME_HIDE_DELAY = 2500;
   let chromeShown = $state(true);
   let chromeHeight = $state(0);
@@ -376,9 +376,7 @@
 
   function autoHideChrome(dialog: HTMLDialogElement) {
     const moved = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      const target = event.target as Element | null;
-      if (event.clientY <= CHROME_REVEAL_EDGE || target?.closest(".viewer-header, .tile-header")) revealChrome();
+      if (event.pointerType === "mouse") revealChrome();
     };
     dialog.addEventListener("pointermove", moved);
     revealChrome();
@@ -529,8 +527,9 @@
           <div class="tile-video">
             <video autoplay playsinline aria-label={tile.title}
               {@attach (node) => attachStream(node, id, stream)}></video>
-            {#if mode === "fullscreen"}
-              <button type="button" class="focus-preview" aria-label={$_("screen.viewer.focusNamed", { name: tile.title })}
+            {#if mode === "fullscreen" || (mode === "grid" && !hasGrid)}
+              <button type="button" class="focus-preview"
+                aria-label={$_(mode === "fullscreen" ? "screen.viewer.focusNamed" : "screen.viewer.fullscreenNamed", { name: tile.title })}
                 onclick={() => focusShare(id)}></button>
             {:else if mode === "grid" || mode === "strip"}
               <button type="button" class="focus-preview" data-spotlight={id} aria-label={$_("screen.viewer.spotlightNamed", { name: tile.title })}
@@ -613,7 +612,7 @@
       {/if}
       {#if canFocus}
         <ContextMenu.Separator />
-        {#if mode !== "fullscreen" && stream && !popup}
+        {#if mode !== "fullscreen" && hasGrid && stream && !popup}
           <ContextMenu.Item onSelect={() => toggleSpotlight(id)}>
             {#if mode === "spotlight"}
               <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
