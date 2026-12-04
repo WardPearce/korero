@@ -12,7 +12,7 @@
   import { framelessDesktopWindow } from "#lib/connection/platform";
   import {
     applyAppearance, builtInThemes, colorFields, contrast, defaultTheme, glassIntensityRange, parseTheme, playfulThemes,
-    swatchColors, themeFor, themeStyle, type Appearance, type SavedTheme, type Theme,
+    swatchColors, themeFor, themeSelected, themeStyle, type Appearance, type SavedTheme, type Theme,
   } from "#lib/theme";
 
   const sampleStatuses = [
@@ -88,13 +88,31 @@
     }
   }
 
+  /** The light or dark pick a theme fills when following the system. */
+  function systemSlot(theme: Theme) {
+    return theme.scheme === "dark" ? "darkTheme" : "lightTheme";
+  }
+
   function select(theme: SavedTheme) {
     previewInApp = false;
+    const following = appearance.followSystem;
     void updateAppearance((current) => {
-      const next = { ...current, active: theme.id };
-      if (themeFor(next).id !== theme.id) throw new Error($_("settings.appearance.themeDeletedElsewhere"));
-      return next;
-    }, $_("settings.appearance.applied", { name: theme.name }));
+      if (!builtInThemes.some(({ id }) => id === theme.id) && !current.custom.some(({ id }) => id === theme.id)) {
+        throw new Error($_("settings.appearance.themeDeletedElsewhere"));
+      }
+      return current.followSystem ? { ...current, [systemSlot(theme)]: theme.id } : { ...current, active: theme.id };
+    }, following
+      ? $_(theme.scheme === "dark" ? "settings.appearance.darkPicked" : "settings.appearance.lightPicked", { name: theme.name })
+      : $_("settings.appearance.applied", { name: theme.name }));
+  }
+
+  function toggleFollowSystem(followSystem: boolean) {
+    previewInApp = false;
+    void updateAppearance((current) => {
+      // Keep what is on screen: it becomes the matching pick, or the fixed theme when switching off.
+      const shown = themeFor(current);
+      return followSystem ? { ...current, followSystem, [systemSlot(shown)]: shown.id } : { ...current, followSystem, active: shown.id };
+    }, "");
   }
 
   function toggleGlassmorphism(glassmorphism: boolean) {
@@ -207,7 +225,7 @@
     if (await updateAppearance((current) => {
       if (editing && !current.custom.some((entry) => entry.id === id)) throw new Error($_("settings.appearance.themeDeletedElsewhere"));
       const custom = editing ? current.custom.map((entry) => entry.id === id ? saved : entry) : [...current.custom, saved];
-      return { ...current, active: id, custom };
+      return { ...current, active: id, custom, ...(current.followSystem ? { [systemSlot(saved)]: id } : {}) };
     }, $_("settings.appearance.saved", { name: theme.name }))) await closeEditor();
   }
 
@@ -218,6 +236,8 @@
     if (await updateAppearance((current) => ({
       ...current,
       active: current.active === id ? defaultTheme.id : current.active,
+      lightTheme: current.lightTheme === id ? "light" : current.lightTheme,
+      darkTheme: current.darkTheme === id ? defaultTheme.id : current.darkTheme,
       custom: current.custom.filter((entry) => entry.id !== id),
     }), $_("settings.appearance.deleted"))) await closeEditor();
   }
@@ -253,7 +273,8 @@
 <svelte:head><title>{$_("settings.appearance.pageTitle")}</title></svelte:head>
 
 {#snippet themeTile(theme: SavedTheme)}
-  <button class="theme-tile" type="button" aria-pressed={active.id === theme.id} disabled={saving} onclick={() => select(theme)}>
+  {@const selected = themeSelected(appearance, theme.id)}
+  <button class="theme-tile" type="button" aria-pressed={selected} disabled={saving} onclick={() => select(theme)}>
     <span class="tile-preview" style={themeStyle(theme)} aria-hidden="true">
       <span class="tile-window">
         <span class="tile-sidebar"><span></span><span></span><span></span></span>
@@ -262,7 +283,7 @@
     </span>
     <span class="tile-caption">
       <span class="theme-name">{theme.name}</span>
-      {#if active.id === theme.id}<span class="selected-mark"><Check size={13} strokeWidth={3} aria-hidden="true" /></span>{/if}
+      {#if selected}<span class="selected-mark"><Check size={13} strokeWidth={3} aria-hidden="true" /></span>{/if}
     </span>
     <span class="tile-colors" aria-hidden="true">
       {#each swatchColors as color (color)}
@@ -330,6 +351,7 @@
           </Button>
           <Button variant="ghost" aria-label={$_("settings.appearance.exportSelected")} onclick={exportTheme}><Download /> {$_("settings.appearance.export")}</Button>
         </div>
+        <Checkbox label={$_("settings.appearance.followSystem")} disabled={saving} bind:checked={() => appearance.followSystem, toggleFollowSystem} />
         <Checkbox label={$_("settings.appearance.frostedGlass")} disabled={saving} bind:checked={() => appearance.glassmorphism, toggleGlassmorphism} />
         {#if appearance.glassmorphism}
           <label class="editor-field glass-intensity">
