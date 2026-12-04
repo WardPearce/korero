@@ -9,6 +9,7 @@ export interface GridPopoutTile extends ScreenPlayback {
   id: string;
   title: string;
   stream: MediaStream;
+  viewerCount?: number;
   /** Whether the viewer can stop this stream from the pop-up (remote shares only). */
   stoppable?: boolean;
 }
@@ -20,6 +21,18 @@ export interface GridPopoutHandle {
 }
 
 const svgNamespace = "http://www.w3.org/2000/svg";
+
+function viewerCountBadge(doc: Document) {
+  const element = doc.createElement("span");
+  element.className = "viewer-count";
+  const update = (count?: number) => {
+    const label = count === undefined ? "" : t("screen.viewer.viewerCount", { count });
+    element.hidden = count === undefined;
+    if (element.textContent !== label) element.textContent = label;
+  };
+  return { element, update };
+}
+
 // Lucide's minus, square, copy and x glyphs, drawn inline since the pop-up has no Svelte runtime.
 const windowIcons = {
   minimize: [["path", { d: "M5 12h14" }]],
@@ -125,8 +138,9 @@ export function openGridPopout(
       .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 8px; padding: 8px 12px; overflow: auto; min-height: 0; align-content: start; }
       .tile { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--card); border: 1px solid var(--input); border-radius: var(--radius); }
       .tile header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 4px 8px; }
-      .tile header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 600; }
+      .tile header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 600; }
       .tile video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; object-fit: contain; }
+      .viewer-count { color: var(--muted-foreground); white-space: nowrap; }
       button {
         min-height: var(--control-height);
         padding: 0 10px;
@@ -165,6 +179,7 @@ export function openGridPopout(
       card: HTMLElement;
       video: HTMLVideoElement;
       name: HTMLElement;
+      setViewerCount: (count?: number) => void;
     }
     const tiles = new Map<string, TileEntry>();
 
@@ -174,7 +189,8 @@ export function openGridPopout(
       const tileHeader = doc.createElement("header");
       const name = doc.createElement("strong");
       name.textContent = tile.title;
-      tileHeader.append(name);
+      const viewerCount = viewerCountBadge(doc);
+      tileHeader.append(name, viewerCount.element);
       if (tile.stoppable && onStopTile) {
         const stop = doc.createElement("button");
         stop.type = "button";
@@ -188,7 +204,7 @@ export function openGridPopout(
       video.autoplay = true;
       video.playsInline = true;
       card.append(tileHeader, video);
-      return { card, video, name };
+      return { card, video, name, setViewerCount: viewerCount.update };
     };
 
     const setTiles = (next: GridPopoutTile[]) => {
@@ -208,6 +224,7 @@ export function openGridPopout(
           tiles.set(tile.id, entry);
         }
         if (entry.name.textContent !== tile.title) entry.name.textContent = tile.title;
+        entry.setViewerCount(tile.viewerCount);
         if (entry.video.srcObject !== tile.stream) entry.video.srcObject = tile.stream;
         entry.video.muted = tile.muted;
         entry.video.volume = tile.volume;
@@ -288,6 +305,8 @@ export function openScreenPopout(
       body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
       header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; background: var(--card); }
       .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+      header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .viewer-count { color: var(--muted-foreground); white-space: nowrap; }
       video { width: 100%; height: 100%; background: #000; object-fit: contain; }
       button {
         min-height: var(--control-height);
@@ -308,13 +327,14 @@ export function openScreenPopout(
     const header = doc.createElement("header");
     const heading = doc.createElement("strong");
     heading.textContent = title;
+    const viewerCount = viewerCountBadge(doc);
     const actions = doc.createElement("div");
     actions.className = "actions";
     const dock = doc.createElement("button");
     dock.type = "button";
     dock.textContent = t("screenPopout.returnToApp");
     actions.append(dock);
-    header.append(heading, actions);
+    header.append(heading, viewerCount.element, actions);
 
     const video = doc.createElement("video");
     video.setAttribute("aria-label", title);
@@ -369,6 +389,7 @@ export function openScreenPopout(
     return {
       close,
       focus: () => popup.focus(),
+      setViewerCount: viewerCount.update,
       setPlayback: (next: ScreenPlayback) => {
         if (finished || popup.closed) return;
         video.muted = next.muted;

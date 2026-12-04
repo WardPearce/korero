@@ -534,6 +534,12 @@ export class DesktopSession {
       if (type === "direct.deleted") this.#show({
         directMessages: directMessages.filter((message) => !matches(message)),
       }, { type: "delete", message: payload });
+    } else if (sameRoom && type === "media.screenViewersChanged") {
+      const { producerId, viewerCount, viewerAccountIds } = payload;
+      if (!snapshot.screens?.some((share) => share.producerId === producerId)) return;
+      const screens = snapshot.screens.map((share) =>
+        share.producerId === producerId ? { ...share, viewerCount, viewerAccountIds } : share);
+      this.#show({ snapshot: { ...snapshot, screens } });
     } else if (sameRoom && /^media\.(screen|camera)(Available|Closed)$/.test(type)) {
       const source = type.startsWith("media.screen") ? "screens" : "cameras";
       const shares = (snapshot[source] ?? []).filter(({ producerId }) => producerId !== payload.producerId);

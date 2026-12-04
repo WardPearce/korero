@@ -7,8 +7,13 @@ import { fail, ProtocolError } from "../security/errors";
 type MediaRequest = Extract<Request, { type: `media.${string}` }>;
 type Peer = { id: string; channelId: string | null; membershipEpoch: number; account: { id: string; displayName: string } | null };
 type Slot = { index: number; worker: Worker | null; server: WebRtcServer | null; rooms: number; restart?: ReturnType<typeof setTimeout> };
+type Publication = {
+  producer: Producer; peerId: string; accountId: string;
+  /** Active consumer IDs grouped by viewer account, for screen video only. */
+  viewers?: Map<string, Set<string>>;
+};
 type Room = { slot: Slot; pending: Promise<{ router: Router; observer: AudioLevelObserver }>; closed: boolean;
-  producers: Map<string, { producer: Producer; peerId: string; accountId: string }>; speaking: Set<string> };
+  producers: Map<string, Publication>; speaking: Set<string> };
 type Kind = "audio" | "video";
 export type VideoSource = "screen" | "camera";
 type SendSource = "audio" | VideoSource;
@@ -24,7 +29,7 @@ export class Media {
   private readonly starting = new Set<Promise<void>>();
   private readonly stopping = new Set<Promise<void>>();
   private closed = false;
-  event: (channelId: string, type: string, payload: unknown) => void = () => {};
+  event: (channelId: string, type: string, payload: unknown, exceptPeerId?: string) => void = () => {};
   peerEvent: (peerId: string, type: string, payload: unknown) => void = () => {};
   constructor(private readonly config: Config) {
     this.slots = Array.from({ length: config.media.workers }, (_, index) => ({ index, worker: null, server: null, rooms: 0 }));
@@ -177,15 +182,16 @@ export class Media {
     });
   }
 
-  screens(channelId: string) {
+  screens(channelId: string, peerId?: string) {
     const producers = [...(this.rooms.get(channelId)?.producers.values() ?? [])];
     const audio = new Map(producers.filter(({ producer }) => producer.kind === "audio" && producer.appData.videoSource === "screen")
       .map(({ producer }) => [producer.appData.transportId, producer.id]));
     return producers
       .filter(({ producer }) => producer.kind === "video" && producer.appData.videoSource === "screen")
-      .map(({ producer, peerId }) => ({
-        producerId: producer.id, connectionId: peerId, audioProducerId: audio.get(producer.appData.transportId),
-        screenNumber: producer.appData.screenNumber,
+      .map((entry) => ({
+        producerId: entry.producer.id, connectionId: entry.peerId, audioProducerId: audio.get(entry.producer.appData.transportId),
+        screenNumber: entry.producer.appData.screenNumber, viewerCount: entry.viewers?.size ?? 0,
+        ...(entry.peerId === peerId && { viewerAccountIds: [...(entry.viewers?.keys() ?? [])] }),
       }));
   }
 
@@ -193,7 +199,36 @@ export class Media {
     const video = [...(this.rooms.get(channelId)?.producers.values() ?? [])]
       .find(({ producer }) => producer.kind === "video" && producer.appData.transportId === transportId);
     const share = video && this.screens(channelId).find(({ producerId }) => producerId === video.producer.id);
-    if (share) this.event(channelId, "media.screenAvailable", { channelId, ...share });
+    if (share && video) this.sendScreenUpdate(channelId, "media.screenAvailable", video, share);
+  }
+
+  private sendScreenUpdate(channelId: string, type: "media.screenAvailable" | "media.screenViewersChanged",
+    publication: Publication, share: { producerId: string }) {
+    const viewerAccountIds = [...(publication.viewers?.keys() ?? [])];
+    const payload = { channelId, ...share, viewerCount: viewerAccountIds.length };
+    this.event(channelId, type, payload, publication.peerId);
+    this.peerEvent(publication.peerId, type, { ...payload, viewerAccountIds });
+  }
+
+  private updateScreenViewer(channelId: string, room: Room, consumer: Consumer, accountId: string) {
+    const publication = room.producers.get(consumer.producerId);
+    const viewers = publication?.viewers;
+    if (room.closed || !publication || publication.producer.closed || !viewers) return;
+    const before = viewers.size;
+    const watching = viewers.get(accountId);
+    if (!consumer.closed && !consumer.paused) {
+      if (watching) watching.add(consumer.id);
+      else viewers.set(accountId, new Set([consumer.id]));
+    } else if (watching?.delete(consumer.id) && !watching.size) {
+      viewers.delete(accountId);
+    }
+    if (viewers.size !== before) {
+      // A failed broadcast can disconnect another viewer synchronously.
+      queueMicrotask(() => {
+        if (room.closed || publication.producer.closed) return;
+        this.sendScreenUpdate(channelId, "media.screenViewersChanged", publication, { producerId: consumer.producerId });
+      });
+    }
   }
 
   cameras(channelId: string) {
@@ -343,7 +378,8 @@ export class Media {
             checkLimit();
           } catch (error) { entry.close(); throw error; }
           resources.producers.set(entry.id, entry);
-          room.producers.set(entry.id, { producer: entry, peerId: peer.id, accountId: peer.account!.id });
+          room.producers.set(entry.id, { producer: entry, peerId: peer.id, accountId: peer.account!.id,
+            ...(videoSource === "screen" && kind === "video" && { viewers: new Map() }) });
           entry.observer.once("close", () => {
             resources.producers.delete(entry.id);
             room.producers.delete(entry.id);
@@ -413,17 +449,28 @@ export class Media {
             checkLimit();
           } catch (error) { entry.close(); throw error; }
           resources.consumers.set(entry.id, entry);
-          entry.observer.once("close", () => resources.consumers.delete(entry.id));
+          const accountId = peer.account!.id;
+          entry.observer.once("close", () => {
+            resources.consumers.delete(entry.id);
+            this.updateScreenViewer(channelId, room, entry, accountId);
+          });
           if (!videoSource) entry.once("producerclose", () => this.peerEvent(peer.id, "media.consumerClosed", { consumerId: entry.id, producerId }));
           const { id, rtpParameters, producerPaused } = entry;
           return { id, producerId, kind, rtpParameters, producerPaused, accountId: sender.accountId };
         }
-        case "media.consumer.pause": await consumer(request.payload.consumerId).pause(); break;
+        case "media.consumer.pause": {
+          const entry = consumer(request.payload.consumerId);
+          const accountId = peer.account!.id;
+          await entry.pause();
+          this.updateScreenViewer(channelId, room, entry, accountId);
+          break;
+        }
         case "media.consumer.resume": {
           ensureCurrent(undefined, true);
           const entry = consumer(request.payload.consumerId);
           await entry.resume();
           try { ensureCurrent(undefined, true); } catch (error) { entry.close(); throw error; }
+          this.updateScreenViewer(channelId, room, entry, peer.account!.id);
           break;
         }
         case "media.consumer.close": consumer(request.payload.consumerId).close(); break;

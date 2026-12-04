@@ -182,6 +182,8 @@ body {
    can't swallow clicks on the viewer's controls, and let the shell use the whole viewport. */
 html:fullscreen .title-bar,
 html:fullscreen .dev-banner,
+html:has(:fullscreen) .title-bar,
+html:has(:fullscreen) .dev-banner,
 html.screen-share-fullscreen .title-bar,
 html.screen-share-fullscreen .dev-banner {
   display: none;
@@ -193,6 +195,24 @@ html.screen-share-fullscreen .title-bar ~ .shell,
 html.screen-share-fullscreen .dev-banner ~ .shell,
 html.screen-share-fullscreen .dev-banner ~ .title-bar ~ .shell {
   height: 100dvh;
+}
+/* Electron resolves drag regions from layout alone, ignoring the top layer, so the title bar
+   keeps eating clicks meant for anything drawn over it (media viewer toolbar, modals, sheets).
+   While a modal dialog is open the bar is inert anyway, so drop its drag region entirely and
+   mark the dialogs themselves no-drag. */
+html:has(dialog:modal) .title-bar,
+html:has(dialog:modal) .title-bar * {
+  -webkit-app-region: no-drag;
+}
+dialog,
+dialog *,
+[popover],
+[popover] *,
+[role="menu"],
+[role="menu"] *,
+[role="listbox"],
+[role="listbox"] * {
+  -webkit-app-region: no-drag;
 }
 .shell[data-workspace="true"] {
   grid-template-columns: var(--rail-width) 6px var(--channel-width) 6px minmax(0, 1fr);

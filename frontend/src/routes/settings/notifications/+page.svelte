@@ -36,7 +36,7 @@
     { group: "chat", title: "settings.notifications.appSounds.chat", sounds: ["message"] },
     { group: "voice", title: "settings.notifications.appSounds.voice", sounds: ["connect", "disconnect", "channel", "memberJoined", "memberLeft", "activityStart", "activityEnd"] },
     { group: "status", title: "settings.notifications.appSounds.status", sounds: ["mute", "unmute", "deafen", "undeafen", "afk", "back"] },
-    { group: "video", title: "settings.notifications.appSounds.video", sounds: ["screenShareStart", "screenShareStop", "cameraStart", "cameraStop"] },
+    { group: "video", title: "settings.notifications.appSounds.video", sounds: ["screenShareStart", "screenShareStop", "screenShareViewerJoined", "cameraStart", "cameraStop"] },
   ];
 
   const sounds = new SoundPreferences();

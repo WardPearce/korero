@@ -75,13 +75,14 @@ export class Realtime {
     };
     auth.onAccountChanged = (id) => hub.accountChanged(id);
     auth.onAccountCreated = () => hub.connections.invalidateAll();
-    media.event = (channelId, type, payload) => {
+    media.event = (channelId, type, payload, exceptPeerId) => {
       if (type === "channel.voiceActivity") {
         const { connectionId, speaking } = payload as { connectionId: string; speaking: boolean };
         const speaker = hub.connections.connected.get(connectionId);
         if (speaking && speaker) speaker.lastActiveAt = Date.now();
       }
-      hub.connections.broadcast(hub.connections.memberships.get(channelId), type, payload);
+      hub.connections.broadcast(hub.connections.memberships.get(channelId), type, payload,
+        exceptPeerId ? hub.connections.connected.get(exceptPeerId) : undefined);
     };
     media.peerEvent = (peerId, type, payload) => {
       const peer = hub.connections.connected.get(peerId);

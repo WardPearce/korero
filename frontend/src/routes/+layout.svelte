@@ -899,8 +899,8 @@
   }
 
   /**
-   * Cues screen share, camera activity and members joining or leaving the channel. Shares that were already
-   * live on joining stay silent, as does anything announced while switching channels.
+   * Cues screen shares, viewers joining your stream, cameras and members joining or leaving.
+   * Shares that were already live on joining stay silent, as do changes while switching channels.
    */
   function announceRoomChanges(before: VoiceState["snapshot"], after: VoiceState["snapshot"]) {
     if (!before || !after || before.channelId !== after.channelId || before.connectionId !== after.connectionId) return;
@@ -914,6 +914,11 @@
     else if (appeared("cameras")) playUiSound("cameraStart");
     if (disappeared("screens")) playUiSound("screenShareStop");
     else if (disappeared("cameras")) playUiSound("cameraStop");
+    if (after.screens?.some(({ producerId, connectionId, viewerAccountIds }) => {
+      if (connectionId !== after.connectionId || !viewerAccountIds?.length) return false;
+      const previous = before.screens?.find((share) => share.producerId === producerId)?.viewerAccountIds;
+      return previous && viewerAccountIds.some((id) => !previous.includes(id));
+    })) playUiSound("screenShareViewerJoined");
     const others = (snapshot: NonNullable<VoiceState["snapshot"]>) =>
       new Set(snapshot.members.map(({ connectionId }) => connectionId).filter((id) => id !== after.connectionId));
     const stayed = others(before);

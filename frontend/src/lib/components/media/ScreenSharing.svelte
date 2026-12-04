@@ -111,27 +111,36 @@
   const canShare = $derived(hasSharePermission && canReceive && !member?.adminMuted);
   const shares = $derived((availableShares ?? []).filter(({ connectionId }) => connectionId !== snapshot.connectionId));
   const cameraWatch = $derived(camera ? watched.values().next().value : undefined);
-  const ownScreens = $derived(publications.map((entry) => ({
-    id: entry.id,
-    title: entry.title,
-    stream: entry.preview,
-    live: Boolean(entry.producerId && entry.channel === snapshot.channelId),
-    status: entry.failure || (!canShare ? $_("screen.share.paused")
-      : !entry.producerId ? $_("screen.share.connecting") : ""),
-    error: Boolean(entry.failure),
-    edit: () => openSetup(entry),
-    stop: () => stopPublication(entry),
-    resume: canShare && entry.failure ? () => { entry.failure = ""; } : undefined,
-    audio: entry.output ? {
-      muted: entry.audioMuted,
-      volume: entry.audioVolume,
-      toggleMute: () => entry.audioMuted ? setShareAudio(entry, entry.audioVolume || 100, false) : setShareAudio(entry, entry.audioVolume, true),
-      setVolume: (volume: number, persist = true) => {
-        setShareAudio(entry, volume, volume === 0);
-        if (persist) rememberAudioVolume(volume);
-      },
-    } : undefined,
-  })));
+  const ownScreens = $derived(publications.map((entry) => {
+    const share = snapshot.screens?.find(({ producerId }) => producerId === entry.producerId);
+    const viewers = share?.viewerAccountIds?.map((accountId) => ({
+      accountId,
+      name: snapshot.members.find((member) => member.accountId === accountId)?.displayName ?? $_("screen.share.member"),
+    }));
+    return {
+      id: entry.id,
+      title: entry.title,
+      stream: entry.preview,
+      live: Boolean(entry.producerId && entry.channel === snapshot.channelId),
+      viewerCount: share?.viewerCount,
+      viewers,
+      status: entry.failure || (!canShare ? $_("screen.share.paused")
+        : !entry.producerId ? $_("screen.share.connecting") : ""),
+      error: Boolean(entry.failure),
+      edit: () => openSetup(entry),
+      stop: () => stopPublication(entry),
+      resume: canShare && entry.failure ? () => { entry.failure = ""; } : undefined,
+      audio: entry.output ? {
+        muted: entry.audioMuted,
+        volume: entry.audioVolume,
+        toggleMute: () => entry.audioMuted ? setShareAudio(entry, entry.audioVolume || 100, false) : setShareAudio(entry, entry.audioVolume, true),
+        setVolume: (volume: number, persist = true) => {
+          setShareAudio(entry, volume, volume === 0);
+          if (persist) rememberAudioVolume(volume);
+        },
+      } : undefined,
+    };
+  }));
   const screenEntries = $derived(shares.map((share) => {
     const number = share.screenNumber ?? 1;
     const name = presenter(share.connectionId);
@@ -140,6 +149,7 @@
     return {
       id: share.producerId,
       title,
+      viewerCount: share.viewerCount,
       stream: watch?.stream,
       loading: Boolean(watch && !watch.stream),
       disabled: !canReceive || stoppingReceiving || closing.has(share.producerId),

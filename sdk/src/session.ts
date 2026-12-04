@@ -727,6 +727,12 @@ export class KoreroClient {
     } else if (type === "media.reset") {
       if ((payload as { channelId: string }).channelId !== snapshot.channelId) return;
       this.showSnapshot({ ...snapshot, screens: [], cameras: snapshot.cameras && [] });
+    } else if (type === "media.screenViewersChanged") {
+      const { channelId, producerId, viewerCount, viewerAccountIds } =
+        payload as Pick<ScreenShare, "producerId" | "viewerCount" | "viewerAccountIds"> & { channelId: string };
+      if (channelId !== snapshot.channelId || !snapshot.screens?.some((share) => share.producerId === producerId)) return;
+      this.showSnapshot({ ...snapshot, screens: snapshot.screens.map((share) =>
+        share.producerId === producerId ? { ...share, viewerCount, viewerAccountIds } : share) });
     } else if (type === "media.screenAvailable" || type === "media.screenClosed"
       || type === "media.cameraAvailable" || type === "media.cameraClosed") {
       const share = payload as ScreenShare & { channelId: string };

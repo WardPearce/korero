@@ -135,6 +135,10 @@ export interface ScreenShare {
   connectionId: string;
   audioProducerId?: string;
   screenNumber?: number;
+  /** Number of distinct accounts watching this screen share. */
+  viewerCount?: number;
+  /** Present only on the broadcaster's connection. */
+  viewerAccountIds?: string[];
 }
 
 export type MemberRequest =
