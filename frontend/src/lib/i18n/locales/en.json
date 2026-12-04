@@ -1472,7 +1472,7 @@
     "online": "Online",
     "offline": "Offline",
     "unread": "{{count}} unread",
-    "searchLabel": "Search direct messages",
+    "searchLabel": "Search DMs",
     "search": "Search your direct messages",
     "matchingMessages": "Matching messages",
     "noResults": "No messages on this device match “{{query}}”.",
@@ -1774,7 +1774,11 @@
       "starting": "Starting…",
       "cannotStart": "You don't have permission to start activities in this channel.",
       "notAvailable": "This version of Korero can't show this game yet.",
-      "none": "This server offers no games right now."
+      "none": "This server offers no games right now.",
+      "sections": {
+        "games": "Games",
+        "together": "Hang out"
+      }
     },
     "games": {
       "chess": {

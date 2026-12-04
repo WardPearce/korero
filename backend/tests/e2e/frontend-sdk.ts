@@ -664,7 +664,7 @@ try {
   console.log("PASS offline direct-message queue, reconnect, acknowledgement, and saved safety code");
 
   await returnedBob.reload();
-  await exactButton(returnedBob, "Search direct messages").click();
+  await exactButton(returnedBob, "Search DMs").click();
   await returnedBob.getByRole("searchbox", { name: "Search your direct messages" }).fill("QUEUED off");
   await returnedBob.getByRole("button", { name: /Alice SDK.*SDK queued offline/ }).click();
   const archived = directLog(returnedBob).getByRole("article").filter({ has: returnedBob.getByText("SDK queued offline", { exact: true }) });
