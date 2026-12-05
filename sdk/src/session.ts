@@ -881,6 +881,15 @@ export class KoreroClient {
     await this.rpc("channel.delete", { channelId });
   }
 
+  /** Asks moderators to let this connection talk in its current channel. */
+  async requestTalk(message?: string) {
+    await this.rpc("talk.request", message ? { message } : {});
+  }
+
+  async cancelTalkRequest() {
+    await this.rpc("talk.cancelRequest");
+  }
+
   async memberAction({ kind, payload }: MemberRequest) {
     await this.rpc(kind, payload);
   }

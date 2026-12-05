@@ -25,7 +25,8 @@ const mediaOperations = new Set([
 ]);
 const activityOperations = new Set(["activity.list", "activity.create", "activity.join", "activity.spectate", "activity.leave",
   "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.data.get", "activity.signal", "activity.rematch", "activity.end"]);
-const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove"]);
+const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove",
+  "talk.grant", "talk.revoke", "talk.dismissRequest"]);
 const identityPaths = new Map([
   ["login", "/api/v1/auth/identity/login"], ["register", "/api/v1/auth/register"], ["bootstrap", "/api/v1/admin/bootstrap"],
 ]);
@@ -195,6 +196,8 @@ export class Desktop {
       case "disconnect": return this.#disconnect(origin);
       case "join_channel": return this.#join(origin, channelId, args.password);
       case "leave_channel": return this.#session(origin).leave();
+      case "request_talk": return this.#session(origin).run((wire) => args.cancel === true ? wire.rpc("talk.cancelRequest", {})
+        : wire.rpc("talk.request", typeof args.message === "string" && args.message ? { message: args.message } : {}));
       case "set_presence": {
         const { muted, deafened, afk, afkMessage } = args;
         return this.#session(origin).setPresence({ muted, deafened, afk, afkMessage });

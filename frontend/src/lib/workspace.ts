@@ -30,6 +30,8 @@ interface Workspace {
   readonly serverSettings: Snippet | undefined;
   readonly channelBackgrounds: boolean;
   readonly channelIcons: boolean;
+  /** The focused server has channel talk power and requests to talk. */
+  readonly talkPower: boolean;
   readonly profilePictures: boolean;
   avatarId(accountId: string): string | null | undefined;
   profilePicture(origin: string, accountId: string, avatarId?: string | null): Promise<string | undefined>;
@@ -94,6 +96,8 @@ interface Workspace {
   setVoicePresence(field: VoicePresence, value?: boolean, afkMessage?: string): Promise<boolean>;
   runAction(action: string, work: () => Promise<unknown>): Promise<boolean>;
   memberAction(request: MemberRequest): Promise<boolean>;
+  /** Asks to talk in the voice channel, or withdraws the request with `cancel`. */
+  requestTalk(options?: { message?: string; cancel?: boolean }): Promise<boolean>;
   memberVolume(accountId: string): number;
   setMemberVolume(accountId: string, level: number): Promise<boolean>;
   reorderChannel(channelId: string, targetId: string, placement: ChannelPlacement, parentId?: string | null): Promise<boolean>;

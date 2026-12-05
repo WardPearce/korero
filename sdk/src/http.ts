@@ -13,7 +13,7 @@ export type ApiResult<T> =
 
 export type ChannelPermission = "join" | "speak" | "text" | "deleteChannels" | "mute" |
   "attachFiles" | "shareScreen" | "useCamera" | "whisper" | "pinMessages" |
-  "startActivities" | "joinActivities" | "spectateActivities" | "manageActivities";
+  "startActivities" | "joinActivities" | "spectateActivities" | "manageActivities" | "grantTalkPower";
 export type Permission = ChannelPermission | "createChannels" | "editChannels" | "move" | "kick" |
   "ban" | "manageRoles" | "manageInvitations" | "manageSettings" | "viewAdmin" | "sendDirectMessages" | "removeChannels" | "manageEmojis";
 
@@ -54,6 +54,8 @@ export interface RoleDefinition {
   mentionable: boolean;
   /** Clients leave the role out of member badges. */
   badgeHidden: boolean;
+  /** Holders may speak where a channel's `neededTalkPower` is at most this. Absent on servers without talk power. */
+  talkPower?: number;
   /** The caller may rename the role and hide its badge. Present in account listings. */
   renamable?: boolean;
 }
@@ -63,6 +65,7 @@ export interface RoleCreation {
   permissions: Permission[];
   mentionable?: boolean;
   badgeHidden?: boolean;
+  talkPower?: number;
 }
 
 /** Omitted fields keep their current value. */
@@ -72,6 +75,7 @@ export interface RoleEdit {
   permissions?: Permission[];
   mentionable?: boolean;
   badgeHidden?: boolean;
+  talkPower?: number;
 }
 
 export interface AuditPage {

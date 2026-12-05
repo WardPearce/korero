@@ -1,6 +1,6 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
-  import { Gamepad2, MonitorUp, HeadphoneOff, MicOff } from "@lucide/svelte";
+  import { Gamepad2, Hand, Megaphone, MonitorUp, HeadphoneOff, MicOff } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import MemberMenu from "#lib/components/server/MemberMenu.svelte";
   import { displayedRole as displayedRoleId, roleName } from "#lib/roles";
@@ -8,6 +8,7 @@
   import { getWorkspace } from "#lib/workspace";
   import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { _ } from "#lib/i18n";
+  import { messageTime } from "#lib/time-format";
 
   let { channel, member, selected, playing = false, onToggleSelection, onDragStart, onDragEnd }: {
     channel: Channel;
@@ -30,6 +31,13 @@
   const speaking = $derived(memberSpeaking(member, channel.id, workspace.view));
   const sharingScreen = $derived(snapshot?.channelId === channel.id &&
     snapshot.screens?.some(({ connectionId }) => connectionId === member.connectionId));
+
+  const talkRequestLabel = $derived(member.talkRequest?.message
+    ? $_("member.talkRequestedMessage", { message: member.talkRequest.message }) : $_("member.talkRequested"));
+  const talkGrantLabel = $derived(member.talkGranted?.expiresAt
+    ? $_("member.talkGrantedUntil", { time: $messageTime.format(member.talkGranted.expiresAt) }) : $_("member.talkGranted"));
+  // Lacking talk power is treated like a mute for the toolbar, but shown distinctly in the member list.
+  const cannotTalk = $derived(member.canTalk === false && !member.adminMuted);
 
   const enabled = $derived(workspace.view.phase === "online" && !workspace.pending);
 </script>
@@ -87,8 +95,29 @@
             </span>
           {/if}
         </span>
-        {#if member.adminDeafened || member.deafened || member.adminMuted || member.muted}
+        {#if member.adminDeafened || member.deafened || member.adminMuted || member.muted || cannotTalk || member.talkRequest || member.talkGranted}
           <span class="member-states">
+            {#if member.talkRequest}
+              <Tooltip text={talkRequestLabel}>{#snippet child({ props })}
+                <span {...props} class="inline-flex">
+                  <Hand size={16} strokeWidth={2.25} class="member-state member-state-request" role="img" aria-label={talkRequestLabel} />
+                </span>
+              {/snippet}</Tooltip>
+            {/if}
+            {#if member.talkGranted}
+              <Tooltip text={talkGrantLabel}>{#snippet child({ props })}
+                <span {...props} class="inline-flex">
+                  <Megaphone size={16} strokeWidth={2.25} class="member-state member-state-granted" role="img" aria-label={talkGrantLabel} />
+                </span>
+              {/snippet}</Tooltip>
+            {/if}
+            {#if cannotTalk && !member.muted}
+              <Tooltip text={$_("member.cannotTalk")}>{#snippet child({ props })}
+                <span {...props} class="inline-flex">
+                  <MicOff size={16} strokeWidth={2.25} class="member-state member-state-talk" role="img" aria-label={$_("member.cannotTalk")} />
+                </span>
+              {/snippet}</Tooltip>
+            {/if}
             {#if member.adminDeafened || member.deafened}
               <Tooltip text={member.adminDeafened ? $_("member.serverDeafened") : $_("common.deafened")}>{#snippet child({ props })}
                 <span {...props} class="inline-flex">
@@ -100,7 +129,7 @@
             {#if member.adminMuted || member.muted}
               <Tooltip text={member.adminMuted ? $_("member.serverMuted") : $_("common.muted")}>{#snippet child({ props })}
                 <span {...props} class="inline-flex">
-                  <MicOff size={16} strokeWidth={2.25} class={member.adminMuted ? "member-state member-state-server" : "member-state"}
+                  <MicOff size={16} strokeWidth={2.25} class={member.adminMuted ? "member-state member-state-server" : cannotTalk ? "member-state member-state-talk" : "member-state"}
                     role="img" aria-label={member.adminMuted ? $_("member.serverMuted") : $_("common.muted")} />
                 </span>
               {/snippet}</Tooltip>

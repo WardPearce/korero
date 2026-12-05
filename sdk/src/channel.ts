@@ -22,6 +22,8 @@ export interface ChannelOptions {
   backgroundImageUrl?: string | null;
   icon?: string | null;
   audioBitrate?: number | null;
+  /** The talk power members need to speak here, 0 to 1000. */
+  neededTalkPower?: number;
 }
 
 /** A channel on a particular signed-in client. */

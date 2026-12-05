@@ -57,6 +57,10 @@ export interface ChannelData {
   canWhisperTo?: boolean;
   audioBitrate?: number | null;
   canSetAudioBitrate?: boolean;
+  /** The talk power members need to speak here. Present on servers with talk power. */
+  neededTalkPower?: number;
+  /** The account may grant, revoke and dismiss requests to talk here. */
+  canGrantTalk?: boolean;
   /** Present on servers with activities: whether the account may start, join, watch or manage this channel's activities. */
   canStartActivities?: boolean;
   canJoinActivities?: boolean;
@@ -78,6 +82,12 @@ export interface Member {
   roles?: string[];
   badge?: string | null;
   speaking?: boolean;
+  /** Whether the member passes the channel's talk power check, regardless of mute. Absent on older servers. */
+  canTalk?: boolean;
+  /** A moderator's temporary grant to talk in the current channel; `expiresAt` is null until they leave. */
+  talkGranted?: { expiresAt: number | null } | null;
+  /** A pending request to talk. */
+  talkRequest?: { message: string; requestedAt: number } | null;
 }
 
 export interface Snapshot {
@@ -149,7 +159,10 @@ export type MemberRequest =
   | { kind: "moderation.afk"; payload: { connectionId: string } }
   | { kind: "moderation.ban"; payload: { accountId: string; expiresInSeconds?: number } }
   | { kind: "moderation.kick" | "moderation.unban"; payload: { accountId: string } }
-  | { kind: "role.add" | "role.remove"; payload: { accountId: string; role: string } };
+  | { kind: "role.add" | "role.remove"; payload: { accountId: string; role: string } }
+  /** Lets someone below the channel's talk power speak until they leave, it is revoked, or `expiresInSeconds` passes. */
+  | { kind: "talk.grant"; payload: { connectionId: string; expiresInSeconds?: number | null } }
+  | { kind: "talk.revoke" | "talk.dismissRequest"; payload: { connectionId: string } };
 
 export interface Message {
   id: string;
@@ -402,6 +415,8 @@ export interface ServerInfo {
   maxAttachmentBytes?: number;
   richChat?: boolean;
   typingIndicators?: boolean;
+  /** Channels have a needed talk power, and members can request to talk. */
+  talkPower?: boolean;
   /** The server runs game activities in voice channels. */
   activities?: boolean;
   maxWebSocketBytes?: number;

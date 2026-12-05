@@ -551,6 +551,9 @@ dialog *,
 .member-states { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-inline-start: 2px; }
 .member-state { flex: none; color: var(--muted-foreground); }
 .member-state.member-state-server { color: var(--destructive); }
+.member-state.member-state-talk { color: var(--warning); }
+.member-state.member-state-request { color: var(--primary); }
+.member-state.member-state-granted { color: var(--success); }
 .member-badge {
   display: inline-block;
   max-width: 100%;

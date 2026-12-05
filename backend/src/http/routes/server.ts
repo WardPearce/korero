@@ -22,7 +22,7 @@ export function serverRoutes({ config, auth, media, realtime, info, bearer }: Ht
       extendedServerAdministration: true,
       passwordRequired: auth.passwordRequired(),
       invitationPasswordBypass: true, bannerImageUrl: realtime.bannerImageUrl,
-      screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true, typingIndicators: true,
+      screenSharing: true, richChat: true, channelAudioQuality: true, profilePictures: true, typingIndicators: true, talkPower: true,
       ...config.activities.enabled ? { activities: true } : {},
       maxWebSocketBytes: limits.websocket_bytes, maxAttachmentBytes: realtime.maxAttachmentBytes, ...customEmojiInfo }))
     .get("/api/v1/server/capabilities", ({ request }) => {

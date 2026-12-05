@@ -26,7 +26,7 @@ export function adminRoutes({ auth, realtime, bearer }: HttpContext) {
     .delete("/api/v1/admin/accounts/roles", ({ request, body }) =>
       roles.removeRole(actor(request), body.accountId, body.role), { body: payloads["role.remove"] })
     .post("/api/v1/admin/roles", ({ request, body }) =>
-      roles.createRole(actorId(request), body.name.trim(), body.permissions, body.mentionable, body.badgeHidden),
+      roles.createRole(actorId(request), body.name.trim(), body.permissions, body.mentionable, body.badgeHidden, body.talkPower),
       { body: httpBodies.roleCreate })
     .patch("/api/v1/admin/roles/definition", ({ request, body }) =>
       roles.editRole(actorId(request), body.id, body), { body: httpBodies.roleEdit })

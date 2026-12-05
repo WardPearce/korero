@@ -10,6 +10,7 @@ export const permissionLabels = {
   useCamera: "permissions.useCamera", whisper: "permissions.whisper",
   startActivities: "permissions.startActivities", joinActivities: "permissions.joinActivities",
   spectateActivities: "permissions.spectateActivities", manageActivities: "permissions.manageActivities",
+  grantTalkPower: "permissions.grantTalkPower",
 } as const;
 
 /** Longer explanations shown under some permissions in role and channel settings. */
@@ -18,13 +19,14 @@ export const permissionDescriptions: Partial<Record<keyof typeof permissionLabel
   joinActivities: "permissions.descriptions.joinActivities",
   spectateActivities: "permissions.descriptions.spectateActivities",
   manageActivities: "permissions.descriptions.manageActivities",
+  grantTalkPower: "permissions.descriptions.grantTalkPower",
 };
 
 /** Channel-scoped permissions, grouped as they appear in channel settings. */
 export const channelPermissionGroups = [
   { label: "permissions.groups.accessAndVoice", permissions: ["join", "speak", "shareScreen", "useCamera", "whisper"] },
   { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "deleteChannels", "pinMessages"] },
-  { label: "permissions.groups.moderation", permissions: ["mute"] },
+  { label: "permissions.groups.moderation", permissions: ["mute", "grantTalkPower"] },
   { label: "permissions.groups.activities", permissions: ["startActivities", "joinActivities", "spectateActivities", "manageActivities"] },
 ] as const;
 

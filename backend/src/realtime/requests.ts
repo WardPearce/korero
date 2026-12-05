@@ -13,7 +13,7 @@ const isMediaRequest = (request: Request): request is MediaRequest => request.ty
  * Requests without a reply payload answer with `{}`.
  */
 export async function handleRequest(realtime: Realtime, peer: Peer, actor: Account, request: Request): Promise<unknown> {
-  const { hub, channels, channelPermissions, moderation, roles, administration, history, messages, emojis, direct, activities } = realtime;
+  const { hub, channels, channelPermissions, moderation, talkPower, roles, administration, history, messages, emojis, direct, activities } = realtime;
   if (isMediaRequest(request)) return realtime.voiceMedia.handle(peer, actor, request);
   const { auth } = hub;
   switch (request.type) {
@@ -55,6 +55,11 @@ export async function handleRequest(realtime: Realtime, peer: Peer, actor: Accou
     case "moderation.afk": moderation.markAfk(actor, request.payload.connectionId); break;
     case "moderation.mute": moderation.restrict(actor, request.payload.connectionId, "mute", request.payload.muted); break;
     case "moderation.deafen": moderation.restrict(actor, request.payload.connectionId, "deafen", request.payload.deafened); break;
+    case "talk.request": talkPower.request(peer, request.payload.message); break;
+    case "talk.cancelRequest": talkPower.cancelRequest(peer); break;
+    case "talk.grant": talkPower.grant(actor, request.payload.connectionId, request.payload.expiresInSeconds); break;
+    case "talk.revoke": talkPower.revoke(actor, request.payload.connectionId); break;
+    case "talk.dismissRequest": talkPower.dismiss(actor, request.payload.connectionId); break;
     case "moderation.kick": moderation.kick(actor, request.payload.accountId); break;
     case "moderation.ban": moderation.ban(actor, request.payload.accountId, request.payload.expiresInSeconds); break;
     case "moderation.unban": moderation.unban(actor, request.payload.accountId); break;

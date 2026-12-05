@@ -9,7 +9,9 @@ export const storedMessageUsage = sqliteTable("stored_message_usage", {
 export const rolesTable = sqliteTable("roles", { id: text().primaryKey(), name: text().notNull(), rank: integer().notNull().unique(),
   mentionable: integer({ mode: "boolean" }).notNull().default(false),
   /** Clients leave the role out of member badges and show the next held role instead. */
-  badgeHidden: integer("badge_hidden", { mode: "boolean" }).notNull().default(false) },
+  badgeHidden: integer("badge_hidden", { mode: "boolean" }).notNull().default(false),
+  /** Members holding the role may speak where a channel's needed talk power is at most this. */
+  talkPower: integer("talk_power").notNull().default(0) },
   // Role names are unique regardless of case.
   (table) => [uniqueIndex("roles_name_unique").on(sql`lower(${table.name})`)]);
 export const permissionsTable = sqliteTable("permissions", { name: text().primaryKey() });
@@ -77,6 +79,8 @@ export const channels = sqliteTable("channels", {
   temporary: integer({ mode: "boolean" }).notNull().default(false), passwordHash: text("password_hash"),
   backgroundImageUrl: text("background_image_url"), icon: text(),
   audioBitrate: integer("audio_bitrate"),
+  /** The talk power a member needs to speak here; 0 lets anyone with `speak` talk. */
+  neededTalkPower: integer("needed_talk_power").notNull().default(0),
 }, (table) => [index("channels_parent").on(table.parentId, table.position)]);
 export const channelOverrides = sqliteTable("channel_overrides", {
   channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),

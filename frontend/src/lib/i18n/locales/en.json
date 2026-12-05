@@ -340,7 +340,8 @@
           "cameraStart": "Camera started",
           "cameraStop": "Camera stopped",
           "activityStart": "An activity started",
-          "activityEnd": "An activity ended"
+          "activityEnd": "An activity ended",
+          "talkRequest": "Someone asked to talk"
         },
         "errors": {
           "tooLong": "The cue is too long. Keep it under {{max}} characters.",
@@ -614,7 +615,8 @@
       "cameraStart": "Camera started",
       "cameraStop": "Camera stopped",
       "activityStart": "An activity started",
-      "activityEnd": "An activity ended"
+      "activityEnd": "An activity ended",
+      "talkRequest": "Someone asked to talk"
     }
   },
   "window": {
@@ -845,11 +847,13 @@
     "joinActivities": "Play in game activities",
     "spectateActivities": "Watch game activities",
     "manageActivities": "Manage game activities",
+    "grantTalkPower": "Grant talk power",
     "descriptions": {
       "startActivities": "Allows members with this role to create and start multiplayer game activities in voice channels where they have access.",
       "joinActivities": "Allows members with this role to take a seat in game activities in voice channels they are in.",
       "spectateActivities": "Allows members with this role to watch game activities in voice channels they are in.",
-      "manageActivities": "Allows members with this role to end any game activity in voice channels they can see."
+      "manageActivities": "Allows members with this role to end any game activity in voice channels they can see.",
+      "grantTalkPower": "Allows members with this role to let someone talk for a while in a channel whose needed talk power they lack, and to answer requests to talk."
     }
   },
   "shortcuts": {
@@ -1042,7 +1046,15 @@
     "afkMessageDescription": "People who can see your voice channel can read this message while you’re AFK.",
     "message": "Message",
     "saveMessage": "Save message",
-    "goAfk": "Go AFK"
+    "goAfk": "Go AFK",
+    "cannotTalk": "You need more talk power to speak here",
+    "requestTalk": "Request to talk",
+    "requestTalkWithMessage": "Request to talk with a message",
+    "cancelTalkRequest": "Cancel request to talk",
+    "talkRequested": "Requested",
+    "talkRequestTitle": "Request to talk",
+    "talkRequestDescription": "Moderators in this channel will see your request and can let you talk.",
+    "sendTalkRequest": "Send request"
   },
   "audit": {
     "categories": {
@@ -1078,7 +1090,11 @@
       "serverVoiceQualityChanged": "Changed default voice bitrate",
       "serverAfkTimeoutChanged": "Changed AFK inactive timer",
       "roleRenamed": "Renamed a role",
-      "roleDisplayChanged": "Changed whether a role is displayed"
+      "roleDisplayChanged": "Changed whether a role is displayed",
+      "roleTalkPowerChanged": "Changed a role's talk power",
+      "talkGranted": "Granted talk power",
+      "talkRevoked": "Revoked talk power",
+      "talkRequestDismissed": "Dismissed a request to talk"
     },
     "serverConfiguration": "Server configuration",
     "none": "None",
@@ -1138,6 +1154,8 @@
     "parent": "Parent channel",
     "parentUnavailable": "Current parent unavailable",
     "capacity": "Capacity",
+    "neededTalkPower": "Needed talk power",
+    "neededTalkPowerHint": "Members need at least this much talk power from their roles to speak here. 0 lets everyone who may speak talk.",
     "serverDefault": "Server default",
     "newPassword": "New password",
     "password": "Channel password",
@@ -1312,6 +1330,8 @@
     "dependencies": "Screen sharing, camera, and whispering also require voice access. Attachments require channel chat access.",
     "mentionable": "Allow anyone to @mention this role",
     "mentionableHint": "Members holding the role hear a sound when someone mentions it.",
+    "talkPower": "Talk power",
+    "talkPowerHint": "Members can speak in channels whose needed talk power is at most the highest talk power among their roles (0 to 1000).",
     "badgeHidden": "Do not display",
     "badgeHiddenHint": "The role is not shown next to member names in voice channels. Members holding another displayed role show that one instead.",
     "restoreDefaults": "Restore defaults",
@@ -1667,6 +1687,19 @@
     "sharingScreen": "Sharing their screen",
     "serverMuted": "Server muted",
     "serverDeafened": "Server deafened",
+    "cannotTalk": "Not enough talk power to speak here",
+    "talkGranted": "Allowed to talk",
+    "talkGrantedUntil": "Allowed to talk until {{time}}",
+    "talkRequested": "Asked to talk",
+    "talkRequestedMessage": "Asked to talk: {{message}}",
+    "grantTalk": "Grant talk power",
+    "grantTalkUntilLeave": "Until they leave",
+    "grantTalkMinutes": "For {{minutes}} minutes",
+    "grantTalkHour": "For 1 hour",
+    "revokeTalk": "Revoke talk power",
+    "dismissTalkRequest": "Dismiss request to talk",
+    "talkRequests": "Requests to talk",
+    "hideTalkRequest": "Hide this request",
     "nameTitle": "Change display name",
     "nameDescription": "Choose the name other members see on this server.",
     "displayName": "Display name",

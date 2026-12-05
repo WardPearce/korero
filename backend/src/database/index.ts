@@ -46,16 +46,20 @@ export function sortRoles(rows: readonly { id: Role; rank: number }[]) {
 export const permissions = ["join", "speak", "text", "createChannels", "editChannels", "deleteChannels", "move", "mute", "kick",
   "ban", "manageRoles", "manageInvitations", "manageSettings", "viewAdmin", "attachFiles", "sendDirectMessages",
   "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages", "manageEmojis",
-  "startActivities", "joinActivities", "spectateActivities", "manageActivities"] as const;
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower"] as const;
 export type Permission = typeof permissions[number];
 export const channelPermissions = ["join", "speak", "text", "deleteChannels", "mute",
   "attachFiles", "shareScreen", "useCamera", "whisper", "pinMessages",
-  "startActivities", "joinActivities", "spectateActivities", "manageActivities"] as const;
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower"] as const;
 export const inheritedChannelPermissions = [...channelPermissions, "createChannels", "editChannels", "removeChannels", "move"] as const;
 export const memberPermissions = ["join", "speak", "text", "attachFiles", "sendDirectMessages", "shareScreen", "useCamera", "whisper",
   "startActivities", "joinActivities", "spectateActivities"] as const;
+/** Built-in roles' starting talk power. Migration 0034 sets the same values on existing servers. */
+export const defaultTalkPower: Record<typeof roles[number], number> = { Guest: 0, Member: 0, Moderator: 50, Administrator: 75, Owner: 100 };
+export const MAX_TALK_POWER = 1000;
 export const defaultPermissions: Record<typeof roles[number], readonly Permission[]> = {
-  Guest: ["join"], Member: memberPermissions, Moderator: [...memberPermissions, "move", "mute", "kick", "manageInvitations", "pinMessages", "manageActivities"],
+  Guest: ["join"], Member: memberPermissions, Moderator: [...memberPermissions, "move", "mute", "kick", "manageInvitations", "pinMessages", "manageActivities",
+    "grantTalkPower"],
   Administrator: permissions, Owner: permissions,
 };
 
@@ -104,7 +108,8 @@ export function openDatabase(directory: string) {
         tx.insert(schema.channels).values({ id: LOBBY, name: "Lobby" }).run();
         tx.insert(schema.permissionsTable).values(permissions.map((name) => ({ name })))
           .onConflictDoNothing({ target: schema.permissionsTable.name }).run();
-        tx.insert(schema.rolesTable).values(roles.map((name, rank) => ({ id: roleIds[name], name, rank }))).run();
+        tx.insert(schema.rolesTable).values(roles.map((name, rank) => ({ id: roleIds[name], name, rank,
+          talkPower: defaultTalkPower[name] }))).run();
         tx.insert(schema.rolePermissions).values(roles.flatMap((role) =>
           defaultPermissions[role].map((permission) => ({ role: roleIds[role], permission })))).run();
       }

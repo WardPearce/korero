@@ -43,6 +43,15 @@ export type Peer = {
    */
   placedChannelId: string | null;
   placementMuted: boolean;
+  /**
+   * A moderator's temporary leave to speak in one channel regardless of its needed talk power.
+   * It ends when the connection leaves that channel, a moderator revokes it, or `expiresAt` passes.
+   */
+  talkGrant: { channelId: string; expiresAt: number | null; actorId: string } | null;
+  /** A pending request to talk in the current channel. Leaving clears it. */
+  talkRequest: { message: string; requestedAt: number } | null;
+  /** Whether the connection last passed the talk power check, to tell others when that changes. */
+  canTalk: boolean;
   /** Unauthenticated connections close at this time. */
   deadline: number;
   closed: boolean;
