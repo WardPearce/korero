@@ -168,7 +168,7 @@ export class WebVoice {
     if (!member) return;
     const { muted, deafened, adminMuted, adminDeafened, afk } = member;
     const receive = !deafened && !adminDeafened && !afk;
-    const send = receive && !muted && !adminMuted;
+    const send = receive && !muted && !adminMuted && member.canTalk !== false;
     const bitrate = snapshot.channels.find(({ id }) => id === this.channelId)?.audioBitrate
       ?? snapshot.targetAudioBitrate ?? 48000;
     const bitrateChanged = bitrate !== this.bitrate;

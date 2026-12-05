@@ -54,7 +54,7 @@
     { label: "admin.groups.access", permissions: ["join", "speak", "shareScreen", "useCamera", "whisper"] },
     { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
     { label: "admin.groups.channels", permissions: ["createChannels", "editChannels", "removeChannels"] },
-    { label: "permissions.groups.moderation", permissions: ["move", "mute", "kick", "ban"] },
+    { label: "permissions.groups.moderation", permissions: ["move", "mute", "grantTalkPower", "kick", "ban"] },
     { label: "permissions.groups.activities", permissions: ["startActivities", "joinActivities", "spectateActivities", "manageActivities"] },
     { label: "admin.groups.admin", permissions: ["manageRoles", "manageInvitations", "manageSettings", "manageEmojis", "viewAdmin"] },
   ] satisfies { label: string; permissions: Permission[] }[];
@@ -107,7 +107,7 @@
   let editedRole = $state("");
   /** The edited role's saved name, permissions, mentionable and display settings, and what the caller may change. */
   let editedOriginal = $state.raw<{ name: string; permissions: Permission[]; mentionable: boolean; badgeHidden: boolean;
-    editable: boolean; renamable: boolean } | null>(null);
+    talkPower: number | undefined; editable: boolean; renamable: boolean } | null>(null);
   let editingBadge = $state("");
   let badgeDraft = $state("");
   let banningAccount = $state("");
@@ -119,6 +119,10 @@
   let rolePermissions = $state<Permission[]>([]);
   let roleMentionable = $state(false);
   let roleBadgeHidden = $state(false);
+  /** Undefined on servers without talk power. */
+  let roleTalkPower = $state<number>();
+  const talkPowerSupported = $derived(members?.builtInRoles?.some((role) => role.talkPower !== undefined) ||
+    members?.customRoles.some((role) => role.talkPower !== undefined));
   const roleDefaults = $derived(editedOriginal?.editable ? members?.builtInRoles?.find(({ id }) => id === editedRole)?.defaultPermissions : undefined);
   const editingDefaultRole = $derived(Boolean(editedRole && editedRole === members?.defaultRole));
   const templateOptions = $derived(roleTemplates.filter(({ permissions }) =>
@@ -360,11 +364,12 @@
     selectedTemplate = "";
     editedRole = role?.id ?? "";
     editedOriginal = role ? { name: role.name, permissions: [...role.permissions], mentionable: role.mentionable,
-      badgeHidden: role.badgeHidden, editable: role.editable, renamable: role.renamable } : null;
+      badgeHidden: role.badgeHidden, talkPower: role.talkPower, editable: role.editable, renamable: role.renamable } : null;
     roleName = role?.name ?? "";
     rolePermissions = [...role?.permissions ?? []];
     roleMentionable = role?.mentionable ?? false;
     roleBadgeHidden = role?.badgeHidden ?? false;
+    roleTalkPower = role ? role.talkPower : 0;
     roleEditing = true;
   }
 
@@ -460,6 +465,8 @@
       ...original.renamable && roleBadgeHidden !== original.badgeHidden ? { badgeHidden: roleBadgeHidden } : {},
       ...original.editable && !samePermissions ? { permissions: rolePermissions } : {},
       ...original.editable && roleMentionable !== original.mentionable ? { mentionable: roleMentionable } : {},
+      ...roleTalkPower !== undefined && original.talkPower !== undefined && roleTalkPower !== original.talkPower
+        ? { talkPower: roleTalkPower } : {},
     };
   }
 
@@ -469,7 +476,7 @@
       const api = apiFor(origin).admin.roles;
       const response = editedRole && editedOriginal ? await api.definition.patch(roleChanges(editedOriginal))
         : await api.post({ name: roleName.trim(), permissions: rolePermissions, mentionable: roleMentionable,
-          badgeHidden: roleBadgeHidden });
+          badgeHidden: roleBadgeHidden, ...talkPowerSupported && roleTalkPower ? { talkPower: roleTalkPower } : {} });
       if (response.error) throw requestError(response.error);
       if (!response.data || !("id" in response.data)) throw requestError({ value: response.data });
       const role = response.data;
@@ -478,7 +485,7 @@
         const isBuiltIn = builtInRoles.some(({ id }) => id === role.id);
         const update = <T extends RoleDefinition>(item: T): T => item.id === role.id
           ? { ...item, name: role.name, permissions: role.permissions, mentionable: role.mentionable,
-            badgeHidden: role.badgeHidden } : item;
+            badgeHidden: role.badgeHidden, talkPower: role.talkPower } : item;
         members = {
           ...members,
           roles: editedRole ? members.roles : [...members.roles, role.id],
@@ -706,6 +713,12 @@
                   <label>{$_("admin.roleName")}<Input required maxlength={80} disabled={busy} bind:value={roleName} /></label>
                   <Checkbox label={$_("admin.badgeHidden")} disabled={busy} bind:checked={roleBadgeHidden} />
                   <p class="field-hint">{$_("admin.badgeHiddenHint")}</p>
+                {/if}
+                {#if talkPowerSupported && (!editedOriginal || editedOriginal.editable || editedOriginal.renamable)}
+                  <label>{$_("admin.talkPower")}
+                    <Input type="number" min="0" max="1000" step="1" required disabled={busy} bind:value={roleTalkPower} />
+                  </label>
+                  <p class="field-hint">{$_("admin.talkPowerHint")}</p>
                 {/if}
                 {#if grantsEditable}
                 {#if editingDefaultRole}

@@ -344,6 +344,7 @@
     get serverSettings() { return roomView === "serverSettings" && canAdminister ? serverSettings : undefined; },
     get channelBackgrounds() { return Boolean(serverInfo?.channelBackgrounds); },
     get channelIcons() { return Boolean(serverInfo?.channelIcons); },
+    get talkPower() { return serverInfo?.talkPower === true; },
     get profilePictures() { return serverInfo?.profilePictures === true; },
     avatarId(accountId) { return accountId === me?.id ? me.avatarId : avatarIds.get(accountId); },
     profilePicture: profilePictureCache.get,
@@ -415,6 +416,7 @@
     setVoicePresence,
     runAction,
     memberAction,
+    requestTalk,
     memberVolume(accountId) { return memberVolumes[accountId] ?? defaultMemberVolume; },
     setMemberVolume,
     reorderChannel,
@@ -933,6 +935,12 @@
     const present = others(after);
     if ([...present].some((id) => !stayed.has(id))) playUiSound("memberJoined");
     if ([...stayed].some((id) => !present.has(id))) playUiSound("memberLeft");
+    const canGrantTalkHere = after.channels?.find((channel) => channel.id === after.channelId)?.canGrantTalk === true;
+    const newTalkRequests = (after.members ?? []).filter((member) =>
+      member.connectionId !== after.connectionId && member.talkRequest &&
+      !before.members?.some((previous) => previous.connectionId === member.connectionId &&
+        previous.talkRequest?.requestedAt === member.talkRequest?.requestedAt));
+    if (canGrantTalkHere && newTalkRequests.length) playUiSound("talkRequest");
     const previousActivities = new Set((before.activities ?? []).map(({ id }) => id));
     if ((after.activities ?? []).some(({ id, channelId }) => !previousActivities.has(id) && channelId === after.channelId)) playUiSound("activityStart");
   }
@@ -1467,6 +1475,22 @@
     const origin = serverOrigin;
     return runAction(request.kind, () => desktopApp() ? call("member_action", { ...request, origin })
       : browserSessions.session(origin).memberAction(request));
+  }
+
+  async function requestTalk(options?: { message?: string; cancel?: boolean }) {
+    const connection = voiceConnection;
+    if (!connection) return false;
+    const origin = connection.origin;
+    const message = options?.message?.trim();
+    return runAction("requestTalk", async () => {
+      if (desktopApp()) {
+        await call("request_talk", { origin, cancel: options?.cancel === true, ...(message ? { message } : {}) });
+      } else {
+        const session = browserSessions.session(origin);
+        if (options?.cancel) await session.cancelTalkRequest();
+        else await session.requestTalk(message || undefined);
+      }
+    });
   }
 
   function setMemberVolume(accountId: string, level: number) {

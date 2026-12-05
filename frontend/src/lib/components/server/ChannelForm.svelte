@@ -37,6 +37,7 @@
   let channelIcon = $state(untrack(() => editing?.icon ?? ""));
   let iconPickerOpen = $state(false);
   let channelAudioBitrate = $state<number | null>(untrack(() => editing?.audioBitrate ?? null));
+  let neededTalkPower = $state<number | undefined>(untrack(() => editing?.neededTalkPower ?? 0));
   let rolePermissions = $state<ChannelPermissions>();
   let tab = $state<"overview" | "roles">("overview");
 
@@ -84,6 +85,7 @@
     if (canSetAudioBitrate && channelAudioBitrate !== (editing?.audioBitrate ?? null)) payload.audioBitrate = channelAudioBitrate;
     if (workspace.channelBackgrounds) payload.backgroundImageUrl = backgroundImageUrl.trim() || null;
     if (workspace.channelIcons) payload.icon = channelIcon.trim() || null;
+    if (workspace.talkPower && (neededTalkPower ?? 0) !== (editing?.neededTalkPower ?? 0)) payload.neededTalkPower = neededTalkPower ?? 0;
     if (canSetChannelAccess) {
       if (parentChannelId !== (editing?.parentId ?? "")) payload.parentId = parentChannelId || null;
       if (channelCapacity !== (editing?.capacity ?? undefined)) payload.capacity = channelCapacity ?? null;
@@ -123,6 +125,10 @@
       {#if editing?.passwordRequired}
         <Checkbox label={$_("channelForm.removePassword")} bind:checked={removeChannelPassword} />
       {/if}
+    {/if}
+    {#if workspace.talkPower}
+      <label>{$_("channelForm.neededTalkPower")}<Input type="number" min="0" max="1000" step="1" placeholder="0" bind:value={neededTalkPower} /></label>
+      <p class="field-hint">{$_("channelForm.neededTalkPowerHint")}</p>
     {/if}
     {#if canSetAudioBitrate && channelForm}
       <BitsConfig defaultPortalTo={channelForm}>

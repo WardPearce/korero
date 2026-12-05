@@ -4,6 +4,7 @@
   import { ChevronDown, LockKeyhole, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ChannelMember from "#lib/components/server/ChannelMember.svelte";
+  import TalkRequests from "#lib/components/server/TalkRequests.svelte";
   import MobileChannelSheet from "#lib/components/server/MobileChannelSheet.svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
@@ -103,6 +104,9 @@
       : [],
   ));
   let activeChannel = $derived(channels.find((channel) => channel.id === snapshot?.channelId));
+  const voiceChannel = $derived(channels.find((channel) => channel.id === snapshot?.channelId));
+  const talkRequests = $derived((snapshot?.members ?? []).filter((member) => Boolean(member.talkRequest) && member.connectionId !== snapshot?.connectionId));
+  const canGrantTalkHere = $derived(Boolean(voiceChannel?.canGrantTalk));
   let currentChannel = $derived(channels.find((channel) => channel.id === workspace.selectedChannelId) ?? activeChannel ?? channels[0]);
   let filteredChannels = $derived(
     search.trim() ? channels.filter((channel) => channel.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : [],
@@ -577,6 +581,10 @@
   onjoin={(channel) => { sheetChannelId = null; onjoin(channel); }}
   onchat={(channel) => { sheetChannelId = null; selectChannel(channel); }}
   onclose={() => { sheetChannelId = null; }} />
+{#if canGrantTalkHere && talkRequests.length}
+  <TalkRequests requests={talkRequests} disabled={Boolean(pending)}
+    onact={(request) => { void workspace.memberAction(request); }} />
+{/if}
 
 <style>
   .channel-top { position: relative; }

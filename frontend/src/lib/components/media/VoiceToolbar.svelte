@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
-  import { ChevronDown, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Speaker } from "@lucide/svelte";
+  import { ChevronDown, Hand, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Speaker } from "@lucide/svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -27,18 +27,33 @@
   const pending = $derived(workspace.pending);
   const ownMember = $derived(snapshot?.members.find((member) => member.connectionId === snapshot?.connectionId));
   // Deafening also silences the microphone, so the mic reads as muted while deafened.
-  const micMuted = $derived(Boolean(ownMember?.muted || ownMember?.adminMuted || ownMember?.deafened || ownMember?.adminDeafened));
+  const micMuted = $derived(Boolean(ownMember?.muted || ownMember?.adminMuted || ownMember?.deafened || ownMember?.adminDeafened ||
+    ownMember?.canTalk === false));
+  const cannotTalk = $derived(ownMember?.canTalk === false);
   const canSetAfk = $derived(workspace.canSetVoicePresence("afk"));
 
   let afkFormOpen = $state(false);
   let afkMessage = $state("");
   let afkFormOrigin = $state("");
+  let talkFormOpen = $state(false);
+  let talkMessage = $state("");
 
   function showAfkForm() {
     workspace.actionError = "";
     afkFormOrigin = origin;
     afkMessage = ownMember?.afkMessage ?? "";
     afkFormOpen = true;
+  }
+
+  function showTalkForm() {
+    workspace.actionError = "";
+    talkMessage = "";
+    talkFormOpen = true;
+  }
+
+  async function sendTalkRequest(event: SubmitEvent) {
+    event.preventDefault();
+    if (await workspace.requestTalk({ message: talkMessage })) talkFormOpen = false;
   }
 
   async function saveAfkMessage(event: SubmitEvent) {
@@ -52,14 +67,43 @@
 
 <div class="voice-toolbar" role="group" aria-label={$_("voice.controls")}>
   <div class="voice-split" role="group" aria-label={$_("audio.devices.microphone")}>
-    <IconButton label={ownMember?.muted || ownMember?.deafened ? $_("voice.unmute") : $_("voice.mute")}
-      disabled={!workspace.canSetVoicePresence("muted")}
+    <IconButton label={cannotTalk && !ownMember?.muted && !ownMember?.deafened ? $_("voice.cannotTalk")
+      : ownMember?.muted || ownMember?.deafened ? $_("voice.unmute") : $_("voice.mute")}
+      disabled={!workspace.canSetVoicePresence("muted") || cannotTalk}
       active={micMuted}
       onclick={() => workspace.setVoicePresence("muted")}>
-      {#if micMuted}<MicOff size={18} aria-hidden="true" />{:else}<Mic size={18} aria-hidden="true" />{/if}
+      {#if micMuted}<MicOff size={18} style={cannotTalk ? "color: var(--warning)" : ""} aria-hidden="true" />{:else}<Mic size={18} aria-hidden="true" />{/if}
     </IconButton>
     <QuickAudio direction="input" />
   </div>
+  {#if cannotTalk}
+    {#if ownMember?.talkRequest}
+      <Tooltip text={$_("voice.cancelTalkRequest")}>{#snippet child({ props })}
+        <Button {...props} variant="outline" type="button" aria-pressed="true" disabled={Boolean(pending)}
+          onclick={() => workspace.requestTalk({ cancel: true })}>
+          <Hand size={16} aria-hidden="true" />
+        </Button>
+      {/snippet}</Tooltip>
+    {:else}
+      <div class="voice-request" role="group" aria-label={$_("voice.requestTalk")}>
+        <Tooltip text={$_("voice.requestTalk")}>{#snippet child({ props })}
+          <Button {...props} variant="outline" type="button" class="request-main" disabled={Boolean(pending)}
+            onclick={() => workspace.requestTalk({})}>
+            <Hand size={16} aria-hidden="true" />
+          </Button>
+        {/snippet}</Tooltip>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger disabled={Boolean(pending)} aria-label={$_("voice.requestTalkWithMessage")}
+            class="request-menu {buttonVariants({ variant: 'outline', size: 'icon' })}">
+            <ChevronDown aria-hidden="true" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="start">
+            <DropdownMenu.Item onSelect={showTalkForm}>{$_("voice.requestTalkWithMessage")}</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </div>
+    {/if}
+  {/if}
   {#if audio.talking}<span class="voice-transmitting text-xs font-medium text-[var(--success)]" role="status">{$_("voice.transmitting")}</span>{/if}
   <div class="voice-split" role="group" aria-label={$_("audio.devices.playback")}>
     <IconButton label={ownMember?.adminDeafened ? $_("voice.serverDeafened") : ownMember?.deafened ? $_("voice.undeafen") : $_("voice.deafen")}
@@ -117,10 +161,22 @@
   </form>
 </Modal>
 
+<Modal bind:open={talkFormOpen} title={$_("voice.talkRequestTitle")} description={$_("voice.talkRequestDescription")}
+  dismissible={pending !== "requestTalk"}>
+  {#if workspace.actionError}<p class="form-error" role="alert">{workspace.actionError}</p>{/if}
+  <form class="dialog-form" onsubmit={sendTalkRequest}>
+    <label>{$_("voice.message")} <Input type="text" maxlength={100} placeholder={$_("common.optional")} autofocus bind:value={talkMessage} /></label>
+    <Button variant="default" type="submit" disabled={Boolean(pending)}>{$_("voice.sendTalkRequest")}</Button>
+  </form>
+</Modal>
+
 <style>
   .voice-afk { display: inline-flex; flex: none; }
   .voice-afk :global(.afk-main) { border-start-end-radius: 0; border-end-end-radius: 0; }
   .voice-afk :global(.afk-menu) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
+  .voice-request { display: inline-flex; flex: none; }
+  .voice-request :global(.request-main) { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .voice-request :global(.request-menu) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
   .afk-short { display: none; }
   /* A cramped channel pane relies on the pressed styling to show AFK, keeping the toolbar on one row. */
   @container channel-pane (max-width: 300px) {

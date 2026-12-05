@@ -10,7 +10,8 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { Activity, Ban, BellOff, BellRing, Coffee, HeadphoneOff, LogOut, MessageCircle, MicOff, Shield, Volume2 } from "@lucide/svelte";
+  import { Activity, Ban, BellOff, BellRing, Coffee, Hand, HeadphoneOff, LogOut, Megaphone, MegaphoneOff, MessageCircle, MicOff, Shield,
+    Volume2 } from "@lucide/svelte";
   import { tick, type Snippet } from "svelte";
   import { roleName, visibleRoles } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
@@ -59,6 +60,9 @@
   const roles = $derived(canModerate && member ? snapshot?.assignableRoles ?? [] : []);
   const heldRoles = $derived(member?.roles ?? (member?.role ? [member.role] : []));
   const canMute = $derived(canModerate && member && channel?.canMute);
+  const canGrantTalk = $derived(canModerate && member && channel?.canGrantTalk === true);
+  /** Grant lengths offered in the menu; null lasts until they leave the channel. */
+  const talkDurations = [null, 300, 900, 3600] as const;
   const canKick = $derived(canModerate && member && snapshot?.serverPermissions.includes("kick"));
   const canBan = $derived(canModerate && snapshot?.serverPermissions.includes("ban"));
   const canAdjustVolume = $derived(voiceAvailable && !ownAccount && snapshot?.lowerRoles !== undefined);
@@ -77,6 +81,11 @@
 
   function openDirectMessage() {
     workspace.showDirectMessage({ accountId, displayName });
+  }
+
+  function talkDurationLabel(seconds: typeof talkDurations[number]) {
+    if (seconds === null) return $_("member.grantTalkUntilLeave");
+    return seconds === 3600 ? $_("member.grantTalkHour") : $_("member.grantTalkMinutes", { minutes: seconds / 60 });
   }
 
   function act(request: MemberRequest) {
@@ -193,7 +202,7 @@
         </ContextMenu.SubContent>
       </ContextMenu.Sub>
     {/if}
-    {#if canMute || canKick || canBan}
+    {#if canMute || canGrantTalk || canKick || canBan}
       <ContextMenu.Separator />
       <ContextMenu.Group>
         <ContextMenu.GroupHeading>{$_("member.moderation")}</ContextMenu.GroupHeading>
@@ -208,6 +217,30 @@
           {#if member.afk === false}
             <ContextMenu.Item onSelect={() => act({ kind: "moderation.afk", payload: { connectionId } })}>
               <Coffee /> {$_("member.markAfk")}
+            </ContextMenu.Item>
+          {/if}
+        {/if}
+        {#if canGrantTalk && member}
+          {@const { connectionId, talkGranted, talkRequest, canTalk } = member}
+          {#if talkGranted}
+            <ContextMenu.Item onSelect={() => act({ kind: "talk.revoke", payload: { connectionId } })}>
+              <MegaphoneOff /> {$_("member.revokeTalk")}
+            </ContextMenu.Item>
+          {:else if canTalk === false}
+            <ContextMenu.Sub>
+              <ContextMenu.SubTrigger><Megaphone /> {$_("member.grantTalk")}</ContextMenu.SubTrigger>
+              <ContextMenu.SubContent>
+                {#each talkDurations as expiresInSeconds (expiresInSeconds)}
+                  <ContextMenu.Item onSelect={() => act({ kind: "talk.grant", payload: { connectionId, expiresInSeconds } })}>
+                    {talkDurationLabel(expiresInSeconds)}
+                  </ContextMenu.Item>
+                {/each}
+              </ContextMenu.SubContent>
+            </ContextMenu.Sub>
+          {/if}
+          {#if talkRequest}
+            <ContextMenu.Item onSelect={() => act({ kind: "talk.dismissRequest", payload: { connectionId } })}>
+              <Hand /> {$_("member.dismissTalkRequest")}
             </ContextMenu.Item>
           {/if}
         {/if}

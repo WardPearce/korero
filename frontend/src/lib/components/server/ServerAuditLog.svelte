@@ -36,6 +36,10 @@
     "server.default_role_changed": "audit.actions.serverDefaultRoleChanged",
     "role.renamed": "audit.actions.roleRenamed",
     "role.display_changed": "audit.actions.roleDisplayChanged",
+    "role.talk_power_changed": "audit.actions.roleTalkPowerChanged",
+    "talk.granted": "audit.actions.talkGranted",
+    "talk.revoked": "audit.actions.talkRevoked",
+    "talk.request_dismissed": "audit.actions.talkRequestDismissed",
     "server.voice_quality_changed": "audit.actions.serverVoiceQualityChanged",
     "server.afk_timeout_changed": "audit.actions.serverAfkTimeoutChanged",
   };
