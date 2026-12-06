@@ -52,7 +52,7 @@
      * connection and its channel, when they are connected.
      */
     sender?: { member?: Member; channel?: Channel; disabled?: boolean };
-    /** The message's text, offered as "Read aloud" while speech is turned on. */
+    /** The message's text, offered as "Copy text", and as "Read aloud" while speech is turned on. */
     speechText?: string;
     /** The original server for a message in a cross-server conversation. */
     serverName?: string;
@@ -63,8 +63,9 @@
   let busy = $state(false);
   let error = $state("");
   let reactionPickerOpen = $state(false);
+  const canCopy = $derived(Boolean(speechText));
   const canReadAloud = $derived(speech.settings.enabled && speechText !== undefined);
-  const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact) || canReadAloud);
+  const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact) || canCopy || canReadAloud);
   const missingReply = $derived(replyTo !== undefined && "missing" in replyTo);
   const reply = $derived(replyTo && !("missing" in replyTo) ? replyTo : undefined);
 
@@ -251,6 +252,7 @@
       {#snippet child({ props })}{@render article(props)}{/snippet}
     </ContextMenu.Trigger>
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]">
+      {#if canCopy}<ContextMenu.Item onSelect={() => void navigator.clipboard.writeText(speechText ?? "").catch(() => {})}>{$_("chat.message.copyText")}</ContextMenu.Item>{/if}
       {#if onreply}<ContextMenu.Item onSelect={onreply}>{$_("chat.message.reply")}</ContextMenu.Item>{/if}
       {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>{$_("chat.message.addReaction")}</ContextMenu.Item>{/if}
       {#if canReadAloud}
