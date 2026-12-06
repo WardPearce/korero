@@ -31,6 +31,7 @@ export function snapshot(hub: Hub, peer: Peer) {
   const lowerRoles = hub.permissions.lowerRoles(account);
   const { totalUsers } = hub.db.select({ totalUsers: count() }).from(accounts).get()!;
   const canManageRoles = allowed("manageRoles");
+  const passwordEntries = hub.channelPasswordEntries(account.id);
 
   const describeChannel = (channel: Channel) => {
     const { id, name, parentId, description, position, capacity, temporary, passwordHash, backgroundImageUrl, icon } = channel;
@@ -48,6 +49,8 @@ export function snapshot(hub: Hub, peer: Peer) {
       canSetPassword: id !== LOBBY && canEdit,
       canMute: allowed("mute") && allowed("mute", channel),
       canMove: allowed("move", channel),
+      ...(passwordHash ? { passwordUsed: passwordEntries.get(id) === passwordHash,
+        canBypassPassword: allowed("bypassChannelPassword", channel) } : {}),
       canManagePermissions: hub.permissions.canManageChannelPermissions(account, channel),
       ...Object.assign({}, ...hub.observers.map((observer) => observer.channelSnapshot?.(peer, channel))) };
   };

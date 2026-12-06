@@ -6,12 +6,13 @@
   import type { EditorView } from "@tiptap/pm/view";
   import { Tipex, type TipexEditor } from "@friendofsvelte/tipex";
   import IconButton from "#lib/components/IconButton.svelte";
+  import EditorContextMenu from "#lib/components/chat/EditorContextMenu.svelte";
   import { sanitizeChatHtml } from "#lib/chat/rich-chat";
   import type { RichEditor } from "#lib/chat/rich-editor";
   import { richEditorExtensions, richFormatting } from "#lib/chat/rich-editor-extensions";
 
   /** The chat-markup editor surface: TipTap with the formatting toolbar, plus caller actions beside it. */
-  let { editor = $bindable(), label, placeholder, editable = true, extensions = [], id, onkeydown, oncreate, onupdate, onselection, actions }: {
+  let { editor = $bindable(), label, placeholder, editable = true, extensions = [], id, onkeydown, oncreate, onupdate, onselection, onerror, actions }: {
     editor?: TipexEditor;
     /** Accessible name of the text box. */
     label: string;
@@ -26,6 +27,8 @@
     oncreate?: (draft: RichEditor) => void;
     onupdate?: (draft: RichEditor) => void;
     onselection?: (draft: RichEditor) => void;
+    /** Reports a problem the editor's own menu ran into, such as a refused paste. */
+    onerror?: (message: string) => void;
     actions?: Snippet;
   } = $props();
 
@@ -55,9 +58,11 @@
 
 <div class="rich-editor">
   <!-- TipTap can emit a blur transaction while Svelte is removing a focused editor. -->
-  <Tipex extensions={allExtensions} autofocus={false} focal={false} controlComponent={null}
-    bind:tipex={() => editor, (draft) => untrack(() => { editor = draft; })}
-    oncreate={configure} onupdate={({ editor: draft }) => onupdate?.(draft)} />
+  <EditorContextMenu {editor} {editable} {onerror}>
+    <Tipex extensions={allExtensions} autofocus={false} focal={false} controlComponent={null}
+      bind:tipex={() => editor, (draft) => untrack(() => { editor = draft; })}
+      oncreate={configure} onupdate={({ editor: draft }) => onupdate?.(draft)} />
+  </EditorContextMenu>
   <div class="editor-footer">
     <div class="formatting" role="group" aria-label={$_("chat.formatting.label")}>
       {#each richFormatting as format (format.mark)}

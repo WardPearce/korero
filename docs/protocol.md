@@ -126,7 +126,8 @@ characters, and must be unique ignoring case, or the request fails with `CONFLIC
 Renames are audited as `role.renamed` with `details.previousName` and `details.name`, and
 trigger `state.invalidated`.
 `badgeHidden` ("Do not display") asks clients to leave the role out of member badges and
-show the member's highest held role that is not hidden instead. Every role starts displayed.
+show the member's highest held role that is not hidden instead. Hidden roles are still listed
+wherever a client shows a member's full set of roles. Every role starts displayed.
 Changing it follows the rename rule: the Owner may change any role, and other
 administrators may change roles they manage. Changes are audited as `role.display_changed`,
 and the snapshot `roles` catalog carries `badgeHidden` for every role.
@@ -252,6 +253,14 @@ lists roles the caller can assign to a subordinate account. Both hold role IDs. 
 `canAttachFiles` adds the `attachFiles` permission. Clients that find `canChat` missing
 are talking to an older server and should only chat in the joined channel.
 `canMove` reports whether the caller has the server-wide `move` permission.
+`passwordUsed`, present only on password-protected channels, reports whether the caller
+has already entered the current password. The server stores this per account, so the
+account may then join without the password and move others into the channel. Changing
+the channel's password clears it for everyone.
+`canBypassPassword`, also present only on password-protected channels, reports whether
+the caller holds `bypassChannelPassword` there. Such an account may join, and move
+others in, without the password. Administrators and the Owner hold it by default, and
+it can be overridden per channel.
 `canManagePermissions` reports whether the caller can use the channel permissions endpoints.
 Invisible parents are represented as null. Members have `connectionId, accountId,
 displayName, role, roles, badge, muted, deafened, adminMuted, adminDeafened, canTalk, talkGranted, talkRequest` and cover the socket's
@@ -373,8 +382,9 @@ The caller needs the server-wide `move` grant. Rank does not matter: anyone with
 `move` may move any other account, including the Owner, but not their own. The server checks all
 targets and available capacity before moving the group. Duplicate IDs count once.
 The caller must also hold `join` in the destination, so it can only move members
-where it could go itself. Neither the caller nor the targets need the destination's
-password.
+where it could go itself. When the destination has a password, the caller must have
+entered its current password before or hold `bypassChannelPassword` there. The targets
+never need the password.
 A target that lacks `join` or `speak` in the destination is still moved, and its
 connection is server muted there (`adminMuted: true`). While it stays in that
 channel the move stands in for `join` and `speak`; `moderation.mute` with

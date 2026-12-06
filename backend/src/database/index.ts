@@ -46,11 +46,11 @@ export function sortRoles(rows: readonly { id: Role; rank: number }[]) {
 export const permissions = ["join", "speak", "text", "createChannels", "editChannels", "deleteChannels", "move", "mute", "kick",
   "ban", "manageRoles", "manageInvitations", "manageSettings", "viewAdmin", "attachFiles", "sendDirectMessages",
   "shareScreen", "useCamera", "whisper", "removeChannels", "pinMessages", "manageEmojis",
-  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower"] as const;
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower", "bypassChannelPassword"] as const;
 export type Permission = typeof permissions[number];
 export const channelPermissions = ["join", "speak", "text", "deleteChannels", "mute",
   "attachFiles", "shareScreen", "useCamera", "whisper", "pinMessages",
-  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower"] as const;
+  "startActivities", "joinActivities", "spectateActivities", "manageActivities", "grantTalkPower", "bypassChannelPassword"] as const;
 export const inheritedChannelPermissions = [...channelPermissions, "createChannels", "editChannels", "removeChannels", "move"] as const;
 export const memberPermissions = ["join", "speak", "text", "attachFiles", "sendDirectMessages", "shareScreen", "useCamera", "whisper",
   "startActivities", "joinActivities", "spectateActivities"] as const;

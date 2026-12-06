@@ -448,6 +448,34 @@ test("channels, inheritance, password membership, moderation and text are permis
   } finally { await server.cleanup(); }
 });
 
+test("administrators bypass channel passwords by default, unless a channel override denies it", async () => {
+  const server = await fixture();
+  try {
+    const ownerWs = await server.ws(await server.owner());
+    const admin = await server.register("Admin");
+    const moderator = await server.register("Moderator");
+    const memberWs = await server.ws(await server.register("Member"));
+    await ownerWs.rpc("role.add", { accountId: admin.account.id, role: roleIds.Administrator });
+    await ownerWs.rpc("role.add", { accountId: moderator.account.id, role: roleIds.Moderator });
+    const adminWs = await server.ws(admin);
+    const moderatorWs = await server.ws(moderator);
+    const { channelId } = await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Locked", password: "secret phrase" });
+    const member = await memberWs.rpc<Snapshot>("channel.join", { channelId: LOBBY });
+
+    expect((await adminWs.rpc<Snapshot>("state.get")).channels).toContainEqual(
+      expect.objectContaining({ id: channelId, passwordUsed: false, canBypassPassword: true }));
+    expect((await adminWs.rpc<Snapshot>("channel.join", { channelId })).channelId).toBe(channelId);
+    await adminWs.rpc("channel.move", { channelId, connectionId: member.connectionId });
+    expect((await memberWs.rpc<Snapshot>("state.get")).channelId).toBe(channelId);
+    await expect(moderatorWs.rpc("channel.join", { channelId })).rejects.toThrow("FORBIDDEN");
+
+    await ownerWs.rpc("channel.override", { channelId, role: roleIds.Administrator, permission: "bypassChannelPassword", allow: false });
+    await adminWs.rpc("channel.join", { channelId: LOBBY });
+    await expect(adminWs.rpc("channel.join", { channelId })).rejects.toThrow("FORBIDDEN");
+    expect((await adminWs.rpc<Snapshot>("channel.join", { channelId, password: "secret phrase" })).channelId).toBe(channelId);
+  } finally { await server.cleanup(); }
+});
+
 test("member moves enforce capacity and server mute members placed without channel permissions", async () => {
   const server = await fixture();
   try {
@@ -467,8 +495,13 @@ test("member moves enforce capacity and server mute members placed without chann
     const move = () => moderatorWs.rpc("channel.move", payload);
     const channelOf = async (ws: typeof aliceWs) => (await ws.rpc<Snapshot>("state.get")).channelId;
     expect((await moderatorWs.rpc<Snapshot>("state.get")).channels).toContainEqual(
-      expect.objectContaining({ id: destination.channelId, canMove: true }));
+      expect.objectContaining({ id: destination.channelId, canMove: true, passwordUsed: false }));
     await expect(aliceWs.rpc("channel.move", payload)).rejects.toThrow("FORBIDDEN");
+    // The mover must have entered the destination's password; the targets never need it.
+    await expect(move()).rejects.toThrow("FORBIDDEN");
+    await moderatorWs.rpc("channel.join", { channelId: destination.channelId, password: "private phrase" });
+    expect((await moderatorWs.rpc<Snapshot>("channel.join", { channelId: LOBBY })).channels).toContainEqual(
+      expect.objectContaining({ id: destination.channelId, passwordUsed: true }));
     await expect(move()).rejects.toThrow("LIMIT");
     expect(await channelOf(aliceWs)).toBe(source.channelId);
     expect(await channelOf(bobWs)).toBe(LOBBY);
@@ -526,6 +559,18 @@ test("member moves enforce capacity and server mute members placed without chann
     await adminWs.rpc("channel.override", { channelId: source.channelId, role: roleIds.Member, permission: "join", allow: false });
     await moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: bob.connectionId });
     expect(await channelOf(bobWs)).toBe(source.channelId);
+
+    // A password is entered once: the mover may rejoin without it.
+    expect((await moderatorWs.rpc<Snapshot>("channel.join", { channelId: destination.channelId })).channelId).toBe(destination.channelId);
+    await moderatorWs.rpc("channel.join", { channelId: LOBBY });
+
+    // Changing the password means the mover must enter the new one first, to join or to move others.
+    await adminWs.rpc("channel.edit", { channelId: destination.channelId, password: "new phrase" });
+    await expect(moderatorWs.rpc("channel.move", { channelId: destination.channelId, connectionId: bob.connectionId })).rejects.toThrow("FORBIDDEN");
+    await expect(moderatorWs.rpc("channel.join", { channelId: destination.channelId })).rejects.toThrow("FORBIDDEN");
+    await moderatorWs.rpc("channel.join", { channelId: destination.channelId, password: "new phrase" });
+    await moderatorWs.rpc("channel.join", { channelId: LOBBY });
+    expect((await moderatorWs.rpc<Snapshot>("channel.join", { channelId: destination.channelId })).channelId).toBe(destination.channelId);
   } finally { await server.cleanup(); }
 });
 

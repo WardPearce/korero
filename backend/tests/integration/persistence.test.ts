@@ -256,6 +256,66 @@ test("stored messages share a byte budget and expiration releases it in successi
   } finally { await server.cleanup(); }
 });
 
+test("upgrading grants bypassChannelPassword to Administrator and Owner only", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "voice-bypass-upgrade-"));
+  try {
+    const migrationsFolder = join(directory, "migrations");
+    await cp(join(import.meta.dir, "../../src/database/migrations"), migrationsFolder, { recursive: true });
+    await Bun.write(join(migrationsFolder, "meta/_journal.json"), JSON.stringify({
+      ...journal, entries: journal.entries.filter(({ idx }) => idx < 36),
+    }));
+    const sqlite = new Database(join(directory, "server.db"));
+    try {
+      migrate(drizzle(sqlite), { migrationsFolder });
+      sqlite.run("INSERT INTO metadata VALUES ('serverId', ?)", [crypto.randomUUID()]);
+      const earlier = permissions.filter((permission) => permission !== "bypassChannelPassword");
+      sqlite.run("INSERT OR IGNORE INTO permissions SELECT value FROM json_each(?)", [JSON.stringify(earlier)]);
+      roles.forEach((role, rank) => {
+        sqlite.run("INSERT INTO roles (id, name, rank) VALUES (?, ?, ?)", [roleIds[role], role, rank]);
+        for (const permission of defaultPermissions[role].filter((permission) => permission !== "bypassChannelPassword")) {
+          sqlite.run("INSERT INTO role_permissions (role, permission) VALUES (?, ?)", [roleIds[role], permission]);
+        }
+      });
+    } finally { sqlite.close(); }
+
+    const store = openDatabase(directory);
+    try {
+      const holders = store.$client.query<{ role: string }, []>(
+        "SELECT role FROM role_permissions WHERE permission = 'bypassChannelPassword' ORDER BY role").all().map(({ role }) => role);
+      expect(holders).toEqual([roleIds.Administrator, roleIds.Owner]);
+    } finally { store.$client.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("an entered channel password survives restart until the password changes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "voice-channel-password-"));
+  try {
+    const first = await fixture({ directory });
+    let owner: Device;
+    let member: Device;
+    let channelId: string;
+    try {
+      owner = await first.owner();
+      member = await first.register("Member");
+      ({ channelId } = await (await first.ws(owner)).rpc<{ channelId: string }>("channel.create", { name: "Locked", password: "secret phrase" }));
+      const memberWs = await first.ws(member);
+      await expect(memberWs.rpc("channel.join", { channelId })).rejects.toThrow("FORBIDDEN");
+      await memberWs.rpc("channel.join", { channelId, password: "secret phrase" });
+    } finally { await first.stop(); }
+
+    const second = await fixture({ directory, port: first.port });
+    try {
+      const memberWs = await second.ws(member);
+      const state = await memberWs.rpc<{ channels: Array<{ id: string; passwordUsed?: boolean }> }>("state.get");
+      expect(state.channels).toContainEqual(expect.objectContaining({ id: channelId, passwordUsed: true }));
+      expect((await memberWs.rpc<{ channelId: string }>("channel.join", { channelId })).channelId).toBe(channelId);
+      await memberWs.rpc("channel.join", { channelId: LOBBY });
+      await (await second.ws(owner)).rpc("channel.edit", { channelId, password: "changed phrase" });
+      await expect(memberWs.rpc("channel.join", { channelId })).rejects.toThrow("FORBIDDEN");
+    } finally { await second.stop(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("Drizzle migrations, server ID, account and channels survive restart and a coherent SQLite backup", async () => {
   const root = await mkdtemp(join(tmpdir(), "voice-restore-"));
   const directory = join(root, "data");

@@ -354,6 +354,13 @@ else {
         window.focus();
       }
     });
+    // Clipboard actions from the app's own right-click menus act on the focused field, as the native edit commands do.
+    ipcMain.on("korero:edit", (event, action) => {
+      if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) return;
+      if (action === "cut") event.sender.cut();
+      else if (action === "copy") event.sender.copy();
+      else if (action === "paste") event.sender.paste();
+    });
     // The app drives its pop-ups' custom title bars, since their pages have no bridge of their own.
     ipcMain.on("korero:popup-control", (event, name, action) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||

@@ -27,12 +27,11 @@ export function displayedRole(catalog: readonly RoleSummary[] | undefined, membe
   return heldRoles(member).find((id) => !isBaseRole(id) && !isHidden(catalog, id));
 }
 
-/** The IDs of every role the member holds, highest rank first, leaving out roles marked "Do not display". */
-export function visibleRoles(catalog: readonly RoleSummary[] | undefined, member: { role?: string; roles?: readonly string[] }) {
-  return heldRoles(member).filter((id) => !isHidden(catalog, id));
-}
-
-function heldRoles(member: { role?: string; roles?: readonly string[] }) {
+/**
+ * The IDs of every role the member holds, highest rank first. Includes roles marked "Do not display":
+ * that setting only keeps a role off the member badge, not out of the member's role list.
+ */
+export function heldRoles(member: { role?: string; roles?: readonly string[] }) {
   return member.roles ?? (member.role ? [member.role] : []);
 }
 

@@ -1062,7 +1062,8 @@
                     "joinActivities",
                     "spectateActivities",
                     "manageActivities",
-                    "grantTalkPower"
+                    "grantTalkPower",
+                    "bypassChannelPassword"
                   ]
                 },
                 "allow": {
@@ -5978,7 +5979,7 @@
         },
         "permissions": {
           "minItems": 0,
-          "maxItems": 27,
+          "maxItems": 28,
           "type": "array",
           "items": {
             "default": "join",
@@ -6010,7 +6011,8 @@
               "joinActivities",
               "spectateActivities",
               "manageActivities",
-              "grantTalkPower"
+              "grantTalkPower",
+              "bypassChannelPassword"
             ]
           }
         },
@@ -6057,7 +6059,7 @@
         },
         "permissions": {
           "minItems": 0,
-          "maxItems": 27,
+          "maxItems": 28,
           "type": "array",
           "items": {
             "default": "join",
@@ -6089,7 +6091,8 @@
               "joinActivities",
               "spectateActivities",
               "manageActivities",
-              "grantTalkPower"
+              "grantTalkPower",
+              "bypassChannelPassword"
             ]
           }
         },
@@ -6333,7 +6336,8 @@
                   "joinActivities",
                   "spectateActivities",
                   "manageActivities",
-                  "grantTalkPower"
+                  "grantTalkPower",
+                  "bypassChannelPassword"
                 ]
               },
               "allow": {

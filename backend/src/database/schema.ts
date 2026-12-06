@@ -82,6 +82,15 @@ export const channels = sqliteTable("channels", {
   /** The talk power a member needs to speak here; 0 lets anyone with `speak` talk. */
   neededTalkPower: integer("needed_talk_power").notNull().default(0),
 }, (table) => [index("channels_parent").on(table.parentId, table.position)]);
+/**
+ * The channel password each account last entered, as the channel's hash at the time. A matching hash means the
+ * account need not enter it again, and may move others into the channel. Changing the password invalidates it.
+ */
+export const channelPasswordEntries = sqliteTable("channel_password_entries", {
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+  passwordHash: text("password_hash").notNull(),
+}, (table) => [primaryKey({ columns: [table.accountId, table.channelId] }), index("channel_password_entries_channel").on(table.channelId)]);
 export const channelOverrides = sqliteTable("channel_overrides", {
   channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
   role: text().notNull().references(() => rolesTable.id), permission: text().notNull().references(() => permissionsTable.name),

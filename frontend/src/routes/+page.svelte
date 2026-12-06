@@ -55,7 +55,8 @@
     workspace.actionError = "";
     const connectionId = snapshot?.connectionId;
     if (!online || !connectionId || pending || activeChannel?.id === channel.id) return;
-    if (!channel.passwordRequired) {
+    // The server remembers a channel password this account already entered, until it changes. Some roles bypass it.
+    if (!channel.passwordRequired || channel.passwordUsed || channel.canBypassPassword) {
       await run("join", "join_channel", { channelId: channel.id, password: null });
       return;
     }

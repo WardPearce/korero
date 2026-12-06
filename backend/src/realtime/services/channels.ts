@@ -26,8 +26,9 @@ export class Channels {
     this.joinRate.take(actor.id);
     const channel = this.catalog.find(channelId);
     this.permissions.require(actor, "join", channel);
-    if (channel.passwordHash && peer.channelId !== channelId &&
-        (!password || !await this.hub.password(actor.id, () => Bun.password.verify(password, channel.passwordHash!)))) {
+    // A password is entered once per account, and changing it asks for the new one. Some roles may bypass it.
+    const checkPassword = peer.channelId !== channelId && !this.hub.mayEnterWithoutPassword(actor, channel);
+    if (checkPassword && (!password || !await this.hub.password(actor.id, () => Bun.password.verify(password, channel.passwordHash!)))) {
       throw new ProtocolError("FORBIDDEN", "Incorrect channel password.");
     }
     // Checking the password yields, so confirm nothing changed meanwhile.
@@ -35,6 +36,7 @@ export class Channels {
     if (this.catalog.find(channelId) !== channel) fail("CONFLICT");
     this.permissions.require(current, "join", channel);
     this.hub.join(peer, channel);
+    if (checkPassword) this.hub.recordChannelPassword(current.id, channel);
     return snapshot(this.hub, peer);
   }
 

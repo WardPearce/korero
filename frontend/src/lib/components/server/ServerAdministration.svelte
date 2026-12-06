@@ -51,7 +51,7 @@
   type Permission = RoleDefinition["permissions"][number];
   const permissionLabels: Record<Permission, string> = sharedPermissionLabels;
   const permissionGroups = [
-    { label: "admin.groups.access", permissions: ["join", "speak", "shareScreen", "useCamera", "whisper"] },
+    { label: "admin.groups.access", permissions: ["join", "bypassChannelPassword", "speak", "shareScreen", "useCamera", "whisper"] },
     { label: "permissions.groups.messaging", permissions: ["text", "attachFiles", "sendDirectMessages", "deleteChannels", "pinMessages"] },
     { label: "admin.groups.channels", permissions: ["createChannels", "editChannels", "removeChannels"] },
     { label: "permissions.groups.moderation", permissions: ["move", "mute", "grantTalkPower", "kick", "ban"] },

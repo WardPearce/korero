@@ -15,6 +15,7 @@
   import { messageFrom, type Channel, type Member, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
   import { parseCustomReaction } from "#lib/chat/custom-emojis";
   import { speech } from "#lib/speech/speech.svelte";
+  import { openMenuOnSelection, selectedTextIn } from "#lib/selection-menu";
   import { getWorkspace } from "#lib/workspace";
   import CustomEmojiImage from "./CustomEmojiImage.svelte";
 
@@ -63,6 +64,9 @@
   let busy = $state(false);
   let error = $state("");
   let reactionPickerOpen = $state(false);
+  let menuTrigger = $state<HTMLElement | null>(null);
+  /** Text highlighted in the message when its menu opened. */
+  let selectedText = $state("");
   const canCopy = $derived(Boolean(speechText));
   const canReadAloud = $derived(speech.settings.enabled && speechText !== undefined);
   const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact) || canCopy || canReadAloud);
@@ -134,7 +138,8 @@
     class={["chat-message", { compact, grouped, highlighted, mentioned, editing, settling, "with-avatar": display.value.showAvatars, "swipe-reply": swipeReply }]}
     style:--reply-swipe-distance="{replySwipeDistance}px"
     use:swipeable={{ direction: "left", threshold: `${replySwipeDistance}px`, followThrough: false, disableTouchEvents: false, enabled: swipeReply }}
-    onswipeend={swipeEnded} onpointercancel={(event) => { if (swipeReply) settleSwipe(event.currentTarget); }}>
+    onswipeend={swipeEnded} onpointercancel={(event) => { if (swipeReply) settleSwipe(event.currentTarget); }}
+    onpointerup={hasActions ? (event) => { (props.onpointerup as ((event: PointerEvent) => void) | undefined)?.(event); openMenuOnSelection(event); } : undefined}>
     {#if swipeReply}
       <span class="chat-swipe-reply" aria-hidden="true"><CornerUpLeft size={18} /></span>
     {/if}
@@ -247,11 +252,14 @@
 {/snippet}
 
 {#if hasActions}
-  <ContextMenu.Root>
-    <ContextMenu.Trigger class="select-text">
+  <ContextMenu.Root onOpenChange={(open) => { selectedText = open && menuTrigger ? selectedTextIn(menuTrigger) : ""; }}>
+    <ContextMenu.Trigger bind:ref={menuTrigger} class="select-text">
       {#snippet child({ props })}{@render article(props)}{/snippet}
     </ContextMenu.Trigger>
     <ContextMenu.Content class="max-w-[calc(100vw-1rem)]">
+      {#if selectedText}
+        <ContextMenu.Item onSelect={() => void navigator.clipboard.writeText(selectedText).catch(() => {})}>{$_("chat.message.copySelection")}</ContextMenu.Item>
+      {/if}
       {#if canCopy}<ContextMenu.Item onSelect={() => void navigator.clipboard.writeText(speechText ?? "").catch(() => {})}>{$_("chat.message.copyText")}</ContextMenu.Item>{/if}
       {#if onreply}<ContextMenu.Item onSelect={onreply}>{$_("chat.message.reply")}</ContextMenu.Item>{/if}
       {#if onreact}<ContextMenu.Item onSelect={() => { reactionPickerOpen = true; }}>{$_("chat.message.addReaction")}</ContextMenu.Item>{/if}

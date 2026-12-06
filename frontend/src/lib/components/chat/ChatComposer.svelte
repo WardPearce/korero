@@ -582,7 +582,7 @@
   {#if rich}
     {#await loadRichEditor() then { RichTextEditor, extensions }}
       <RichTextEditor bind:editor {label} placeholder={() => placeholder} editable={enabled && !busy} {extensions}
-        onkeydown={editorKeys} onselection={trackEditorMention} {actions} onupdate={(draft) => {
+        onkeydown={editorKeys} onselection={trackEditorMention} onerror={reportDraft} {actions} onupdate={(draft) => {
           message = editorText(draft);
           draftError = "";
           trackEditorMention(draft);
