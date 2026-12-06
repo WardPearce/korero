@@ -135,10 +135,17 @@ export class Auth {
    * restarts with an unchanged TOML.
    */
   syncConfiguredServerPassword(password: string) {
+    // Stored values from older releases may not be Argon2 hashes, so verification can throw
+    // "UnsupportedAlgorithm"; treat any failure to verify as "changed" instead of crashing.
+    const safeVerify = (value: string, hash: string | undefined) => {
+      if (!hash) return false;
+      try { return Bun.password.verifySync(value, hash); }
+      catch { return false; }
+    };
     const applied = getSetting(this.db, configuredPasswordKey);
-    if (password ? Boolean(applied && Bun.password.verifySync(password, applied)) : !applied) return;
+    if (password ? Boolean(applied && safeVerify(password, applied)) : !applied) return;
     const previous = this.passwordHash();
-    const unchanged = password ? Boolean(previous && Bun.password.verifySync(password, previous)) : !previous;
+    const unchanged = password ? Boolean(previous && safeVerify(password, previous)) : !previous;
     const hash = !password ? null : unchanged ? previous! : Bun.password.hashSync(password, passwordOptions);
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
