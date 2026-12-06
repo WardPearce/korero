@@ -31,7 +31,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | --- | --- | --- | --- |
 | GET `/health` | Public | — | `{status:"ok"}` |
 | GET `/ready` | Public | — | `{status:"ready"}`, or 503 with `{status:"unavailable"}` |
-| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, fingerprint?` |
+| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, fingerprint?` |
 | GET `/api/v1/server/capabilities` | Optional | — | `protocolVersions, websocketPath, audio, targetAudioBitrate, heartbeatSeconds, maxWebSocketBytes, udp, tcp, textPersistence, iceServers?` |
 | POST `/api/v1/auth/identity/challenge` | Public | `operation, publicKey, deviceName, origin` | Single-use challenge |
 | POST `/api/v1/auth/identity/login` | Signed login challenge and configured server password for accounts created without an invitation | `id, signature, password?` | Account and new session |

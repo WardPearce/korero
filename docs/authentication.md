@@ -160,7 +160,9 @@ you create it and share it privately as `server-address#invite-code`. Paste the 
 link into the app's server address field to join.
 The first Owner uses a separate, 15-minute, locally displayed setup token and an atomic
 bootstrap request. If the server has a shared password, claiming ownership also requires
-that password. The bootstrap route returns `NOT_FOUND` once an Owner exists.
+that password. The bootstrap route returns `NOT_FOUND` once an Owner exists, unless the
+host issued a new token with `admin setup-token --yes` to restore Owner access. While that
+token is unexpired, server info reports `ownerRecovery: true`.
 Regular identities can enroll before the owner claims the server if registration
 permits it. A valid setup token can promote an existing identity to first Owner.
 

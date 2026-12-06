@@ -54,7 +54,8 @@ export class ConnectFlow {
   serverPassword = $state("");
   remembered = $state(true);
   private savedServerPassword = $state<string>();
-  readonly claimOwnership = $derived(Boolean(this.discovery?.info.setupRequired && this.setupToken.trim()));
+  readonly acceptsSetupToken = $derived(Boolean(this.discovery?.info.setupRequired || this.discovery?.info.ownerRecovery));
+  readonly claimOwnership = $derived(this.acceptsSetupToken && Boolean(this.setupToken.trim()));
   readonly needsPassword = $derived(Boolean(this.discovery?.info.passwordRequired && !this.savedServerPassword &&
     (this.claimOwnership || !this.discovery.info.invitationPasswordBypass || !this.serverCode.trim())));
 
@@ -171,7 +172,7 @@ export class ConnectFlow {
     if (target.info.passwordRequired) {
       this.savedServerPassword = await this.host.profile.bookmarkPassword(origin, target.info.serverId);
     }
-    if (target.info.setupRequired) {
+    if (target.info.setupRequired || target.info.ownerRecovery) {
       this.promptAccess();
       return;
     }
@@ -262,7 +263,7 @@ export class ConnectFlow {
       throw new Error(t("app.noAccount"));
     }
     if (bootstrap) {
-      target = { ...target, info: { ...target.info, setupRequired: false } };
+      target = { ...target, info: { ...target.info, setupRequired: false, ownerRecovery: false } };
       this.discovery = target;
       this.setupToken = "";
     }

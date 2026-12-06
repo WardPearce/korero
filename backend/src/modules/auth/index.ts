@@ -19,6 +19,8 @@ type Ticket = { sessionId: string; accountId: string; expiresAt: number };
 type RevokedSession = { id: string };
 
 const passwordKey = "serverPasswordHash";
+/** A keyed digest of the last `server.password` applied from the TOML, so only edits to it replace the saved password. */
+const configuredPasswordKey = "configuredServerPassword";
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 
 /**
@@ -114,24 +116,43 @@ export class Auth {
     return { passwordRequired: hash !== null };
   }
 
+  /**
+   * Applies `server.password` from the TOML when it differs from the value last applied, so a host
+   * can set, change or clear (`""`) the shared password, while a password saved in the app survives
+   * restarts with an unchanged TOML.
+   */
   syncConfiguredServerPassword(password: string) {
+    const setting = (key: string) => this.db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value;
+    const digest = this.credentials.digest("server-password", password);
+    const applied = setting(configuredPasswordKey) ?? this.credentials.digest("server-password", "");
+    if (equalDigest(applied, digest)) return;
     const previous = this.passwordHash();
-    if (previous && Bun.password.verifySync(password, previous)) return;
-    const hash = Bun.password.hashSync(password, passwordOptions);
+    const unchanged = password ? Boolean(previous && Bun.password.verifySync(password, previous)) : !previous;
+    const hash = unchanged || !password ? null : Bun.password.hashSync(password, passwordOptions);
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
-      tx.insert(settings).values({ key: passwordKey, value: hash })
-        .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
-      audit(tx, null, "server.password_changed", null);
+      if (!unchanged) {
+        if (hash === null) tx.delete(settings).where(eq(settings.key, passwordKey)).run();
+        else tx.insert(settings).values({ key: passwordKey, value: hash })
+          .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
+        audit(tx, null, "server.password_changed", null);
+      }
+      tx.insert(settings).values({ key: configuredPasswordKey, value: digest })
+        .onConflictDoUpdate({ target: settings.key, set: { value: digest } }).run();
     }, { behavior: "immediate" });
+  }
+
+  /** An unexpired setup token, issued from the CLI, waits to restore an Owner to a server that has one. */
+  ownerRecoveryPending() {
+    if (!hasOwner(this.db)) return false;
+    const row = this.db.select({ expiresAt: setup.expiresAt }).from(setup).where(eq(setup.id, 1)).get();
+    return Boolean(row && row.expiresAt > Date.now());
   }
 
   issueSetup(renew = false) {
     return this.db.transaction((tx) => {
-      if (hasOwner(tx)) {
-        if (renew) fail("CONFLICT");
-        return null;
-      }
+      // Once an Owner exists, only the host's CLI can issue a token, to recover ownership.
+      if (!renew && hasOwner(tx)) return null;
       if (!renew && tx.select({ id: setup.id }).from(setup).where(eq(setup.id, 1)).get()) return null;
       const token = randomToken();
       const expiresAt = Date.now() + this.config.authentication.setup_seconds * 1000;
@@ -143,12 +164,13 @@ export class Auth {
   }
 
   async bootstrap(client: string, token: string, name: string, device: string, identity: IdentityChallenge, password?: string) {
-    if (hasOwner(this.db)) fail("NOT_FOUND");
+    const pending = () => this.db.select({ id: setup.id }).from(setup).where(eq(setup.id, 1)).get();
+    if (hasOwner(this.db) && !pending()) fail("NOT_FOUND");
     const hash = await this.verifyPassword(client, password);
     const { result, created, revoked } = this.db.transaction((tx) => {
-      if (hasOwner(tx)) fail("NOT_FOUND");
-      if (this.passwordHash() !== hash) fail("CONFLICT");
       const row = tx.select().from(setup).where(eq(setup.id, 1)).get();
+      if (!row && hasOwner(tx)) fail("NOT_FOUND");
+      if (this.passwordHash() !== hash) fail("CONFLICT");
       if (!row || row.expiresAt <= Date.now() || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
       tx.delete(setup).where(eq(setup.id, row.id)).run();
       const existing = tx.select({ accountId: accountIdentities.accountId }).from(accountIdentities)

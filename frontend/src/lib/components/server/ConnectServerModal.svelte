@@ -75,7 +75,7 @@
     </div>
   {:else if discovery && accessPrompt}
     <form class="dialog-form" onsubmit={onsubmitcode}>
-      {#if discovery.info.setupRequired}
+      {#if discovery.info.setupRequired || discovery.info.ownerRecovery}
         <label>{$_("connect.setupToken")}
           <Input type="password" autocomplete="off" spellcheck="false" bind:value={setupToken} />
         </label>

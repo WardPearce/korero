@@ -429,6 +429,8 @@ export interface ServerInfo {
   bannerImageUrl?: string | null;
   registration: "open" | "invitation" | "admin" | "disabled";
   setupRequired: boolean;
+  /** The host issued a setup token from the CLI to restore Owner access to a server that has an Owner. */
+  ownerRecovery?: boolean;
   version: string;
 }
 

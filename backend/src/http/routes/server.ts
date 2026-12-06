@@ -17,7 +17,8 @@ export function serverRoutes({ config, auth, media, realtime, info, bearer }: Ht
       return { status: media.ready ? "ready" : "unavailable" };
     })
     .get("/api/v1/server/info", () => ({ ...info, name: config.server.name, version: serverVersion, protocolVersions: [version],
-      registration: config.server.registration, setupRequired: !auth.hasOwner(), identityAuthentication: true,
+      registration: config.server.registration, setupRequired: !auth.hasOwner(),
+      ...auth.ownerRecoveryPending() ? { ownerRecovery: true } : {}, identityAuthentication: true,
       identityEnrollment: true, channelBackgrounds: true, channelIcons: true, channelPermissions: true, serverAdministration: true,
       extendedServerAdministration: true,
       passwordRequired: auth.passwordRequired(),

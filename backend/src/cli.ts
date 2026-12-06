@@ -26,7 +26,9 @@ const help = `Usage: voice-server [--config PATH] [--data-dir PATH] [COMMAND]
   identity fingerprint      Show the local TLS public-key fingerprint
   identity export           Print the local public certificate in PEM format
   identity rotate --yes     Replace the local self-signed TLS identity
-  admin setup-token --yes   Issue a new first-owner setup token
+  admin setup-token --yes   Issue a new owner setup token, replacing any earlier one.
+                            Once an Owner exists, it restores Owner access to the
+                            identity that redeems it
   backup --output PATH      Write a complete offline backup into a new directory
   --help                    Print this help
   --version                 Print the server version
@@ -68,7 +70,7 @@ function formatSetup(setup: { token: string; expiresAt: number }) {
   return [
     terminalStyle(["bold", "yellow"], "ADMIN SETUP TOKEN"),
     `  ${terminalStyle("bold", setup.token)}`,
-    "  Use this one-time token to create the first owner.",
+    "  Use this one-time token to claim Owner access.",
     `  Expires ${new Date(setup.expiresAt).toISOString()}`,
   ].join("\n");
 }
@@ -225,7 +227,7 @@ export async function cli(args: string[]) {
     const credentials = await loadCredentials(config.directory, initialized);
     const auth = new Auth(db, credentials, config);
     applySettings(db, config);
-    if (!auth.passwordLocked && config.server.password) auth.syncConfiguredServerPassword(config.server.password);
+    if (!auth.passwordLocked) auth.syncConfiguredServerPassword(config.server.password);
     switch (options.command) {
       case "start":
         if (config.inlineConfig === undefined && !existsSync(config.file)) await atomicWrite(config.file, defaultToml);
