@@ -291,7 +291,8 @@
   }
 
   function memberDropIds(channel: Channel, dragged = draggedMembers) {
-    if (!dragged || draggingSelf(dragged) || dragged.connectionId !== snapshot?.connectionId || !online || pending || !channel.canMove) return [];
+    if (!dragged || draggingSelf(dragged) || dragged.connectionId !== snapshot?.connectionId || !online || pending || !channel.canMove ||
+      (channel.passwordUsed === false && !channel.canBypassPassword)) return [];
     const ids: string[] = [];
     for (const [id, sourceId] of dragged.members) {
       if (movableMembers.get(id) !== sourceId) return [];

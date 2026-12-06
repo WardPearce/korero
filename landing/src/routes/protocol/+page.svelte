@@ -738,7 +738,8 @@
 			characters and must be unique ignoring case, or the request fails with <code>CONFLICT</code>.
 			<code>mentionable</code> controls whether channel messages may mention the role.
 			<code>badgeHidden</code> asks clients to leave the role out of member badges and show the
-			member's highest role that is still displayed. Renames and display changes are audited as
+			member's highest role that is still displayed; hidden roles still appear in a member's full
+			role list. Renames and display changes are audited as
 			<code>role.renamed</code> and <code>role.display_changed</code>.
 		</p>
 		<p>
@@ -1131,8 +1132,11 @@
 		<p>
 			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not matter:
 			anyone with <code>move</code> may move any other account, including the Owner, but not their own.
-			The caller must also hold <code>join</code> in the destination. Neither the caller nor the targets
-			need the destination's password.
+			The caller must also hold <code>join</code> in the destination and, when it has a password, must
+			have entered its current password before or hold <code>bypassChannelPassword</code> there. The
+			targets never need the password. An account enters a channel password once; joining again skips it
+			until the password changes. <code>bypassChannelPassword</code>, held by Administrators and the
+			Owner by default, skips the password entirely.
 		</p>
 		<h3 id="moderation-history-and-files">
 			<a href="#moderation-history-and-files" class="heading-link">Moderation, history and files</a>

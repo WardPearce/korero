@@ -5,6 +5,8 @@ type DesktopEvent = "korero:state" | "korero:media" | "korero:shortcut" | "korer
 
 /** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
+/** A clipboard command run on the focused field. */
+export type EditAction = "cut" | "copy" | "paste";
 export type PopupControl = "minimize" | "maximize" | "close";
 
 interface DesktopBridge {
@@ -16,6 +18,7 @@ interface DesktopBridge {
   listen<T>(event: DesktopEvent, callback: (payload: T) => void): () => void;
   chooseCapture(id: string, sourceId: string | null): Promise<void>;
   windowControl(action: WindowControl): void;
+  editAction?(action: EditAction): void;
   popupControl?(name: string, action: PopupControl): void;
   isWindowMaximized(): Promise<boolean>;
   setNativeTitleBar(enabled: boolean): Promise<void>;
@@ -128,6 +131,14 @@ export function framelessDesktopWindow() {
 
 export function windowControl(action: WindowControl) {
   desktop()?.windowControl(action);
+}
+
+/** Runs a clipboard command on the focused field through the desktop app; returns false outside it. */
+export function desktopEditAction(action: EditAction) {
+  const bridge = desktop();
+  if (!bridge?.editAction) return false;
+  bridge.editAction(action);
+  return true;
 }
 
 export function isWindowMaximized() {

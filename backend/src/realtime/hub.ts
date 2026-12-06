@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Config } from "../config";
 import { audit, roleIds, type Permission, type Store } from "../database";
-import { channels } from "../database/schema";
+import { channelPasswordEntries, channels } from "../database/schema";
 import { isBanned, type Account, type Auth, type Session } from "../modules/auth";
 import { CustomEmojis } from "../modules/custom-emojis";
 import { DirectMessages } from "../modules/direct-messages";
@@ -216,6 +216,38 @@ export class Hub {
 
   private placed(peer: Peer, channel: Channel) {
     return peer.channelId === channel.id && peer.placedChannelId === channel.id;
+  }
+
+  /** Records that an account entered a channel's current password, so it need not enter it again. */
+  recordChannelPassword(accountId: string, channel: Channel) {
+    if (!channel.passwordHash) return;
+    const passwordHash = channel.passwordHash;
+    this.db.insert(channelPasswordEntries).values({ accountId, channelId: channel.id, passwordHash })
+      .onConflictDoUpdate({ target: [channelPasswordEntries.accountId, channelPasswordEntries.channelId], set: { passwordHash } }).run();
+  }
+
+  /** The password hash each channel had when the account last entered its password, by channel ID. */
+  channelPasswordEntries(accountId: string) {
+    const rows = this.db.select({ channelId: channelPasswordEntries.channelId, passwordHash: channelPasswordEntries.passwordHash })
+      .from(channelPasswordEntries).where(eq(channelPasswordEntries.accountId, accountId)).all();
+    return new Map(rows.map(({ channelId, passwordHash }) => [channelId, passwordHash]));
+  }
+
+  /** Whether the channel has no password, or the account entered its current one. Changing the password resets this. */
+  hasUsedChannelPassword(accountId: string, channel: Channel) {
+    if (!channel.passwordHash) return true;
+    const row = this.db.select({ passwordHash: channelPasswordEntries.passwordHash }).from(channelPasswordEntries)
+      .where(and(eq(channelPasswordEntries.accountId, accountId), eq(channelPasswordEntries.channelId, channel.id))).get();
+    return row?.passwordHash === channel.passwordHash;
+  }
+
+  /**
+   * Whether the account may enter the channel without typing its password: it has none, the account may bypass
+   * channel passwords there, or the account already entered the current one.
+   */
+  mayEnterWithoutPassword(account: Account, channel: Channel) {
+    return !channel.passwordHash || this.permissions.allowed(account, "bypassChannelPassword", channel) ||
+      this.hasUsedChannelPassword(account.id, channel);
   }
 
   canJoin(peer: Peer, channel: Channel) {

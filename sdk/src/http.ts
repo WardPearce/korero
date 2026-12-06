@@ -13,7 +13,7 @@ export type ApiResult<T> =
 
 export type ChannelPermission = "join" | "speak" | "text" | "deleteChannels" | "mute" |
   "attachFiles" | "shareScreen" | "useCamera" | "whisper" | "pinMessages" |
-  "startActivities" | "joinActivities" | "spectateActivities" | "manageActivities" | "grantTalkPower";
+  "startActivities" | "joinActivities" | "spectateActivities" | "manageActivities" | "grantTalkPower" | "bypassChannelPassword";
 export type Permission = ChannelPermission | "createChannels" | "editChannels" | "move" | "kick" |
   "ban" | "manageRoles" | "manageInvitations" | "manageSettings" | "viewAdmin" | "sendDirectMessages" | "removeChannels" | "manageEmojis";
 

@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { audit, roleIds } from "../../database";
 import { bans, hearingRestrictions, speakingRestrictions } from "../../database/schema";
 import type { Account } from "../../modules/auth";
-import { fail } from "../../security/errors";
+import { fail, ProtocolError } from "../../security/errors";
 import { kickSeconds } from "../constants";
 import type { Hub } from "../hub";
 import type { Peer, RequestPayload } from "../types";
@@ -26,8 +26,9 @@ export class Moderation {
   }
 
   /**
-   * Moves connections into a channel. The mover must be allowed to join it themselves, though never needs
-   * its password. Someone moved where they may not join or speak is placed there behind a server mute instead.
+   * Moves connections into a channel. The mover must be allowed to join it themselves and, when it has a
+   * password, must have entered it or may bypass it; the targets need neither. Someone moved where they may not join or speak
+   * is placed there behind a server mute instead.
    */
   move(actor: Account, payload: RequestPayload<"channel.move">) {
     const { hub, permissions } = this;
@@ -36,6 +37,9 @@ export class Moderation {
     const channel = hub.catalog.find(payload.channelId);
     permissions.require(actor, "move", channel);
     permissions.require(actor, "join", channel);
+    if (!hub.mayEnterWithoutPassword(actor, channel)) {
+      throw new ProtocolError("FORBIDDEN", "Join the channel with its password before moving others into it.");
+    }
     for (const target of targets) {
       if (target.channelId) permissions.require(actor, "move", hub.joinedChannel(target));
       permissions.requireMovable(actor, target.account!);

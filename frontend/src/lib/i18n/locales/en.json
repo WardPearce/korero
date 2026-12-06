@@ -652,7 +652,15 @@
       "codeBlock": "Code block",
       "quote": "Quote",
       "bulletedList": "Bulleted list",
-      "numberedList": "Numbered list"
+      "numberedList": "Numbered list",
+      "clear": "Clear formatting"
+    },
+    "editMenu": {
+      "cut": "Cut",
+      "copy": "Copy",
+      "paste": "Paste",
+      "selectAll": "Select all",
+      "pasteBlocked": "Your browser blocked pasting from the menu. Press {{shortcut}} to paste instead."
     },
     "edited": "Edited {{date}}",
     "embed": {
@@ -703,6 +711,7 @@
       "reactions": "Reactions",
       "addReaction": "Add reaction",
       "copyText": "Copy text",
+      "copySelection": "Copy selected text",
       "reply": "Reply",
       "readAloud": "Read aloud",
       "stopReading": "Stop reading",
@@ -849,12 +858,14 @@
     "spectateActivities": "Watch game activities",
     "manageActivities": "Manage game activities",
     "grantTalkPower": "Grant talk power",
+    "bypassChannelPassword": "Bypass channel password",
     "descriptions": {
       "startActivities": "Allows members with this role to create and start multiplayer game activities in voice channels where they have access.",
       "joinActivities": "Allows members with this role to take a seat in game activities in voice channels they are in.",
       "spectateActivities": "Allows members with this role to watch game activities in voice channels they are in.",
       "manageActivities": "Allows members with this role to end any game activity in voice channels they can see.",
-      "grantTalkPower": "Allows members with this role to let someone talk for a while in a channel whose needed talk power they lack, and to answer requests to talk."
+      "grantTalkPower": "Allows members with this role to let someone talk for a while in a channel whose needed talk power they lack, and to answer requests to talk.",
+      "bypassChannelPassword": "Allows members with this role to join password-protected channels, and move others into them, without entering the password."
     }
   },
   "shortcuts": {
@@ -1334,7 +1345,7 @@
     "talkPower": "Talk power",
     "talkPowerHint": "Members can speak in channels whose needed talk power is at most the highest talk power among their roles (0 to 1000).",
     "badgeHidden": "Do not display",
-    "badgeHiddenHint": "The role is not shown next to member names in voice channels. Members holding another displayed role show that one instead.",
+    "badgeHiddenHint": "The role is not shown next to member names in voice channels. Members holding another displayed role show that one instead. The role is still listed when right-clicking a member.",
     "restoreDefaults": "Restore defaults",
     "savePermissions": "Save permissions",
     "createRole": "Create role",

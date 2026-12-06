@@ -13,7 +13,7 @@
   import { Activity, Ban, BellOff, BellRing, Coffee, Hand, HeadphoneOff, LogOut, Megaphone, MegaphoneOff, MessageCircle, MicOff, Shield,
     Tag, Volume2 } from "@lucide/svelte";
   import { tick, type Snippet } from "svelte";
-  import { roleIds, roleName, visibleRoles } from "#lib/roles";
+  import { heldRoles as memberRoles, roleIds, roleName } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
@@ -56,12 +56,12 @@
   const pokesMuted = $derived(Boolean(workspace.serverId) && pokes.isMuted(workspace.serverId, accountId));
   // An offline person's rank is unknown; offer what their account allows and let the server refuse.
   const canModerate = $derived(!ownAccount && (member ? outranks(snapshot, member.role) : Boolean(snapshot?.lowerRoles?.length)));
-  const shownRoles = $derived(member ? visibleRoles(snapshot?.roles, member).map((id) => roleName(snapshot?.roles, id, $_("roles.unknown"))) : []);
   const roles = $derived(canModerate && member ? snapshot?.assignableRoles ?? [] : []);
   // Owners may badge anyone, themselves included; others only people ranked below them.
   const canSetBadge = $derived(Boolean(snapshot?.serverPermissions.includes("manageRoles") &&
     (snapshot.account.roles?.includes(roleIds.Owner) || canModerate)));
-  const heldRoles = $derived(member?.roles ?? (member?.role ? [member.role] : []));
+  const heldRoles = $derived(member ? memberRoles(member) : []);
+  const shownRoles = $derived(heldRoles.map((id) => roleName(snapshot?.roles, id, $_("roles.unknown"))));
   const canMute = $derived(canModerate && member && channel?.canMute);
   const canGrantTalk = $derived(canModerate && member && channel?.canGrantTalk === true);
   /** Grant lengths offered in the menu; null lasts until they leave the channel. */

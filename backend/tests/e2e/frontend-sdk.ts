@@ -140,6 +140,39 @@ async function verifyOlderHistory(log: ReturnType<typeof channelLog>, oldest: st
   await log.getByText(latest, { exact: true }).waitFor();
 }
 
+/** Formats a draft and copies and pastes it through the composer's right-click menu. */
+async function verifyEditorMenu(page: Page) {
+  const box = page.getByRole("textbox", { name: "Channel message" }).and(page.locator('[contenteditable="true"]'));
+  const menu = page.getByRole("menu");
+  await box.fill("Menu draft");
+  await box.press("ControlOrMeta+a");
+  await box.click({ button: "right", position: { x: 10, y: 10 } });
+  await menu.getByRole("menuitemcheckbox", { name: /^Bold/ }).click();
+  await menu.waitFor({ state: "hidden" });
+  await box.locator("strong", { hasText: "Menu draft" }).waitFor();
+  await box.press("ControlOrMeta+a");
+  await box.click({ button: "right", position: { x: 10, y: 10 } });
+  await menu.getByRole("menuitem", { name: /^Copy/ }).click();
+  await menu.waitFor({ state: "hidden" });
+  await box.press("End");
+  // Past the end of the text, since right-clicking a word selects it.
+  const { width } = (await box.boundingBox())!;
+  await box.click({ button: "right", position: { x: width - 10, y: 10 } });
+  assert.equal(await menu.getByRole("menuitem", { name: /^Copy/ }).isDisabled(), true);
+  await menu.getByRole("menuitem", { name: /^Paste/ }).click();
+  await menu.waitFor({ state: "hidden" });
+  await until(() => box.textContent(), (text) => text === "Menu draftMenu draft");
+  await until(() => box.evaluate((element) => element.contains(document.activeElement) || element === document.activeElement), Boolean);
+  // Highlighting text opens the menu straight away.
+  await box.locator("strong").first().dblclick();
+  await menu.getByRole("menuitem", { name: /^Copy/ }).waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: /^Copy/ }).isDisabled(), false);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await until(() => box.evaluate((element) => element.contains(document.activeElement) || element === document.activeElement), Boolean);
+  await box.fill("");
+}
+
 async function edit(page: Page, text: string, next: string, direct = false) {
   const log = direct ? directLog(page) : channelLog(page);
   await log.getByText(text, { exact: true }).click({ button: "right" });
@@ -455,6 +488,14 @@ try {
   await exactButton(alice, "Leave channel").click();
   await exactButton(alice, "Join channel").waitFor();
   console.log("PASS channel subscription, live send/edit/delete, join, and leave");
+
+  await alice.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: webOrigin });
+  await verifyEditorMenu(alice);
+  await send(alice, "Highlight this message");
+  await channelLog(alice).getByText("Highlight this message", { exact: true }).dblclick({ position: { x: 20, y: 8 } });
+  await alice.getByRole("menu").getByRole("menuitem", { name: "Copy selected text" }).click();
+  assert.match(await alice.evaluate(() => navigator.clipboard.readText()), /^Highlight\s*$/);
+  console.log("PASS the composer's right-click menu formats, copies, and pastes the draft, and highlighting opens the menus");
 
   async function setPin(text: string, pinned: boolean) {
     await channelLog(alice).getByText(text, { exact: true }).click({ button: "right" });
@@ -820,6 +861,8 @@ try {
     await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();
     await verifyOlderHistory(desktopLog, "History message 1", "SDK desktop mail");
     console.log("PASS older channel messages load on scroll through Electron IPC");
+    await verifyEditorMenu(page);
+    console.log("PASS the composer's right-click menu copies and pastes through Electron's native edit commands");
     await exactButton(page, "Pinned messages").click();
     await page.getByRole("dialog", { name: "Pinned messages" }).getByText("This channel doesn't have any pinned messages… yet.").waitFor();
     await page.keyboard.press("Escape");

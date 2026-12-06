@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("koreroDesktop", {
   invoke: (command, args) => ipcRenderer.invoke("korero:command", command, args),
   chooseCapture: (id, sourceId) => ipcRenderer.invoke("korero:capture-choice", id, sourceId),
   windowControl: (action) => ipcRenderer.send("korero:window-control", action),
+  editAction: (action) => ipcRenderer.send("korero:edit", action),
   popupControl: (name, action) => ipcRenderer.send("korero:popup-control", name, action),
   isWindowMaximized: () => ipcRenderer.invoke("korero:window-maximized"),
   setNativeTitleBar: (enabled) => ipcRenderer.invoke("korero:set-native-title-bar", enabled),

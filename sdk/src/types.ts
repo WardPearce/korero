@@ -52,6 +52,16 @@ export interface ChannelData {
   canSetPassword?: boolean;
   canMute?: boolean;
   canMove?: boolean;
+  /**
+   * On password-protected channels, whether the account has already entered the current password. It may
+   * then join without the password and move others into the channel. Older servers omit it.
+   */
+  passwordUsed?: boolean;
+  /**
+   * On password-protected channels, whether the account's roles let it join, and move others in, without the
+   * password. Older servers omit it.
+   */
+  canBypassPassword?: boolean;
   /** The account may set per-role permission overrides for this channel. */
   canManagePermissions?: boolean;
   canWhisperTo?: boolean;
