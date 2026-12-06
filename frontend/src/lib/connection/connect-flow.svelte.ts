@@ -172,7 +172,7 @@ export class ConnectFlow {
     if (target.info.passwordRequired) {
       this.savedServerPassword = await this.host.profile.bookmarkPassword(origin, target.info.serverId);
     }
-    if (target.info.setupRequired || target.info.ownerRecovery) {
+    if (target.info.setupRequired) {
       this.promptAccess();
       return;
     }
@@ -210,6 +210,11 @@ export class ConnectFlow {
     const login = await this.login(target);
     if (login.status === 200) return;
     if (login.status !== 404) throw identityError(login);
+    // An unknown identity during owner recovery may be the Owner's replacement device, so offer the setup token field first.
+    if (target.info.ownerRecovery && !this.accessPrompt) {
+      this.promptAccess();
+      return;
+    }
     if (target.info.registration === "disabled") {
       throw new Error(t("app.registrationClosed"));
     }
@@ -236,9 +241,9 @@ export class ConnectFlow {
         ? { operation: "bootstrap", displayName, token: this.setupToken.trim(), password }
         : { operation: "register", displayName, invitation: code || undefined, password });
     if (bootstrap && result.status === 404) {
-      const response = await apiFor(target.origin).server.info.get();
-      if (!response.error && response.data && "serverId" in response.data && !response.data.setupRequired) {
-        const updated = { ...target, info: response.data };
+      const info = await fetchServerInfo(target.origin).catch(() => undefined);
+      if (info && !info.setupRequired) {
+        const updated = { ...target, info };
         this.setupToken = "";
         this.discovery = updated;
         await this.signIn(updated);

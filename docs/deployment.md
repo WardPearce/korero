@@ -216,7 +216,9 @@ Local container health checks only query the unauthenticated readiness endpoint.
 An expired setup token is replaced locally while the server is stopped. The same command
 restores Owner access after the server has an Owner, for example when the Owner's device
 is lost. Enter the token in the app's setup token field when connecting. The identity that
-redeems it becomes an Owner, or a new Owner account is created for a new identity.
+redeems it becomes an Owner, or a new Owner account is created for a new identity. Every
+other Owner account loses the Owner role and is signed out on all devices, so a lost device
+cannot keep Owner access. The new Owner can give the role back to co-owners afterwards.
 
 ```sh
 docker compose stop voice-server

@@ -23,6 +23,14 @@ const passwordKey = "serverPasswordHash";
 const configuredPasswordKey = "configuredServerPassword";
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 
+/** The single outstanding setup token, if one was issued and not yet redeemed. */
+function setupRow(db: Queries) {
+  return db.select().from(setup).where(eq(setup.id, 1)).get();
+}
+function unexpired(row: { expiresAt: number } | undefined): row is { expiresAt: number } {
+  return Boolean(row && row.expiresAt > Date.now());
+}
+
 /**
  * Accounts, device identities, sessions and WebSocket tickets, the server password, first-owner setup
  * and registration. Invitations live in `auth.invitations`.
@@ -144,16 +152,14 @@ export class Auth {
 
   /** An unexpired setup token, issued from the CLI, waits to restore an Owner to a server that has one. */
   ownerRecoveryPending() {
-    if (!hasOwner(this.db)) return false;
-    const row = this.db.select({ expiresAt: setup.expiresAt }).from(setup).where(eq(setup.id, 1)).get();
-    return Boolean(row && row.expiresAt > Date.now());
+    return hasOwner(this.db) && unexpired(setupRow(this.db));
   }
 
   issueSetup(renew = false) {
     return this.db.transaction((tx) => {
       // Once an Owner exists, only the host's CLI can issue a token, to recover ownership.
       if (!renew && hasOwner(tx)) return null;
-      if (!renew && tx.select({ id: setup.id }).from(setup).where(eq(setup.id, 1)).get()) return null;
+      if (!renew && setupRow(tx)) return null;
       const token = randomToken();
       const expiresAt = Date.now() + this.config.authentication.setup_seconds * 1000;
       const fields = { digest: this.credentials.digest("setup", token), expiresAt };
@@ -164,32 +170,47 @@ export class Auth {
   }
 
   async bootstrap(client: string, token: string, name: string, device: string, identity: IdentityChallenge, password?: string) {
-    const pending = () => this.db.select({ id: setup.id }).from(setup).where(eq(setup.id, 1)).get();
-    if (hasOwner(this.db) && !pending()) fail("NOT_FOUND");
+    if (hasOwner(this.db) && !this.ownerRecoveryPending()) fail("NOT_FOUND");
     const hash = await this.verifyPassword(client, password);
-    const { result, created, revoked } = this.db.transaction((tx) => {
-      const row = tx.select().from(setup).where(eq(setup.id, 1)).get();
-      if (!row && hasOwner(tx)) fail("NOT_FOUND");
+    const { result, created, revoked, demoted } = this.db.transaction((tx) => {
+      const row = setupRow(tx);
+      const recovery = hasOwner(tx);
+      if (recovery && !unexpired(row)) fail("NOT_FOUND");
       if (this.passwordHash() !== hash) fail("CONFLICT");
-      if (!row || row.expiresAt <= Date.now() || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
+      if (!row || !unexpired(row) || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
       tx.delete(setup).where(eq(setup.id, row.id)).run();
       const existing = tx.select({ accountId: accountIdentities.accountId }).from(accountIdentities)
         .where(eq(accountIdentities.publicKey, identity.publicKey)).get();
+      if (existing && isBanned(tx, existing.accountId)) fail("FORBIDDEN");
+      // Recovery assumes the previous Owners' devices are lost: they lose Owner and every session.
+      const { demoted, revoked } = recovery ? this.demoteOwners(tx, existing?.accountId) : { demoted: [], revoked: [] };
       if (existing) {
-        if (isBanned(tx, existing.accountId)) fail("FORBIDDEN");
         tx.insert(accountRoles).values({ accountId: existing.accountId, role: roleIds.Owner }).onConflictDoNothing().run();
         audit(tx, existing.accountId, "setup.consumed", existing.accountId);
-        const { credentials, revoked } = this.createSession(tx, existing.accountId, device);
-        return { created: false, result: { account: getAccount(tx, existing.accountId), ...credentials }, revoked };
+        const session = this.createSession(tx, existing.accountId, device);
+        return { created: false, demoted, revoked: [...revoked, ...session.revoked],
+          result: { account: getAccount(tx, existing.accountId), ...session.credentials } };
       }
       const result = this.createAccount(tx, name, device, roleIds.Owner, identity);
       audit(tx, result.account.id, "setup.consumed", result.account.id);
-      return { created: true, result, revoked: [] };
+      return { created: true, result, revoked, demoted };
     }, { behavior: "immediate" });
     this.notifyRevoked(revoked);
+    for (const id of demoted) this.onAccountChanged(id);
     if (created) this.onAccountCreated();
     else this.onAccountChanged(result.account.id);
     return result;
+  }
+
+  /** Removes Owner from every Owner account except `keep`, and revokes their sessions. */
+  private demoteOwners(tx: Queries, keep?: string) {
+    const demoted = tx.select({ accountId: accountRoles.accountId }).from(accountRoles)
+      .where(eq(accountRoles.role, roleIds.Owner)).all().map(({ accountId }) => accountId).filter((id) => id !== keep);
+    if (!demoted.length) return { demoted, revoked: [] };
+    tx.delete(accountRoles).where(and(eq(accountRoles.role, roleIds.Owner), inArray(accountRoles.accountId, demoted))).run();
+    const revoked = this.markRevoked(tx, inArray(sessions.accountId, demoted));
+    for (const id of demoted) audit(tx, null, "setup.owner_demoted", id);
+    return { demoted, revoked };
   }
 
   async register(client: string, name: string, device: string, identity: IdentityChallenge, invitation?: string, password?: string) {
