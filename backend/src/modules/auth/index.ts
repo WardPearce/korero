@@ -30,10 +30,16 @@ function setupRow(db: Queries) {
 function unexpired(row: { expiresAt: number } | undefined): row is { expiresAt: number } {
   return Boolean(row && row.expiresAt > Date.now());
 }
+function getSetting(db: Queries, key: string) {
+  return db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value;
+}
+function putSetting(db: Queries, key: string, value: string) {
+  db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
+}
 
 /**
- * Accounts, device identities, sessions and WebSocket tickets, the server password, first-owner setup
- * and registration. Invitations live in `auth.invitations`.
+ * Accounts, device identities, sessions and WebSocket tickets, the server password, Owner setup and
+ * recovery, and registration. Invitations live in `auth.invitations`.
  */
 export class Auth {
   private readonly identityChallenges = new IdentityChallenges();
@@ -96,7 +102,7 @@ export class Auth {
 
   private passwordHash() {
     if (this.passwordLocked) return this.environmentPasswordHash;
-    return this.db.select({ value: settings.value }).from(settings).where(eq(settings.key, passwordKey)).get()?.value;
+    return getSetting(this.db, passwordKey);
   }
 
   passwordRequired() { return Boolean(this.passwordHash()); }
@@ -117,8 +123,7 @@ export class Auth {
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
       if (hash === null) tx.delete(settings).where(eq(settings.key, passwordKey)).run();
-      else tx.insert(settings).values({ key: passwordKey, value: hash })
-        .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
+      else putSetting(tx, passwordKey, hash);
       audit(tx, actor.id, "server.password_changed", null);
     }, { behavior: "immediate" });
     return { passwordRequired: hash !== null };
@@ -130,9 +135,8 @@ export class Auth {
    * restarts with an unchanged TOML.
    */
   syncConfiguredServerPassword(password: string) {
-    const setting = (key: string) => this.db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value;
     const digest = this.credentials.digest("server-password", password);
-    const applied = setting(configuredPasswordKey) ?? this.credentials.digest("server-password", "");
+    const applied = getSetting(this.db, configuredPasswordKey) ?? this.credentials.digest("server-password", "");
     if (equalDigest(applied, digest)) return;
     const previous = this.passwordHash();
     const unchanged = password ? Boolean(previous && Bun.password.verifySync(password, previous)) : !previous;
@@ -141,12 +145,10 @@ export class Auth {
       if (this.passwordHash() !== previous) fail("CONFLICT");
       if (!unchanged) {
         if (hash === null) tx.delete(settings).where(eq(settings.key, passwordKey)).run();
-        else tx.insert(settings).values({ key: passwordKey, value: hash })
-          .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
+        else putSetting(tx, passwordKey, hash);
         audit(tx, null, "server.password_changed", null);
       }
-      tx.insert(settings).values({ key: configuredPasswordKey, value: digest })
-        .onConflictDoUpdate({ target: settings.key, set: { value: digest } }).run();
+      putSetting(tx, configuredPasswordKey, digest);
     }, { behavior: "immediate" });
   }
 
@@ -177,7 +179,7 @@ export class Auth {
       const recovery = hasOwner(tx);
       if (recovery && !unexpired(row)) fail("NOT_FOUND");
       if (this.passwordHash() !== hash) fail("CONFLICT");
-      if (!row || !unexpired(row) || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
+      if (!unexpired(row) || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
       tx.delete(setup).where(eq(setup.id, row.id)).run();
       const existing = tx.select({ accountId: accountIdentities.accountId }).from(accountIdentities)
         .where(eq(accountIdentities.publicKey, identity.publicKey)).get();
@@ -235,7 +237,7 @@ export class Auth {
         invitationId = row.id;
         if (row.usesLeft !== null) tx.update(invitations).set({ usesLeft: row.usesLeft - 1 }).where(eq(invitations.id, row.id)).run();
       }
-      const role = tx.select({ value: settings.value }).from(settings).where(eq(settings.key, DEFAULT_ROLE_KEY)).get()?.value ?? INITIAL_ROLE;
+      const role = getSetting(tx, DEFAULT_ROLE_KEY) ?? INITIAL_ROLE;
       const result = this.createAccount(tx, name, device, role, identity, invitationId !== null);
       if (invitationId !== null) {
         tx.insert(invitationRedemptions).values({ accountId: result.account.id, invitationId, redeemedAt: Date.now() }).run();

@@ -370,9 +370,9 @@ requires `deleteChannels` in that channel.
 
 `channel.move` accepts one connection ID or an array of 1–1024 connection IDs.
 The caller needs the server-wide `move` grant. Each target must rank below the
-caller, except the Owner, whom anyone with `move` may move. The server checks all targets and available capacity before moving the
-group. Duplicate IDs count once. A moderator can move a member into a
-password-protected channel.
+caller, except the Owner, whom anyone with `move` may move. The server checks all
+targets and available capacity before moving the group. Duplicate IDs count once.
+A moderator can move a member into a password-protected channel.
 A target that lacks `join` or `speak` in the destination is still moved, and its
 connection is server muted there (`adminMuted: true`). While it stays in that
 channel the move stands in for `join` and `speak`; `moderation.mute` with

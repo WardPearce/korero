@@ -57,7 +57,48 @@ test("the CLI issues a setup token that restores Owner access once an Owner exis
   } finally { await server.stop(); }
 }));
 
-test("owner recovery creates an Owner for a new identity, needs the shared password, and expires", () => withDirectory(async (directory) => {
+test("owner recovery refuses a banned identity, demotes every other Owner and keeps the redeemer's sessions", () => withDirectory(async (directory) => {
+  const first = await fixture({ directory });
+  const lostIdentities = [testIdentity(), testIdentity()];
+  const keeperIdentity = testIdentity();
+  const bannedIdentity = testIdentity();
+  let lost: Device[], keeper: Device, banned: Device;
+  try {
+    lost = [await first.owner(lostIdentities[0]), await first.register("Co-owner", lostIdentities[1])];
+    keeper = await first.register("Keeper", keeperIdentity);
+    banned = await first.register("Banned", bannedIdentity);
+  } finally { await first.stop(); }
+  const sqlite = new Database(join(directory, "server.db"));
+  try {
+    for (const { account } of [lost[1]!, keeper]) {
+      sqlite.run("INSERT INTO account_roles (account_id, role) VALUES (?, ?)", [account.id, roleIds.Owner]);
+    }
+    sqlite.run("INSERT INTO bans (account_id, actor_id, expires_at) VALUES (?, ?, NULL)", [banned.account.id, lost[0]!.account.id]);
+  } finally { sqlite.close(); }
+
+  const token = await issueSetupToken(first);
+  const server = await fixture({ directory, port: first.port });
+  try {
+    const bootstrap = async (identity: ReturnType<typeof testIdentity>) => ({
+      displayName: "Recovery", deviceName: "Recovery", token, identity: await server.proof("bootstrap", identity, "Recovery"),
+    });
+    // A refused redemption rolls back, so the token stays usable.
+    expect((await server.fail("/api/v1/admin/bootstrap", await bootstrap(bannedIdentity))).status).toBe(403);
+    expect((await server.call<Info>("/api/v1/server/info")).payload.ownerRecovery).toBe(true);
+
+    const restored = await server.call<Device>("/api/v1/admin/bootstrap", await bootstrap(keeperIdentity));
+    expect(restored.response.status).toBe(201);
+    expect(restored.payload.account.roles).toContain(roleIds.Owner);
+    expect((await server.call("/api/v1/account", undefined, keeper!.accessToken)).response.status).toBe(200);
+    for (const [index, device] of lost!.entries()) {
+      expect((await server.fail("/api/v1/account", undefined, device.accessToken)).status).toBe(401);
+      const signedIn = await server.call<Device>("/api/v1/auth/identity/login", await server.proof("login", lostIdentities[index]!));
+      expect(signedIn.payload.account.roles).not.toContain(roleIds.Owner);
+    }
+  } finally { await server.stop(); }
+}));
+
+test("owner recovery creates an Owner for a new identity, needs the shared password, and expires",() => withDirectory(async (directory) => {
   const environment = { VOICE_SERVER_PASSWORD: "shared phrase" };
   const first = await fixture({ directory, environment });
   try {

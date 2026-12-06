@@ -241,6 +241,11 @@ export class ConnectFlow {
         ? { operation: "bootstrap", displayName, token: this.setupToken.trim(), password }
         : { operation: "register", displayName, invitation: code || undefined, password });
     if (bootstrap && result.status === 404) {
+      // A recovery token that expired or was already used must not fall through to joining as a member.
+      if (target.info.ownerRecovery) {
+        this.setupToken = "";
+        throw new Error(t("app.setupTokenUnavailable"));
+      }
       const info = await fetchServerInfo(target.origin).catch(() => undefined);
       if (info && !info.setupRequired) {
         const updated = { ...target, info };

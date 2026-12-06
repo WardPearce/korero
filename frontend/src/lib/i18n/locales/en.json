@@ -1777,6 +1777,7 @@
     "registrationClosed": "This server has closed registration for new identities.",
     "fullInvitation": "Enter the full invitation link, including the code after #.",
     "checkSetupToken": "Check the server setup token and server password, then try again.",
+    "setupTokenUnavailable": "This setup token has expired or was already used. Ask the host for a new one.",
     "invitationInvalid": "This invitation is invalid, expired, or out of uses.",
     "noAccount": "This server did not return an account.",
     "passwordSaveError": "This device could not save the server password.",

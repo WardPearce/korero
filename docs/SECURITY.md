@@ -54,7 +54,10 @@ The optional shared server password is stored as an Argon2id hash. Password hash
 runs in a bounded queue, with at most one job per client, so sign-in floods cannot
 use up the CPU. Registration can be open, invitation-only, admin-invitation-only or
 disabled. The first Owner claims the server with a 15-minute setup token printed
-locally. See [Authentication](authentication.md).
+locally. After that, only the host's CLI can issue a setup token, to recover Owner access.
+Redeeming it removes Owner from every other account and revokes their sessions, so a lost
+device cannot keep Owner access. While such a token is outstanding, public server info
+reports `ownerRecovery: true`. See [Authentication](authentication.md).
 
 ### Authorization
 

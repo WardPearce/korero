@@ -37,7 +37,7 @@ export class Moderation {
     permissions.require(actor, "move", channel);
     for (const target of targets) {
       if (target.channelId) permissions.require(actor, "move", hub.joinedChannel(target));
-      // The Owner outranks everyone, so anyone allowed to move may move them too.
+      // Rank does not protect the Owner from moves: anyone with `move` may move them.
       if (!target.account!.roles.includes(roleIds.Owner)) permissions.requireSubordinate(actor, target.account!);
     }
     hub.requireChannelCapacity(channel, targets.filter((target) => target.channelId !== channel.id).length);

@@ -280,7 +280,7 @@
 						<td>
 							<code>
 								serverId, name, version, protocolVersions, registration, setupRequired,
-								passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl,
+								ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl,
 								richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?
 							</code>
 						</td>

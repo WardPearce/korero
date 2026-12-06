@@ -97,7 +97,7 @@
   let online = $derived(view.phase === "online");
   const movableMembers = $derived(new Map(channels.flatMap((channel) =>
     channel.canMove ? membersIn(channel.id)
-      // The Owner outranks everyone, so anyone allowed to move may move them too.
+      // Rank does not protect the Owner from moves: anyone with `move` may move them.
       .filter((member) => member.accountId !== me?.id && (member.role === roleIds.Owner || outranks(snapshot, member.role)))
       .map((member) => [member.connectionId, channel.id] as const) : [])));
   const selectedMembers = $derived(new Map(

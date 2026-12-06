@@ -215,8 +215,10 @@ Local container health checks only query the unauthenticated readiness endpoint.
 
 An expired setup token is replaced locally while the server is stopped. The same command
 restores Owner access after the server has an Owner, for example when the Owner's device
-is lost. Enter the token in the app's setup token field when connecting. The identity that
-redeems it becomes an Owner, or a new Owner account is created for a new identity. Every
+is lost. Connect from the replacement device, and the app offers the setup token field
+because the server does not know its identity. Redeeming the token creates a new Owner
+account for that identity. An identity the server already knows signs in normally in the
+app, though a client can still redeem the token with it through the bootstrap route. Every
 other Owner account loses the Owner role and is signed out on all devices, so a lost device
 cannot keep Owner access. The new Owner can give the role back to co-owners afterwards.
 
