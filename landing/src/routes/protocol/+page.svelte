@@ -885,7 +885,7 @@
 		<p>
 			Badges are cosmetic text labels of up to 32 characters. The badge endpoint accepts
 			<code>null</code> to clear a badge. It only allows edits to other accounts below the caller's role,
-			and records changes in the audit log.
+			except that the Owner may badge anyone, themselves included. Changes are recorded in the audit log.
 		</p>
 		<h3 id="closing-and-limits">
 			<a href="#closing-and-limits" class="heading-link">Closing and limits</a>

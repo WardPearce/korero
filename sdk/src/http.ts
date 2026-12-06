@@ -23,7 +23,7 @@ export interface ChannelPermissionTable {
 }
 
 export interface AccountPage {
-  accounts: (Account & { editable: boolean; bannable: boolean; banned: boolean; bannedUntil?: number | null })[];
+  accounts: (Account & { editable: boolean; badgeEditable?: boolean; bannable: boolean; banned: boolean; bannedUntil?: number | null })[];
   next: string | null;
   /** IDs of the roles the caller can assign. */
   roles: string[];

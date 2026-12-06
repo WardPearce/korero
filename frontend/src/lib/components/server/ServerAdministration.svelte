@@ -843,7 +843,7 @@
             <ul class="admin-members user-list">
               {#each members.accounts as account (account.id)}
                 {@const addable = account.editable ? roleOptions.filter(({ value }) => !heldRoles(account).includes(value)) : []}
-                {@const canEditBadge = account.editable && account.badge !== undefined}
+                {@const canEditBadge = (account.badgeEditable ?? account.editable) && account.badge !== undefined}
                 {@const badgeEditorId = `${adminId}-badge-${account.id}`}
                 {@const banEditorId = `${adminId}-ban-${account.id}`}
                 <li>

@@ -16,6 +16,7 @@
   import { getWorkspace, type ChannelPlacement } from "#lib/workspace";
   import { memberSpeaking } from "#lib/media/own-voice.svelte";
   import { outranks } from "#lib/permissions";
+  import { roleIds } from "#lib/roles";
   import ActivityChannelItem from "#lib/activities/ActivityChannelItem.svelte";
   import ActivityToolbarButton from "#lib/activities/ActivityToolbarButton.svelte";
   import { getActivities } from "#lib/activities/state.svelte";
@@ -96,7 +97,8 @@
   let online = $derived(view.phase === "online");
   const movableMembers = $derived(new Map(channels.flatMap((channel) =>
     channel.canMove ? membersIn(channel.id)
-      .filter((member) => member.accountId !== me?.id && outranks(snapshot, member.role))
+      // The Owner outranks everyone, so anyone allowed to move may move them too.
+      .filter((member) => member.accountId !== me?.id && (member.role === roleIds.Owner || outranks(snapshot, member.role)))
       .map((member) => [member.connectionId, channel.id] as const) : [])));
   const selectedMembers = $derived(new Map(
     memberSelection && online && memberSelection.connectionId === snapshot?.connectionId

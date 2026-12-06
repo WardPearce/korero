@@ -66,8 +66,8 @@
   "devDependencies": {
     "@capacitor/cli": "8.6.3",
     "@svelte-put/swipeable": "^1.2.1",
-    "@sveltejs/adapter-static": "3.0.10",
-    "@sveltejs/kit": "2.70.3",
+    "@sveltejs/adapter-static": "3.0.11",
+    "@sveltejs/kit": "2.70.4",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "1.4.5",
@@ -90,5 +90,11 @@
   "author": {
     "name": "WardPearce",
     "email": "wardpearce@pm.me"
+  },
+  "overrides": {
+    "cookie": "^0.7.2",
+    "cross-spawn": "^7.1.2",
+    "sharp": "^0.35.6",
+    "tar": "^8.1.3"
   }
 }

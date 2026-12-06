@@ -267,7 +267,9 @@ Otherwise, load it with GET `/api/v1/emojis` or page through `emoji.list`.
 
 Badges are cosmetic text labels of up to 32
 characters. The badge endpoint accepts `null` to clear a badge. It only allows edits
-to other accounts that rank below the caller, and records changes in the audit log.
+to other accounts that rank below the caller, except that the Owner may badge anyone,
+themselves included. Changes are recorded in the audit log. Account listings mark each
+account with `badgeEditable`.
 
 Oversized frames, a full pending request queue or outbound backpressure may close
 the socket. Treat close code 4401 as a need to reauthenticate, 4403 as a kick, and
@@ -368,7 +370,7 @@ requires `deleteChannels` in that channel.
 
 `channel.move` accepts one connection ID or an array of 1–1024 connection IDs.
 The caller needs the server-wide `move` grant. Each target must rank below the
-caller. The server checks all targets and available capacity before moving the
+caller, except the Owner, whom anyone with `move` may move. The server checks all targets and available capacity before moving the
 group. Duplicate IDs count once. A moderator can move a member into a
 password-protected channel.
 A target that lacks `join` or `speak` in the destination is still moved, and its

@@ -509,6 +509,11 @@ test("member moves enforce capacity and server mute members placed without chann
     expect(await ownMember(aliceWs)).toMatchObject({ adminMuted: false });
     await moderatorWs.rpc("channel.move", { channelId: destination.channelId, connectionId: alice.connectionId });
     expect(await ownMember(aliceWs)).toMatchObject({ adminMuted: false });
+
+    // The Owner outranks everyone, yet anyone allowed to move may still move them.
+    const ownerState = await adminWs.rpc<Snapshot>("channel.join", { channelId: LOBBY });
+    await moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: ownerState.connectionId });
+    expect(await channelOf(adminWs)).toBe(source.channelId);
   } finally { await server.cleanup(); }
 });
 
