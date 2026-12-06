@@ -1,0 +1,39 @@
+# Copy to compose.yml, create .env from .env.example, then: docker compose up -d
+services:
+  music-bot:
+    # Published for linux/amd64 and linux/arm64. Pin a release tag (e.g. :v1.2.3) instead of :latest if you prefer.
+    image: wardpearce/korero-music-bot:latest
+    # To build from this directory instead, uncomment and run: docker compose up -d --build
+    # build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container these always point at the bundled tools and the data volume.
+      BOT_DATA_DIR: /data
+      YTDLP_BIN: /opt/yt-dlp/bin/yt-dlp
+      DENO_BIN: /usr/local/bin/deno
+      FFMPEG_BIN: /usr/bin/ffmpeg
+      FFPROBE_BIN: /usr/bin/ffprobe
+    volumes:
+      # Holds identity.json (the bot's account key) and caches. Back it up; losing it means registering a new account.
+      - music-bot-data:/data
+      # Optional: an authorised cookies file. Set YTDLP_COOKIES_FILE=/data/cookies.txt and keep it inside the volume,
+      # because yt-dlp rewrites the file it reads.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    # No ports: the bot only makes outbound connections (Kōrero HTTPS/WebSocket, Kōrero media UDP/TCP, YouTube HTTPS).
+    # If the Kōrero server runs in the same Compose project, put both on one network and use its service name
+    # in KORERO_SERVER_URL; the server must announce a media address this container can reach.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  music-bot-data:

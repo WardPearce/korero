@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+.env
+.env.*
+!.env.example
+cookies.txt
+*.cookies
+identity.json
+*.log
+# The repository ignores lockfiles globally; this package needs one for reproducible Docker builds.
+!package-lock.json
