@@ -26,8 +26,8 @@ export class Moderation {
   }
 
   /**
-   * Moves connections into a channel. Someone moved where they may not join or speak is placed there
-   * behind a server mute instead.
+   * Moves connections into a channel. The mover must be allowed to join it themselves, though never needs
+   * its password. Someone moved where they may not join or speak is placed there behind a server mute instead.
    */
   move(actor: Account, payload: RequestPayload<"channel.move">) {
     const { hub, permissions } = this;
@@ -35,10 +35,10 @@ export class Moderation {
     const targets = Array.from(ids, (id) => hub.connections.find(id));
     const channel = hub.catalog.find(payload.channelId);
     permissions.require(actor, "move", channel);
+    permissions.require(actor, "join", channel);
     for (const target of targets) {
       if (target.channelId) permissions.require(actor, "move", hub.joinedChannel(target));
-      // Rank does not protect the Owner from moves: anyone with `move` may move them.
-      if (!target.account!.roles.includes(roleIds.Owner)) permissions.requireSubordinate(actor, target.account!);
+      permissions.requireMovable(actor, target.account!);
     }
     hub.requireChannelCapacity(channel, targets.filter((target) => target.channelId !== channel.id).length);
     for (const target of targets) {

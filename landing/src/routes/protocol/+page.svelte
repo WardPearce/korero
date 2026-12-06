@@ -1128,6 +1128,12 @@
 			Lobby and channels with children cannot be deleted. Deleting another member’s channel message
 			still requires <code>deleteChannels</code>.
 		</p>
+		<p>
+			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not matter:
+			anyone with <code>move</code> may move any other account, including the Owner, but not their own.
+			The caller must also hold <code>join</code> in the destination. Neither the caller nor the targets
+			need the destination's password.
+		</p>
 		<h3 id="moderation-history-and-files">
 			<a href="#moderation-history-and-files" class="heading-link">Moderation, history and files</a>
 		</h3>

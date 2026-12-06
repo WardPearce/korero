@@ -475,6 +475,8 @@ test("member moves enforce capacity and server mute members placed without chann
 
     await adminWs.rpc("channel.edit", { channelId: destination.channelId, capacity: 2 });
     await adminWs.rpc("channel.override", { channelId: destination.channelId, role: roleIds.Member, permission: "join", allow: false });
+    // The mover must still be able to join the destination themselves.
+    await adminWs.rpc("channel.override", { channelId: destination.channelId, role: roleIds.Moderator, permission: "join", allow: true });
     const ownMember = async (ws: typeof aliceWs) => {
       const state = await ws.rpc<Snapshot>("state.get");
       return state.members.find(({ connectionId }) => connectionId === state.connectionId)!;
@@ -510,10 +512,20 @@ test("member moves enforce capacity and server mute members placed without chann
     await moderatorWs.rpc("channel.move", { channelId: destination.channelId, connectionId: alice.connectionId });
     expect(await ownMember(aliceWs)).toMatchObject({ adminMuted: false });
 
-    // The Owner outranks everyone, yet anyone allowed to move may still move them.
+    // Rank does not protect anyone: a Moderator may move the Owner, but nobody may move themselves.
     const ownerState = await adminWs.rpc<Snapshot>("channel.join", { channelId: LOBBY });
     await moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: ownerState.connectionId });
     expect(await channelOf(adminWs)).toBe(source.channelId);
+    const moderatorState = await moderatorWs.rpc<Snapshot>("channel.join", { channelId: LOBBY });
+    await expect(moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: moderatorState.connectionId })).rejects.toThrow("FORBIDDEN");
+
+    // The mover must be able to join the destination themselves; the target need not.
+    await adminWs.rpc("channel.override", { channelId: source.channelId, role: roleIds.Moderator, permission: "join", allow: false });
+    await expect(moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: bob.connectionId })).rejects.toThrow("FORBIDDEN");
+    await adminWs.rpc("channel.override", { channelId: source.channelId, role: roleIds.Moderator, permission: "join", allow: true });
+    await adminWs.rpc("channel.override", { channelId: source.channelId, role: roleIds.Member, permission: "join", allow: false });
+    await moderatorWs.rpc("channel.move", { channelId: source.channelId, connectionId: bob.connectionId });
+    expect(await channelOf(bobWs)).toBe(source.channelId);
   } finally { await server.cleanup(); }
 });
 

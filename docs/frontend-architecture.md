@@ -32,7 +32,7 @@ or received. Blocking applies to the contact’s verified routes and is sent to
 each supporting server when it is connected. The client also filters messages
 from locally blocked contacts during reconnects and on older servers.
 
-Right-click a message to edit or delete it. Senders can edit their own messages, and
+Right-click a message to copy its text, edit it or delete it. Senders can edit their own messages, and
 a member with `deleteChannels` in the channel can delete another member's message.
 Direct messages follow the same rules for their sender. The client shows the
 `editedAt` marker after an edit is accepted.

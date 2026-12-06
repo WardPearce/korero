@@ -19,7 +19,7 @@ type Ticket = { sessionId: string; accountId: string; expiresAt: number };
 type RevokedSession = { id: string };
 
 const passwordKey = "serverPasswordHash";
-/** A keyed digest of the last `server.password` applied from the TOML, so only edits to it replace the saved password. */
+/** An Argon2id hash of the last non-empty `server.password` applied from the TOML, so only edits to it replace the saved password. */
 const configuredPasswordKey = "configuredServerPassword";
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 
@@ -135,12 +135,11 @@ export class Auth {
    * restarts with an unchanged TOML.
    */
   syncConfiguredServerPassword(password: string) {
-    const digest = this.credentials.digest("server-password", password);
-    const applied = getSetting(this.db, configuredPasswordKey) ?? this.credentials.digest("server-password", "");
-    if (equalDigest(applied, digest)) return;
+    const applied = getSetting(this.db, configuredPasswordKey);
+    if (password ? Boolean(applied && Bun.password.verifySync(password, applied)) : !applied) return;
     const previous = this.passwordHash();
     const unchanged = password ? Boolean(previous && Bun.password.verifySync(password, previous)) : !previous;
-    const hash = unchanged || !password ? null : Bun.password.hashSync(password, passwordOptions);
+    const hash = !password ? null : unchanged ? previous! : Bun.password.hashSync(password, passwordOptions);
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
       if (!unchanged) {
@@ -148,7 +147,8 @@ export class Auth {
         else putSetting(tx, passwordKey, hash);
         audit(tx, null, "server.password_changed", null);
       }
-      putSetting(tx, configuredPasswordKey, digest);
+      if (hash === null) tx.delete(settings).where(eq(settings.key, configuredPasswordKey)).run();
+      else putSetting(tx, configuredPasswordKey, hash);
     }, { behavior: "immediate" });
   }
 

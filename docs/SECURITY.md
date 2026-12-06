@@ -50,7 +50,10 @@ both tokens. Replaying an old refresh token after the short retry window revokes
 whole session and closes its sockets. A WebSocket authenticates with a single-use
 ticket from an authenticated HTTP request, so bearer tokens never appear in a URL.
 
-The optional shared server password is stored as an Argon2id hash. Password hashing
+The optional shared server password is stored as an Argon2id hash. When
+`server.password` is set in the TOML, the server also keeps an Argon2id hash of the
+last value it applied, so a password changed in the app survives restarts until the
+TOML value changes. Password hashing
 runs in a bounded queue, with at most one job per client, so sign-in floods cannot
 use up the CPU. Registration can be open, invitation-only, admin-invitation-only or
 disabled. The first Owner claims the server with a 15-minute setup token printed

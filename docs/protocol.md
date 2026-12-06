@@ -61,7 +61,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/chat/link-preview` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{preview}`: `url, kind` (`page`, `image`, `video` or `post`), `title, description, siteName, image, themeColor, author, publishedAt, icon, video, post`, each nullable, and `largeImage`, or `null` when the page has nothing to show |
 | GET `/api/v1/chat/link-preview/image` | Access token; `404` when `messaging.link_previews` is off | Query `url`, an `http` or `https` URL on its default port | `{mime, data}`: a PNG, JPEG, GIF, WebP or AVIF image of at most 4 MiB, base64 encoded; `404` when it cannot be fetched or is not one of those formats |
 | DELETE `/api/v1/account/sessions/:id` | Access token | — | `{}` |
-| GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?` role ID, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
+| GET `/api/v1/admin/accounts` | `manageRoles` | Query `after?` account ID, `search?` (part of a display name, or the start of an account ID), `role?` role ID, `status?` (`banned` or `active`); each account carries `role`, `roles`, `editable`, `badgeEditable`, `banned` and `bannedUntil` (`null` when permanent or not banned) | `accounts, next, roles, allRoles, canDefineRoles, builtInRoles, customRoles, assignablePermissions, defaultRole, registrationPermissions` |
 | POST `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after adding the role |
 | DELETE `/api/v1/admin/accounts/roles` | `manageRoles` | `accountId, role` (role ID) | `{roles}` after removing the role |
 | PATCH `/api/v1/admin/badges` | `manageRoles` | `accountId, badge` | `{badge}` |
@@ -369,10 +369,12 @@ channels with children cannot be deleted. Deleting another member’s channel me
 requires `deleteChannels` in that channel.
 
 `channel.move` accepts one connection ID or an array of 1–1024 connection IDs.
-The caller needs the server-wide `move` grant. Each target must rank below the
-caller, except the Owner, whom anyone with `move` may move. The server checks all
+The caller needs the server-wide `move` grant. Rank does not matter: anyone with
+`move` may move any other account, including the Owner, but not their own. The server checks all
 targets and available capacity before moving the group. Duplicate IDs count once.
-A moderator can move a member into a password-protected channel.
+The caller must also hold `join` in the destination, so it can only move members
+where it could go itself. Neither the caller nor the targets need the destination's
+password.
 A target that lacks `join` or `speak` in the destination is still moved, and its
 connection is server muted there (`adminMuted: true`). While it stays in that
 channel the move stands in for `join` and `speak`; `moderation.mute` with
