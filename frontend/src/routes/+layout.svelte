@@ -1,6 +1,5 @@
 <script lang="ts">
   import { playUiSound } from "#lib/ui-sounds";
-  import { Button } from "#lib/components/ui/button/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import TooltipHost from "#lib/components/TooltipHost.svelte";
   import "../app.css";
@@ -8,24 +7,24 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { AudioLines, ListTree, Server, Settings2 } from "@lucide/svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
   import { voiceShortcutActions, type VoicePresence } from "#lib/media/voice-shortcuts";
   import { DesktopVoice, type DesktopMediaEvent } from "#lib/media/desktop-voice";
+  import { VoiceCues } from "#lib/media/voice-cues";
   import PaneDivider from "#lib/components/PaneDivider.svelte";
-  import { defaultMemberVolume, forgetPassword, getLocalBookmarkPasswords, getMemberVolumes, getSavedPassword, preferences, saveMemberVolumes, savePassword, type SavedServer } from "#lib/preferences";
-  import AccountSetup from "#lib/components/AccountSetup.svelte";
-  import LocalIdentitySetup from "#lib/components/LocalIdentitySetup.svelte";
-  import DeviceLinkImport from "#lib/components/DeviceLinkImport.svelte";
+  import { defaultMemberVolume, getMemberVolumes, preferences, saveMemberVolumes, type SavedServer } from "#lib/preferences";
+  import IdentitySetup, { type IdentitySetupStep } from "#lib/components/IdentitySetup.svelte";
   import { createHostedDeviceLink, createLocalDeviceLink } from "#lib/identity/device-link";
-  import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
+  import MobileNav from "#lib/components/MobileNav.svelte";
   import UpdatePrompt from "#lib/components/UpdatePrompt.svelte";
   import WindowTitleBar from "#lib/components/WindowTitleBar.svelte";
   import ConnectServerModal from "#lib/components/server/ConnectServerModal.svelte";
   import ConnectionInfo from "#lib/components/server/ConnectionInfo.svelte";
+  import RemoveServerDialog from "#lib/components/server/RemoveServerDialog.svelte";
+  import ServerSettingsPane from "#lib/components/server/ServerSettingsPane.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
   import CapturePicker from "#lib/components/media/CapturePicker.svelte";
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";
@@ -36,37 +35,44 @@
     apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession, watchDesktopSession,
     type DesktopStateSnapshot, type DesktopStateUpdate, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
+  import { runBrowserCommand } from "#lib/connection/browser-commands";
+  import { ConnectFlow, deviceName, fetchServerInfo } from "#lib/connection/connect-flow.svelte";
   import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
-  import { acknowledgeContactUnblock, archiveChange, archivedText, archiveMessages, backfillContactRoutes, backfillRetainedContacts, forgetIdentityArchive,
-    forgetServerArchive, reconcileContactBlock, updateContactPreferences, watchContactRoutes } from "#lib/chat/direct-archive";
+  import { archiveChange, archiveMessages, backfillContactRoutes, backfillRetainedContacts, forgetIdentityArchive,
+    forgetServerArchive, updateContactPreferences, watchContactRoutes } from "#lib/chat/direct-archive";
+  import { contactBlockSync } from "#lib/chat/contact-blocks";
   import { contactRouteKey, contactSession, directContacts, peerOnline, routeBlocked, type ContactRoute, type ContactSession, type DirectContact } from "#lib/chat/contact-routes";
   import { ContactVerification } from "#lib/chat/contact-verification";
-  import { HostedAccount, type AccountPreferences, type BookmarkPassword } from "#lib/identity/hosted-account";
+  import { AccountProfile } from "#lib/identity/account-profile.svelte";
+  import { HostedAccount } from "#lib/identity/hosted-account";
   import { identityModeKey, readLocalIdentity, rememberIdentityMode, type LocalProfile } from "#lib/identity/local-identity";
   import { createProfilePictureCache } from "#lib/identity/profile-picture";
   import { createCustomEmojiImageCache } from "#lib/chat/custom-emojis";
-  import { browserServerOrigin, browserSessions } from "#lib/connection/browser-session";
-  import { certificateApproval, inspectServer, trustServer, type CertificateContact } from "#lib/connection/server-trust";
-  import { applyAppearance, readAppearance, saveAppearance, systemPrefersDark, type Appearance } from "#lib/theme";
+  import { browserSessions } from "#lib/connection/browser-session";
+  import { certificateApproval, inspectServer, trustServer } from "#lib/connection/server-trust";
+  import { applyAppearance, systemPrefersDark } from "#lib/theme";
   import { readChatDisplay, saveChatDisplay, setChatDisplay, type ChatDisplay } from "#lib/chat/chat-display";
   import { mobilePaneSwipe } from "#lib/mobile-pane-swipe";
+  import { moveServer, sortByServerOrder } from "#lib/server-order";
   import { setWorkspace, type ChannelPlacement, type MobilePane, type RoomView } from "#lib/workspace";
   import PokeBanner from "#lib/components/pokes/PokeBanner.svelte";
   import PokeDialog from "#lib/components/pokes/PokeDialog.svelte";
   import { forgetAllPokes, forgetServerPokes } from "#lib/pokes/poke-log";
   import { PokeCenter, pokeAvailability, setPokes, type IncomingPoke, type PokeTarget } from "#lib/pokes/pokes.svelte";
   import { NotificationCenter, setNotifications } from "#lib/notifications/notifications.svelte";
+  import { alertDirectMessages, alertMention } from "#lib/notifications/server-alerts";
   import { warmUpSpeech } from "#lib/speech/speech.svelte";
   import { _, t } from "#lib/i18n";
   import { ActivityController, setActivities } from "#lib/activities/state.svelte";
-  import { gameAudio } from "#lib/activities/audio/unlock";
+  import { watchActivityCues } from "#lib/activities/activity-cues.svelte";
 
   let { children } = $props();
   const desktopVoice = new DesktopVoice(updateDesktopVoice);
   const audio = setAudioSettings(new AudioSettings(desktopVoice));
   const shortcuts = setShortcutSettings(new ShortcutSettings(audio));
   const voiceAvailable = voiceApp();
+  const voiceCues = new VoiceCues();
   let chatDisplay = $state.raw(readChatDisplay());
   setChatDisplay({
     get value() { return chatDisplay; },
@@ -75,9 +81,6 @@
       return saveChatDisplay(value);
     },
   });
-
-  type Target = { origin: string; info: ServerInfo };
-  const deviceName = desktopApp() ? "Korero.chat Desktop" : mobileApp() ? "Korero.chat Mobile" : "Korero.chat Web";
 
   let viewport = $state(1200);
   const mobileVoice = $derived(mobileApp() || viewport <= 760);
@@ -126,36 +129,27 @@
   let resolveRestored = () => {};
   // Desktop sessions survive a renderer reload. Wait for them before connecting saved servers.
   const restored = new Promise<void>((resolve) => { resolveRestored = resolve; });
-  let savedServers = $state.raw<SavedServer[]>([]);
+  const profile = new AccountProfile();
   let serverOrder = $state.raw<string[]>();
   let serverOrderUpdate = Promise.resolve(false);
-  let bookmarkPasswords: BookmarkPassword[] = [];
-  let hostedAccount = $state.raw<HostedAccount>();
-  let deviceAppearance = readAppearance();
-  let appearance = $state.raw(deviceAppearance);
   let appearanceRestored = $state(false);
   let username = $state("");
   let identityReady = $derived(Boolean(username));
-  let setup = $state<"hosted" | "local" | "link" | "transfer" | null>(null);
-  let profileUpdate = Promise.resolve();
-  let connectOpen = $state(false);
-  let connectBusy = $state(false);
-  let connectError = $state("");
-  let bookmarkOrigin = $state("");
-  let discoverAddress = $state(import.meta.env.VITE_DEFAULT_SERVER || "");
-  let trustPrompt = $state<(CertificateContact & { previous?: string }) | null>(null);
-  let discovery = $state.raw<Target | null>(null);
-  let accessPrompt = $state(false);
-  let invitationRequired = $state(false);
-  let setupToken = $state("");
-  let serverCode = $state("");
-  let serverPassword = $state("");
-  let savedServerPassword = $state<string>();
+  let setup = $state<IdentitySetupStep | null>(null);
+  const connect = new ConnectFlow({
+    profile,
+    get username() { return username; },
+    isLive,
+    focus: (origin) => focusServer(origin),
+    showChannels: () => openWorkspace("channels"),
+    beginSession,
+    online: (origin) => connections.get(origin)?.view.phase === "online",
+    reportError: (message) => { actionError = message; },
+  });
   let removingServer = $state.raw<SavedServer | null>(null);
   let removeServerOpen = $state(false);
   let removing = $state(false);
   let removeError = $state("");
-  let remembered = $state(true);
   let pending = $state("");
   let memberVolumeUpdate = Promise.resolve(true);
   let actionError = $state("");
@@ -202,36 +196,13 @@
     verification.sync(contactIdentity ? getIdentity() : undefined, contactSessions, contactRoutes);
   });
 
-  const pendingBlocks = new Map<string, boolean>();
+  const syncContactBlocks = contactBlockSync({
+    routes: () => contactRoutes,
+    sessions: () => contactSessions,
+    current: (origin, connectionId) => connections.get(origin)?.view.snapshot?.connectionId === connectionId,
+    onerror: (cause) => { actionError = messageFrom(cause); },
+  });
   $effect(() => { syncContactBlocks(contactRoutes, contactSessions); });
-
-  function syncContactBlocks(routes: readonly ContactRoute[], sessions: readonly ContactSession[]) {
-    for (const route of routes) {
-      const session = contactSession(route, sessions);
-      const blockedAccounts = session?.snapshot.directMessages?.blockedAccounts;
-      if (!session || !blockedAccounts || route.blocked === undefined) continue;
-      const { connectionId } = session.snapshot;
-      const key = JSON.stringify([route.key, connectionId]);
-      if (pendingBlocks.has(key)) continue;
-      const blocked = route.blocked;
-      const serverBlocked = blockedAccounts.includes(route.peerId);
-      if (blocked && (route.blockConfirmed || serverBlocked)) {
-        if (Boolean(route.blockConfirmed) !== serverBlocked) void reconcileContactBlock(route, serverBlocked).catch(() => {});
-        continue;
-      }
-      const request = directRequest(connectionId, "direct.block", { accountId: route.peerId, blocked });
-      pendingBlocks.set(key, blocked);
-      void request.then(() => {
-        if (!blocked) return acknowledgeContactUnblock(route);
-      }).catch((cause) => {
-        if (connections.get(route.origin)?.view.snapshot?.connectionId === connectionId) actionError = messageFrom(cause);
-      }).finally(() => {
-        pendingBlocks.delete(key);
-        const current = contactRoutes.find((candidate) => candidate.key === route.key);
-        if (current?.blocked !== undefined && current.blocked !== blocked) syncContactBlocks([current], contactSessions);
-      });
-    }
-  }
 
   const backfilledContactSessions = new Map<string, string>();
   onDestroy(() => verification.stop());
@@ -268,70 +239,59 @@
       Boolean(serverInfo?.extendedServerAdministration && serverPermissions.includes("viewAdmin"))));
   let onWorkspace = $derived(page.route.id === "/");
   // Saved servers, plus connections the user chose not to save.
-  const railServers = $derived.by(() => {
-    const entries = [
-      ...[...connections.keys()].filter((origin) => !savedServers.some((entry) => entry.origin === origin))
-        .map((origin) => ({ origin, name: serverName(origin) })),
-      ...savedServers.map((entry) => ({ ...entry, name: connections.get(entry.origin)?.info?.name ?? entry.name })),
-    ];
-    if (serverOrder?.length) {
-      const positions = new Map(serverOrder.map((origin, index) => [origin, index]));
-      const end = serverOrder.length;
-      entries.sort((a, b) => (positions.get(a.origin) ?? end) - (positions.get(b.origin) ?? end));
-    }
-    return entries.map((entry) => {
-      const connection = connections.get(entry.origin);
-      return {
-        origin: entry.origin,
-        name: entry.name,
-        connected: Boolean(connection),
-        attention: connection?.attention,
-        phase: connection?.view.phase,
-        connecting: connectBusy && bookmarkOrigin === entry.origin && !connectOpen,
-        focused: entry.origin === serverOrigin,
-        actions: serverActions(entry),
-      };
-    });
-  });
+  const railServers = $derived(sortByServerOrder([
+    ...[...connections.keys()].filter((origin) => !profile.savedServers.some((entry) => entry.origin === origin))
+      .map((origin) => ({ origin, name: serverName(origin) })),
+    ...profile.savedServers.map((entry) => ({ ...entry, name: connections.get(entry.origin)?.info?.name ?? entry.name })),
+  ], serverOrder).map((entry) => {
+    const connection = connections.get(entry.origin);
+    return {
+      origin: entry.origin,
+      name: entry.name,
+      connected: Boolean(connection),
+      attention: connection?.attention,
+      phase: connection?.view.phase,
+      connecting: connect.busy && connect.bookmarkOrigin === entry.origin && !connect.open,
+      focused: entry.origin === serverOrigin,
+      actions: serverActions(entry),
+    };
+  }));
   // Keep saved bookmark names in step with a server that has been renamed.
   $effect(() => {
-    const renamed = savedServers.flatMap((entry) => {
+    const renamed = profile.savedServers.flatMap((entry) => {
       const name = connections.get(entry.origin)?.info?.name;
       return name && name !== entry.name ? [{ ...entry, name }] : [];
     });
     if (!renamed.length) return;
-    void updateSavedServers((servers) => servers.map((entry) => {
+    void profile.updateSavedServers((servers) => servers.map((entry) => {
       const renamedEntry = renamed.find(({ origin }) => origin === entry.origin);
       return renamedEntry ? { ...entry, name: renamedEntry.name } : entry;
     })).catch(() => {});
   });
   let serverTitle = $derived(serverInfo?.name ?? (serverOrigin ? shortHost(serverOrigin) : online ? $_("app.connectedServer") : $_("app.noServer")));
   let bannerImageUrl = $derived(view.snapshot?.bannerImageUrl === undefined ? serverInfo?.bannerImageUrl ?? null : view.snapshot.bannerImageUrl);
-  let claimOwnership = $derived(Boolean(discovery?.info.setupRequired && setupToken.trim()));
-  let needsPassword = $derived(Boolean(discovery?.info.passwordRequired && !savedServerPassword &&
-    (claimOwnership || !discovery.info.invitationPasswordBypass || !serverCode.trim())));
   let status = $derived($_(`app.status.${
     view.phase === "online" || view.phase === "connecting" || view.phase === "reconnecting" || view.phase === "error" ? view.phase : "offline"}`));
 
   setWorkspace({
     get identity() {
       const identity = getIdentity();
-      if (username && identity) return { provider: hostedAccount?.origin, username, publicKey: identity.publicKey };
+      if (username && identity) return { provider: profile.hostedAccount?.origin, username, publicKey: identity.publicKey };
     },
-    showAccountSetup() { if (identityReady && !connectBusy && !pending && !removing) setup = "transfer"; },
+    showAccountSetup() { if (identityReady && !connect.busy && !pending && !removing) setup = "transfer"; },
     async createDeviceLink() {
-      if (hostedAccount) return createHostedDeviceLink(hostedAccount);
-      const profile = await readLocalIdentity();
-      if (!profile) throw new Error(t("app.noIdentityToLink"));
-      return createLocalDeviceLink(profile);
+      if (profile.hostedAccount) return createHostedDeviceLink(profile.hostedAccount);
+      const local = await readLocalIdentity();
+      if (!local) throw new Error(t("app.noIdentityToLink"));
+      return createLocalDeviceLink(local);
     },
     async createAccountRecoveryCode() {
-      if (!hostedAccount) throw new Error(t("errors.recoveryUnsupported"));
-      return hostedAccount.createRecoveryCode();
+      if (!profile.hostedAccount) throw new Error(t("errors.recoveryUnsupported"));
+      return profile.hostedAccount.createRecoveryCode();
     },
     signOut,
-    get appearance() { return appearance; },
-    updateAppearance,
+    get appearance() { return profile.appearance; },
+    updateAppearance: (edit) => profile.updateAppearance(edit),
     get view() { return view; },
     get activeVoice() {
       return voiceConnection ? { origin: voiceConnection.origin, view: voiceConnection.view } : undefined;
@@ -436,6 +396,7 @@
     },
     showChat,
   }));
+  watchActivityCues(activities);
 
   // Leaving or losing the activity returns the content pane to chat; the voice call is untouched.
   $effect(() => {
@@ -450,60 +411,21 @@
     activities.open();
   });
 
-  // A short chime when the turn comes round while the game is hidden behind chat. It respects the game volume.
-  let lastTurn: { id: string; revision: number; mine: boolean } | undefined;
-  let lastLobbyPlayers: Set<string> | undefined;
-  let lastActivity: { id: string; channelId: string } | null = null;
-  $effect(() => {
-    const detail = activities.detail;
-    const mine = activities.myTurn;
-    const previous = lastTurn;
-    lastTurn = detail ? { id: detail.id, revision: detail.revision, mine } : undefined;
-    if (detail && mine && !activities.visible && previous?.id === detail.id && !previous.mine && detail.revision > previous.revision) {
-      gameAudio.notify("turn");
-    }
-    // Cue when someone joins or leaves the activity lobby you are in.
-    if (!detail || detail.phase !== "lobby") {
-      lastLobbyPlayers = undefined;
-      return;
-    }
-    const ids = new Set(detail.players.map(({ accountId }) => accountId));
-    const previousPlayers = lastLobbyPlayers;
-    lastLobbyPlayers = ids;
-    if (!previousPlayers) return;
-    const selfId = activities.scope?.snapshot.account.id;
-    if ([...ids].some((id) => !previousPlayers.has(id) && id !== selfId)) playUiSound("memberJoined");
-    if ([...previousPlayers].some((id) => !ids.has(id) && id !== selfId)) playUiSound("memberLeft");
-  });
-
-  // Play a sound when an activity in this voice channel closes.
-  $effect(() => {
-    const detail = activities.detail;
-    const summary = activities.channelActivity;
-    const current = detail ? { id: detail.id, channelId: detail.channelId }
-      : summary ? { id: summary.id, channelId: summary.channelId } : null;
-    const previous = lastActivity;
-    lastActivity = current;
-    if (previous && !current && previous.channelId === (activities.scope?.channel.id ?? previous.channelId)) {
-      playUiSound("activityEnd");
-    }
-  });
-
   // Swap between the light and dark picks when the device's colour scheme changes.
   let systemDark: boolean | undefined;
   $effect(() => {
     const dark = systemPrefersDark();
-    if (systemDark !== undefined && systemDark !== dark) untrack(() => { if (appearance.followSystem) applyAppearance(appearance); });
+    if (systemDark !== undefined && systemDark !== dark) untrack(() => { if (profile.appearance.followSystem) applyAppearance(profile.appearance); });
     systemDark = dark;
   });
 
   // Keep the desktop window's frame in step with the appearance preference.
   $effect(() => {
-    if (desktopApp()) void setNativeTitleBar(appearance.nativeTitleBar === true, appearanceRestored).catch(() => {});
+    if (desktopApp()) void setNativeTitleBar(profile.appearance.nativeTitleBar === true, appearanceRestored).catch(() => {});
   });
 
   onMount(() => {
-    applyAppearance(appearance);
+    applyAppearance(profile.appearance);
     void audio.load();
     void shortcuts.load();
     void restoreIdentityMode();
@@ -514,11 +436,22 @@
         if (typeof channel?.value === "number") savedChannelWidth = Math.max(222, Math.min(500, channel.value));
         if (Array.isArray(order?.value)) serverOrder ??= order.value.filter((origin): origin is string => typeof origin === "string");
       }).catch((error) => { actionError = messageFrom(error); });
-    if (!desktopApp()) {
-      resolveRestored();
-      const stop = browserSessions.watch(applyView);
-      return () => { stop(); shortcuts.dispose(); audio.dispose(); setIdentity(); };
-    }
+    const stop = desktopApp() ? watchDesktopSessions() : watchBrowserSessions();
+    return () => {
+      stop();
+      shortcuts.dispose();
+      audio.dispose();
+      setIdentity();
+    };
+  });
+
+  function watchBrowserSessions() {
+    resolveRestored();
+    return browserSessions.watch(applyView);
+  }
+
+  /** Follows the desktop service's sessions, first adopting any that outlived a renderer reload. */
+  function watchDesktopSessions() {
     let mounted = true;
     let unlisten: (() => void) | undefined;
     let stopMedia: (() => void) | undefined;
@@ -550,7 +483,7 @@
         setConnection(state.origin, {});
         applyView(state.origin, { ...offline, ...state }, false);
         serverOrigin ||= state.origin;
-        void getServerInfo(state.origin).then(async (info) => {
+        void fetchServerInfo(state.origin).then(async (info) => {
           setConnection(state.origin, { info }, false);
           const memberVolumes = await getMemberVolumes(info.serverId).catch(() => ({}));
           if (connections.has(state.origin)) desktopVoice.setVolumes(state.origin, memberVolumes);
@@ -568,91 +501,54 @@
       mounted = false;
       unlisten?.();
       stopMedia?.();
-      shortcuts.dispose();
-      audio.dispose();
-      setIdentity();
     };
-  });
+  }
 
   async function restoreIdentityMode() {
     try {
       const hosted = await HostedAccount.restore();
       if (hosted) {
         useHostedIdentity(hosted, false);
-        const { account, data } = hosted;
-        const legacy = data.serverPasswords === undefined ? await getLocalBookmarkPasswords(data.servers).catch(() => []) : [];
-        try {
-          await updateAccount(account, (current) => {
-            if (!legacy.length || current.serverPasswords !== undefined) return current;
-            const origins = new Set(current.servers.map(({ origin }) => origin));
-            return { ...current, serverPasswords: legacy.filter(({ origin }) => origins.has(origin)) };
-          });
-        } catch {
-          if (hostedAccount === account && data.serverPasswords === undefined) bookmarkPasswords = legacy;
-        }
-        if (hostedAccount === account) void connectSaved();
+        await profile.migrateLegacyPasswords(hosted);
+        if (profile.hostedAccount === hosted.account) void connectSaved();
         return;
       }
       if (localStorage.getItem(identityModeKey) === "local") {
-        const profile = await readLocalIdentity();
-        if (profile) return useLocalIdentity(profile);
+        const local = await readLocalIdentity();
+        if (local) return useLocalIdentity(local);
       }
     } catch (error) { actionError = messageFrom(error); }
     finally { appearanceRestored = true; }
     setup = "hosted";
   }
 
-  function useLocalIdentity(profile: LocalProfile) {
-    setIdentity(profile.identity);
-    username = profile.username;
-    savedServers = profile.servers;
+  function useLocalIdentity(local: LocalProfile) {
+    setIdentity(local.identity);
+    username = local.username;
+    profile.useLocal(local);
     setup = null;
     rememberIdentityMode("local");
     void connectSaved();
   }
 
   async function continueLocally() {
-    const profile = await readLocalIdentity();
-    if (profile) useLocalIdentity(profile);
+    const local = await readLocalIdentity();
+    if (local) useLocalIdentity(local);
     else setup = "local";
   }
 
-  async function transferIdentity(provider: string, name: string, password: string) {
-    await profileUpdate;
-    if (hostedAccount) return hostedAccount.transfer(provider, name, password);
-    const profile = await readLocalIdentity();
-    if (!profile) throw new Error(t("app.localIdentityUnavailable"));
-    return HostedAccount.open(provider, name, password, {
-      privateKey: async () => profile.identity.privateKey,
-      servers: profile.servers,
-      serverPasswords: await getLocalBookmarkPasswords(profile.servers),
-      appearance: deviceAppearance,
-    });
-  }
-
-  function applyAccountPreferences(data: AccountPreferences) {
-    savedServers = data.servers;
-    bookmarkPasswords = data.serverPasswords ?? [];
-    const next = data.appearance ?? deviceAppearance;
-    if (JSON.stringify(appearance) !== JSON.stringify(next)) {
-      appearance = next;
-      applyAppearance(next);
-    }
-  }
-
-  function useHostedIdentity({ account, identity, data }: Awaited<ReturnType<typeof HostedAccount.open>>, connect = true) {
-    setIdentity(identity);
-    username = account.username;
-    hostedAccount = account;
-    applyAccountPreferences(data);
+  function useHostedIdentity(session: Awaited<ReturnType<typeof HostedAccount.open>>, connectServers = true) {
+    setIdentity(session.identity);
+    username = session.account.username;
+    profile.useHosted(session);
     setup = null;
     rememberIdentityMode("hosted");
-    if (connect) void connectSaved();
+    if (connectServers) void connectSaved();
   }
 
   async function signOut() {
-    const account = hostedAccount;
-    if (!account || connectBusy || pending || removing) return false;
+    const account = profile.hostedAccount;
+    if (!account || connect.busy || pending || removing) return false;
     if (!await runAction("disconnect", disconnectAll)) return false;
     return runAction("sign-out", async () => {
       await account.signOut();
@@ -661,67 +557,10 @@
       await forgetAllPokes().catch(() => {});
       setIdentity();
       username = "";
-      savedServers = [];
-      bookmarkPasswords = [];
-      hostedAccount = undefined;
-      appearance = deviceAppearance;
-      applyAppearance(appearance);
-      resetConnect("");
-      connectOpen = false;
+      profile.clear();
+      connect.reset("");
+      connect.open = false;
       setup = "hosted";
-    });
-  }
-
-  function queueProfileUpdate(work: () => Promise<void>) {
-    const next = profileUpdate.then(work);
-    profileUpdate = next.catch(() => {});
-    return next;
-  }
-
-  function updateAccount(account: HostedAccount, edit: (data: AccountPreferences) => AccountPreferences) {
-    return queueProfileUpdate(async () => {
-      if (hostedAccount !== account) return;
-      const data = await account.updatePreferences(edit);
-      if (hostedAccount === account) applyAccountPreferences(data);
-    });
-  }
-
-  function refreshHostedAccount() {
-    const account = hostedAccount;
-    if (account) void updateAccount(account, (data) => data).catch(() => {});
-  }
-
-  async function updateAppearance(edit: (appearance: Appearance) => Appearance) {
-    const account = hostedAccount;
-    if (account) {
-      await updateAccount(account, (data) => ({ ...data, appearance: edit(data.appearance ?? deviceAppearance) }));
-      return true;
-    }
-    deviceAppearance = edit(deviceAppearance);
-    appearance = deviceAppearance;
-    return saveAppearance(appearance);
-  }
-
-  function updateSavedServers(edit: (servers: SavedServer[]) => SavedServer[], password?: BookmarkPassword) {
-    const account = hostedAccount;
-    if (account) return updateAccount(account, (data) => {
-      const servers = edit(data.servers);
-      const origins = new Set(servers.map(({ origin }) => origin));
-      const serverPasswords = data.serverPasswords?.filter(({ origin }) => origins.has(origin) && origin !== password?.origin);
-      if (password) return { ...data, servers, serverPasswords: [...serverPasswords ?? [], password] };
-      return { ...data, servers, serverPasswords };
-    });
-    return queueProfileUpdate(async () => {
-      if (hostedAccount) return;
-      const servers = await preferences.transaction("rw", preferences.servers, async () => {
-        const previous = await preferences.servers.toArray();
-        const entries = edit(previous);
-        const origins = new Set(entries.map(({ origin }) => origin));
-        await preferences.servers.bulkDelete(previous.filter(({ origin }) => !origins.has(origin)).map(({ origin }) => origin));
-        await preferences.servers.bulkPut(entries);
-        return entries;
-      });
-      if (!hostedAccount) savedServers = servers;
     });
   }
 
@@ -744,7 +583,7 @@
   }
 
   function serverName(origin: string) {
-    return connections.get(origin)?.info?.name ?? savedServers.find((entry) => entry.origin === origin)?.name ?? shortHost(origin);
+    return connections.get(origin)?.info?.name ?? profile.savedServers.find((entry) => entry.origin === origin)?.name ?? shortHost(origin);
   }
 
   function applyView(origin: string | undefined, state: VoiceState, notify = true) {
@@ -761,15 +600,13 @@
       activities.showClosedResult(origin, state.snapshot.connectionId, previous.activity, state.activityClosed);
     }
     if (origin === serverOrigin && channel && channel !== previous.snapshot?.channelId) selectedChannelId = channel;
-    if (notify) {
-      announceOwnChanges(previous, state);
-      announceRoomChanges(previous.snapshot, state.snapshot);
-    }
+    if (notify) voiceCues.announce(previous, state, pending === "join");
     if (notify && state.lastPoke && state.lastPoke.id !== previous.lastPoke?.id && !blocksPeer(origin, state.snapshot, state.lastPoke.senderId)) {
       pokes.receive(origin, state.lastPoke, entry.info?.serverId ?? "");
     }
-    if (notify && state.lastMention && state.lastMention.messageId !== previous.lastMention?.messageId) {
-      notifyMention(origin, state.lastMention, state.snapshot);
+    const mention = state.lastMention;
+    if (notify && mention && mention.messageId !== previous.lastMention?.messageId) {
+      alertMention(notifications, origin, serverName(origin), mention, state.snapshot, () => openChannelChat(origin, mention.channelId));
     }
     const archiving = archiveDirectMessages(entry, previous, state);
     const roomChanged = previous.snapshot?.channelId !== channel || previous.snapshot?.connectionId !== state.snapshot?.connectionId;
@@ -779,24 +616,26 @@
     if (archiving && snapshot) void archiving.then((result) => {
       if (result) recordDirectArrivals(origin, entry.info?.serverId, snapshot, result.accepted, notify);
     });
-    if (state.snapshot && state.phase === "online" && entry.info && contactIdentity) {
-      const snapshot = state.snapshot;
-      if (backfilledContactSessions.get(origin) !== snapshot.connectionId) {
-        backfilledContactSessions.set(origin, snapshot.connectionId);
-        const identity = contactIdentity;
-        const scope = { origin, serverId: entry.info.serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
-        const isCurrent = () => connections.get(origin)?.view.snapshot?.connectionId === scope.connectionId;
-        void backfillContactRoutes(scope, identity).then(() => {
-          if (isCurrent() && snapshot.directMessages?.persistent) return backfillRetainedContacts(scope, identity, isCurrent,
-            (listener) => watchDirectChanges(origin, scope.connectionId, listener));
-        }).catch(() => {});
-      }
+    if (snapshot && state.phase === "online" && entry.info && contactIdentity) {
+      backfillContacts(origin, entry.info.serverId, snapshot, contactIdentity);
       if (state.contactProof) verification.receive({ origin, serverId: entry.info.serverId, snapshot, unread: entry.unread }, state.contactProof);
     }
-    if (state.directChange && state.snapshot) {
-      for (const receive of directChangeListeners) receive(origin, state.snapshot.connectionId, state.directChange);
+    if (state.directChange && snapshot) {
+      for (const receive of directChangeListeners) receive(origin, snapshot.connectionId, state.directChange);
     }
     updateTalkContext();
+  }
+
+  /** Indexes the contacts reachable through a new connection, once per connection. */
+  function backfillContacts(origin: string, serverId: string, snapshot: Snapshot, identity: string) {
+    if (backfilledContactSessions.get(origin) === snapshot.connectionId) return;
+    backfilledContactSessions.set(origin, snapshot.connectionId);
+    const scope = { origin, serverId, ownerId: snapshot.account.id, connectionId: snapshot.connectionId };
+    const isCurrent = () => connections.get(origin)?.view.snapshot?.connectionId === scope.connectionId;
+    void backfillContactRoutes(scope, identity).then(() => {
+      if (isCurrent() && snapshot.directMessages?.persistent) return backfillRetainedContacts(scope, identity, isCurrent,
+        (listener) => watchDirectChanges(origin, scope.connectionId, listener));
+    }).catch(() => {});
   }
 
   function blocksPeer(origin: string, snapshot: Snapshot | null, peerId: string) {
@@ -811,7 +650,8 @@
     if (!current || current.view.snapshot?.connectionId !== snapshot.connectionId) return;
     const incoming = messages.filter(({ recipientId, senderId }) => recipientId === snapshot.account.id && !blocksPeer(origin, current.view.snapshot, senderId));
     if (!incoming.length) return;
-    if (notify) notifyDirectMessages(origin, serverId, incoming, snapshot);
+    if (notify) alertDirectMessages(notifications, origin, serverName(origin), serverId, incoming, snapshot,
+      (accountId, displayName) => showDirectMessage({ accountId, displayName }, origin));
     const unread = new Map(current.unread);
     const viewingRoom = onWorkspace && (mobilePane === "room" || viewport > 760);
     for (const { senderId } of incoming) {
@@ -845,126 +685,11 @@
     return () => directChangeListeners.delete(receive);
   }
 
-  function notifyMention(origin: string, mention: NonNullable<VoiceState["lastMention"]>, snapshot: Snapshot | null | undefined) {
-    const channel = snapshot?.channels.find(({ id }) => id === mention.channelId);
-    notifications.alert("mentions", {
-      sound: "mention",
-      title: t("app.mentionedYou", { name: mention.senderName }),
-      body: channel ? t("app.mentionLocation", { channel: channel.name, server: serverName(origin) }) : serverName(origin),
-      preview: mention.text,
-      tag: `mention:${origin}/${mention.channelId}`,
-      onclick: () => openChannelChat(origin, mention.channelId),
-    });
-  }
-
-  /** Alerts once per sender, so a burst of messages from one person is a single notification. */
-  function notifyDirectMessages(origin: string, serverId: string | undefined, incoming: readonly DirectMessage[], snapshot: Snapshot) {
-    const latest = new Map(incoming.map((message) => [message.senderId, message]));
-    for (const message of latest.values()) {
-      const name = message.senderName ?? snapshot?.presence.find(({ accountId }) => accountId === message.senderId)?.displayName ?? t("app.someone");
-      notifications.alert("directMessages", {
-        sound: "directMessage",
-        title: t("app.newDirectMessage", { name }),
-        body: serverName(origin),
-        // Direct messages are end-to-end encrypted, so the text exists only once this device decrypts it.
-        preview: serverId && notifications.preferences.previews
-          ? archivedText(serverId, message) : undefined,
-        tag: `direct:${origin}/${message.senderId}`,
-        onclick: () => {
-          showDirectMessage({ accountId: message.senderId, displayName: name }, origin);
-        },
-      });
-    }
-  }
-
   function openChannelChat(origin: string, channelId: string) {
     if (connections.get(origin)?.view.phase !== "online") return;
     focusServer(origin);
     selectedChannelId = channelId;
     showChat();
-  }
-
-  /**
-   * Cues joining, switching and leaving channels and losing the server from the snapshot, so a
-   * move, kick or ban by an admin sounds the same as doing it yourself. Leaving another server's
-   * channel to join one here stays silent.
-   */
-  function announceOwnChanges(before: VoiceState, after: VoiceState) {
-    if (before.phase === "online" && after.phase !== "online") {
-      playUiSound("disconnect");
-      return;
-    }
-    // The desktop app reconnects by itself after a drop; a manual connect plays its cue in `finishConnection`.
-    if (before.phase === "reconnecting" && after.phase === "online") {
-      playUiSound("connect");
-      return;
-    }
-    const was = before.snapshot;
-    const now = after.snapshot;
-    if (!was || !now || was.connectionId !== now.connectionId || was.channelId === now.channelId) return;
-    if (now.channelId) playUiSound("channel");
-    else if (pending !== "join") playUiSound("disconnect");
-  }
-
-  /**
-   * Cues screen shares, viewers joining your stream, cameras and members joining or leaving.
-   * Shares that were already live on joining stay silent, as do changes while switching channels.
-   */
-  function announceRoomChanges(before: VoiceState["snapshot"], after: VoiceState["snapshot"]) {
-    if (!before || !after || before.channelId !== after.channelId || before.connectionId !== after.connectionId) return;
-    const producers = (snapshot: VoiceState["snapshot"], source: "screens" | "cameras") =>
-      new Set((snapshot?.[source] ?? []).map(({ producerId }) => producerId));
-    const was = { screens: producers(before, "screens"), cameras: producers(before, "cameras") };
-    const now = { screens: producers(after, "screens"), cameras: producers(after, "cameras") };
-    const appeared = (source: "screens" | "cameras") => [...now[source]].some((id) => !was[source].has(id));
-    const disappeared = (source: "screens" | "cameras") => [...was[source]].some((id) => !now[source].has(id));
-    if (appeared("screens")) playUiSound("screenShareStart");
-    else if (appeared("cameras")) playUiSound("cameraStart");
-    if (disappeared("screens")) playUiSound("screenShareStop");
-    else if (disappeared("cameras")) playUiSound("cameraStop");
-    // Viewer lists exist only on your own shares. A share that just started or stopped counts as neither.
-    const hasNew = (list: string[] | undefined, than: string[] | undefined) => !!list && !!than && list.some((id) => !than.includes(id));
-    const ownShares = (after.screens ?? []).filter(({ connectionId }) => connectionId === after.connectionId).map(({ producerId, viewerAccountIds }) =>
-      ({ now: viewerAccountIds, was: before.screens?.find((share) => share.producerId === producerId)?.viewerAccountIds }));
-    if (ownShares.some(({ now, was }) => hasNew(now, was))) playUiSound("screenShareViewerJoined");
-    if (ownShares.some(({ now, was }) => hasNew(was, now))) playUiSound("screenShareViewerLeft");
-    announceModeration(before, after);
-    const others = (snapshot: NonNullable<VoiceState["snapshot"]>) =>
-      new Set(snapshot.members.map(({ connectionId }) => connectionId).filter((id) => id !== after.connectionId));
-    const stayed = others(before);
-    const present = others(after);
-    if ([...present].some((id) => !stayed.has(id))) playUiSound("memberJoined");
-    if ([...stayed].some((id) => !present.has(id))) playUiSound("memberLeft");
-    const canGrantTalkHere = after.channels?.find((channel) => channel.id === after.channelId)?.canGrantTalk === true;
-    const newTalkRequests = (after.members ?? []).filter((member) =>
-      member.connectionId !== after.connectionId && member.talkRequest &&
-      !before.members?.some((previous) => previous.connectionId === member.connectionId &&
-        previous.talkRequest?.requestedAt === member.talkRequest?.requestedAt));
-    if (canGrantTalkHere && newTalkRequests.length) playUiSound("talkRequest");
-    const previousActivities = new Set((before.activities ?? []).map(({ id }) => id));
-    if ((after.activities ?? []).some(({ id, channelId }) => !previousActivities.has(id) && channelId === after.channelId)) playUiSound("activityStart");
-  }
-
-  /** The AFK state this device just asked for, so the snapshot that confirms it doesn't cue a second time. */
-  let requestedAfk: boolean | undefined;
-
-  /**
-   * Cues a moderator muting, deafening or marking you AFK, and lifting a mute or deafen. Your own
-   * toggles cue in `setVoicePresence`; a moderator change that leaves you as you were stays silent.
-   */
-  function announceModeration(before: NonNullable<VoiceState["snapshot"]>, after: NonNullable<VoiceState["snapshot"]>) {
-    const self = (snapshot: NonNullable<VoiceState["snapshot"]>) => snapshot.members.find(({ connectionId }) => connectionId === after.connectionId);
-    const was = self(before);
-    const now = self(after);
-    if (!was || !now) return;
-    const deafened = (member: typeof now) => Boolean(member.deafened || member.adminDeafened);
-    const muted = (member: typeof now) => Boolean(member.muted || member.adminMuted || deafened(member));
-    if (was.adminDeafened !== now.adminDeafened && deafened(was) !== deafened(now)) playUiSound(deafened(now) ? "deafen" : "undeafen");
-    else if (was.adminMuted !== now.adminMuted && muted(was) !== muted(now)) playUiSound(muted(now) ? "mute" : "unmute");
-    if (Boolean(was.afk) !== Boolean(now.afk)) {
-      if (requestedAfk === Boolean(now.afk)) requestedAfk = undefined;
-      else if (now.afk) playUiSound("afk");
-    }
   }
 
   function updateDesktopVoice(origin: string) {
@@ -1004,6 +729,7 @@
   async function connectSaved() {
     await restored;
     if (!identityReady) return;
+    const { savedServers } = profile;
     if (!serverOrigin) {
       const preferred = await preferences.local.get(focusKey).then((entry) => entry?.value).catch(() => undefined);
       const entry = savedServers.find(({ origin }) => origin === preferred) ?? savedServers.find((saved) => saved.autoConnect !== false) ?? savedServers[0];
@@ -1030,12 +756,12 @@
         await trustServer(origin, previous ?? null);
       }
       if (!desktopApp()) await browserSessions.select(origin);
-      const info = await getServerInfo(origin);
+      const info = await fetchServerInfo(origin);
       setConnection(origin, { info }, false);
       if (!info.identityAuthentication || !info.identityEnrollment || info.setupRequired) {
         throw new Error(t("app.openToFinish"));
       }
-      const password = info.passwordRequired ? await getBookmarkPassword(origin, info.serverId) : undefined;
+      const password = info.passwordRequired ? await profile.bookmarkPassword(origin, info.serverId) : undefined;
       if (!connections.has(origin)) return;
       const login = await authenticateIdentity(origin, info.serverId, deviceName, { operation: "login", password });
       if (login.status === 401 && info.passwordRequired && !password) throw new Error(t("app.enterPassword"));
@@ -1061,30 +787,18 @@
     if (!onWorkspace) void goto(resolve("/"));
   }
 
-  function resetConnect(address: string) {
-    discoverAddress = address;
-    discovery = null;
-    trustPrompt = null;
-    connectError = "";
-    accessPrompt = false;
-    invitationRequired = false;
-    setupToken = "";
-    serverCode = "";
-    serverPassword = "";
-    savedServerPassword = undefined;
-    remembered = true;
-    bookmarkOrigin = "";
+  /** Whether the user can start connecting to a server right now. */
+  function canConnect() {
+    return identityReady && !connect.busy && !pending;
   }
 
   function showConnect(address = "") {
-    if (!identityReady || connectBusy || pending) return;
-    resetConnect(address);
-    connectOpen = true;
+    if (canConnect()) connect.show(address);
   }
 
   /** A live server becomes the focus. Otherwise this runs the interactive connect flow. */
   function selectServer(origin: string) {
-    if (!identityReady || connectBusy || pending) return;
+    if (!canConnect()) return;
     if (isLive(origin)) {
       // A contact conversation hides the channel pane, so picking any server (even the focused one) leaves it.
       if (roomView === "contact") {
@@ -1096,262 +810,12 @@
       openWorkspace("channels");
       return;
     }
-    selectBookmark(origin);
+    connect.selectBookmark(origin);
   }
 
   function isLive(origin: string) {
     const entry = connections.get(origin);
     return Boolean(entry && !entry.attention && ["online", "connecting", "reconnecting"].includes(entry.view.phase));
-  }
-
-  function selectBookmark(origin: string) {
-    if (!identityReady || connectBusy || pending) return;
-    resetConnect(origin);
-    bookmarkOrigin = origin;
-    void discoverServer();
-  }
-
-  async function loadServer(contact: CertificateContact, fingerprint: string | null, rememberTrust = false) {
-    const origin = await trustServer(contact.origin, fingerprint);
-    if (!desktopApp()) await browserSessions.select(origin);
-    if (rememberTrust) await preferences.trust.put({ origin, fingerprint: contact.fingerprint });
-    await discoverServerInfo(origin);
-  }
-
-  async function discoverServerInfo(origin: string) {
-    const target = { origin, info: await getServerInfo(origin) };
-    discovery = target;
-    if (!target.info.identityAuthentication || !target.info.identityEnrollment) {
-      throw new Error(t("app.updateServer"));
-    }
-    if (target.info.passwordRequired) {
-      savedServerPassword = await getBookmarkPassword(origin, target.info.serverId);
-    }
-    if (target.info.setupRequired) {
-      accessPrompt = true;
-      connectOpen = true;
-      return;
-    }
-    await signIn(target);
-  }
-
-  async function getServerInfo(origin: string): Promise<ServerInfo> {
-    const result = await apiFor(origin).server.info.get();
-    if (result.error) throw requestError(result.error);
-    if (!result.data || !("serverId" in result.data)) throw new Error(t("app.noServerDetails"));
-    return result.data;
-  }
-
-  async function getBookmarkPassword(origin: string, serverId: string) {
-    if (hostedAccount) return bookmarkPasswords.find((entry) => entry.origin === origin && entry.serverId === serverId)?.password;
-    return getSavedPassword(origin, serverId).catch(() => undefined);
-  }
-
-  function promptServerPassword(target: Target, rejectedPassword?: string) {
-    if (rejectedPassword && rejectedPassword === savedServerPassword) {
-      savedServerPassword = undefined;
-      const { origin, info: { serverId } } = target;
-      const account = hostedAccount;
-      const forget = account ? updateAccount(account, (data) => ({
-        ...data,
-        serverPasswords: data.serverPasswords?.filter((entry) =>
-          entry.origin !== origin || entry.serverId !== serverId || entry.password !== rejectedPassword),
-      })) : forgetPassword(origin, serverId, "", rejectedPassword);
-      void forget.catch(() => {});
-    }
-    accessPrompt = true;
-    connectOpen = true;
-  }
-
-  async function loginIdentity(target: Target) {
-    const password = target.info.passwordRequired ? serverPassword || savedServerPassword : undefined;
-    const login = await authenticateIdentity(target.origin, target.info.serverId, deviceName, { operation: "login", password });
-    if (login.status === 200) await finishConnection(target, password);
-    else if (login.status === 401 && target.info.passwordRequired) {
-      serverCode = "";
-      invitationRequired = false;
-      promptServerPassword(target, password);
-      if (!password) throw new Error(t("app.enterPassword"));
-      throw identityError(login);
-    }
-    return login;
-  }
-
-  async function signIn(target: Target) {
-    const login = await loginIdentity(target);
-    if (login.status === 200) return;
-    if (login.status !== 404) throw identityError(login);
-    if (target.info.registration === "disabled") {
-      throw new Error(t("app.registrationClosed"));
-    }
-    const needsInvitation = target.info.registration !== "open" && !serverCode.trim();
-    if (needsInvitation || (needsPassword && !serverPassword)) {
-      invitationRequired ||= needsInvitation;
-      accessPrompt = true;
-      connectOpen = true;
-      return;
-    }
-    await enroll(target);
-  }
-
-  function discover(event: SubmitEvent) {
-    event.preventDefault();
-    void discoverServer();
-  }
-
-  async function discoverServer() {
-    if (connectBusy) return;
-    connectBusy = true;
-    connectError = "";
-    try {
-      const [address, invitation, ...extra] = discoverAddress.trim().split("#");
-      if (extra.length || (invitation !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(invitation))) {
-        throw new Error(t("app.fullInvitation"));
-      }
-      serverCode = invitation ?? "";
-      if (!certificateApproval()) {
-        const origin = browserServerOrigin(address);
-        if (focusLive(origin)) return;
-        await browserSessions.select(origin);
-        await discoverServerInfo(origin);
-        return;
-      }
-      const contact = await inspectServer(address);
-      if (focusLive(contact.origin)) return;
-      const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
-      if (previous === contact.fingerprint) await loadServer(contact, previous);
-      else if (!previous && contact.publiclyTrusted) await loadServer(contact, null);
-      else {
-        trustPrompt = { ...contact, previous };
-        connectOpen = true;
-      }
-    } catch (error) {
-      connectError = messageFrom(error);
-      connectOpen = true;
-    } finally {
-      connectBusy = false;
-    }
-  }
-
-  // Entering the address of a server that is already connected shows it.
-  function focusLive(origin: string) {
-    if (!isLive(origin)) return false;
-    focusServer(origin);
-    connectOpen = false;
-    openWorkspace("channels");
-    return true;
-  }
-
-  async function approveTrust() {
-    if (!trustPrompt || connectBusy) return;
-    const contact = trustPrompt;
-    connectBusy = true;
-    connectError = "";
-    trustPrompt = null;
-    try {
-      await loadServer(contact, contact.fingerprint, true);
-    } catch (error) {
-      connectError = messageFrom(error);
-      connectOpen = true;
-    } finally {
-      connectBusy = false;
-    }
-  }
-
-  async function submitServerCode(event: SubmitEvent) {
-    event.preventDefault();
-    if (!discovery || connectBusy) return;
-    connectBusy = true;
-    connectError = "";
-    try {
-      if (claimOwnership) await enroll(discovery);
-      else await signIn(discovery);
-    } catch (error) {
-      connectError = messageFrom(error);
-    } finally {
-      connectBusy = false;
-    }
-  }
-
-  async function enroll(target: Target) {
-    const code = serverCode.trim();
-    const bootstrap = claimOwnership;
-    const password = target.info.passwordRequired && (bootstrap || !code || !target.info.invitationPasswordBypass)
-      ? serverPassword || savedServerPassword : undefined;
-    if (!bootstrap && target.info.registration === "disabled") {
-      throw new Error(t("app.registrationClosed"));
-    }
-    const result = await authenticateIdentity(target.origin, target.info.serverId, deviceName,
-      bootstrap
-        ? { operation: "bootstrap", displayName: username, token: setupToken.trim(), password }
-        : { operation: "register", displayName: username, invitation: code || undefined, password });
-    if (bootstrap && result.status === 404) {
-      const response = await apiFor(target.origin).server.info.get();
-      if (!response.error && response.data && "serverId" in response.data && !response.data.setupRequired) {
-        const updated = { ...target, info: response.data };
-        setupToken = "";
-        discovery = updated;
-        await signIn(updated);
-        return;
-      }
-    }
-    if (!bootstrap && result.status === 409) {
-      const login = await loginIdentity(target);
-      if (login.status === 200) return;
-    }
-    if (bootstrap && result.status === 401 && target.info.passwordRequired) {
-      promptServerPassword(target, password);
-      throw new Error(t("app.checkSetupToken"));
-    }
-    if (!bootstrap && result.status === 401) {
-      if (code && !needsPassword) throw new Error(t("app.invitationInvalid"));
-      if (!code && target.info.passwordRequired) promptServerPassword(target, password);
-    }
-    if (result.status !== 201) throw identityError(result);
-    const account = result.body;
-    if (!account || typeof account !== "object" || !("account" in account)) {
-      throw new Error(t("app.noAccount"));
-    }
-    if (bootstrap) {
-      target = { ...target, info: { ...target.info, setupRequired: false } };
-      discovery = target;
-      setupToken = "";
-    }
-    await finishConnection(target, password);
-  }
-
-  async function finishConnection(target: Target, password?: string) {
-    focusServer(target.origin);
-    try {
-      await beginSession(target.origin, target.info);
-    } catch (error) {
-      actionError = messageFrom(error);
-    }
-    if (connections.get(target.origin)?.view.phase === "online") playUiSound("connect");
-    if (!hostedAccount && password && password !== savedServerPassword) {
-      await savePassword(target.origin, target.info.serverId, password).catch(() => {
-        actionError = t("app.passwordSaveError");
-      });
-    }
-    if (remembered) {
-      const previous = savedServers.find(({ origin }) => origin === target.origin);
-      const entry: SavedServer = { name: target.info.name, origin: target.origin, passwordRequired: target.info.passwordRequired };
-      if (previous?.autoConnect === false) entry.autoConnect = false;
-      const credential = password && password !== savedServerPassword
-        ? { origin: entry.origin, serverId: target.info.serverId, password }
-        : undefined;
-      try {
-        await updateSavedServers((servers) => [entry, ...servers.filter(({ origin }) => origin !== entry.origin)], credential);
-      } catch (error) { actionError = messageFrom(error); }
-    }
-    connectOpen = false;
-    openWorkspace("channels");
-    connectError = "";
-    discoverAddress = target.origin;
-    serverCode = "";
-    setupToken = "";
-    serverPassword = "";
-    savedServerPassword = undefined;
   }
 
   async function runAction(action: string, work: () => Promise<unknown>) {
@@ -1374,6 +838,14 @@
     return runFor(serverOrigin, action, command, args);
   }
 
+  /** Runs a session command on a specific server connection. */
+  function runFor(origin: string, action: string, command: string, args?: Record<string, unknown>) {
+    return runAction(action, () => {
+      if (!origin) throw new Error(t("errors.connectFirst"));
+      return desktopApp() ? call(command, { ...args, origin }) : runBrowserCommand(origin, command, args);
+    });
+  }
+
   function canSetVoicePresence(field: VoicePresence) {
     if (!voiceAvailable || pending || !voiceSnapshot?.channels.some(({ id }) => id === voiceSnapshot.channelId) || !ownVoiceMember) return false;
     if (field === "afk") return ownVoiceMember.afk !== undefined;
@@ -1389,9 +861,9 @@
       : field === "deafened" ? ["deafen", next ? "deafen" : "undeafen"] as const
       : ["afk", next ? "afk" : "back"] as const;
     const args = field === "afk" ? { afk: next, afkMessage: afkMessage ?? "" } : { [field]: next };
-    if (field === "afk" && current !== next) requestedAfk = next;
+    if (field === "afk" && current !== next) voiceCues.requestedAfk = next;
     const success = await runFor(voiceConnection.origin, action, "set_presence", args);
-    if (field === "afk" && !success) requestedAfk = undefined;
+    if (field === "afk" && !success) voiceCues.requestedAfk = undefined;
     if (success && current !== next) playUiSound(sound);
     return success;
   }
@@ -1436,32 +908,6 @@
     if (!action || !canSetVoicePresence(action.field)) return;
     event.preventDefault();
     void setVoicePresence(action.field, action.value);
-  }
-
-  /** Runs a session command on a specific server connection. */
-  function runFor(origin: string, action: string, command: string, args?: Record<string, unknown>) {
-    return runAction(action, () => {
-      if (!origin) throw new Error(t("errors.connectFirst"));
-      if (desktopApp()) return call(command, { ...args, origin });
-      if (command === "join_channel") return browserSessions.joinChannel(origin, args?.channelId as string, (args?.password as string | null) ?? undefined);
-      const session = browserSessions.session(origin);
-      if (command === "save_channel") return session.saveChannel(args?.payload as Record<string, unknown>);
-      if (command === "delete_channel") return session.deleteChannel(args?.channelId as string);
-      if (command === "leave_channel") return session.leaveChannel();
-      if (command === "set_presence") return session.setPresence(args);
-      if (command === "send_message") return session.channel(args?.channelId as string).send({ text: args?.text as string, html: args?.html as string | undefined,
-        replyTo: args?.replyTo as string | undefined, mentions: args?.mentions as { accounts?: string[]; roles?: string[] } | undefined,
-        stickerId: args?.stickerId as string | undefined });
-      if (command === "edit_message") return session.editMessage(args?.messageId as string, args?.text as string, args?.html as string | undefined,
-        args?.mentions as { accounts?: string[]; roles?: string[] } | undefined);
-      if (command === "delete_message") return session.deleteMessage(args?.messageId as string);
-      if (command === "rename_emoji") return session.renameCustomEmoji(args?.id as string, args?.name as string);
-      if (command === "delete_emoji") return session.deleteCustomEmoji(args?.id as string);
-      if (command === "react_message") return session.reactToMessage(args?.channelId as string, args?.messageId as string,
-        args?.emoji as string, args?.reacted === true);
-      if (command === "pin_message") return session.setMessagePin(args?.channelId as string, args?.messageId as string, args?.pinned === true);
-      throw new Error(t("app.voiceDesktopOnly"));
-    });
   }
 
   function reorderChannel(channelId: string, targetId: string, placement: ChannelPlacement, parentId?: string | null) {
@@ -1519,7 +965,7 @@
   }
 
   async function disconnect(origin = serverOrigin) {
-    if (connectBusy || !origin) return false;
+    if (connect.busy || !origin) return false;
     if (!await runAction("disconnect", () => disconnectServer(origin))) return false;
     playUiSound("disconnect");
     return true;
@@ -1542,7 +988,7 @@
   }
 
   function showServerSettings() {
-    if (!canAdminister || connectBusy || pending) return;
+    if (!canAdminister || connect.busy || pending) return;
     roomView = "serverSettings";
     openWorkspace("room");
   }
@@ -1623,6 +1069,11 @@
     return { origin, serverId: connection.info?.serverId ?? "", ownerId: snapshot.account.id, viewerId: snapshot.connectionId, accountId, displayName };
   }
 
+  /** The poke's sender, as someone to poke back. */
+  function pokeSender(poke: IncomingPoke) {
+    return pokeTargetFor(poke.origin, { accountId: poke.senderId, displayName: poke.senderName });
+  }
+
   function showPoke(member: Pick<Member, "accountId" | "displayName">, origin = serverOrigin) {
     const target = pokeTargetFor(origin, member);
     const maxLength = connections.get(origin)?.view.snapshot?.pokeMaxLength;
@@ -1642,7 +1093,7 @@
   }
 
   function pokeBack(poke: IncomingPoke) {
-    const target = pokeTargetFor(poke.origin, { accountId: poke.senderId, displayName: poke.senderName });
+    const target = pokeSender(poke);
     if (target) void pokes.quickSend(target);
   }
 
@@ -1680,7 +1131,7 @@
       actions.push({ label: t("app.connectionInfo"), onSelect: () => showConnectionInfo(connectionId) });
       if (canAdminister) actions.push({ label: t("app.serverSettings"), onSelect: showServerSettings });
     }
-    const saved = savedServers.find(({ origin }) => origin === entry.origin);
+    const saved = profile.savedServers.find(({ origin }) => origin === entry.origin);
     if (!saved) return actions;
     const autoConnect = saved.autoConnect !== false;
     actions.push({ label: autoConnect ? t("app.disableAutoConnect") : t("app.enableAutoConnect"), onSelect: () => setAutoConnect(entry.origin, !autoConnect) });
@@ -1694,11 +1145,8 @@
 
   function reorderServer(source: string, target: string, after: boolean) {
     serverOrderUpdate = serverOrderUpdate.then(async () => {
-      const origins = railServers.map(({ origin }) => origin);
-      if (source === target || !origins.includes(source) || !origins.includes(target)) return false;
-      const next = origins.filter((origin) => origin !== source);
-      next.splice(next.indexOf(target) + Number(after), 0, source);
-      if (next.every((origin, index) => origin === origins[index])) return false;
+      const next = moveServer(railServers.map(({ origin }) => origin), source, target, after);
+      if (!next) return false;
       await preferences.local.put({ key: "server-order", value: next });
       serverOrder = next;
       return true;
@@ -1710,7 +1158,7 @@
   }
 
   function setAutoConnect(origin: string, enabled: boolean) {
-    void updateSavedServers((servers) => servers.map((server) => {
+    void profile.updateSavedServers((servers) => servers.map((server) => {
       if (server.origin !== origin) return server;
       const { autoConnect: _, ...rest } = server;
       return enabled ? rest : { ...rest, autoConnect: false };
@@ -1718,15 +1166,15 @@
   }
 
   async function removeServer() {
-    if (!removingServer || removing || pending || connectBusy) return;
+    if (!removingServer || removing || pending || connect.busy) return;
     const { origin } = removingServer;
     const serverId = connections.get(origin)?.info?.serverId;
     removing = true;
     removeError = "";
     try {
       if (connections.has(origin) && !await disconnect(origin)) throw new Error(actionError || t("app.disconnectFailed"));
-      await updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
-      if (!hostedAccount) await preferences.passwords.where("origin").equals(origin).delete();
+      await profile.updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
+      await profile.forgetServerPasswords(origin);
       // Another saved address can reach the same server and keeps its archive.
       const sharedId = !serverId || [...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId);
       await forgetServerArchive(origin, sharedId ? undefined : serverId);
@@ -1746,7 +1194,7 @@
 </svelte:head>
 
 <svelte:window bind:innerWidth={viewport} onkeydown={handleShortcut} onkeyup={audio.talkKeyUp} onblur={audio.talkWindowBlur}
-  onfocus={refreshHostedAccount} />
+  onfocus={() => profile.refresh()} />
 
 <Tooltip.Provider delayDuration={400} ignoreNonKeyboardFocus>
 {#if import.meta.env.DEV && !(pictureInPicture && voiceConnection)}
@@ -1757,7 +1205,7 @@
   <CallPictureInPicture origin={voiceConnection.origin} view={voiceConnection.view} />
 {/if}
 
-{#if desktopApp() && framelessDesktopWindow() && !appearance.nativeTitleBar && !(pictureInPicture && Boolean(voiceConnection))}
+{#if desktopApp() && framelessDesktopWindow() && !profile.appearance.nativeTitleBar && !(pictureInPicture && Boolean(voiceConnection))}
   <WindowTitleBar />
 {/if}
 
@@ -1765,7 +1213,7 @@
   data-contact-open={onWorkspace && roomView === "contact" && Boolean(activeContact)}
   style:--rail-width={railWidth + "px"} style:--channel-width={channelWidth + "px"}
   {@attach viewport <= 760 ? swipePanes : undefined}>
-  <ServerRail servers={railServers} {identityReady} {connectBusy} {pending} {username} {me} {online} {status}
+  <ServerRail servers={railServers} {identityReady} connectBusy={connect.busy} {pending} {username} {me} {online} {status}
     onconnect={() => showConnect()} onselect={selectServer} ondisconnect={(origin) => { void disconnect(origin); }} onreorder={reorderServer} />
   <PaneDivider label={$_("app.resizeRail")} controls="server-rail" value={railWidth} min={180} max={railMax} resize={(value, commit) => resizePane("rail", value, commit)} />
 
@@ -1784,40 +1232,28 @@
       <VoiceToolbar onleave={voiceConnection ? leaveVoice : undefined} />
     </div>
   {/if}
-  <nav class="mobile-nav" aria-label={$_("app.workspaceNav")}>
-    <button aria-current={onWorkspace && mobilePane === "servers" ? "page" : undefined} onclick={() => openWorkspace("servers")}><Server size={18} /> {$_("app.navServers")}</button>
-    <button aria-current={onWorkspace && mobilePane === "channels" ? "page" : undefined} onclick={() => openWorkspace("channels")}><ListTree size={18} /> {$_("app.navChannels")}</button>
-    <button aria-current={onWorkspace && mobilePane === "room" && roomView === "chat" ? "page" : undefined} onclick={showChat}><AudioLines size={18} /> {$_("app.navChat")}</button>
-    <a href={resolve("/settings")} aria-current={!onWorkspace ? "page" : undefined}><Settings2 size={18} /> {$_("app.navSettings")}</a>
-  </nav>
+  <MobileNav {onWorkspace} pane={mobilePane} {roomView} onopen={openWorkspace} onchat={showChat} />
 </div>
 
 <PokeBanner {pokes} showServer={connections.size > 1} {serverName} channelFor={pokeChannel}
-  canPokeBack={(poke) => Boolean(pokeTargetFor(poke.origin, { accountId: poke.senderId, displayName: poke.senderName }))}
+  canPokeBack={(poke) => Boolean(pokeSender(poke))}
   onreply={replyToPoke} onpokeback={pokeBack} onjoin={joinPokeChannel} />
 
 {#if pokeTarget}
   <PokeDialog {pokes} target={pokeTarget} maxLength={pokeTarget.maxLength} onclose={() => { pokeTarget = null; }} />
 {/if}
 
-{#if setup === "transfer"}
-  <AccountSetup open={true} migration={{ username, origin: hostedAccount?.origin, submit: transferIdentity }}
-    onlocal={async () => { setup = null; }} oncomplete={useHostedIdentity} />
-{:else if setup === "hosted"}
-  <AccountSetup open={true} onlocal={continueLocally} onlink={() => { setup = "link"; }} oncomplete={useHostedIdentity} />
-{/if}
-{#if setup === "local"}
-  <LocalIdentitySetup open={true} onback={() => { setup = "hosted"; }} oncomplete={useLocalIdentity} />
-{:else if setup === "link"}
-  <DeviceLinkImport open={true} onback={() => { setup = "hosted"; }}
-    oncomplete={(linked) => linked.kind === "local" ? useLocalIdentity(linked.profile) : useHostedIdentity(linked.result)} />
-{/if}
+<IdentitySetup bind:step={setup} {username} provider={profile.hostedAccount?.origin}
+  transfer={(provider, name, password) => profile.transfer(provider, name, password)}
+  oncontinuelocally={continueLocally} onhosted={useHostedIdentity} onlocal={useLocalIdentity} />
 
-<ConnectServerModal bind:open={connectOpen} {connectBusy} {connectError} {trustPrompt} {discovery} {accessPrompt}
-  {needsPassword} {claimOwnership} {invitationRequired}
-  bind:setupToken bind:serverPassword bind:serverCode bind:discoverAddress bind:remembered
-  onapprove={approveTrust} onsubmitcode={submitServerCode} ondiscover={discover}
-  onreset={() => resetConnect(discoverAddress)} onbacktrust={() => { trustPrompt = null; }} />
+<ConnectServerModal bind:open={connect.open} connectBusy={connect.busy} connectError={connect.error} trustPrompt={connect.trustPrompt}
+  discovery={connect.discovery} accessPrompt={connect.accessPrompt} needsPassword={connect.needsPassword}
+  claimOwnership={connect.claimOwnership} invitationRequired={connect.invitationRequired}
+  bind:setupToken={connect.setupToken} bind:serverPassword={connect.serverPassword} bind:serverCode={connect.serverCode}
+  bind:discoverAddress={connect.address} bind:remembered={connect.remembered}
+  onapprove={connect.approveTrust} onsubmitcode={connect.submitCode} ondiscover={connect.submitAddress}
+  onreset={() => connect.reset()} onbacktrust={() => { connect.trustPrompt = null; }} />
 
 {#if connectionInfo && online && connectionInfo.origin === serverOrigin && connectionInfo.viewerId === view.snapshot?.connectionId}
   {#key connectionInfo}
@@ -1828,16 +1264,10 @@
   {/key}
 {/if}
 
-<Modal bind:open={removeServerOpen} title={$_("app.removeTitle")} description={removingServer?.name ?? $_("app.removeDescription")} dismissible={!removing}>
-  {#if removeError}<p class="form-error" role="alert">{removeError}</p>{/if}
-  <div class="dialog-actions">
-    <Button variant="outline" onclick={() => { removeServerOpen = false; }} disabled={removing}>{$_("common.cancel")}</Button>
-    <Button variant="default" onclick={removeServer} disabled={removing}>{removing ? $_("app.removing") : $_("app.removeServer")}</Button>
-  </div>
-</Modal>
+<RemoveServerDialog bind:open={removeServerOpen} name={removingServer?.name} {removing} error={removeError} onremove={removeServer} />
 
 {#if desktopApp()}
-  <UpdatePrompt deferred={!identityReady || setup !== null || connectOpen} />
+  <UpdatePrompt deferred={!identityReady || setup !== null || connect.open} />
 {/if}
 
 <TooltipHost />
@@ -1846,16 +1276,8 @@
 {#snippet serverSettings()}
   {#if serverInfo}
     {#key serverOrigin}
-      {#await import("#lib/components/server/ServerAdministration.svelte") then { default: ServerAdministration }}
-        <ServerAdministration origin={serverOrigin} title={serverTitle} permissions={serverPermissions}
-          extended={Boolean(serverInfo.extendedServerAdministration)}
-          bannerSupported={serverInfo.bannerImageUrl !== undefined} {bannerImageUrl} onclose={showChat} />
-      {:catch error}
-        <div class="workspace">
-          <p class="form-error" role="alert">{messageFrom(error)}</p>
-          <Button onclick={showChat}>{$_("admin.backToChat")}</Button>
-        </div>
-      {/await}
+      <ServerSettingsPane origin={serverOrigin} info={serverInfo} title={serverTitle} permissions={serverPermissions}
+        {bannerImageUrl} onclose={showChat} />
     {/key}
   {/if}
 {/snippet}
