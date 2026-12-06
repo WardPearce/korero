@@ -47,6 +47,7 @@ export class Roles {
       return {
         ...account,
         editable: this.permissions.effectiveRank(account) < actorRank,
+        badgeEditable: this.permissions.canSetBadge(actor, account),
         bannable: actorCanBan && this.permissions.canBan(actor, account),
         banned: bannedUntil !== undefined,
         bannedUntil: bannedUntil ?? null,
@@ -100,7 +101,7 @@ export class Roles {
   setBadge(actorId: string, accountId: string, label: string | null) {
     const actor = this.hub.authorize(actorId, "manageRoles");
     const target = this.hub.auth.account(accountId);
-    this.permissions.requireSubordinate(actor, target);
+    if (!this.permissions.canSetBadge(actor, target)) fail("FORBIDDEN");
     const badge = label?.trim() ?? null;
     if (target.badge !== badge) {
       this.hub.db.transaction((tx) => {

@@ -82,9 +82,12 @@ preview videos from their hosts after the reader presses play. Watch Party media
 loads from its host.
 
 Edit the TOML on the host, or the `VOICE_CONFIG` value in the container environment,
-and restart to apply it. Set `VOICE_SERVER_PASSWORD` to
-manage the shared password on the host. An explicitly empty value disables the shared
-password for that run. Unset the variable to use the TOML or the saved app password again.
+and restart to apply it. When `server.password` changes, the restart replaces the shared
+password with it, and changing it to `""` removes the shared password. A password saved
+in the app is kept across restarts while the TOML value stays the same. Set
+`VOICE_SERVER_PASSWORD` to manage the shared password on the host. An explicitly empty
+value disables the shared password for that run. Unset the variable to use the TOML or
+the saved app password again.
 
 Pending WebSocket connections are limited to 64 globally and four per client IP
 by default. Configure `limits.pending_connections` and
@@ -210,7 +213,14 @@ an IPv6 deployment. For persistent bind mounts, provision the directory so UID/G
 10001 owns it. The named Compose volume uses the container's existing owner.
 Local container health checks only query the unauthenticated readiness endpoint.
 
-An expired setup token is replaced locally while the server is stopped.
+An expired setup token is replaced locally while the server is stopped. The same command
+restores Owner access after the server has an Owner, for example when the Owner's device
+is lost. Connect from the replacement device, and the app offers the setup token field
+because the server does not know its identity. Redeeming the token creates a new Owner
+account for that identity. An identity the server already knows signs in normally in the
+app, though a client can still redeem the token with it through the bootstrap route. Every
+other Owner account loses the Owner role and is signed out on all devices, so a lost device
+cannot keep Owner access. The new Owner can give the role back to co-owners afterwards.
 
 ```sh
 docker compose stop voice-server

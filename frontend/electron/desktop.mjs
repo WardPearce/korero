@@ -23,6 +23,7 @@ const mediaOperations = new Set([
   "media.capabilities", "media.transport.create", "media.transport.connect", "media.transport.close", "media.producers",
   "media.producer.create", "media.producer.close", "media.consumer.create", "media.consumer.resume", "media.consumer.close",
 ]);
+const closeOperations = new Set(["media.transport.close", "media.producer.close", "media.consumer.close"]);
 const activityOperations = new Set(["activity.list", "activity.create", "activity.join", "activity.spectate", "activity.leave",
   "activity.configure", "activity.ready", "activity.start", "activity.action", "activity.state.get", "activity.data.get", "activity.signal", "activity.rematch", "activity.end"]);
 const memberOperations = new Set(["channel.move", "moderation.mute", "moderation.deafen", "moderation.afk", "moderation.kick", "moderation.ban", "moderation.unban", "role.add", "role.remove",
@@ -254,7 +255,12 @@ export class Desktop {
           if (session.connectionId !== connectionId || (media && (!channelId || session.channelId !== channelId))) {
             throw new Error("The active channel changed.");
           }
-          return wire.rpc(kind, payload);
+          const request = wire.rpc(kind, payload);
+          // Deafening, muting and moderation close media on the server first, so the client's own
+          // close can arrive for something already gone. That is the outcome the client wanted.
+          return media && closeOperations.has(kind)
+            ? request.catch((error) => { if (!String(error?.message).startsWith("NOT_FOUND:")) throw error; return {}; })
+            : request;
         });
       }
       case "activity_request": {

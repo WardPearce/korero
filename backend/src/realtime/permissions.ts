@@ -241,6 +241,17 @@ export class Permissions {
     if (target.id === actor.id || this.effectiveRank(actor) <= this.effectiveRank(target)) fail("FORBIDDEN");
   }
 
+  /** Rank does not protect anyone from moves: anyone with `move` may move any other account, but not themselves. */
+  requireMovable(actor: Account, target: Account) {
+    if (target.id === actor.id) fail("FORBIDDEN");
+  }
+
+  /** Owners may badge anyone, themselves included. Others may badge only those ranked below them. */
+  canSetBadge(actor: Account, target: { id: string; roles: readonly Role[] }) {
+    if (actor.roles.includes(roleIds.Owner)) return true;
+    return target.id !== actor.id && this.effectiveRank(target) < this.effectiveRank(actor);
+  }
+
   /** Banning is reserved for accounts that cannot themselves ban other users. */
   canBan(actor: Account, target: { id: string; roles: readonly Role[] }) {
     return target.id !== actor.id && this.effectiveRank(target) < this.effectiveRank(actor) && !this.allowed(target, "ban");

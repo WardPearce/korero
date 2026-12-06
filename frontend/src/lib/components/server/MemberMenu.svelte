@@ -11,9 +11,9 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Activity, Ban, BellOff, BellRing, Coffee, Hand, HeadphoneOff, LogOut, Megaphone, MegaphoneOff, MessageCircle, MicOff, Shield,
-    Volume2 } from "@lucide/svelte";
+    Tag, Volume2 } from "@lucide/svelte";
   import { tick, type Snippet } from "svelte";
-  import { roleName, visibleRoles } from "#lib/roles";
+  import { roleIds, roleName, visibleRoles } from "#lib/roles";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
@@ -58,6 +58,9 @@
   const canModerate = $derived(!ownAccount && (member ? outranks(snapshot, member.role) : Boolean(snapshot?.lowerRoles?.length)));
   const shownRoles = $derived(member ? visibleRoles(snapshot?.roles, member).map((id) => roleName(snapshot?.roles, id, $_("roles.unknown"))) : []);
   const roles = $derived(canModerate && member ? snapshot?.assignableRoles ?? [] : []);
+  // Owners may badge anyone, themselves included; others only people ranked below them.
+  const canSetBadge = $derived(Boolean(snapshot?.serverPermissions.includes("manageRoles") &&
+    (snapshot.account.roles?.includes(roleIds.Owner) || canModerate)));
   const heldRoles = $derived(member?.roles ?? (member?.role ? [member.role] : []));
   const canMute = $derived(canModerate && member && channel?.canMute);
   const canGrantTalk = $derived(canModerate && member && channel?.canGrantTalk === true);
@@ -73,6 +76,10 @@
   let nameDraft = $state("");
   let nameError = $state("");
   let savingName = $state(false);
+  let badgeDialogOpen = $state(false);
+  let badgeDraft = $state("");
+  let badgeError = $state("");
+  let savingBadge = $state(false);
   const volumeLabelId = $props.id();
   let volumePreview = $state<number>();
   let volume = $derived(volumePreview ?? workspace.memberVolume(accountId));
@@ -105,6 +112,28 @@
       nameError = messageFrom(error);
     } finally {
       savingName = false;
+    }
+  }
+
+  function editBadge() {
+    badgeDraft = member?.badge ?? "";
+    badgeError = "";
+    badgeDialogOpen = true;
+  }
+
+  async function saveBadge(event: SubmitEvent) {
+    event.preventDefault();
+    if (savingBadge) return;
+    savingBadge = true;
+    badgeError = "";
+    try {
+      const response = await apiFor(workspace.serverOrigin).admin.badges.patch({ accountId, badge: badgeDraft.trim() || null });
+      if (response.error) throw requestError(response.error);
+      badgeDialogOpen = false;
+    } catch (error) {
+      badgeError = messageFrom(error);
+    } finally {
+      savingBadge = false;
     }
   }
 
@@ -187,8 +216,12 @@
       {@const connectionId = member.connectionId}
       <ContextMenu.Item onSelect={() => workspace.showConnectionInfo(connectionId)}><Activity /> {$_("member.connectionInfo")}</ContextMenu.Item>
     {/if}
-    {#if roles.length}
+    {#if canSetBadge}
       <ContextMenu.Separator />
+      <ContextMenu.Item onSelect={editBadge}><Tag /> {member?.badge ? $_("member.editBadge") : $_("member.setBadge")}</ContextMenu.Item>
+    {/if}
+    {#if roles.length}
+      {#if !canSetBadge}<ContextMenu.Separator />{/if}
       <ContextMenu.Sub>
         <ContextMenu.SubTrigger><Shield /> {$_("member.roles")}</ContextMenu.SubTrigger>
         <ContextMenu.SubContent class="max-h-(--bits-context-menu-content-available-height) overflow-y-auto">
@@ -264,6 +297,21 @@
       <div class="dialog-actions">
         <Button variant="outline" type="button" onclick={() => { nameDialogOpen = false; }}>{$_("common.cancel")}</Button>
         <Button type="submit" disabled={savingName}>{savingName ? $_("common.saving") : $_("member.saveName")}</Button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if badgeDialogOpen}
+  <Modal bind:open={badgeDialogOpen} title={$_("member.badgeTitle", { name: displayName })} description={$_("member.badgeDescription")}>
+    <form class="dialog-form" onsubmit={saveBadge}>
+      <label>{$_("member.badge")}<Input maxlength={32} bind:value={badgeDraft} /></label>
+      {#if badgeError}<p class="form-error" role="alert">{badgeError}</p>{/if}
+      <div class="dialog-actions">
+        <Button variant="outline" type="button" onclick={() => { badgeDialogOpen = false; }}>{$_("common.cancel")}</Button>
+        <Button type="submit" disabled={savingBadge || Boolean(member && (badgeDraft.trim() || null) === (member.badge ?? null))}>
+          {savingBadge ? $_("common.saving") : $_("member.saveBadge")}
+        </Button>
       </div>
     </form>
   </Modal>

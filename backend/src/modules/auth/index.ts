@@ -19,11 +19,27 @@ type Ticket = { sessionId: string; accountId: string; expiresAt: number };
 type RevokedSession = { id: string };
 
 const passwordKey = "serverPasswordHash";
+/** An Argon2id hash of the last non-empty `server.password` applied from the TOML, so only edits to it replace the saved password. */
+const configuredPasswordKey = "configuredServerPassword";
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 } as const;
 
+/** The single outstanding setup token, if one was issued and not yet redeemed. */
+function setupRow(db: Queries) {
+  return db.select().from(setup).where(eq(setup.id, 1)).get();
+}
+function unexpired(row: { expiresAt: number } | undefined): row is { expiresAt: number } {
+  return Boolean(row && row.expiresAt > Date.now());
+}
+function getSetting(db: Queries, key: string) {
+  return db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value;
+}
+function putSetting(db: Queries, key: string, value: string) {
+  db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
+}
+
 /**
- * Accounts, device identities, sessions and WebSocket tickets, the server password, first-owner setup
- * and registration. Invitations live in `auth.invitations`.
+ * Accounts, device identities, sessions and WebSocket tickets, the server password, Owner setup and
+ * recovery, and registration. Invitations live in `auth.invitations`.
  */
 export class Auth {
   private readonly identityChallenges = new IdentityChallenges();
@@ -86,7 +102,7 @@ export class Auth {
 
   private passwordHash() {
     if (this.passwordLocked) return this.environmentPasswordHash;
-    return this.db.select({ value: settings.value }).from(settings).where(eq(settings.key, passwordKey)).get()?.value;
+    return getSetting(this.db, passwordKey);
   }
 
   passwordRequired() { return Boolean(this.passwordHash()); }
@@ -107,32 +123,52 @@ export class Auth {
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
       if (hash === null) tx.delete(settings).where(eq(settings.key, passwordKey)).run();
-      else tx.insert(settings).values({ key: passwordKey, value: hash })
-        .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
+      else putSetting(tx, passwordKey, hash);
       audit(tx, actor.id, "server.password_changed", null);
     }, { behavior: "immediate" });
     return { passwordRequired: hash !== null };
   }
 
+  /**
+   * Applies `server.password` from the TOML when it differs from the value last applied, so a host
+   * can set, change or clear (`""`) the shared password, while a password saved in the app survives
+   * restarts with an unchanged TOML.
+   */
   syncConfiguredServerPassword(password: string) {
+    // Stored values from older releases may not be Argon2 hashes, so verification can throw
+    // "UnsupportedAlgorithm"; treat any failure to verify as "changed" instead of crashing.
+    const safeVerify = (value: string, hash: string | undefined) => {
+      if (!hash) return false;
+      try { return Bun.password.verifySync(value, hash); }
+      catch { return false; }
+    };
+    const applied = getSetting(this.db, configuredPasswordKey);
+    if (password ? Boolean(applied && safeVerify(password, applied)) : !applied) return;
     const previous = this.passwordHash();
-    if (previous && Bun.password.verifySync(password, previous)) return;
-    const hash = Bun.password.hashSync(password, passwordOptions);
+    const unchanged = password ? Boolean(previous && safeVerify(password, previous)) : !previous;
+    const hash = !password ? null : unchanged ? previous! : Bun.password.hashSync(password, passwordOptions);
     this.db.transaction((tx) => {
       if (this.passwordHash() !== previous) fail("CONFLICT");
-      tx.insert(settings).values({ key: passwordKey, value: hash })
-        .onConflictDoUpdate({ target: settings.key, set: { value: hash } }).run();
-      audit(tx, null, "server.password_changed", null);
+      if (!unchanged) {
+        if (hash === null) tx.delete(settings).where(eq(settings.key, passwordKey)).run();
+        else putSetting(tx, passwordKey, hash);
+        audit(tx, null, "server.password_changed", null);
+      }
+      if (hash === null) tx.delete(settings).where(eq(settings.key, configuredPasswordKey)).run();
+      else putSetting(tx, configuredPasswordKey, hash);
     }, { behavior: "immediate" });
+  }
+
+  /** An unexpired setup token, issued from the CLI, waits to restore an Owner to a server that has one. */
+  ownerRecoveryPending() {
+    return hasOwner(this.db) && unexpired(setupRow(this.db));
   }
 
   issueSetup(renew = false) {
     return this.db.transaction((tx) => {
-      if (hasOwner(tx)) {
-        if (renew) fail("CONFLICT");
-        return null;
-      }
-      if (!renew && tx.select({ id: setup.id }).from(setup).where(eq(setup.id, 1)).get()) return null;
+      // Once an Owner exists, only the host's CLI can issue a token, to recover ownership.
+      if (!renew && hasOwner(tx)) return null;
+      if (!renew && setupRow(tx)) return null;
       const token = randomToken();
       const expiresAt = Date.now() + this.config.authentication.setup_seconds * 1000;
       const fields = { digest: this.credentials.digest("setup", token), expiresAt };
@@ -143,31 +179,47 @@ export class Auth {
   }
 
   async bootstrap(client: string, token: string, name: string, device: string, identity: IdentityChallenge, password?: string) {
-    if (hasOwner(this.db)) fail("NOT_FOUND");
+    if (hasOwner(this.db) && !this.ownerRecoveryPending()) fail("NOT_FOUND");
     const hash = await this.verifyPassword(client, password);
-    const { result, created, revoked } = this.db.transaction((tx) => {
-      if (hasOwner(tx)) fail("NOT_FOUND");
+    const { result, created, revoked, demoted } = this.db.transaction((tx) => {
+      const row = setupRow(tx);
+      const recovery = hasOwner(tx);
+      if (recovery && !unexpired(row)) fail("NOT_FOUND");
       if (this.passwordHash() !== hash) fail("CONFLICT");
-      const row = tx.select().from(setup).where(eq(setup.id, 1)).get();
-      if (!row || row.expiresAt <= Date.now() || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
+      if (!unexpired(row) || !equalDigest(row.digest, this.credentials.digest("setup", token))) fail("AUTH_FAILED");
       tx.delete(setup).where(eq(setup.id, row.id)).run();
       const existing = tx.select({ accountId: accountIdentities.accountId }).from(accountIdentities)
         .where(eq(accountIdentities.publicKey, identity.publicKey)).get();
+      if (existing && isBanned(tx, existing.accountId)) fail("FORBIDDEN");
+      // Recovery assumes the previous Owners' devices are lost: they lose Owner and every session.
+      const { demoted, revoked } = recovery ? this.demoteOwners(tx, existing?.accountId) : { demoted: [], revoked: [] };
       if (existing) {
-        if (isBanned(tx, existing.accountId)) fail("FORBIDDEN");
         tx.insert(accountRoles).values({ accountId: existing.accountId, role: roleIds.Owner }).onConflictDoNothing().run();
         audit(tx, existing.accountId, "setup.consumed", existing.accountId);
-        const { credentials, revoked } = this.createSession(tx, existing.accountId, device);
-        return { created: false, result: { account: getAccount(tx, existing.accountId), ...credentials }, revoked };
+        const session = this.createSession(tx, existing.accountId, device);
+        return { created: false, demoted, revoked: [...revoked, ...session.revoked],
+          result: { account: getAccount(tx, existing.accountId), ...session.credentials } };
       }
       const result = this.createAccount(tx, name, device, roleIds.Owner, identity);
       audit(tx, result.account.id, "setup.consumed", result.account.id);
-      return { created: true, result, revoked: [] };
+      return { created: true, result, revoked, demoted };
     }, { behavior: "immediate" });
     this.notifyRevoked(revoked);
+    for (const id of demoted) this.onAccountChanged(id);
     if (created) this.onAccountCreated();
     else this.onAccountChanged(result.account.id);
     return result;
+  }
+
+  /** Removes Owner from every Owner account except `keep`, and revokes their sessions. */
+  private demoteOwners(tx: Queries, keep?: string) {
+    const demoted = tx.select({ accountId: accountRoles.accountId }).from(accountRoles)
+      .where(eq(accountRoles.role, roleIds.Owner)).all().map(({ accountId }) => accountId).filter((id) => id !== keep);
+    if (!demoted.length) return { demoted, revoked: [] };
+    tx.delete(accountRoles).where(and(eq(accountRoles.role, roleIds.Owner), inArray(accountRoles.accountId, demoted))).run();
+    const revoked = this.markRevoked(tx, inArray(sessions.accountId, demoted));
+    for (const id of demoted) audit(tx, null, "setup.owner_demoted", id);
+    return { demoted, revoked };
   }
 
   async register(client: string, name: string, device: string, identity: IdentityChallenge, invitation?: string, password?: string) {
@@ -192,7 +244,7 @@ export class Auth {
         invitationId = row.id;
         if (row.usesLeft !== null) tx.update(invitations).set({ usesLeft: row.usesLeft - 1 }).where(eq(invitations.id, row.id)).run();
       }
-      const role = tx.select({ value: settings.value }).from(settings).where(eq(settings.key, DEFAULT_ROLE_KEY)).get()?.value ?? INITIAL_ROLE;
+      const role = getSetting(tx, DEFAULT_ROLE_KEY) ?? INITIAL_ROLE;
       const result = this.createAccount(tx, name, device, role, identity, invitationId !== null);
       if (invitationId !== null) {
         tx.insert(invitationRedemptions).values({ accountId: result.account.id, invitationId, redeemedAt: Date.now() }).run();

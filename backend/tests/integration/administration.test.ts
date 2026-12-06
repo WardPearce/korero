@@ -218,7 +218,7 @@ test("identity enrollment, role hierarchy, and server administration are enforce
     expect((await server.fail(accountRoles, { accountId: owner.account.id, role: roleIds.Member }, alice.accessToken, "POST")).status).toBe(403);
     const accounts = await server.call("/api/v1/admin/accounts", undefined, alice.accessToken);
     expect(accounts.payload).toMatchObject({ accounts: expect.arrayContaining([{ id: owner.account.id,
-      displayName: "Operator", role: roleIds.Owner, roles: [roleIds.Owner, roleIds.Member], badge: null, editable: false, bannable: false, banned: false, bannedUntil: null }]) });
+      displayName: "Operator", role: roleIds.Owner, roles: [roleIds.Owner, roleIds.Member], badge: null, editable: false, badgeEditable: false, bannable: false, banned: false, bannedUntil: null }]) });
 
     const configPath = "/api/v1/admin/configuration";
     const file = join(server.directory, "server.toml");
@@ -259,6 +259,10 @@ test("the server counts unique accounts and shares badges from authorized accoun
     const target = { accountId: member.account.id, badge: "  Event host  " };
     expect((await server.fail(badges, { ...target, accountId: admin.account.id }, member.accessToken, "PATCH")).status).toBe(403);
     expect((await server.fail(badges, { ...target, accountId: owner.account.id }, admin.accessToken, "PATCH")).status).toBe(403);
+    expect((await server.fail(badges, { ...target, accountId: admin.account.id }, admin.accessToken, "PATCH")).status).toBe(403);
+    // The Owner outranks everyone, so they may badge themselves.
+    expect((await server.call(badges, { accountId: owner.account.id, badge: "Founder" }, owner.accessToken, "PATCH")).payload).toEqual({ badge: "Founder" });
+    expect((await server.call(badges, { accountId: owner.account.id, badge: null }, owner.accessToken, "PATCH")).payload).toEqual({ badge: null });
     expect((await server.fail(badges, { ...target, badge: "\n" }, admin.accessToken, "PATCH")).status).toBe(400);
     expect((await server.call(badges, target, admin.accessToken, "PATCH")).payload).toEqual({ badge: "Event host" });
 

@@ -34,6 +34,7 @@
   "type": "module",
   "packageManager": "bun@1.4.5",
   "overrides": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "tar": "^8.1.3"
   }
 }
