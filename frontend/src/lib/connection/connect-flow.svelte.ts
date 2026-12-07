@@ -5,7 +5,6 @@ import { certificateApproval, inspectServer, trustServer, type CertificateContac
 import { authenticateIdentity, identityError } from "#lib/identity/identity";
 import type { AccountProfile } from "#lib/identity/account-profile.svelte";
 import { preferences, savePassword, type SavedServer } from "#lib/preferences";
-import { playUiSound } from "#lib/ui-sounds";
 import { t } from "#lib/i18n";
 
 export type ServerTarget = { origin: string; info: ServerInfo };
@@ -30,7 +29,6 @@ export interface ConnectFlowHost {
   /** Opens the channel list, once a server is connected. */
   showChannels(): void;
   beginSession(origin: string, info: ServerInfo): Promise<void>;
-  online(origin: string): boolean;
   reportError(message: string): void;
 }
 
@@ -288,7 +286,6 @@ export class ConnectFlow {
     } catch (error) {
       this.host.reportError(messageFrom(error));
     }
-    if (this.host.online(target.origin)) playUiSound("connect");
     if (!profile.hostedAccount && password && password !== this.savedServerPassword) {
       await savePassword(target.origin, target.info.serverId, password).catch(() => {
         this.host.reportError(t("app.passwordSaveError"));

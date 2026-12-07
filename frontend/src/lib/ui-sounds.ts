@@ -200,6 +200,18 @@ function loadVoices() {
   return voicesReady;
 }
 
+/**
+ * Builds the synths ahead of the first cue. Only for the desktop app, where audio may start without a gesture: in a
+ * browser, Tone's start would wait for one and release a backlog of stale cues when it came.
+ *
+ * Without this, the first cue pays for loading Tone, starting its audio context and rendering the reverb. On the
+ * desktop that first cue is usually joining a voice channel, so all of that lands while the voice's own audio context
+ * and microphone are opening, and the cue is lost; later joins find everything warm and play fine.
+ */
+export function warmUpUiSounds() {
+  void loadVoices().catch(() => {});
+}
+
 /** How long a cue's own synths live after its last note ends, so their release tails can finish. */
 const customTailSeconds = 2.5;
 

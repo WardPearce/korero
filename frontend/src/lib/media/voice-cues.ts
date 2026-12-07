@@ -8,9 +8,25 @@ export class VoiceCues {
   /** The AFK state this device just asked for, so the snapshot that confirms it doesn't cue a second time. */
   requestedAfk: boolean | undefined;
 
-  announce(before: VoiceState, after: VoiceState, joining: boolean) {
+  announce(origin: string, before: VoiceState, after: VoiceState, joining: boolean) {
     announceOwnChanges(before, after, joining);
+    this.announceRejoin(origin, before, after);
     this.announceRoomChanges(before.snapshot, after.snapshot);
+  }
+
+  /** Servers this app has been online with, so a retry while first connecting never sounds like a rejoin. */
+  private readonly connected = new Set<string>();
+
+  /**
+   * Connecting to a server is silent; only voice makes a sound. After a drop the desktop app reconnects by itself and
+   * puts you back in your channel, and that snapshot arrives whole, so the channel cue can't see the join: cue it here.
+   * Opening the app often retries its first connection (the network isn't up yet), and that is not a rejoin.
+   */
+  private announceRejoin(origin: string, before: VoiceState, after: VoiceState) {
+    if (after.phase !== "online") return;
+    const rejoined = before.phase === "reconnecting" && this.connected.has(origin) && Boolean(after.snapshot?.channelId);
+    this.connected.add(origin);
+    if (rejoined) playUiSound("connect");
   }
 
   /**
@@ -80,11 +96,6 @@ export class VoiceCues {
 function announceOwnChanges(before: VoiceState, after: VoiceState, joining: boolean) {
   if (before.phase === "online" && after.phase !== "online") {
     playUiSound("disconnect");
-    return;
-  }
-  // The desktop app reconnects by itself after a drop; a manual connect plays its cue when it finishes.
-  if (before.phase === "reconnecting" && after.phase === "online") {
-    playUiSound("connect");
     return;
   }
   const was = before.snapshot;
