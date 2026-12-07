@@ -14,11 +14,12 @@ export interface Config {
     tlsFingerprint?: string;
     caCertificates?: string;
   };
-  channels: { command: string; voice: string; voicePassword?: string };
+  /** Channel to join on start; without one the bot joins the first channel it may join. */
+  channel: { preferred?: string; password?: string };
   commands: {
     prefix: string;
     allowedAccountIds: ReadonlySet<string>;
-    /** Lets every member who can chat in the command channel control playback. */
+    /** Lets every member who can chat in the bot's channel control playback. */
     allowEveryone: boolean;
   };
   tools: { ytDlp: string; ffmpeg: string; ffprobe: string; deno: string; cookiesFile?: string };
@@ -80,7 +81,8 @@ function boolean(env: Environment, name: string, fallback: boolean) {
 }
 
 function channelId(env: Environment, name: string) {
-  const value = required(env, name);
+  const value = text(env, name);
+  if (value === undefined) return undefined;
   if (!uuid.test(value)) throw new ConfigError(`${name} must be a channel UUID.`);
   return value.toLowerCase();
 }
@@ -113,6 +115,11 @@ export function loadConfig(env: Environment = process.env, read = (path: string)
   const format = (text(env, "LOG_FORMAT") ?? "text").toLowerCase();
   if (format !== "text" && format !== "json") throw new ConfigError("LOG_FORMAT must be text or json.");
 
+  for (const name of ["KORERO_COMMAND_CHANNEL_ID", "KORERO_VOICE_CHANNEL_ID", "KORERO_VOICE_CHANNEL_PASSWORD"]) {
+    if (text(env, name)) {
+      throw new ConfigError(`${name} is no longer used: the bot takes commands in the channel it is in. Use KORERO_CHANNEL_ID (optional) to choose that channel.`);
+    }
+  }
   return {
     korero: {
       origin,
@@ -124,10 +131,9 @@ export function loadConfig(env: Environment = process.env, read = (path: string)
       tlsFingerprint: fingerprint ? normalizeFingerprint(fingerprint) : undefined,
       caCertificates: caFile ? read(caFile) : undefined,
     },
-    channels: {
-      command: channelId(env, "KORERO_COMMAND_CHANNEL_ID"),
-      voice: channelId(env, "KORERO_VOICE_CHANNEL_ID"),
-      voicePassword: secret(env, "KORERO_VOICE_CHANNEL_PASSWORD", read),
+    channel: {
+      preferred: channelId(env, "KORERO_CHANNEL_ID"),
+      password: secret(env, "KORERO_CHANNEL_PASSWORD", read),
     },
     commands: {
       prefix,
@@ -146,7 +152,7 @@ export function loadConfig(env: Environment = process.env, read = (path: string)
       maxTrackDurationSeconds: integer(env, "MAX_TRACK_DURATION_SECONDS", 7200, 10, 86_400),
       defaultVolume: integer(env, "DEFAULT_VOLUME", 50, 0, 100),
       maxPlaylistItems: integer(env, "MAX_PLAYLIST_ITEMS", 25, 0, 200),
-      idleDisconnectSeconds: integer(env, "IDLE_DISCONNECT_SECONDS", 300, 0, 86_400),
+      idleDisconnectSeconds: integer(env, "IDLE_DISCONNECT_SECONDS", 0, 0, 86_400),
       bufferMs: integer(env, "AUDIO_BUFFER_MS", 3000, 200, 30_000),
     },
     limits: {

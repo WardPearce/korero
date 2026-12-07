@@ -11,18 +11,22 @@ export interface ConnectionSettings {
   deviceName: string;
   invitation?: string;
   serverPassword?: string;
-  commandChannelId: string;
-  voiceChannelId: string;
-  voicePassword?: string;
+  /** Channel to join first; when absent or unavailable, the first channel the bot can join. */
+  preferredChannelId?: string;
+  preferredChannelPassword?: string;
+  /** A problem found outside the SDK's errors that retrying cannot fix, such as a changed server certificate. */
+  fatalError?: () => Error | undefined;
 }
 
 export interface ConnectionEvents {
   online: [Snapshot];
   offline: [string];
-  /** A live message in the command channel from someone other than the bot. */
+  /** A live message in the bot's channel from someone other than the bot. */
   command: [ChannelMessage];
   /** The channel this connection is joined to changed, including moves by moderators. */
   channel: [string | null];
+  /** Reconnecting hit a problem retrying cannot fix; the bot should stop. */
+  fatal: [Error];
 }
 
 type ClientFactory = (origin: string, options: SessionOptions) => KoreroClient;
@@ -50,11 +54,27 @@ function registrationProblem(error: unknown) {
 }
 
 /**
+ * The channels to try, in order: the preferred one, then every channel in the server's display order that the bot
+ * may join (the snapshot lists only those) and that has no password, unless it is the preferred one with its password.
+ */
+export function channelCandidates(snapshot: Snapshot, preferredId?: string, preferredPassword?: string) {
+  const preferred = preferredId ? snapshot.channels.find(({ id }) => id === preferredId) : undefined;
+  const usable = (channel: Snapshot["channels"][number]) =>
+    !channel.passwordRequired || (channel.id === preferredId && Boolean(preferredPassword));
+  return [...(preferred && usable(preferred) ? [preferred] : []),
+    ...snapshot.channels.filter((channel) => channel !== preferred && usable(channel))];
+}
+
+/**
  * One signed-in connection to the Korero server that survives drops.
  *
+ * The bot lives in one channel at a time, its home: it joins the preferred or first accessible channel on start,
+ * takes commands from that channel's chat and follows it, so it still hears commands after leaving voice. A moderator
+ * moving the bot makes the new channel its home.
+ *
  * The SDK client is single-use: once its socket closes it cannot reconnect. This class replaces it with a fresh client,
- * logs in again with the same identity, re-follows the command channel and, if the bot was in voice, rejoins.
- * Only one client exists at a time, so there is never more than one connection or audio producer.
+ * logs in again with the same identity and rejoins its home channel. Only one client exists at a time, so there is
+ * never more than one connection or audio producer.
  */
 export class KoreroConnection extends EventEmitter<ConnectionEvents> {
   private readonly settings: ConnectionSettings;
@@ -69,8 +89,12 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private online = false;
-  private wantVoice = false;
+  private wantVoice = true;
   private joinedChannel: string | null = null;
+  /** The channel the bot belongs to and takes commands from, kept across leaves and reconnects. */
+  private home: string | null = null;
+  /** The channel whose chat the current client follows; following belongs to a connection, so it resets with each one. */
+  private following: string | null = null;
 
   constructor(settings: ConnectionSettings, identity: IdentityRecord, adapter: SendOnlyMediaAdapter, options: SessionOptions, logger: Logger,
     factory: ClientFactory = (origin, sessionOptions) => new KoreroClient(origin, sessionOptions)) {
@@ -87,10 +111,11 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
   get snapshot() { return this.online ? this.client?.state.snapshot ?? null : null; }
   get accountId() { return this.snapshot?.account.id; }
   get channelId() { return this.joinedChannel; }
-  get inVoice() { return this.joinedChannel === this.settings.voiceChannelId; }
+  get inVoice() { return this.joinedChannel !== null; }
   get wantsVoice() { return this.wantVoice; }
+  get homeChannelId() { return this.home; }
 
-  channelName(id: string) {
+  channelName(id: string | null = this.home) {
     return this.snapshot?.channels.find((channel) => channel.id === id)?.name ?? "the voice channel";
   }
 
@@ -103,8 +128,9 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
           this.backoff.reset();
           resolve();
         }, (error: unknown) => {
-          if (isFatal(error)) {
-            reject(error);
+          const fatal = this.settings.fatalError?.();
+          if (fatal || isFatal(error)) {
+            reject(fatal ?? error);
             return;
           }
           const delay = this.backoff.next();
@@ -119,8 +145,9 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
   private async connect() {
     const client = this.factory(this.settings.origin, { ...this.options, media: this.adapter });
     this.client = client;
+    this.following = null;
     client.on("messageCreate", (message) => {
-      if (client !== this.client || message.channel.id !== this.settings.commandChannelId) return;
+      if (client !== this.client || !this.home || message.channel.id !== this.home) return;
       if (message.senderId === client.state.snapshot?.account.id) return;
       this.emit("command", message);
     });
@@ -130,15 +157,15 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
       if (this.stopped || client !== this.client) throw new Error("Stopped while connecting.");
       const snapshot = client.state.snapshot!;
       await this.identity.remember(snapshot.account.id, this.settings.origin);
-      await client.channel(this.settings.commandChannelId).follow().catch((error: unknown) => {
-        // Following needs canChat; the joined channel's chat is delivered regardless.
-        this.logger.warn("Could not follow the command channel", { error: errorMessage(error) });
-      });
       this.online = true;
       this.joinedChannel = snapshot.channelId;
       this.logger.info("Connected to Korero", { accountId: snapshot.account.id, displayName: snapshot.account.displayName });
       this.emit("online", snapshot);
-      if (this.wantVoice) await this.join().catch((error: unknown) => this.logger.warn("Could not rejoin voice", { error: errorMessage(error) }));
+      if (this.wantVoice) {
+        await this.join().catch((error: unknown) => this.logger.warn("Could not join a channel", { error: errorMessage(error) }));
+      } else if (this.home) {
+        await this.follow(this.home);
+      }
     } catch (error) {
       if (client === this.client) this.client = undefined;
       await client.disconnect().catch(() => {});
@@ -175,6 +202,7 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
       const channelId = state.snapshot.channelId;
       if (channelId !== this.joinedChannel) {
         this.joinedChannel = channelId;
+        if (channelId && (channelId !== this.home || channelId !== this.following)) this.setHome(channelId);
         this.emit("channel", channelId);
       }
       return;
@@ -196,26 +224,67 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
     const delay = this.backoff.next();
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => {
-      void this.start().catch((error: unknown) => this.logger.error("Giving up reconnecting", { error: errorMessage(error) }));
+      void this.start().catch((error: unknown) => {
+        this.logger.error("Giving up reconnecting", { error: errorMessage(error) });
+        this.emit("fatal", error instanceof Error ? error : new Error(errorMessage(error)));
+      });
     }, delay);
   }
 
-  /** Joins the configured voice channel and keeps rejoining it after reconnects until `leave`. */
+  /** Makes a channel the bot's home and follows its chat, so commands keep arriving even when not joined. */
+  private setHome(channelId: string) {
+    this.home = channelId;
+    this.logger.info("Listening for commands", { channelId, channel: this.channelName(channelId) });
+    void this.follow(channelId);
+  }
+
+  private async follow(channelId: string) {
+    this.following = channelId;
+    await this.client?.channel(channelId).follow().catch((error: unknown) => {
+      if (this.following === channelId) this.following = null;
+      // Following needs the text permission; the joined channel's chat is delivered regardless.
+      this.logger.warn("Could not follow the channel's chat", { error: errorMessage(error) });
+    });
+  }
+
+  /**
+   * Joins the home channel, or on first start the preferred or first accessible channel, and keeps rejoining
+   * after reconnects until `leave`. If the home channel has gone, it falls back to the first accessible one.
+   */
   async join() {
     this.wantVoice = true;
     const client = this.client;
-    if (!client || !this.online) throw new Error("The bot is not connected to the server right now.");
-    if (client.channelId === this.settings.voiceChannelId) return;
-    await client.channel(this.settings.voiceChannelId).join(this.settings.voicePassword);
+    const snapshot = this.snapshot;
+    if (!client || !snapshot) throw new Error("The bot is not connected to the server right now.");
+    if (client.channelId) return;
+    const { preferredChannelId, preferredChannelPassword } = this.settings;
+    const candidates = channelCandidates(snapshot, this.home ?? preferredChannelId,
+      this.home && this.home !== preferredChannelId ? undefined : preferredChannelPassword);
+    if (!candidates.length) throw new Error("There is no channel I'm allowed to join.");
+    let lastError: unknown;
+    for (const channel of candidates) {
+      const password = channel.id === preferredChannelId ? preferredChannelPassword : undefined;
+      try {
+        await client.channel(channel.id).join(password);
+        this.logger.info("Joined a channel", { channelId: channel.id, channel: channel.name });
+        return;
+      } catch (error) {
+        if (client !== this.client) throw error;
+        lastError = error;
+        this.logger.debug("Could not join a channel; trying the next", { channel: channel.name, error: errorMessage(error) });
+      }
+    }
+    throw new Error(`I couldn't join any channel (${errorMessage(lastError)}).`);
   }
 
+  /** Leaves voice but stays in the channel's chat, so it can be called back with a command. */
   async leave() {
     this.wantVoice = false;
     const client = this.client;
     if (client && this.online && client.channelId) await client.leaveChannel();
   }
 
-  /** Posts to the command channel. Drops the message if offline: stale notices are worse than none. */
+  /** Posts to the bot's channel. Drops the message if offline: stale notices are worse than none. */
   send(text: string) {
     const client = this.client;
     if (!client || !this.online) {
@@ -223,7 +292,11 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
       return;
     }
     const body = text.length > maxMessageLength ? `${text.slice(0, maxMessageLength - 1)}…` : text;
-    client.channel(this.settings.commandChannelId).send(body)
+    if (!this.home) {
+      this.logger.debug("Dropped a chat message: not in a channel yet");
+      return;
+    }
+    client.channel(this.home).send(body)
       .catch((error: unknown) => this.logger.warn("Could not send a chat message", { error: errorMessage(error) }));
   }
 

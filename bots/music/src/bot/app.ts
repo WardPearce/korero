@@ -10,6 +10,7 @@ import { KoreroConnection } from "./client.ts";
 import { CommandRouter } from "./commands.ts";
 import type { IdentityRecord } from "./identity.ts";
 import { Authorizer } from "./permissions.ts";
+import { KnownServers } from "./known-servers.ts";
 import { createTransport } from "./transport.ts";
 
 const blockReasons: Record<SpeakBlock, string> = {
@@ -20,7 +21,7 @@ const blockReasons: Record<SpeakBlock, string> = {
   afk: "I've been marked AFK",
   talkPower: "I don't have enough talk power for this channel (ask a moderator to grant talk or lower the channel's needed talk power)",
   notMember: "I'm not in the channel yet",
-  otherChannel: "I'm not in my configured voice channel",
+  otherChannel: "I'm not allowed to play in this channel",
 };
 
 /** Posts bot notices, dropping repeats and capping bursts so a failing queue cannot flood the channel. */
@@ -60,20 +61,23 @@ export class MusicBot {
   private idleTimer?: ReturnType<typeof setTimeout>;
   private lastBlock: SpeakBlock | null = null;
   private lastError: string | null = null;
+  private lastChannel: string | null = null;
 
   constructor(config: Config, identity: IdentityRecord, logger: Logger) {
     this.config = config;
     this.logger = logger;
     const output = new AudioOutput();
-    this.adapter = new SendOnlyMediaAdapter(output, logger.child("voice"), {
-      status: (status) => this.onVoiceStatus(status),
-      allowChannel: (channelId) => channelId === config.channels.voice,
+    this.adapter = new SendOnlyMediaAdapter(output, logger.child("voice"), { status: (status) => this.onVoiceStatus(status) });
+    const knownServers = config.korero.tlsFingerprint || config.korero.caCertificates ? undefined : new KnownServers(config.dataDir);
+    const transport = createTransport({ fingerprint: config.korero.tlsFingerprint, ca: config.korero.caCertificates }, knownServers, {
+      trustedNew: (server, fingerprint) => logger.warn("Trusting the server's self-signed TLS certificate on first use. " +
+        "Compare this fingerprint with the server's before relying on the connection", { server, fingerprint, file: knownServers?.file }),
     });
-    const transport = createTransport({ fingerprint: config.korero.tlsFingerprint, ca: config.korero.caCertificates });
     this.connection = new KoreroConnection({
       origin: config.korero.origin, displayName: config.korero.displayName, deviceName: config.korero.deviceName,
       invitation: config.korero.invitation, serverPassword: config.korero.serverPassword,
-      commandChannelId: config.channels.command, voiceChannelId: config.channels.voice, voicePassword: config.channels.voicePassword,
+      preferredChannelId: config.channel.preferred, preferredChannelPassword: config.channel.password,
+      fatalError: () => knownServers?.mismatch,
     }, identity, this.adapter, { transport }, logger.child("korero"));
     this.announcer = new Announcer((text) => this.connection.send(text));
     const extractor = new YoutubeExtractor({
@@ -123,18 +127,18 @@ export class MusicBot {
 
   private describeVoice() {
     const status = this.adapter.status;
-    const name = this.connection.channelName(this.config.channels.voice);
+    const name = this.connection.channelName();
     if (!this.connection.isOnline) return "I'm reconnecting to the server.";
-    if (!this.connection.inVoice) return `I'm not in ${name}.`;
+    if (!this.connection.inVoice) return `I'm not in ${name} right now; use ${this.config.commands.prefix}join.`;
     if (status.blocked && status.blocked !== "notMember") return `In ${name}, but I can't speak: ${blockReasons[status.blocked]}.`;
     if (status.error) return `In ${name}; the voice connection is recovering (${status.error}).`;
     return status.publishing ? `In ${name}.` : `Connecting audio in ${name}…`;
   }
 
   private onVoiceStatus(status: VoiceStatus) {
-    const ready = status.publishing && status.channelId === this.config.channels.voice && this.connection.inVoice;
+    const ready = status.publishing && status.channelId !== null && status.channelId === this.connection.channelId;
     this.controller.setVoiceReady(ready);
-    if (status.channelId !== this.config.channels.voice) return;
+    if (status.channelId === null) return;
     if (status.blocked !== this.lastBlock) {
       const previous = this.lastBlock;
       this.lastBlock = status.blocked;
@@ -151,32 +155,34 @@ export class MusicBot {
     }
   }
 
+  /**
+   * The bot plays wherever it is. Moved by a moderator, it carries on (and takes commands) in the new channel.
+   * Dropped from its channel while it should be in one, it tries to rejoin, falling back to the first accessible one.
+   */
   private onChannel(channelId: string | null) {
-    const voice = this.config.channels.voice;
-    if (channelId === voice) {
+    this.controller.setVoiceReady(false);
+    this.lastBlock = null;
+    if (channelId) {
       this.voiceRetry.reset();
       clearTimeout(this.voiceRetryTimer);
+      const moved = this.lastChannel !== null && this.lastChannel !== channelId;
+      this.lastChannel = channelId;
+      if (moved) {
+        this.announcer.forget();
+        this.announcer.announce(`I'm now in ${this.connection.channelName(channelId)}${this.controller.active ? "; the music continues here" : ""}.`);
+      }
       return;
     }
-    this.controller.setVoiceReady(false);
-    if (!this.connection.isOnline || !this.connection.wantsVoice) return;
-    if (channelId) {
-      // A moderator moved the bot. Don't fight the move or play into another channel; wait for !join.
-      this.connection.leave().catch(() => {});
-      this.announcer.announce(`I was moved out of ${this.connection.channelName(voice)}, so playback is on hold. Use ${this.config.commands.prefix}join to bring me back.`);
-      return;
-    }
-    this.scheduleVoiceRetry();
+    if (this.connection.isOnline && this.connection.wantsVoice) this.scheduleVoiceRetry();
   }
 
-  /** The voice channel went away underneath us (removed from it, or it became inaccessible); try again with backoff. */
+  /** The bot lost its channel (removed from it, or it became inaccessible); try again with backoff. */
   private scheduleVoiceRetry() {
     clearTimeout(this.voiceRetryTimer);
-    if (!this.controller.active) return;
     const delay = this.voiceRetry.next();
-    this.logger.info("Voice channel unavailable; will retry", { retryInSeconds: Math.round(delay / 1000) });
+    this.logger.info("Not in a channel; will try to rejoin", { retryInSeconds: Math.round(delay / 1000) });
     this.voiceRetryTimer = setTimeout(() => {
-      if (!this.connection.isOnline || this.connection.inVoice || !this.controller.active) return;
+      if (!this.connection.isOnline || this.connection.inVoice || !this.connection.wantsVoice) return;
       this.connection.join().catch((error: unknown) => {
         this.logger.warn("Rejoining voice failed", { error: errorMessage(error) });
         this.scheduleVoiceRetry();

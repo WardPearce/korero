@@ -32,7 +32,7 @@ Now playing: Never Gonna Give You Up — uploaded by Rick Astley [3:33] (request
  chat: !play <link or words>
         │
         ▼
- KoreroConnection ── korero-chat SDK: login, follow command channel, join voice, reconnect
+ KoreroConnection ── korero-chat SDK: login, join its channel, follow that chat, reconnect
         │
         ▼
  CommandRouter ── parsing, allow-list, rate limits
@@ -120,15 +120,23 @@ docker compose logs -f music-bot
 ```
 
 The compose file uses the published image [`wardpearce/korero-music-bot`](https://hub.docker.com/r/wardpearce/korero-music-bot)
-(`linux/amd64` and `linux/arm64`; tagged with each Kōrero release and `latest`). To build it yourself, uncomment
+(`linux/amd64` and `linux/arm64`; `latest` follows `main`, and every build is also tagged `sha-<commit>`). To build it yourself, uncomment
 `build: .` in `compose.yml` and run `docker compose up -d --build`, or `docker build -t korero-music-bot bots/music`.
 
 The image (Debian trixie slim, Node 24) contains the bot, yt-dlp and yt-dlp-ejs in a pinned virtualenv, Deno,
 FFmpeg and tini. It runs as the unprivileged `node` user with a read-only root filesystem; everything it writes goes
 to the `/data` volume. Back that volume up: it holds the bot's account key.
 
-To find channel IDs, open the channel in Kōrero and copy its ID from the channel settings, or ask an admin to read
-them from the server's admin tools. The voice channel and the command channel may be the same channel.
+### Which channel the bot uses
+
+On start the bot joins a channel and listens for commands in **that channel's chat**; it plays music there too.
+Without `KORERO_CHANNEL_ID` it joins the first channel, in the server's order, that it may join without a password
+(normally the Lobby). Set `KORERO_CHANNEL_ID` (and `KORERO_CHANNEL_PASSWORD` if needed) to choose one; if that channel
+is unavailable it falls back to the first accessible one.
+
+The channel the bot is in is its home. If a moderator moves it, the new channel becomes its home: the music carries on
+there and commands are taken from that chat. `!leave` takes it out of voice, but it keeps following the channel's
+chat, so `!join` or `!play` there brings it back. After a reconnect it rejoins its home channel.
 
 ## Running without Docker
 
@@ -167,34 +175,35 @@ Give the bot's account (or a role it holds):
 
 | Where | Permission | Why |
 | --- | --- | --- |
-| Voice channel | `join` | Join the channel (and its password in `KORERO_VOICE_CHANNEL_PASSWORD`, if it has one) |
-| Voice channel | `speak`, and talk power ≥ the channel's needed talk power | Publish audio |
-| Command channel | `text` (shown as `canChat`) | Read commands and reply without joining that channel |
+| Its channel | `join` | Join the channel (a password-protected one only via `KORERO_CHANNEL_ID` + `KORERO_CHANNEL_PASSWORD`) |
+| Its channel | `speak`, and talk power ≥ the channel's needed talk power | Publish audio |
+| Its channel | `text` | Read commands and reply, including after `!leave` |
 
-If the bot can't speak, it says why in the command channel: muted or deafened by a moderator, marked AFK, or not
-enough talk power. It holds the current track until it can speak again. A moderator who moves the bot elsewhere
-puts playback on hold; `!join` brings it back. The bot never publishes into a channel other than its configured one.
+The bot joins the first channel where it has `join`, so to keep it out of some channels, deny `join` there or set
+`KORERO_CHANNEL_ID`. If the bot can't speak, it says why in its channel: muted or deafened by a moderator, marked AFK,
+or not enough talk power. It holds the current track until it can speak again.
 
 ## Configuration
 
 All settings are environment variables; see [`.env.example`](.env.example) for the full annotated list.
-`KORERO_PRIVATE_KEY`, `KORERO_INVITATION`, `KORERO_SERVER_PASSWORD` and `KORERO_VOICE_CHANNEL_PASSWORD` can be read
+`KORERO_PRIVATE_KEY`, `KORERO_INVITATION`, `KORERO_SERVER_PASSWORD` and `KORERO_CHANNEL_PASSWORD` can be read
 from files with a `_FILE` suffix.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KORERO_SERVER_URL` | — | Server address; port defaults to 8443 |
-| `KORERO_TLS_FINGERPRINT` | — | `sha256/…` SPKI pin for self-signed servers (from server info) |
+| `KORERO_TLS_FINGERPRINT` | trust on first use | `sha256/…` SPKI pin for self-signed servers (from server info); see [TLS](#tls-certificates) |
 | `KORERO_CA_FILE` | — | Extra CA certificates (PEM) to trust |
-| `KORERO_COMMAND_CHANNEL_ID`, `KORERO_VOICE_CHANNEL_ID` | — | Channel UUIDs |
+| `KORERO_CHANNEL_ID` | first accessible | Channel to join on start (UUID); commands come from its chat |
+| `KORERO_CHANNEL_PASSWORD` | — | Password for that channel, if it has one |
 | `BOT_PREFIX` | `!` | Command prefix, 1–5 characters |
 | `BOT_ALLOWED_ACCOUNT_IDS` | empty | Accounts allowed to control playback |
-| `BOT_ALLOW_EVERYONE` | `false` | Let anyone who can chat in the command channel control playback |
+| `BOT_ALLOW_EVERYONE` | `false` | Let anyone who can chat in the bot's channel control playback |
 | `MAX_QUEUE_SIZE` | `50` | Waiting tracks |
 | `MAX_TRACK_DURATION_SECONDS` | `7200` | Longer tracks are refused |
 | `DEFAULT_VOLUME` | `50` | 0–100, on a perceptual (squared) curve |
 | `MAX_PLAYLIST_ITEMS` | `25` | Tracks taken from one playlist link; `0` disables playlists |
-| `IDLE_DISCONNECT_SECONDS` | `300` | Leave voice after this long idle; `0` stays |
+| `IDLE_DISCONNECT_SECONDS` | `0` | Leave voice after this long idle; `0` stays |
 | `EXTRACT_PER_MINUTE` | `6` | `play` requests per account per minute |
 | `EXTRACT_CONCURRENCY` | `2` | yt-dlp metadata processes at once |
 | `COMMANDS_PER_MINUTE` | `30` | Commands of any kind per account per minute |
@@ -204,7 +213,10 @@ from files with a `_FILE` suffix.
 **Access control.** With `BOT_ALLOWED_ACCOUNT_IDS` empty and `BOT_ALLOW_EVERYONE` unset, the bot answers read-only
 commands (`help`, `queue`, `nowplaying`, `whoami`) but refuses playback control; the startup log says so.
 Members can run `!whoami` to get the ID to add. Turning on `BOT_ALLOW_EVERYONE` is an explicit decision to let
-anyone who can post in the command channel control the music.
+anyone who can post in the bot's channel control the music.
+
+The earlier `KORERO_COMMAND_CHANNEL_ID` and `KORERO_VOICE_CHANNEL_ID` settings are gone; the bot refuses to start
+if they are set, so an old `.env` doesn't silently behave differently.
 
 ## Commands
 
@@ -221,11 +233,11 @@ anyone who can post in the command channel control the music.
 | `!loop off\|track\|queue` | Allowed | Looping mode |
 | `!remove <position>` | Allowed | Remove a queued track |
 | `!clear` | Allowed | Clear the queued tracks, keeping the current one |
-| `!join` / `!leave` | Allowed | Join the voice channel / stop, clear and leave |
+| `!join` / `!leave` | Allowed | Rejoin voice in its channel / stop, clear and leave voice (it keeps listening to the chat) |
 | `!whoami` | Anyone | Your account ID |
 | `!help` | Anyone | Commands you can use |
 
-The bot only reads messages in the command channel, ignores its own messages and anything not starting with the
+The bot only reads messages in its own channel, ignores its own messages and anything not starting with the
 prefix, and posts compact replies. Notices such as "Now playing" are de-duplicated and rate-limited.
 
 ## Updating yt-dlp and EJS
@@ -257,12 +269,14 @@ versions at startup.
 | Symptom | Likely cause and fix |
 | --- | --- |
 | `Configuration error: …` at startup | A required variable is missing or invalid; the message names it |
-| `Could not connect … certificate` / TLS errors | Self-signed server: set `KORERO_TLS_FINGERPRINT` to the server's `sha256/…` pin, or `KORERO_CA_FILE` |
+| `The TLS key of … changed since the bot first trusted it` | The server's certificate key changed. If it was regenerated on purpose (for example after wiping its data), delete `known-servers.json` from the data directory or set `KORERO_TLS_FINGERPRINT`; otherwise investigate before reconnecting |
+| `Could not connect … certificate` / TLS errors | A pin or `KORERO_CA_FILE` that doesn't match the server; check the values |
 | `The server's TLS key does not match` | The pin is wrong or the server's key changed; update the pin |
 | `Registration needs a valid, unused invitation` | Set `KORERO_INVITATION` for the first start |
 | `The server password is wrong or missing` | Set `KORERO_SERVER_PASSWORD` |
 | `This server does not allow new accounts` | Registration is disabled: get an invitation, or use an existing key |
-| Bot is online but ignores commands | Check the prefix, that you post in `KORERO_COMMAND_CHANNEL_ID`, and the startup log's access line. Use `!whoami` and add your ID to `BOT_ALLOWED_ACCOUNT_IDS` |
+| Bot is online but ignores commands | Post in the chat of the channel the bot is in (the log line `Listening for commands` names it) and check the prefix and the startup log's access line. Use `!whoami` and add your ID to `BOT_ALLOWED_ACCOUNT_IDS` |
+| `I couldn't join any channel` | The bot lacks `join` on every channel without a password; grant it, or set `KORERO_CHANNEL_ID` and `KORERO_CHANNEL_PASSWORD` |
 | `I can't play audio: …` | The bot is muted, deafened, AFK or lacks talk power in the voice channel; see [permissions](#kōrero-permissions) |
 | `YouTube refused access: … not a bot` | YouTube is challenging this IP. Update yt-dlp, try again later, or, only for an account you are authorised to use, provide `YTDLP_COOKIES_FILE` |
 | `yt-dlp could not solve YouTube's player challenge` | yt-dlp, yt-dlp-ejs or Deno is out of date or missing; [update them together](#updating-yt-dlp-and-ejs) |
@@ -287,7 +301,23 @@ passwords, tokens, cookies, HTTP headers or signed stream URLs.
 
 ## Security
 
-- Commands are accepted only from the configured command channel; control commands need the allow-list (or the
+### TLS certificates
+
+Kōrero servers often use self-signed certificates. With no TLS settings, the bot:
+
+1. accepts a certificate that validates normally (a public CA, and the host name matches), without pinning it, so
+   routine renewals keep working;
+2. otherwise trusts the certificate on first connection, logs its fingerprint with a warning, and saves the key's pin
+   to `BOT_DATA_DIR/known-servers.json` (owner-only);
+3. from then on requires that key. If it changes, the bot stops with an error instead of connecting, because that is
+   what an interception would look like.
+
+Compare the logged fingerprint with the one the server shows (server info, or `GET /api/v1/server/info`). To skip the
+first-use step, set `KORERO_TLS_FINGERPRINT` (pin) or `KORERO_CA_FILE` (private CA); either replaces trust on first use.
+
+### Other measures
+
+- Commands are accepted only from the chat of the channel the bot is in; control commands need the allow-list (or the
   explicit `BOT_ALLOW_EVERYONE`). Read-only commands are open to anyone who can see that channel.
 - Input never reaches a shell. URLs must be `youtube.com`, `music.youtube.com`, `m.youtube.com` or `youtu.be`; the bot
   extracts the video or playlist ID and passes yt-dlp a URL it builds itself, after `--`. Searches are cleaned of
@@ -311,6 +341,22 @@ You are responsible for using the bot in line with YouTube's Terms of Service, c
 to what you play.
 
 ## Development and tests
+
+### Against a local Kōrero server in Docker
+
+`compose.dev.yml` builds the bot from this directory and connects to a server on this machine at
+`https://127.0.0.1:8443` with server password `greg`, using host networking (Docker Engine on Linux). The local server's
+self-signed certificate is trusted on first use.
+
+```sh
+docker compose -f compose.dev.yml up --build
+```
+
+The dev bot lets anyone in its channel control it, logs at `debug`, and keeps its identity and the server's remembered
+TLS key in the `music-bot-dev-data` volume. Set `KORERO_CHANNEL_ID` to choose the channel. After wiping the server's
+data (which also creates a new certificate), run `docker compose -f compose.dev.yml down -v` so the bot registers afresh.
+
+### Checks
 
 ```sh
 npm ci
@@ -341,7 +387,7 @@ KORERO_LIVE_TEST=1 npm run test:live
   server restart (exactly one producer afterwards), leave, and clean `SIGTERM` shutdown. A fake yt-dlp
   (`tests/fixtures/fake-yt-dlp.mjs`) serves tones through the same `-J`/`-o -` interface.
 - With `KORERO_LIVE_YOUTUBE=1 YTDLP_BIN=… DENO_BIN=…` it also plays a real YouTube search.
-- With `KORERO_LIVE_DOCKER_IMAGE=<image>` and `--test-name-pattern="help|real YouTube|SIGTERM"` it runs the bot
+- With `KORERO_LIVE_DOCKER_IMAGE=<image>` and `--test-name-pattern="first accessible|real YouTube|SIGTERM"` it runs the bot
   from its container image (read-only, no capabilities) against the local server.
 
 Live tests need Bun (for the backend), FFmpeg with libopus, and the backend's dependencies installed.
@@ -350,9 +396,10 @@ Live tests need Bun (for the backend), FFmpeg with libopus, and the backend's de
 
 - Pull requests run the bot's type check and unit tests. When anything under `bots/music/` changed, they also build
   the image and smoke-test it (yt-dlp, Deno and the native WebRTC module load).
-- `.github/workflows/release-music-bot.yml` runs on `v*` tags (and manually): tests, native builds on amd64 and arm64
-  runners, a smoke test of each image, then pushes `wardpearce/korero-music-bot:<tag>-<arch>` and publishes the
-  multi-architecture `:<tag>` and `:latest` tags. It uses the same `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets
+- `.github/workflows/release-music-bot.yml` runs whenever a merge into `main` touches `bots/music/` (and manually). It
+  is independent of Kōrero's `v*` releases: tests, native builds on amd64 and arm64 runners, a smoke test of each
+  image, then pushes `wardpearce/korero-music-bot:sha-<commit>-<arch>` and publishes the multi-architecture
+  `:sha-<commit>` and `:latest` tags. It uses the same `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets
   as the server and landing images.
 
 ## Licence

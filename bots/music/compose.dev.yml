@@ -1,0 +1,41 @@
+# Development: runs the bot from this directory's source against a Kōrero server on this machine (127.0.0.1:8443).
+#
+#   docker compose -f compose.dev.yml up --build
+#
+# The local server's self-signed certificate is trusted on first use and remembered in the data volume.
+# Host networking lets the container reach 127.0.0.1 and the server's media port, which a local server announces as
+# 127.0.0.1. It needs Docker Engine on Linux (Docker Desktop only supports host networking in recent versions).
+services:
+  music-bot:
+    build: .
+    image: korero-music-bot:dev
+    network_mode: host
+    environment:
+      KORERO_SERVER_URL: https://127.0.0.1:8443
+      KORERO_SERVER_PASSWORD: greg
+      KORERO_DISPLAY_NAME: Music Bot (dev)
+      KORERO_DEVICE_NAME: Music bot dev container
+      # Optional: a channel UUID to join instead of the first accessible one.
+      KORERO_CHANNEL_ID: ${KORERO_CHANNEL_ID:-}
+      # Anyone in the bot's channel may control it. Dev only; production should use BOT_ALLOWED_ACCOUNT_IDS.
+      BOT_ALLOW_EVERYONE: "true"
+      LOG_LEVEL: debug
+      BOT_DATA_DIR: /data
+      YTDLP_BIN: /opt/yt-dlp/bin/yt-dlp
+      DENO_BIN: /usr/local/bin/deno
+      FFMPEG_BIN: /usr/bin/ffmpeg
+      FFPROBE_BIN: /usr/bin/ffprobe
+    volumes:
+      # Keeps the dev bot's identity and the server's remembered TLS key between runs. Remove it
+      # (docker compose -f compose.dev.yml down -v) after wiping the server's data, which also regenerates its certificate.
+      - music-bot-dev-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+
+volumes:
+  music-bot-dev-data:

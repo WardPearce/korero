@@ -47,7 +47,7 @@ export interface CommandServices {
 interface CommandDefinition {
   usage: string;
   summary: string;
-  /** Read-only commands are open to anyone who can chat in the command channel. */
+  /** Read-only commands are open to anyone who can chat in the bot's channel. */
   control: boolean;
   run(context: CommandContext, services: CommandServices): Promise<void> | void;
 }
@@ -187,7 +187,7 @@ const definitions: Record<string, CommandDefinition> = {
     },
   },
   join: {
-    usage: "join", summary: "Join the voice channel", control: true,
+    usage: "join", summary: "Rejoin voice in this channel", control: true,
     async run({ reply }, { voice }) {
       await voice.join();
       reply(`Joined. ${voice.describe()}`);

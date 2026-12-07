@@ -10,11 +10,7 @@ import { ConfigError, loadConfig } from "../../src/config.ts";
 import { Backoff, RateLimiter, Semaphore } from "../../src/utils/limits.ts";
 import { createLogger, redactText, silentLogger } from "../../src/utils/logger.ts";
 
-const base = {
-  KORERO_SERVER_URL: "chat.example.org",
-  KORERO_COMMAND_CHANNEL_ID: "00000000-0000-4000-8000-000000000001",
-  KORERO_VOICE_CHANNEL_ID: "00000000-0000-4000-8000-000000000002",
-};
+const base = { KORERO_SERVER_URL: "chat.example.org" };
 
 describe("loadConfig", () => {
   it("applies defaults", () => {
@@ -27,12 +23,22 @@ describe("loadConfig", () => {
     assert.equal(config.playback.maxTrackDurationSeconds, 7200);
     assert.equal(config.playback.defaultVolume, 50);
     assert.equal(config.tools.ytDlp, "yt-dlp");
+    assert.deepEqual(config.channel, { preferred: undefined, password: undefined }, "no channel: join the first accessible one");
+    assert.equal(config.playback.idleDisconnectSeconds, 0, "stays in its channel by default");
   });
 
-  it("requires the server and channels", () => {
+  it("requires the server and validates an optional preferred channel", () => {
     assert.throws(() => loadConfig({ ...base, KORERO_SERVER_URL: "" }), /KORERO_SERVER_URL is required/);
-    assert.throws(() => loadConfig({ ...base, KORERO_VOICE_CHANNEL_ID: "lobby" }), /must be a channel UUID/);
     assert.throws(() => loadConfig({ ...base, KORERO_SERVER_URL: "http://chat.example.org" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, KORERO_CHANNEL_ID: "lobby" }), /must be a channel UUID/);
+    assert.deepEqual(loadConfig({ ...base, KORERO_CHANNEL_ID: "00000000-0000-4000-8000-0000000000AA", KORERO_CHANNEL_PASSWORD: "pw" }).channel,
+      { preferred: "00000000-0000-4000-8000-0000000000aa", password: "pw" });
+  });
+
+  it("rejects the old separate command and voice channel settings", () => {
+    for (const name of ["KORERO_COMMAND_CHANNEL_ID", "KORERO_VOICE_CHANNEL_ID", "KORERO_VOICE_CHANNEL_PASSWORD"]) {
+      assert.throws(() => loadConfig({ ...base, [name]: "00000000-0000-4000-8000-000000000001" }), /no longer used/);
+    }
   });
 
   it("validates numbers, booleans, the prefix and the allow-list", () => {

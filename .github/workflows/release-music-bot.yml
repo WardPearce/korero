@@ -2,16 +2,20 @@ name: Release music bot image
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "bots/music/**"
+      - ".github/workflows/release-music-bot.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer merge supersedes an in-flight publish; :latest should track the newest main.
 concurrency:
-  group: release-music-bot-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-music-bot
+  cancel-in-progress: true
 
 env:
   DOCKERHUB_IMAGE: wardpearce/korero-music-bot
@@ -73,18 +77,18 @@ jobs:
           context: bots/music
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ${{ env.DOCKERHUB_IMAGE }}:${{ github.ref_name }}-${{ matrix.architecture }}
+          tags: ${{ env.DOCKERHUB_IMAGE }}:sha-${{ github.sha }}-${{ matrix.architecture }}
           labels: |
             org.opencontainers.image.title=Kōrero music bot
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.version=sha-${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
 
       # Catch a missing native binary (wrtc), Python or Deno problem before the tag is published.
       - name: Smoke test the image
         env:
-          IMAGE: ${{ env.DOCKERHUB_IMAGE }}:${{ github.ref_name }}-${{ matrix.architecture }}
+          IMAGE: ${{ env.DOCKERHUB_IMAGE }}:sha-${{ github.sha }}-${{ matrix.architecture }}
         run: |
           docker run --rm --entrypoint sh "$IMAGE" -c '
             set -e
@@ -107,7 +111,7 @@ jobs:
 
       - name: Publish multi-architecture tags
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: sha-${{ github.sha }}
         run: |
           docker buildx imagetools create \
             --tag "$DOCKERHUB_IMAGE:$TAG" \

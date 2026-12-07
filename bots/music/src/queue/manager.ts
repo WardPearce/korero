@@ -9,7 +9,7 @@ import { type LoopMode, type PlayerState, type QueueEntry, type Requester } from
 
 /** The voice side as the controller needs it. */
 export interface VoiceLink {
-  /** Joins the configured voice channel if not already there. */
+  /** Joins the bot's channel if it is not already in one. */
   join(): Promise<void>;
   leave(): Promise<void>;
 }

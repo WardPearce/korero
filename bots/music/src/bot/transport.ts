@@ -2,6 +2,7 @@ import { createHash, X509Certificate } from "node:crypto";
 import type { PeerCertificate, TLSSocket } from "node:tls";
 import { webTransport, type ServerSocket, type Transport } from "korero-chat";
 import { Agent, buildConnector, fetch as undiciFetch, WebSocket as UndiciWebSocket } from "undici";
+import type { KnownServers } from "./known-servers.ts";
 
 export interface TlsTrust {
   /** A Korero certificate pin in the server's `sha256/<base64 SPKI hash>` form. */
@@ -23,20 +24,49 @@ export function normalizeFingerprint(value: string) {
   return "sha256/" + body;
 }
 
-function pinnedAgent({ fingerprint, ca }: TlsTrust) {
-  if (!fingerprint) return new Agent({ connect: { ca } });
-  // A pin replaces chain validation, as Korero's own clients do for self-signed servers.
-  // Session resumption hides the peer certificate, so every handshake is a full one that can be checked.
+export interface TrustEvents {
+  /** A self-signed server key was trusted for the first time. */
+  trustedNew?: (server: string, fingerprint: string) => void;
+}
+
+const peerFingerprint = (socket: TLSSocket) => {
+  const certificate = socket.getPeerCertificate?.(false) as PeerCertificate | undefined;
+  return certificate?.raw ? certificateFingerprint(certificate.raw) : undefined;
+};
+
+/**
+ * Chooses how the server's certificate is trusted:
+ * - `fingerprint`: the key must match the pin, as Korero's own clients do for self-signed servers;
+ * - `ca`: normal validation against these extra CAs and the system store;
+ * - neither: normal validation, and if that fails (a self-signed server), trust on first use through `knownServers`.
+ */
+function trustingAgent({ fingerprint, ca }: TlsTrust, knownServers?: KnownServers, events: TrustEvents = {}) {
+  if (!fingerprint && (ca || !knownServers)) return new Agent({ connect: { ca } });
+  // Verification happens after the handshake. Session resumption hides the peer certificate, so every handshake is a
+  // full one that can be checked.
   const connect = buildConnector({ rejectUnauthorized: false, maxCachedSessions: 0 });
   return new Agent({
     connect(options, callback) {
       connect(options, (error, socket) => {
         if (error || !socket) return callback(error ?? new Error("TLS connection failed"), null);
-        const certificate = (socket as TLSSocket).getPeerCertificate?.(false) as PeerCertificate | undefined;
-        const actual = certificate?.raw ? certificateFingerprint(certificate.raw) : undefined;
-        if (actual !== fingerprint) {
+        const tls = socket as TLSSocket;
+        const actual = peerFingerprint(tls);
+        const refuse = (reason: Error) => {
           socket.destroy();
-          return callback(new Error(`The server's TLS key does not match KORERO_TLS_FINGERPRINT (got ${actual ?? "none"}).`), null);
+          callback(reason, null);
+        };
+        if (fingerprint) {
+          if (actual !== fingerprint) return refuse(new Error(`The server's TLS key does not match KORERO_TLS_FINGERPRINT (got ${actual ?? "none"}).`));
+          return callback(null, socket);
+        }
+        // A certificate that validates normally (chain and host name) needs no pin, so routine renewals keep working.
+        if (tls.authorized) return callback(null, socket);
+        if (!actual) return refuse(new Error("The server sent no TLS certificate."));
+        const server = `${options.hostname}:${options.port || 443}`;
+        try {
+          if (knownServers!.check(server, actual) === "new") events.trustedNew?.(server, actual);
+        } catch (reason) {
+          return refuse(reason as Error);
         }
         callback(null, socket);
       });
@@ -44,10 +74,13 @@ function pinnedAgent({ fingerprint, ca }: TlsTrust) {
   });
 }
 
-/** An SDK transport that trusts a pinned or private certificate. Without either it uses the runtime defaults. */
-export function createTransport(trust: TlsTrust = {}): Transport {
-  if (!trust.fingerprint && !trust.ca) return webTransport;
-  const dispatcher = pinnedAgent(trust);
+/**
+ * An SDK transport using {@link trustingAgent}. Without a pin, CA file or known-servers store it uses the runtime's
+ * defaults, which accept only publicly trusted certificates.
+ */
+export function createTransport(trust: TlsTrust = {}, knownServers?: KnownServers, events?: TrustEvents): Transport {
+  if (!trust.fingerprint && !trust.ca && !knownServers) return webTransport;
+  const dispatcher = trustingAgent(trust, knownServers, events);
   return {
     async fetch(input, { timeout, signal, ...options }) {
       const deadline = AbortSignal.timeout(timeout);

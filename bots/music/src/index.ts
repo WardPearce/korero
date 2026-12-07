@@ -21,7 +21,7 @@ async function main() {
   const bot = new MusicBot(config, identity, logger);
 
   let stopping: Promise<void> | undefined;
-  const shutdown = (signal: string) => {
+  const shutdown = (signal: string, code = 0) => {
     if (stopping) {
       logger.warn("Forced exit");
       process.exit(1);
@@ -34,10 +34,14 @@ async function main() {
     deadline.unref();
     stopping = bot.stop().catch((error: unknown) => logger.error("Error during shutdown", { error: errorMessage(error) }));
     // Exit explicitly: node-webrtc's native finalizers can abort if left to Node's own environment teardown.
-    void stopping.then(() => process.exit(0));
+    void stopping.then(() => process.exit(code));
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+  bot.connection.on("fatal", (error) => {
+    logger.error("Stopping: the server connection cannot be restored", { error: errorMessage(error) });
+    shutdown("fatal", 1);
+  });
   process.on("unhandledRejection", (reason) => logger.error("Unhandled promise rejection", { error: errorMessage(reason) }));
 
   try {

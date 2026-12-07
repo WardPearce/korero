@@ -6,11 +6,11 @@
  * yt-dlp is replaced by tests/fixtures/fake-yt-dlp.mjs, which serves sine tones through the same `-J` and `-o -`
  * interface, so the test needs FFmpeg with libopus but no YouTube access. Set YTDLP_BIN, DENO_BIN and
  * KORERO_LIVE_YOUTUBE=1 to also play a real YouTube search. Set KORERO_LIVE_DOCKER_IMAGE=<image> to run the bot from its
- * container image instead (with --test-name-pattern="help|real YouTube|SIGTERM", since the image has no fake yt-dlp).
+ * container image instead (with --test-name-pattern="first accessible|real YouTube|SIGTERM", since the image has no fake yt-dlp).
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -34,7 +34,8 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
   let bot: ChildProcess;
   let dataDir: string;
   let lobby: string;
-  let commands: string;
+  /** The channel the bot is in, where it takes commands and replies. */
+  let botChannel: string;
   let botAccountId: string | undefined;
   const replies: string[] = [];
   let botLog = "";
@@ -53,7 +54,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
   }
 
   async function command(text: string) {
-    await owner.channel(commands).send(text);
+    await owner.channel(botChannel).send(text);
   }
 
   async function listen(seconds: number) {
@@ -81,7 +82,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
   }
 
   function onMessage(message: ChannelMessage) {
-    if (message.channel.id !== commands || message.senderId === owner.state.snapshot?.account.id) return;
+    if (message.channel.id !== botChannel || message.senderId === owner.state.snapshot?.account.id) return;
     botAccountId ??= message.senderId;
     if (message.senderId === botAccountId) replies.push(message.text);
   }
@@ -93,16 +94,15 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     await owner.connect({ identity: ownerIdentity, deviceName: "Owner",
       action: { operation: "bootstrap", displayName: "Owner", token: server.setupToken } });
     lobby = (owner.state.snapshot as Snapshot).channels.find(({ name }) => name === "Lobby")!.id;
-    commands = (await owner.createChannel({ name: "music-commands" })).id;
+    botChannel = lobby;
     await owner.channel(lobby).join();
-    await owner.channel(commands).follow();
     owner.on("messageCreate", onMessage);
     dataDir = await mkdtemp(join(tmpdir(), "korero-music-bot-"));
     const fake = join(root, "tests/fixtures/fake-yt-dlp.mjs");
     await chmod(fake, 0o755);
     const ownerId = owner.state.snapshot!.account.id;
-    const settings: Record<string, string> = { KORERO_SERVER_URL: server.origin, KORERO_TLS_FINGERPRINT: server.fingerprint,
-      KORERO_COMMAND_CHANNEL_ID: commands, KORERO_VOICE_CHANNEL_ID: lobby, BOT_ALLOWED_ACCOUNT_IDS: ownerId,
+    // No KORERO_TLS_FINGERPRINT: the bot trusts the local server's self-signed certificate on first use.
+    const settings: Record<string, string> = { KORERO_SERVER_URL: server.origin, BOT_ALLOWED_ACCOUNT_IDS: ownerId,
       KORERO_DISPLAY_NAME: "Music Bot", LOG_LEVEL: "debug", IDLE_DISCONNECT_SECONDS: "0", FAKE_DURATION: "120",
       MAX_PLAYLIST_ITEMS: "3", COMMANDS_PER_MINUTE: "500", EXTRACT_PER_MINUTE: "100" };
     if (dockerImage) {
@@ -134,11 +134,36 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
   });
 
-  it("answers help and whoami in the command channel", async () => {
+  it("joins the first accessible channel on start and answers commands there", async () => {
     await command("!help");
     assert.match(await reply(/!play <YouTube link or search>/), /!loop <off\|track\|queue>/);
     await command("!whoami");
     assert.match(await reply(/can control playback/), new RegExp(owner.state.snapshot!.account.id));
+    await botConnection();
+  });
+
+  it("trusted the self-signed certificate on first use and remembered its key", { skip: Boolean(dockerImage) && "data is inside the container" }, async () => {
+    const known = JSON.parse(await readFile(join(dataDir, "known-servers.json"), "utf8")) as Record<string, string>;
+    assert.deepEqual(Object.values(known), [server.fingerprint]);
+    assert.match(botLog, /Trusting the server's self-signed TLS certificate on first use/);
+  });
+
+  it("refuses to connect when the server's key differs from the remembered one", { skip: Boolean(dockerImage) && "runs the source" }, async () => {
+    const otherData = await mkdtemp(join(tmpdir(), "korero-music-bot-mismatch-"));
+    try {
+      const host = new URL(server.origin);
+      await writeFile(join(otherData, "known-servers.json"), JSON.stringify({ [`${host.hostname}:${host.port}`]: `sha256/${"A".repeat(43)}=` }), { mode: 0o600 });
+      const other = spawn(process.execPath, [join(root, "src/index.ts")], { cwd: root, stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KORERO_SERVER_URL: server.origin, BOT_DATA_DIR: otherData, YTDLP_BIN: "true", DENO_BIN: "true" } });
+      let log = "";
+      for (const stream of [other.stdout!, other.stderr!]) stream.setEncoding("utf8").on("data", (chunk: string) => { log += chunk; });
+      const code = await Promise.race([new Promise((done) => other.once("exit", done)), sleep(20_000).then(() => "timeout")]);
+      if (code === "timeout") other.kill("SIGKILL");
+      assert.equal(code, 1, log.slice(-2000));
+      assert.match(log, /changed since the bot first trusted it/);
+    } finally {
+      await rm(otherData, { recursive: true, force: true });
+    }
   });
 
   it("ignores ordinary chat", async () => {
@@ -232,28 +257,33 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     assert.equal(dominantFrequency(heard.samples, heard.sampleRate), 880);
   });
 
-  it("holds playback when a moderator moves it away and comes back on !join", async () => {
+  it("follows a moderator's move, playing and taking commands in the new channel", async () => {
     const connectionId = await botConnection();
     const other = (await owner.createChannel({ name: "Elsewhere" })).id;
-    await owner.channel(lobby).join();
+    await owner.channel(other).join();
+    botChannel = other;
     await owner.memberAction({ kind: "channel.move", payload: { channelId: other, connectionId } });
-    await reply(/I was moved out of Lobby, so playback is on hold/);
-    await sleep(500);
-    const diagnostics = await owner.rpc<{ producers: number }>("admin.diagnostics", {});
-    assert.equal(diagnostics.producers, 0, "nothing is published in the other channel");
-    await command("!join");
-    await reply(/^Joined\./);
+    await reply(/^I'm now in Elsewhere; the music continues here\.$/);
     const heard = await listen(1.5);
     assert.equal(dominantFrequency(heard.samples, heard.sampleRate), 880);
+    await command("!nowplaying");
+    assert.match(await reply(/^(Playing|State|Paused)/), /^Playing: Test tone 880/);
+    const producers = await owner.rpc<unknown[]>("media.producers", {});
+    assert.equal(producers.length, 1);
+    await owner.channel(lobby).join();
+    botChannel = lobby;
+    // A move keeps the connection, so the ID from before still names the bot.
+    await owner.memberAction({ kind: "channel.move", payload: { channelId: lobby, connectionId } });
+    await reply(/^I'm now in Lobby/);
   });
 
   it("refuses control commands from accounts that are not allowed", async () => {
     const guest = new KoreroClient(server.origin, { transport: createTransport({ fingerprint: server.fingerprint }) });
     try {
       await guest.connect({ identity: await generateIdentity(), deviceName: "Guest", action: { operation: "register", displayName: "Guest" } });
-      await guest.channel(commands).send("!stop");
+      await guest.channel(botChannel).send("!stop");
       await reply(/Sorry Guest, you aren't allowed to control playback/);
-      await guest.channel(commands).send("!queue");
+      await guest.channel(botChannel).send("!queue");
       await reply(/^Now: Test tone 880/);
     } finally {
       await guest.disconnect();
@@ -272,7 +302,6 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     await owner.connect({ identity: ownerIdentity, deviceName: "Owner" });
     assert.equal(owner.state.snapshot!.account.id, identity);
     await owner.channel(lobby).join();
-    await owner.channel(commands).follow();
     owner.on("messageCreate", onMessage);
     const deadline = Date.now() + 30_000;
     while (!/Connected to Korero[\s\S]*Connected to Korero/.test(botLog)) {
@@ -295,6 +324,10 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     assert.equal(diagnostics.producers, 0);
     const state = await owner.rpc<Snapshot>("state.get");
     assert.ok(!state.members.some((member) => member.accountId === botAccountId));
+    // It still follows the channel's chat, so it can be called back.
+    await command("!join");
+    await reply(/^Joined\./);
+    await botConnection();
   });
 
   it("plays a real YouTube search", { skip: !youtube && "set KORERO_LIVE_YOUTUBE=1 with YTDLP_BIN and DENO_BIN" }, async () => {
