@@ -83,3 +83,62 @@ jobs:
 
       - name: Build
         run: bun run build
+
+  music-bot:
+    name: Check music bot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bots/music
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check types
+        run: npm run check
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Detect image changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- . ; then
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.changes.outputs.image == 'true'
+
+      - name: Build the image
+        if: steps.changes.outputs.image == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: bots/music
+          push: false
+          load: true
+          tags: korero-music-bot:pr
+
+      - name: Smoke test the image
+        if: steps.changes.outputs.image == 'true'
+        run: |
+          docker run --rm --entrypoint sh korero-music-bot:pr -c '
+            set -e
+            /opt/yt-dlp/bin/yt-dlp --version
+            deno --version
+            cd /app && node -e "const w = require(\"@roamhq/wrtc\"); new w.nonstandard.RTCAudioSource().createTrack().stop(); console.log(\"wrtc ok\")"
+          '
