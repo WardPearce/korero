@@ -52,7 +52,8 @@ export interface CommandServices {
   prefix: string;
   maxQueryLength: number;
   extractionLimiter: RateLimiter;
-  voice: { join(): Promise<void>; leave(): Promise<void>; describe(): string };
+  /** `wake` clears the bot's own AFK/deafen so a command finds it able to play. */
+  voice: { join(): Promise<void>; leave(): Promise<void>; describe(): string; wake(): Promise<void> };
   logger: Logger;
 }
 
@@ -307,6 +308,8 @@ export class CommandRouter {
       return;
     }
     logger.info("Command", { command: parsed.name, accountId: requester.accountId });
+    // Not awaited: playback waits for voice anyway, and the reply should not wait on a server round trip.
+    void this.services.voice.wake();
     try {
       await definition.run({ args: parsed.args, requester, reply, loading }, this.services);
     } catch (error) {

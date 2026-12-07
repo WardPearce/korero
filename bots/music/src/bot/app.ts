@@ -105,7 +105,8 @@ export class MusicBot {
     const router = new CommandRouter({
       controller: this.controller, authorizer, prefix: config.commands.prefix, maxQueryLength: config.limits.maxQueryLength,
       extractionLimiter: new RateLimiter(config.limits.extractPerMinute, 60_000), logger: logger.child("commands"),
-      voice: { join: () => this.joinVoice(), leave: () => this.controller.leave(), describe: () => this.describeVoice() },
+      voice: { join: () => this.joinVoice(), leave: () => this.controller.leave(), describe: () => this.describeVoice(),
+        wake: () => this.connection.wake() },
     }, new RateLimiter(config.limits.commandsPerMinute, 60_000));
     const respond = { send: (content: Content) => this.connection.send(content),
       edit: (messageId: string, content: Content) => this.connection.edit(messageId, content) };

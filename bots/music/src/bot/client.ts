@@ -66,6 +66,11 @@ export function channelCandidates(snapshot: Snapshot, preferredId?: string, pref
     ...snapshot.channels.filter((channel) => channel !== preferred && usable(channel))];
 }
 
+/** This connection's own entry in its channel's member list, or undefined when it is not in a channel. */
+export function selfMember(snapshot: Snapshot) {
+  return snapshot.members.find(({ connectionId }) => connectionId === snapshot.connectionId);
+}
+
 /**
  * One signed-in connection to the Korero server that survives drops.
  *
@@ -257,7 +262,10 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
     const client = this.client;
     const snapshot = this.snapshot;
     if (!client || !snapshot) throw new Error("The bot is not connected to the server right now.");
-    if (client.channelId) return;
+    if (client.channelId) {
+      await this.wake();
+      return;
+    }
     const { preferredChannelId, preferredChannelPassword } = this.settings;
     const candidates = channelCandidates(snapshot, this.home ?? preferredChannelId,
       this.home && this.home !== preferredChannelId ? undefined : preferredChannelPassword);
@@ -268,6 +276,8 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
       try {
         await client.channel(channel.id).join(password);
         this.logger.info("Joined a channel", { channelId: channel.id, channel: channel.name });
+        // AFK outlives leaving a channel, so a bot that idled out of its last one would otherwise rejoin silenced.
+        await this.wake();
         return;
       } catch (error) {
         if (client !== this.client) throw error;
@@ -276,6 +286,26 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
       }
     }
     throw new Error(`I couldn't join any channel (${errorMessage(lastError)}).`);
+  }
+
+  /**
+   * Clears the bot's own AFK, deafen and mute. The server marks a voice connection that has been quiet for its AFK
+   * timeout as AFK, which shows as deafened and stops its audio, so an idle bot ends up deafened; a command means
+   * someone wants it again. Moderator mutes and deafens are not the bot's to lift and stay in place.
+   * Never throws: a failure is logged, and the voice status still reports why the bot cannot play.
+   */
+  async wake() {
+    const client = this.client;
+    const snapshot = this.snapshot;
+    if (!client || !snapshot) return;
+    const self = selfMember(snapshot);
+    if (!self || !(self.afk || self.deafened || self.muted)) return;
+    try {
+      await client.setPresence({ afk: false, deafened: false, muted: false });
+      this.logger.info("Cleared AFK/deafen to take a command", { afk: Boolean(self.afk), deafened: self.deafened, muted: self.muted });
+    } catch (error) {
+      this.logger.warn("Could not undeafen", { error: errorMessage(error) });
+    }
   }
 
   /** Leaves voice but stays in the channel's chat, so it can be called back with a command. */
