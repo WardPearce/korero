@@ -17,7 +17,7 @@ describe("MusicController", () => {
     assert.equal(controller.state, "extracting");
     assert.deepEqual(announcements, []);
     player.emit("started");
-    assert.match(announcements[0]!, /^Now playing: song — uploaded by Uploader \[3:00\] \(requested by Ana\)$/);
+    assert.match(announcements[0]!, /^▶️ Now playing: song — uploaded by Uploader \[3:00\] · requested by @Ana$/);
     assert.equal(controller.state, "buffering", "voice is not ready yet");
     controller.setVoiceReady(true);
     assert.equal(controller.state, "playing");
@@ -93,7 +93,7 @@ describe("MusicController", () => {
     player.emit("finished");
     player.emit("started");
     assert.deepEqual(player.calls.filter((call) => call.startsWith("play")), ["play a @0", "play a @0"]);
-    assert.equal(announcements.filter((text) => text.startsWith("Now playing")).length, 1);
+    assert.equal(announcements.filter((text) => text.startsWith("▶️ Now playing")).length, 1);
   });
 
   it("restarts a failed stream at the same position, then gives up and moves on", async () => {

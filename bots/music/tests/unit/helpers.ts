@@ -4,6 +4,7 @@ import type { TrackInfo } from "../../src/youtube/types.ts";
 import type { PlayRequest } from "../../src/youtube/input.ts";
 import { MusicController, type ControllerOptions } from "../../src/queue/manager.ts";
 import { silentLogger } from "../../src/utils/logger.ts";
+import { plainText } from "../../src/utils/rich.ts";
 
 export const track = (id: string, durationSeconds: number | null = 180, extra: Partial<TrackInfo> = {}): TrackInfo => {
   const videoId = id.padEnd(11, "x").slice(0, 11);
@@ -55,7 +56,7 @@ export function controllerFixture(options: Partial<ControllerOptions> = {}) {
     async join() { this.joins++; if (this.fail) throw this.fail; }, async leave() { this.leaves++; } };
   const controller = new MusicController({
     player: player as unknown as ControllerOptions["player"], extractor, voice, logger: silentLogger,
-    announce: (text) => announcements.push(text), maxQueueSize: 5, maxTrackDurationSeconds: 600, maxPlaylistItems: 3, volume: 40,
+    announce: (content) => announcements.push(plainText(content)), maxQueueSize: 5, maxTrackDurationSeconds: 600, maxPlaylistItems: 3, volume: 40,
     ...options,
   });
   return { controller, player, extractor, announcements, voice };

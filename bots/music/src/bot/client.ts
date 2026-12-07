@@ -4,6 +4,7 @@ import { Backoff } from "../utils/limits.ts";
 import { errorMessage, type Logger } from "../utils/logger.ts";
 import type { SendOnlyMediaAdapter } from "../voice/media-adapter.ts";
 import type { IdentityRecord } from "./identity.ts";
+import { fit, type Content } from "../utils/rich.ts";
 
 export interface ConnectionSettings {
   origin: string;
@@ -284,20 +285,42 @@ export class KoreroConnection extends EventEmitter<ConnectionEvents> {
     if (client && this.online && client.channelId) await client.leaveChannel();
   }
 
-  /** Posts to the bot's channel. Drops the message if offline: stale notices are worse than none. */
-  send(text: string) {
+  /**
+   * Posts to the bot's channel and resolves to the message's ID, or null when it was not sent. Drops the message if
+   * offline: stale notices are worse than none.
+   */
+  async send(content: Content): Promise<string | null> {
     const client = this.client;
     if (!client || !this.online) {
       this.logger.debug("Dropped a chat message while offline");
-      return;
+      return null;
     }
-    const body = text.length > maxMessageLength ? `${text.slice(0, maxMessageLength - 1)}…` : text;
     if (!this.home) {
       this.logger.debug("Dropped a chat message: not in a channel yet");
-      return;
+      return null;
     }
-    client.channel(this.home).send(body)
-      .catch((error: unknown) => this.logger.warn("Could not send a chat message", { error: errorMessage(error) }));
+    try {
+      const { messageId } = await client.channel(this.home).send(fit(content, maxMessageLength));
+      return messageId;
+    } catch (error) {
+      this.logger.warn("Could not send a chat message", { error: errorMessage(error) });
+      return null;
+    }
+  }
+
+  /** Replaces one of the bot's messages. Resolves to whether it worked. */
+  async edit(messageId: string, content: Content) {
+    const client = this.client;
+    if (!client || !this.online) return false;
+    const { text, html, mentions } = fit(content, maxMessageLength);
+    try {
+      // Passing no mentions would keep the old ones; an empty list clears them.
+      await client.editMessage(messageId, text, html, mentions ?? { accounts: [] });
+      return true;
+    } catch (error) {
+      this.logger.warn("Could not edit a chat message", { error: errorMessage(error) });
+      return false;
+    }
   }
 
   async stop() {

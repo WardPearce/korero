@@ -7,7 +7,7 @@ with any Kōrero v2 server without changes to the server or to anyone's client.
 
 ```text
 !play never gonna give you up
-Now playing: Never Gonna Give You Up — uploaded by Rick Astley [3:33] (requested by Ana)
+▶️ Now playing: Never Gonna Give You Up — uploaded by Rick Astley [3:33] · requested by @Ana
 ```
 
 ## Contents
@@ -238,7 +238,9 @@ if they are set, so an old `.env` doesn't silently behave differently.
 | `!help` | Anyone | Commands you can use |
 
 The bot only reads messages in its own channel, ignores its own messages and anything not starting with the
-prefix, and posts compact replies. Notices such as "Now playing" are de-duplicated and rate-limited.
+prefix, and posts compact, formatted replies (bold titles linking to the video). `!play` is acknowledged at once
+with a "Searching…" message that is edited into the result once the track is found. "Now playing" mentions whoever
+requested the track, so they are notified when it starts. Notices are de-duplicated and rate-limited.
 
 ## Updating yt-dlp and EJS
 
