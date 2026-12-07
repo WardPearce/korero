@@ -50,7 +50,7 @@ describe("Authorizer", () => {
 
 function router(options: { allowed?: string[]; everyone?: boolean; spam?: RateLimiter; extraction?: RateLimiter; editFails?: boolean } = {}) {
   const fixture = controllerFixture();
-  const voice = { joined: 0, async join() { this.joined++; }, async leave() {}, describe: () => "In Lobby." };
+  const voice = { joined: 0, async join() { this.joined++; }, async leave() {}, describe: () => "In Lobby.", woken: 0, async wake() { this.woken++; } };
   const services: CommandServices = {
     controller: fixture.controller, authorizer: new Authorizer(new Set(options.allowed ?? [requester.accountId]), options.everyone ?? false),
     prefix: "!", maxQueryLength: 100, extractionLimiter: options.extraction ?? new RateLimiter(100, 60_000), voice, logger: silentLogger,
@@ -96,6 +96,20 @@ describe("CommandRouter", () => {
     assert.doesNotMatch(help, /!skip/);
     assert.match(help, /You can't control playback/);
     assert.deepEqual(player.calls, []);
+  });
+
+  it("wakes the bot for any command it accepts, but not for chatter, refusals or spam", async () => {
+    const { send, voice } = router({ spam: new RateLimiter(2, 60_000) });
+    await send("hello there");
+    await send("!play anything", stranger);
+    assert.equal(voice.woken, 0);
+    await send("!queue");
+    await send("!queue", stranger);
+    assert.equal(voice.woken, 2);
+    await send("!queue");
+    assert.equal(voice.woken, 3);
+    await send("!queue");
+    assert.equal(voice.woken, 3, "rate-limited commands are dropped before waking");
   });
 
   it("plays and queues with feedback", async () => {

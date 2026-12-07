@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { playUiSound } from "#lib/ui-sounds";
+  import { playUiSound, warmUpUiSounds } from "#lib/ui-sounds";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import TooltipHost from "#lib/components/TooltipHost.svelte";
   import "../app.css";
@@ -143,7 +143,6 @@
     focus: (origin) => focusServer(origin),
     showChannels: () => openWorkspace("channels"),
     beginSession,
-    online: (origin) => connections.get(origin)?.view.phase === "online",
     reportError: (message) => { actionError = message; },
   });
   let removingServer = $state.raw<SavedServer | null>(null);
@@ -492,6 +491,7 @@
       }
       for (const state of receivedBeforeRestore ?? []) receiveDesktopUpdate(state);
       receivedBeforeRestore = undefined;
+      warmUpUiSounds();
       await audio.load();
     }).catch((error: unknown) => {
       receivedBeforeRestore = undefined;
@@ -600,7 +600,7 @@
       activities.showClosedResult(origin, state.snapshot.connectionId, previous.activity, state.activityClosed);
     }
     if (origin === serverOrigin && channel && channel !== previous.snapshot?.channelId) selectedChannelId = channel;
-    if (notify) voiceCues.announce(previous, state, pending === "join");
+    if (notify) voiceCues.announce(origin, previous, state, pending === "join");
     if (notify && state.lastPoke && state.lastPoke.id !== previous.lastPoke?.id && !blocksPeer(origin, state.snapshot, state.lastPoke.senderId)) {
       pokes.receive(origin, state.lastPoke, entry.info?.serverId ?? "");
     }
