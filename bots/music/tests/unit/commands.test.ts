@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CommandRouter, parseCommand, type CommandServices } from "../../src/bot/commands.ts";
+import { CommandRouter, parseCommand, type CommandServices, type Responder } from "../../src/bot/commands.ts";
+import type { RichMessage } from "../../src/utils/rich.ts";
 import { Authorizer } from "../../src/bot/permissions.ts";
 import { RateLimiter } from "../../src/utils/limits.ts";
 import { silentLogger } from "../../src/utils/logger.ts";
@@ -47,20 +48,39 @@ describe("Authorizer", () => {
   });
 });
 
-function router(options: { allowed?: string[]; everyone?: boolean; spam?: RateLimiter; extraction?: RateLimiter } = {}) {
+function router(options: { allowed?: string[]; everyone?: boolean; spam?: RateLimiter; extraction?: RateLimiter; editFails?: boolean } = {}) {
   const fixture = controllerFixture();
   const voice = { joined: 0, async join() { this.joined++; }, async leave() {}, describe: () => "In Lobby." };
   const services: CommandServices = {
     controller: fixture.controller, authorizer: new Authorizer(new Set(options.allowed ?? [requester.accountId]), options.everyone ?? false),
     prefix: "!", maxQueryLength: 100, extractionLimiter: options.extraction ?? new RateLimiter(100, 60_000), voice, logger: silentLogger,
   };
+  /** Messages as posted, by ID; `edits` keeps every version so tests can see what was replaced. */
+  const posted: RichMessage[] = [];
+  const edits: { id: number; from: string; to: string }[] = [];
   const replies: string[] = [];
+  const respond: Responder = {
+    async send(content) {
+      const message = typeof content === "string" ? { text: content } : content;
+      posted.push(message);
+      replies.push(message.text);
+      return String(posted.length - 1);
+    },
+    async edit(id, content) {
+      if (options.editFails) return false;
+      const message = typeof content === "string" ? { text: content } : content;
+      edits.push({ id: Number(id), from: posted[Number(id)]!.text, to: message.text });
+      posted[Number(id)] = message;
+      replies[Number(id)] = message.text;
+      return true;
+    },
+  };
   const commands = new CommandRouter(services, options.spam);
   const send = async (text: string, who = requester) => {
-    await commands.handle(text, who, (reply) => replies.push(reply));
+    await commands.handle(text, who, respond);
     return replies.at(-1);
   };
-  return { ...fixture, send, replies, voice };
+  return { ...fixture, send, replies, posted, edits, voice };
 }
 
 describe("CommandRouter", () => {
@@ -79,13 +99,60 @@ describe("CommandRouter", () => {
   });
 
   it("plays and queues with feedback", async () => {
-    const { send, extractor, player } = router();
+    const { send, extractor, player, edits } = router();
     extractor.tracks.set("first song", track("first song"));
     extractor.tracks.set("second song", track("second song", 65));
-    assert.equal(await send("!play first song"), undefined, "the controller announces now playing itself");
+    assert.equal(await send("!play first song"), "🎶 Found first song — uploaded by Uploader [3:00], starting it now · requested by @Ana");
     assert.equal(player.playing?.track.title, "first song");
-    assert.equal(await send("!play second song"), "Queued #1: second song — uploaded by Uploader [1:05]");
+    assert.equal(await send("!play second song"), "➕ Queued #1: second song — uploaded by Uploader [1:05] · requested by @Ana");
+    assert.deepEqual(edits.map(({ from }) => from), ["🔎 Searching YouTube for first song…", "🔎 Searching YouTube for second song…"],
+      "each request is acknowledged at once, then the acknowledgement becomes the answer");
     assert.match((await send("!queue"))!, /^Now: first song[\s\S]*1\. second song[\s\S]*1 queued \(1:05\)$/);
+  });
+
+  it("acknowledges a request before looking it up", async () => {
+    const { send, extractor, replies } = router();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const resolve = extractor.resolve.bind(extractor);
+    extractor.resolve = async (request) => { await gate; return resolve(request); };
+    extractor.tracks.set("slow song", track("slow song"));
+    const done = send("!play slow song");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(replies, ["🔎 Searching YouTube for slow song…"]);
+    release();
+    await done;
+    assert.equal(replies.length, 1, "the answer replaces the placeholder");
+    assert.match(replies[0]!, /^🎶 Found slow song/);
+  });
+
+  it("mentions the requester with rich formatting that matches the plain text", async () => {
+    const { send, extractor, posted } = router();
+    extractor.tracks.set("a <b> & c", track("a <b> & c", 60, { artist: "Band" }));
+    await send("!play a <b> & c");
+    const message = posted.at(-1)!;
+    assert.deepEqual(message.mentions, { accounts: [requester.accountId] });
+    assert.match(message.html!, new RegExp(`<span data-mention="account:${requester.accountId}">@Ana</span>`));
+    assert.match(message.html!, /<a href="https:\/\/www\.youtube\.com\/watch\?v=[^"]+"><strong>a &lt;b&gt; &amp; c<\/strong><\/a>/);
+    const visible = message.html!.replace(/<br>/g, "\n").replace(/<[^>]+>/g, "")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    assert.equal(visible, message.text, "the server drops markup whose visible text differs");
+  });
+
+  it("replaces the placeholder with the error when a lookup fails", async () => {
+    const { send, extractor, replies } = router();
+    extractor.failure = new Error("boom");
+    await send("!play nothing");
+    assert.equal(replies.length, 1);
+    assert.match(replies[0]!, /Something went wrong/);
+  });
+
+  it("posts the answer anew when the placeholder cannot be edited", async () => {
+    const { send, extractor, replies } = router({ editFails: true });
+    extractor.tracks.set("x", track("x"));
+    await send("!play x");
+    assert.equal(replies.length, 2);
+    assert.match(replies[1]!, /^🎶 Found x/);
   });
 
   it("explains bad input instead of failing", async () => {

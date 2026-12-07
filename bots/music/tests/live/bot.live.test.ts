@@ -81,10 +81,22 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     throw new Error("The bot never joined the voice channel");
   }
 
+  /** The bot's messages; it answers slow commands by editing a placeholder, so edits count as replies too. */
+  const botMessages = new Set<string>();
+  /** The bot's formatted messages as the server stored them, by their plain text. */
+  const markup = new Map<string, ChannelMessage["data"]>();
+
   function onMessage(message: ChannelMessage) {
     if (message.channel.id !== botChannel || message.senderId === owner.state.snapshot?.account.id) return;
     botAccountId ??= message.senderId;
-    if (message.senderId === botAccountId) replies.push(message.text);
+    if (message.senderId !== botAccountId) return;
+    botMessages.add(message.id);
+    replies.push(message.text);
+    if (message.data.html) markup.set(message.text, message.data);
+  }
+
+  function onEdit(edit: { id: string; text: string }) {
+    if (botMessages.has(edit.id)) replies.push(edit.text);
   }
 
   before(async () => {
@@ -97,6 +109,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     botChannel = lobby;
     await owner.channel(lobby).join();
     owner.on("messageCreate", onMessage);
+    owner.on("messageUpdate", onEdit);
     dataDir = await mkdtemp(join(tmpdir(), "korero-music-bot-"));
     const fake = join(root, "tests/fixtures/fake-yt-dlp.mjs");
     await chmod(fake, 0o755);
@@ -174,7 +187,12 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
 
   it("plays a search result into the voice channel", async () => {
     await command("!play a test tone");
-    await reply(/Now playing: Test tone 440 — uploaded by Tone Generator/);
+    const announced = await reply(/Now playing: Test tone 440 — uploaded by Tone Generator/);
+    // The server drops markup that does not show the same words as the text, so this proves the formatting survived.
+    const stored = markup.get(announced);
+    assert.match(stored?.html ?? "", /<strong>Test tone 440<\/strong>/);
+    assert.match(stored?.html ?? "", new RegExp(`<span data-mention="account:${owner.state.snapshot!.account.id}">@Owner</span>`));
+    assert.deepEqual(stored?.mentions?.accounts, [owner.state.snapshot!.account.id]);
     const heard = await listen(2);
     assert.ok(heard.seconds > 1.5, `heard ${heard.seconds}s`);
     assert.ok(rms(heard.samples) > 0.02, `too quiet: ${rms(heard.samples)}`);
@@ -195,7 +213,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     const paused = await listen(1.5);
     assert.ok(rms(paused.samples) < 0.005, `expected silence while paused, rms ${rms(paused.samples)}`);
     await command("!nowplaying");
-    assert.match(await reply(/^Paused: Test tone 440/), /volume 50/);
+    assert.match(await reply(/^⏸️ Paused: Test tone 440/), /volume 50/);
     await command("!resume");
     await reply(/^Resumed\.$/);
     const resumed = await listen(1.5);
@@ -267,7 +285,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     const heard = await listen(1.5);
     assert.equal(dominantFrequency(heard.samples, heard.sampleRate), 880);
     await command("!nowplaying");
-    assert.match(await reply(/^(Playing|State|Paused)/), /^Playing: Test tone 880/);
+    assert.match(await reply(/^(▶️ Playing|State|⏸️ Paused)/), /^▶️ Playing: Test tone 880/);
     const producers = await owner.rpc<unknown[]>("media.producers", {});
     assert.equal(producers.length, 1);
     await owner.channel(lobby).join();
@@ -303,6 +321,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     assert.equal(owner.state.snapshot!.account.id, identity);
     await owner.channel(lobby).join();
     owner.on("messageCreate", onMessage);
+    owner.on("messageUpdate", onEdit);
     const deadline = Date.now() + 30_000;
     while (!/Connected to Korero[\s\S]*Connected to Korero/.test(botLog)) {
       if (Date.now() > deadline) throw new Error(`The bot did not reconnect:\n${botLog.slice(-3000)}`);
@@ -337,7 +356,7 @@ describe("music bot end to end", { skip: !enabled && "set KORERO_LIVE_TEST=1" },
     const deadline = Date.now() + 60_000;
     for (;;) {
       await command("!nowplaying");
-      if (/^Playing:/.test(await reply(/^(Playing|State|Paused)/))) break;
+      if (/^▶️ Playing:/.test(await reply(/^(▶️ Playing|State|⏸️ Paused)/))) break;
       if (Date.now() > deadline) throw new Error("Playback never started");
       await sleep(1000);
     }

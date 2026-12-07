@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { errorMessage, type Logger } from "../utils/logger.ts";
+import { bold, link, mention, rich, type Content, type Inline } from "../utils/rich.ts";
 import type { AudioPlayer, PlaybackFailure } from "../voice/player.ts";
 import type { YoutubeExtractor } from "../youtube/extractor.ts";
 import type { PlayRequest } from "../youtube/input.ts";
@@ -18,7 +19,7 @@ export interface ControllerOptions {
   player: Pick<AudioPlayer, "play" | "pause" | "resume" | "stop" | "setVolume" | "setOutputEnabled" | "positionMs" | "on">;
   extractor: Pick<YoutubeExtractor, "resolve" | "playlist">;
   voice: VoiceLink;
-  announce: (text: string) => void;
+  announce: (content: Content) => void;
   logger: Logger;
   maxQueueSize: number;
   maxTrackDurationSeconds: number;
@@ -58,6 +59,12 @@ export function formatDuration(seconds: number | null) {
 export function describeTrack(track: TrackInfo) {
   const by = track.artist ?? (track.uploader ? `uploaded by ${track.uploader}` : null);
   return `${track.title}${by ? ` — ${by}` : ""} [${formatDuration(track.durationSeconds)}]`;
+}
+
+/** A track for a rich message: the title in bold linking to the video, then who made it and its length. */
+export function trackInline(track: TrackInfo): Inline[] {
+  const by = track.artist ?? (track.uploader ? `uploaded by ${track.uploader}` : null);
+  return [link(track.url, bold(track.title)), `${by ? ` — ${by}` : ""} [${formatDuration(track.durationSeconds)}]`];
 }
 
 /**
@@ -192,7 +199,7 @@ export class MusicController extends EventEmitter<ControllerEvents> {
     const entry = this.announcing;
     this.announcing = null;
     if (entry && entry === this.queue.current) {
-      this.options.announce(`Now playing: ${describeTrack(entry.track)} (requested by ${entry.requestedBy.displayName})`);
+      this.options.announce(rich(["▶️ Now playing: ", ...trackInline(entry.track), " · requested by ", mention(entry.requestedBy)]));
     }
     this.showPlayback();
   }
@@ -219,7 +226,7 @@ export class MusicController extends EventEmitter<ControllerEvents> {
     }
     this.lastError = failure.message;
     this.setState("error");
-    this.options.announce(`Couldn't play ${entry.track.title}: ${failure.message.replace(/\.?$/, ".")} Moving on.`);
+    this.options.announce(rich(["⚠️ Couldn't play ", bold(entry.track.title), `: ${failure.message.replace(/\.?$/, ".")} Moving on.`]));
     this.next("failed");
   }
 
