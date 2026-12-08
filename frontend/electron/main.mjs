@@ -293,8 +293,11 @@ else {
     const appSession = session.defaultSession;
     const permissions = new Set(["media", "display-capture", "speaker-selection", "clipboard-sanitized-write", "notifications"]);
     // Fullscreen is also allowed for embedded frames, which need an `allowfullscreen` iframe to ask.
-    const allowed = (contents, permission, mainFrame, url) => contents === window?.webContents &&
-      (permission === "fullscreen" || (mainFrame && isAppPage(url) && permissions.has(permission)));
+    // Screen share pop-ups may only ask to go fullscreen.
+    const popupContents = (contents) => [...popups.values()].some((popup) => !popup.isDestroyed() && popup.webContents === contents);
+    const allowed = (contents, permission, mainFrame, url) => (contents === window?.webContents &&
+      (permission === "fullscreen" || (mainFrame && isAppPage(url) && permissions.has(permission))))
+      || (permission === "fullscreen" && popupContents(contents));
     appSession.setPermissionRequestHandler((contents, permission, callback, details) =>
       callback(allowed(contents, permission, details.isMainFrame, details.requestingUrl)));
     appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
