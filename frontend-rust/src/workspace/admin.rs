@@ -47,7 +47,7 @@ impl KoreroApp {
     pub fn server_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let header = ui::workspace_header()
             .child(ui::heading_icon("settings-2"))
-            .child(ui::header_title(Some(self.server_name()), "Server settings"))
+            .child(ui::header_title(Some(&self.server_name()), "Server settings"))
             .child(ui::icon_button("admin-close", "x").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))));
 
         let tabs = div().flex().flex_wrap().gap(px(8.)).children(ADMIN_TABS.iter().map(|&(tab, label)| {
@@ -191,12 +191,12 @@ impl KoreroApp {
     }
 
     pub fn channel_settings(&mut self, id: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let channel = self.channel(id);
-        let parent = channel.parent.map(|p| self.channel(p).name).unwrap_or("Top level");
+        let channel = self.channel(id).clone();
+        let parent = channel.parent.map(|p| self.channel(p).name.clone()).unwrap_or("Top level".into());
 
         let header = ui::workspace_header()
             .child(ui::heading_icon("pencil"))
-            .child(ui::header_title(Some(channel.name), "Channel settings"))
+            .child(ui::header_title(Some(&channel.name), "Channel settings"))
             .child(ui::icon_button("channel-close", "x").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))));
 
         let tabs = div().flex().gap(px(8.)).children([(ChannelTab::Overview, "Overview"), (ChannelTab::Roles, "Roles")].map(|(tab, label)| {
@@ -220,11 +220,11 @@ impl KoreroApp {
                         .items_end()
                         .child(ui::field(
                             "Channel emoji",
-                            ui::button("channel-emoji", Variant::Outline, Size::Icon).child(ui::emoji(channel.icon.unwrap_or("➕"), 16.)),
+                            ui::button("channel-emoji", Variant::Outline, Size::Icon).child(ui::emoji(channel.icon.as_ref().map(|i| i.as_ref()).unwrap_or("➕"), 16.)),
                         ).w(px(130.)))
-                        .child(ui::field("Channel name", ui::input(channel.name, ""))),
+                        .child(ui::field("Channel name", ui::input(&channel.name, ""))),
                 )
-                .child(ui::field("Description", ui::textarea(channel.description, "", 2)))
+                .child(ui::field("Description", ui::textarea(&channel.description, "", 2)))
                 .child(ui::select_field("channel-parent", "Parent channel", parent))
                 .child(
                     div()

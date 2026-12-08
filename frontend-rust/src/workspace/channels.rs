@@ -1,6 +1,6 @@
 //! `ChannelPane.svelte`, `ChannelMember.svelte` and `VoiceToolbar.svelte`.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString};
 
 use crate::app::{KoreroApp, Modal, RoomView, CHANNEL_WIDTH};
 use crate::data::Member;
@@ -12,7 +12,15 @@ const LABEL_INSET: f32 = 26.;
 
 impl KoreroApp {
     pub fn render_channel_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let total_online: usize = self.channels.iter().map(|c| c.members.len()).sum();
+        let snapshot = self.focused_snapshot();
+        let total_online = match snapshot {
+            Some(snapshot) => snapshot.presence.len(),
+            None => self.channels.iter().map(|c| c.members.len()).sum(),
+        };
+        let total = match (&self.live, snapshot) {
+            (None, _) => Some(128),
+            (Some(_), snapshot) => snapshot.and_then(|s| s.total_users).map(|n| n as usize),
+        };
 
         let top = div()
             .flex()
@@ -50,7 +58,7 @@ impl KoreroApp {
             .border_color(border())
             .text_size(text_small())
             .text_color(muted_foreground())
-            .child("128 total")
+            .when_some(total, |this, total| this.child(format!("{total} total")))
             .child(
                 div()
                     .flex()
@@ -95,7 +103,8 @@ impl KoreroApp {
             .overflow_y_scroll()
             .px(px(12.))
             .pb(px(12.))
-            .children(roots.into_iter().map(|id| self.channel_item(id, cx)));
+            .children(roots.into_iter().map(|id| self.channel_item(id, cx)))
+            .when(self.channels.is_empty(), |this| this.child(self.channel_pane_status(cx)));
 
         let footer = div()
             .flex()
@@ -124,6 +133,9 @@ impl KoreroApp {
             .child(top)
             .child(counts)
             .when(self.voice_channel.is_some(), |this| this.child(self.voice_toolbar(cx)))
+            .when_some(self.live.as_ref().and_then(|live| live.notice.clone()), |this, notice| {
+                this.child(div().px(px(12.)).pt(px(8.)).child(ui::form_error(notice)))
+            })
             .child(search)
             .child(list)
             .child(footer)
@@ -154,12 +166,8 @@ impl KoreroApp {
                 this.selected_channel = id;
                 this.room_view = RoomView::Chat;
                 // Double-click joins voice, like the Svelte tree.
-                if event.click_count() >= 2 {
-                    if this.channel(id).password {
-                        this.modal = Some(Modal::JoinPassword(id));
-                    } else {
-                        this.voice_channel = Some(id);
-                    }
+                if event.click_count() >= 2 && this.voice_channel != Some(id) {
+                    this.join_voice(id, None, cx);
                 }
                 cx.notify();
             }));
@@ -208,8 +216,8 @@ impl KoreroApp {
             .gap(px(8.))
             .py(px(6.))
             .pr(px(12.))
-            .when_some(channel.icon, |this, icon| this.child(ui::emoji(icon, 16.)))
-            .child(div().flex_1().min_w_0().truncate().child(channel.name))
+            .when_some(channel.icon.clone(), |this, icon| this.child(ui::emoji(&icon, 16.)))
+            .child(div().flex_1().min_w_0().truncate().child(channel.name.clone()))
             .when(channel.password, |this| this.child(ui::icon("lock-keyhole", 14., muted_foreground())))
             .when(!hidden_members.is_empty(), |this| {
                 this.child(
@@ -218,7 +226,7 @@ impl KoreroApp {
                         .w_full()
                         .items_center()
                         .gap(px(4.))
-                        .children(hidden_members.iter().take(6).map(|m| ui::avatar(m.name, 22., m.speaking, m.afk.is_some()))),
+                        .children(hidden_members.iter().take(6).map(|m| ui::avatar(&m.name, 22., m.speaking, m.afk.is_some()))),
                 )
             });
 
@@ -279,10 +287,10 @@ impl KoreroApp {
             .items_center()
             .gap(px(6.))
             .min_w_0()
-            .child(div().truncate().child(member.name))
+            .child(div().truncate().child(member.name.clone()))
             .when(member.sharing_screen, |this| this.child(ui::icon("monitor-up", 16., destructive())))
-            .when_some(member.role, |this, role| this.child(ui::badge(role, true).text_size(text_small())))
-            .when_some(member.badge, |this, badge| this.child(ui::badge(badge, false).text_size(text_small())));
+            .when_some(member.role.clone(), |this, role| this.child(ui::badge(role, true).text_size(text_small())))
+            .when_some(member.badge.clone(), |this, badge| this.child(ui::badge(badge, false).text_size(text_small())));
 
         let details = div()
             .flex()
@@ -290,7 +298,7 @@ impl KoreroApp {
             .flex_1()
             .min_w_0()
             .child(name_line)
-            .when_some(member.afk, |this, message| {
+            .when_some(member.afk.clone(), |this, message| {
                 this.child(
                     div()
                         .flex()
@@ -319,9 +327,43 @@ impl KoreroApp {
                     this.show_room(RoomView::Contact(0), cx);
                 }
             }))
-            .child(ui::avatar(member.name, 32., member.speaking, member.afk.is_some()))
+            .child(ui::avatar(&member.name, 32., member.speaking, member.afk.is_some()))
             .child(details)
             .when(!states.is_empty(), |this| this.child(div().flex().flex_none().gap(px(4.)).children(states)))
+    }
+
+    /// What the channel list shows when there are no channels to draw: no servers yet, or the
+    /// focused server's connection state.
+    fn channel_pane_status(&self, cx: &mut Context<Self>) -> Div {
+        use korero_client::Phase;
+        let live = self.live.as_ref();
+        let server = live.and_then(|live| live.servers.get(self.focused_server));
+        let (message, connect): (SharedString, bool) = match (server, self.focused_phase()) {
+            (None, _) => ("Connect to a server to see its channels.".into(), true),
+            (Some(_), Some(Phase::Online)) => ("This server has no channels you can see.".into(), false),
+            (Some(server), _) => (server.status().unwrap_or_else(|| "Connecting…".into()), !server.active()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .pt(px(32.))
+            .px(px(12.))
+            .child(ui::hint_text(message).text_center())
+            .when(connect, |this| {
+                this.child(
+                    ui::button_with("pane-connect", Variant::Outline, Some("plus"), "Connect to server").on_click(cx.listener(|this, _, _, cx| {
+                        match this.live.as_ref().and_then(|live| live.servers.get(this.focused_server)) {
+                            Some(_) => {
+                                let index = this.focused_server;
+                                this.focus_server(index, cx)
+                            }
+                            None => this.open_connect(None, cx),
+                        }
+                    })),
+                )
+            })
     }
 
     /// `VoiceToolbar.svelte`: mic, deafen, AFK and leave controls.
@@ -354,10 +396,7 @@ impl KoreroApp {
         let mic = active_off(
             ui::button("voice-mic", Variant::Outline, Size::Icon)
                 .child(ui::icon(if self.muted { "mic-off" } else { "mic" }, 18., if self.muted { destructive() } else { foreground() }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.muted = !this.muted;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             self.muted,
         );
         let deafen = active_off(
@@ -367,20 +406,14 @@ impl KoreroApp {
                     18.,
                     if self.deafened { destructive() } else { foreground() },
                 ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.deafened = !this.deafened;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_deafen(cx))),
             self.deafened,
         );
 
         let afk_main = ui::button("voice-afk", Variant::Outline, Size::Default)
             .when(self.afk, |this| this.border_color(primary()).bg(control_selected()))
             .child(if self.afk { "AFK (away)" } else { "AFK" })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.afk = !this.afk;
-                cx.notify();
-            }));
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_afk(cx)));
         let afk = div()
             .flex()
             .flex_none()
@@ -391,7 +424,12 @@ impl KoreroApp {
                     .ml(px(-1.))
                     .rounded_l(px(0.))
                     .child(ui::icon("chevron-down", 14., foreground()))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::AfkMessage, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let current = this.focused_snapshot().and_then(|s| s.me()).and_then(|m| m.afk_message.clone()).unwrap_or_default();
+                        this.set_field(crate::app::TextField::AfkMessage, current);
+                        this.active_field = Some(crate::app::TextField::AfkMessage);
+                        this.open_modal(Modal::AfkMessage, cx)
+                    })),
             );
 
         div()
@@ -405,14 +443,11 @@ impl KoreroApp {
             .border_b_1()
             .border_color(border())
             .child(split(mic, "voice-mic-menu"))
-            .when(!self.muted && !self.deafened, |this| {
+            .when(!self.muted && !self.deafened && self.transmitting(), |this| {
                 this.child(div().text_size(text_caption()).font_weight(FontWeight::MEDIUM).text_color(success()).child("Transmitting"))
             })
             .child(split(deafen, "voice-deafen-menu"))
-            .child(ui::icon_button("voice-leave", "phone-off").on_click(cx.listener(|this, _, _, cx| {
-                this.voice_channel = None;
-                cx.notify();
-            })))
+            .child(ui::icon_button("voice-leave", "phone-off").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx))))
             .child(afk)
     }
 }

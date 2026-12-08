@@ -1,0 +1,700 @@
+//! `KoreroApp` methods that drive live servers: the connect flow (`connect-flow.svelte.ts`),
+//! sessions, and the actions behind the channel pane and voice toolbar.
+//!
+//! Every network call runs on the networking runtime through [`run`]. Results come back to the
+//! entity with `this.update`, which also re-renders. The UI never changes voice state by itself:
+//! toggles send a request and wait for the server's snapshot.
+
+use std::collections::HashSet;
+
+use futures::StreamExt;
+use gpui::{Context, SharedString};
+use korero_client::{
+    authenticate, parse_address, probe, Error, ErrorCode, IdentityAction, Origin, Phase, PresenceUpdate, Registration, Session, SessionEvent, ServerHttp, Trust,
+};
+
+use super::runtime::{run, runtime};
+use super::store::{SavedServer, StoredSession};
+use super::{channels_from_snapshot, ConnectFlow, ConnectStep, Discovery, LiveServer, DEVICE_NAME};
+use crate::app::{KoreroApp, Modal, RoomView, TextField};
+
+/// What an identity request produced, for deciding the next step.
+enum SignInOutcome {
+    Done(korero_client::SignedIn),
+    /// The server needs more from the user; the connect dialog shows the access step.
+    NeedsAccess(Option<String>),
+}
+
+impl KoreroApp {
+    fn live_mut(&mut self) -> &mut super::Live {
+        self.live.as_mut().expect("live mode")
+    }
+
+    pub fn field_text(&self, field: TextField) -> String {
+        self.form.get(&field).cloned().unwrap_or_default()
+    }
+
+    pub fn set_field(&mut self, field: TextField, value: impl Into<String>) {
+        self.form.insert(field, value.into());
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Local identity
+    // ---------------------------------------------------------------------------------------
+
+    /// Creates a new identity with the display name from the dialog.
+    pub fn create_local_identity(&mut self, cx: &mut Context<Self>) {
+        let name = self.field_text(TextField::DisplayName).trim().to_owned();
+        let Some(live) = self.live.as_mut() else { return };
+        if name.is_empty() || name.chars().count() > 64 {
+            live.identity_error = Some("Choose a display name of 1 to 64 characters.".into());
+            cx.notify();
+            return;
+        }
+        let identity = korero_client::Identity::generate();
+        if let Err(error) = live.store.save_identity(&identity) {
+            live.identity_error = Some(error);
+            cx.notify();
+            return;
+        }
+        live.identity = Some(identity);
+        live.profile.username = name;
+        live.identity_error = live.save_profile().err();
+        self.modal = None;
+        cx.notify();
+    }
+
+    /// Restores an identity from an encrypted export made by any Korero client.
+    pub fn import_local_identity(&mut self, cx: &mut Context<Self>) {
+        let blob = self.field_text(TextField::IdentityBackup);
+        let passphrase = self.field_text(TextField::IdentityPassphrase);
+        let name = self.field_text(TextField::DisplayName).trim().to_owned();
+        let Some(live) = self.live.as_mut() else { return };
+        if name.is_empty() {
+            live.identity_error = Some("Choose the display name new servers should see.".into());
+            cx.notify();
+            return;
+        }
+        live.identity_busy = true;
+        live.identity_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            // 600,000 PBKDF2 rounds: keep them off the UI thread.
+            let result = run(async move { korero_client::Identity::import(&blob, &passphrase) }).await;
+            let _ = this.update(cx, |app, cx| {
+                let live = app.live_mut();
+                live.identity_busy = false;
+                match result.map_err(|e| e.to_string()).and_then(|identity| live.store.save_identity(&identity).map(|_| identity)) {
+                    Ok(identity) => {
+                        live.identity = Some(identity);
+                        live.profile.username = name;
+                        live.identity_error = live.save_profile().err();
+                        app.form.remove(&TextField::IdentityBackup);
+                        app.form.remove(&TextField::IdentityPassphrase);
+                        app.modal = None;
+                    }
+                    Err(error) => live.identity_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Connect flow
+    // ---------------------------------------------------------------------------------------
+
+    pub fn open_connect(&mut self, address: Option<String>, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            live.connect = ConnectFlow::default();
+            if live.identity.is_none() {
+                self.modal = Some(Modal::SignIn);
+                cx.notify();
+                return;
+            }
+        }
+        for field in [TextField::SetupToken, TextField::ServerPassword, TextField::InvitationCode] {
+            self.form.remove(&field);
+        }
+        if let Some(address) = address {
+            self.set_field(TextField::ServerAddress, address);
+        }
+        self.active_field = Some(TextField::ServerAddress);
+        self.open_modal(Modal::Connect, cx);
+    }
+
+    fn connect_failed(&mut self, error: impl ToString, cx: &mut Context<Self>) {
+        let connect = &mut self.live_mut().connect;
+        connect.busy = false;
+        connect.error = Some(error.to_string());
+        cx.notify();
+    }
+
+    /// Step 1: find the server and check its certificate.
+    pub fn connect_submit_address(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return };
+        if live.connect.busy {
+            return;
+        }
+        let address = match parse_address(&self.form.get(&TextField::ServerAddress).cloned().unwrap_or_default()) {
+            Ok(address) => address,
+            Err(error) => return self.connect_failed(error, cx),
+        };
+        let live = self.live_mut();
+        if let Some(index) = live.index_of(&address.origin).filter(|&i| live.servers[i].active()) {
+            // Already connected: show it.
+            self.modal = None;
+            self.focus_server(index, cx);
+            return;
+        }
+        if let Some(code) = &address.invitation {
+            self.set_field(TextField::InvitationCode, code.clone());
+        }
+        let live = self.live_mut();
+        live.connect.busy = true;
+        live.connect.error = None;
+        let previous = live.index_of(&address.origin).map(|i| live.servers[i].saved.trust);
+        cx.notify();
+        let origin = address.origin.clone();
+        cx.spawn(async move |this, cx| {
+            let contact = run(async move { probe(&origin).await }).await;
+            let _ = this.update(cx, |app, cx| match contact {
+                Err(error) => app.connect_failed(error, cx),
+                Ok(contact) => {
+                    let previous_pin = match previous {
+                        Some(Trust::Pinned { fingerprint }) => Some(fingerprint),
+                        _ => None,
+                    };
+                    if previous_pin == Some(contact.fingerprint) {
+                        app.load_server(contact.origin, Trust::Pinned { fingerprint: contact.fingerprint }, cx);
+                    } else if contact.publicly_trusted && previous_pin.is_none() {
+                        app.load_server(contact.origin, Trust::Public, cx);
+                    } else {
+                        let connect = &mut app.live_mut().connect;
+                        connect.busy = false;
+                        connect.step = ConnectStep::Trust { contact, previous: previous_pin };
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Step 2: the user compared the fingerprint and approved it.
+    pub fn connect_approve_trust(&mut self, cx: &mut Context<Self>) {
+        let connect = &mut self.live_mut().connect;
+        let ConnectStep::Trust { contact, .. } = std::mem::replace(&mut connect.step, ConnectStep::Address) else { return };
+        connect.busy = true;
+        cx.notify();
+        self.load_server(contact.origin, Trust::Pinned { fingerprint: contact.fingerprint }, cx);
+    }
+
+    pub fn connect_back(&mut self, cx: &mut Context<Self>) {
+        let connect = &mut self.live_mut().connect;
+        connect.step = ConnectStep::Address;
+        connect.discovery = None;
+        connect.error = None;
+        connect.busy = false;
+        cx.notify();
+    }
+
+    /// Reads server info over the trusted connection, then signs in or asks for access details.
+    fn load_server(&mut self, origin: Origin, trust: Trust, cx: &mut Context<Self>) {
+        self.live_mut().connect.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = run(async move {
+                let http = ServerHttp::new(origin, trust)?;
+                let info = http.server_info().await?;
+                if !info.supports_current_protocol() {
+                    return Err(Error::ServerOutdated);
+                }
+                Ok(Discovery { http, info })
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| match result {
+                Err(error) => app.connect_failed(error, cx),
+                Ok(discovery) => {
+                    let live = app.live_mut();
+                    // A different server ID at a known address is a different server: its old
+                    // credentials must not be offered to it.
+                    if let Some(index) = live.index_of(discovery.http.origin()) {
+                        if live.servers[index].saved.server_id != discovery.info.server_id {
+                            live.store.forget_session(discovery.http.origin());
+                        }
+                    }
+                    live.connect.discovery = Some(discovery.clone());
+                    if discovery.info.setup_required {
+                        live.connect.step = ConnectStep::Access;
+                        live.connect.busy = false;
+                        cx.notify();
+                    } else {
+                        app.connect_sign_in(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Step 3: submitting the access form, or continuing after discovery.
+    pub fn connect_sign_in(&mut self, cx: &mut Context<Self>) {
+        let live = self.live_mut();
+        let Some(discovery) = live.connect.discovery.clone() else { return };
+        let Some(identity) = live.identity.clone() else { return };
+        let username = live.profile.username.clone();
+        live.connect.busy = true;
+        live.connect.error = None;
+        cx.notify();
+        let token = self.field_text(TextField::SetupToken).trim().to_owned();
+        let password = Some(self.field_text(TextField::ServerPassword)).filter(|p| !p.is_empty());
+        let invitation = Some(self.field_text(TextField::InvitationCode).trim().to_owned()).filter(|c| !c.is_empty());
+        let connect = &self.live_mut().connect;
+        let prompted = matches!(connect.step, ConnectStep::Access);
+        cx.spawn(async move |this, cx| {
+            let outcome = run(async move { sign_in(&discovery, &identity, &username, &token, password, invitation, prompted).await }).await;
+            let _ = this.update(cx, |app, cx| match outcome {
+                Err(error) => app.connect_failed(error, cx),
+                Ok(SignInOutcome::NeedsAccess(message)) => {
+                    let connect = &mut app.live_mut().connect;
+                    connect.busy = false;
+                    connect.error = message;
+                    connect.step = ConnectStep::Access;
+                    if let Some(discovery) = &connect.discovery {
+                        connect.invitation_required = discovery.info.registration != Registration::Open;
+                    }
+                    cx.notify();
+                }
+                Ok(SignInOutcome::Done(signed_in)) => app.connect_finished(signed_in, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn connect_finished(&mut self, signed_in: korero_client::SignedIn, cx: &mut Context<Self>) {
+        let live = self.live_mut();
+        let Some(discovery) = live.connect.discovery.take() else { return };
+        let origin = discovery.http.origin().clone();
+        let saved = SavedServer {
+            origin: origin.clone(),
+            server_id: discovery.info.server_id.clone(),
+            name: discovery.info.name.clone(),
+            trust: discovery.http.trust(),
+            password_required: discovery.info.password_required,
+        };
+        let remember = live.connect.remember;
+        let stored = StoredSession { server_id: saved.server_id.clone(), credentials: signed_in.credentials.clone() };
+        let mut problems = Vec::new();
+        if remember {
+            if let Err(error) = live.store.save_session(&origin, &stored) {
+                problems.push(error);
+            }
+        }
+        let index = match live.index_of(&origin) {
+            Some(index) => {
+                let server = &mut live.servers[index];
+                server.saved = saved;
+                server.remembered |= remember;
+                index
+            }
+            None => {
+                live.servers.push(LiveServer::new(saved, remember));
+                live.servers.len() - 1
+            }
+        };
+        if let Err(error) = live.save_profile() {
+            problems.push(error);
+        }
+        live.connect = ConnectFlow::default();
+        live.notice = (!problems.is_empty()).then(|| problems.join(" "));
+        for field in [TextField::SetupToken, TextField::ServerPassword, TextField::InvitationCode] {
+            self.form.remove(&field);
+        }
+        self.modal = None;
+        self.start_session(index, stored, cx);
+        self.focus_server(index, cx);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Sessions
+    // ---------------------------------------------------------------------------------------
+
+    fn start_session(&mut self, index: usize, stored: StoredSession, cx: &mut Context<Self>) {
+        let live = self.live_mut();
+        let server = &mut live.servers[index];
+        if let Some(previous) = server.session.take() {
+            runtime().spawn(async move { previous.close().await });
+        }
+        server.error = None;
+        server.view = None;
+        let http = match ServerHttp::new(server.saved.origin.clone(), server.saved.trust) {
+            Ok(http) => http,
+            Err(error) => {
+                server.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let (events, mut receiver) = futures::channel::mpsc::unbounded();
+        let handle = {
+            let _guard = runtime().enter();
+            Session::start(http, stored.credentials, events)
+        };
+        server.session = Some(handle);
+        let origin = server.saved.origin.clone();
+        server.events = Some(cx.spawn(async move |this, cx| {
+            while let Some(event) = receiver.next().await {
+                if this.update(cx, |app, cx| app.on_session_event(&origin, event, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn on_session_event(&mut self, origin: &Origin, event: SessionEvent, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return };
+        let Some(index) = live.index_of(origin) else { return };
+        match event {
+            SessionEvent::View(view) => {
+                if view.failure == Some(korero_client::Failure::SignInRequired) {
+                    // The device credentials are dead; the next connect signs in afresh.
+                    live.store.forget_session(origin);
+                }
+                live.servers[index].view = Some(view);
+                if index == self.focused_server {
+                    self.sync_channels();
+                }
+                cx.notify();
+            }
+            SessionEvent::Credentials(credentials) => {
+                let server = &live.servers[index];
+                if server.remembered {
+                    let stored = StoredSession { server_id: server.saved.server_id.clone(), credentials };
+                    if let Err(error) = live.store.save_session(origin, &stored) {
+                        live.notice = Some(error);
+                        cx.notify();
+                    }
+                }
+            }
+            SessionEvent::Event { .. } => {}
+        }
+    }
+
+    /// Shows a server, connecting it with stored credentials or the connect dialog.
+    pub fn focus_server(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.focused_server = index;
+        self.room_view = RoomView::Chat;
+        self.route = crate::app::Route::Workspace;
+        if let Some(live) = self.live.as_mut() {
+            if let Some(server) = live.servers.get(index) {
+                if !server.active() {
+                    let origin = server.saved.origin.clone();
+                    match live.store.session(&origin).filter(|s| s.server_id == server.saved.server_id) {
+                        Some(stored) => self.start_session(index, stored, cx),
+                        None => {
+                            // No usable credentials: go through sign-in, which reuses the trust decision.
+                            self.open_connect(Some(origin.to_string()), cx);
+                            self.connect_submit_address(cx);
+                        }
+                    }
+                }
+            }
+            self.sync_channels();
+        }
+        cx.notify();
+    }
+
+    /// Closes the connection but keeps the server and its credentials.
+    pub fn disconnect_server(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return };
+        let Some(server) = live.servers.get_mut(index) else { return };
+        if let Some(session) = server.session.take() {
+            runtime().spawn(async move { session.close().await });
+        }
+        server.view = None;
+        server.events = None;
+        server.error = None;
+        if !server.remembered {
+            live.servers.remove(index);
+            self.focused_server = self.focused_server.min(live.servers.len().saturating_sub(1));
+        }
+        self.sync_channels();
+        cx.notify();
+    }
+
+    /// Closes every session, for application shutdown.
+    pub fn close_all_sessions(&mut self) -> impl std::future::Future<Output = ()> {
+        let sessions: Vec<_> = self.live.as_mut().map(|live| live.servers.iter_mut().filter_map(|s| s.session.take()).collect()).unwrap_or_default();
+        run(async move {
+            for session in sessions {
+                session.close().await;
+            }
+        })
+    }
+
+    fn focused_live(&self) -> Option<&LiveServer> {
+        self.live.as_ref().and_then(|live| live.servers.get(self.focused_server))
+    }
+
+    pub fn focused_snapshot(&self) -> Option<&korero_client::Snapshot> {
+        self.focused_live().and_then(LiveServer::snapshot)
+    }
+
+    /// Rebuilds the channel view models from the focused server's snapshot, keeping the
+    /// selection, collapsed channels and open dialogs pointed at the same server channels.
+    pub fn sync_channels(&mut self) {
+        if self.live.is_none() {
+            return;
+        }
+        let remote = |app: &KoreroApp, index: usize| app.channels.get(index).and_then(|c| c.remote_id.clone());
+        let selected = remote(self, self.selected_channel);
+        let collapsed: HashSet<String> = self.collapsed.iter().filter_map(|&i| remote(self, i)).collect();
+        let modal_target = match self.modal {
+            Some(Modal::JoinPassword(i) | Modal::DeleteChannel(i)) => remote(self, i),
+            _ => None,
+        };
+        let settings_target = match self.room_view {
+            RoomView::ChannelSettings(i) => remote(self, i),
+            _ => None,
+        };
+
+        let snapshot = self.focused_snapshot().cloned();
+        self.channels = snapshot.as_ref().map(channels_from_snapshot).unwrap_or_default();
+        let find = |id: &Option<String>| id.as_ref().and_then(|id| self_find(&self.channels, id));
+        fn self_find(channels: &[crate::data::Channel], id: &str) -> Option<usize> {
+            channels.iter().position(|c| c.remote_id.as_deref() == Some(id))
+        }
+
+        self.selected_channel = find(&selected)
+            .or_else(|| snapshot.as_ref().and_then(|s| s.channel_id.as_deref()).and_then(|id| self_find(&self.channels, id)))
+            .unwrap_or(0);
+        self.collapsed = collapsed.iter().filter_map(|id| self_find(&self.channels, id)).collect();
+        self.voice_channel = snapshot.as_ref().and_then(|s| s.channel_id.as_deref()).and_then(|id| self_find(&self.channels, id));
+        let me = snapshot.as_ref().and_then(|s| s.me());
+        self.muted = me.is_some_and(|m| m.muted || m.admin_muted);
+        self.deafened = me.is_some_and(|m| m.deafened || m.admin_deafened);
+        self.afk = me.is_some_and(|m| m.afk);
+        match self.modal {
+            Some(Modal::JoinPassword(_)) => self.modal = find(&modal_target).map(Modal::JoinPassword),
+            Some(Modal::DeleteChannel(_)) => self.modal = find(&modal_target).map(Modal::DeleteChannel),
+            _ => {}
+        }
+        if let RoomView::ChannelSettings(_) = self.room_view {
+            self.room_view = find(&settings_target).map(RoomView::ChannelSettings).unwrap_or(RoomView::Chat);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Voice channel and presence
+    // ---------------------------------------------------------------------------------------
+
+    fn focused_session(&self) -> Option<korero_client::SessionHandle> {
+        self.focused_live().and_then(|server| server.session.clone())
+    }
+
+    fn report(&mut self, result: Result<(), Error>, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            live.notice = result.err().map(|error| error.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Joins a voice channel: directly in demo mode, otherwise through the server.
+    pub fn join_voice(&mut self, id: usize, password: Option<String>, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            self.voice_channel = Some(id);
+            self.modal = None;
+            cx.notify();
+            return;
+        }
+        let needs_password = self.channels.get(id).is_some_and(|c| c.password);
+        if needs_password && password.is_none() {
+            self.form.remove(&TextField::ChannelPassword);
+            self.live_mut().notice = None;
+            self.active_field = Some(TextField::ChannelPassword);
+            self.open_modal(Modal::JoinPassword(id), cx);
+            return;
+        }
+        let (Some(session), Some(channel_id)) = (self.focused_session(), self.channels.get(id).and_then(|c| c.remote_id.clone())) else { return };
+        cx.spawn(async move |this, cx| {
+            let result = run(async move { session.join(&channel_id, password).await.map(|_| ()) }).await;
+            let _ = this.update(cx, |app, cx| {
+                if result.is_ok() && matches!(app.modal, Some(Modal::JoinPassword(_))) {
+                    app.modal = None;
+                    app.form.remove(&TextField::ChannelPassword);
+                }
+                app.report(result, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            self.voice_channel = None;
+            cx.notify();
+            return;
+        }
+        let Some(session) = self.focused_session() else { return };
+        cx.spawn(async move |this, cx| {
+            let result = run(async move { session.leave().await.map(|_| ()) }).await;
+            let _ = this.update(cx, |app, cx| app.report(result, cx));
+        })
+        .detach();
+    }
+
+    /// Sends a presence change. The toolbar follows the server's answer, not the click.
+    pub fn send_presence(&mut self, update: PresenceUpdate, cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            if let Some(muted) = update.muted {
+                self.muted = muted;
+            }
+            if let Some(deafened) = update.deafened {
+                self.deafened = deafened;
+            }
+            if let Some(afk) = update.afk {
+                self.afk = afk;
+            }
+            cx.notify();
+            return;
+        }
+        let Some(session) = self.focused_session() else { return };
+        cx.spawn(async move |this, cx| {
+            let result = run(async move { session.set_presence(update).await }).await;
+            let _ = this.update(cx, |app, cx| app.report(result, cx));
+        })
+        .detach();
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let muted = self.focused_snapshot().and_then(|s| s.me()).map_or(self.muted, |m| m.muted);
+        self.send_presence(PresenceUpdate { muted: Some(!muted), ..Default::default() }, cx);
+    }
+
+    pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
+        let deafened = self.focused_snapshot().and_then(|s| s.me()).map_or(self.deafened, |m| m.deafened);
+        self.send_presence(PresenceUpdate { deafened: Some(!deafened), ..Default::default() }, cx);
+    }
+
+    pub fn toggle_afk(&mut self, cx: &mut Context<Self>) {
+        self.send_presence(PresenceUpdate { afk: Some(!self.afk), ..Default::default() }, cx);
+    }
+
+    pub fn save_afk_message(&mut self, cx: &mut Context<Self>) {
+        let message: String = self.field_text(TextField::AfkMessage).trim().chars().take(120).collect();
+        self.send_presence(PresenceUpdate { afk: Some(true), afk_message: Some(message), ..Default::default() }, cx);
+        self.modal = None;
+    }
+
+    /// Whether the microphone is being sent. Native audio isn't connected yet, so live sessions
+    /// never transmit; the toolbar must not claim otherwise.
+    pub fn transmitting(&self) -> bool {
+        self.live.is_none()
+    }
+
+    /// Display name for the account footer.
+    pub fn account_name(&self) -> SharedString {
+        match &self.live {
+            None => "Ward".into(),
+            Some(live) => self
+                .focused_snapshot()
+                .map(|s| s.account.display_name.clone())
+                .unwrap_or_else(|| if live.profile.username.is_empty() { "Not signed in".into() } else { live.profile.username.clone() })
+                .into(),
+        }
+    }
+
+    pub fn account_online(&self) -> bool {
+        self.live.is_none() || self.focused_snapshot().is_some()
+    }
+
+    pub fn server_rows(&self) -> Vec<crate::data::Server> {
+        match &self.live {
+            None => crate::data::demo_servers(),
+            Some(live) => live
+                .servers
+                .iter()
+                .map(|server| crate::data::Server {
+                    name: server.saved.name.clone().into(),
+                    connected: server.active(),
+                    subtitle: server.status(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn server_name(&self) -> SharedString {
+        match &self.live {
+            None => SharedString::new_static(crate::data::SERVERS.get(self.focused_server).map_or("", |s| s.0)),
+            Some(live) => live.servers.get(self.focused_server).map_or_else(|| "No server".into(), |s| s.saved.name.clone().into()),
+        }
+    }
+
+    /// The focused session's phase, for the channel pane's empty states.
+    pub fn focused_phase(&self) -> Option<Phase> {
+        self.focused_live().and_then(|s| s.view.as_ref()).map(|v| v.phase)
+    }
+}
+
+/// Signs in with the identity, or registers it, following `ConnectFlow.signIn` and `enroll`.
+async fn sign_in(
+    discovery: &Discovery,
+    identity: &korero_client::Identity,
+    username: &str,
+    token: &str,
+    password: Option<String>,
+    invitation: Option<String>,
+    prompted: bool,
+) -> Result<SignInOutcome, Error> {
+    let info = &discovery.info;
+    let http = &discovery.http;
+    let accepts_token = info.setup_required || info.owner_recovery;
+    if accepts_token && !token.is_empty() {
+        let action = IdentityAction::Bootstrap { display_name: username.to_owned(), token: token.to_owned(), password: password.clone() };
+        return match authenticate(http, &info.server_id, identity, DEVICE_NAME, &action).await {
+            Ok(signed_in) => Ok(SignInOutcome::Done(signed_in)),
+            Err(error) if error.is_code(ErrorCode::NotFound) => Err(Error::Protocol("This setup token has expired or was already used. Ask the host for a new one.".into())),
+            Err(error) if error.is_code(ErrorCode::AuthFailed) => {
+                Ok(SignInOutcome::NeedsAccess(Some("Check the server setup token and server password, then try again.".into())))
+            }
+            Err(error) => Err(error),
+        };
+    }
+    let login_password = if info.password_required { password.clone() } else { None };
+    match authenticate(http, &info.server_id, identity, DEVICE_NAME, &IdentityAction::Login { password: login_password.clone() }).await {
+        Ok(signed_in) => return Ok(SignInOutcome::Done(signed_in)),
+        Err(error) if error.is_code(ErrorCode::AuthFailed) && info.password_required => {
+            let message = if login_password.is_none() { "Enter the server password to connect." } else { "That server password isn’t right." };
+            return Ok(SignInOutcome::NeedsAccess(Some(message.into())));
+        }
+        Err(error) if !error.is_code(ErrorCode::NotFound) => return Err(error),
+        Err(_) => {}
+    }
+
+    // An unknown identity during owner recovery may be the Owner's replacement device, so offer
+    // the setup token field first.
+    if info.owner_recovery && !prompted {
+        return Ok(SignInOutcome::NeedsAccess(None));
+    }
+    if info.registration == Registration::Disabled {
+        return Err(Error::Protocol("This server has closed registration for new identities.".into()));
+    }
+    let needs_invitation = info.registration != Registration::Open && invitation.is_none();
+    let needs_password = info.password_required && password.is_none() && (!info.invitation_password_bypass || invitation.is_none());
+    if needs_invitation || needs_password {
+        return Ok(SignInOutcome::NeedsAccess(None));
+    }
+    let register_password = if info.password_required && (invitation.is_none() || !info.invitation_password_bypass) { password } else { None };
+    let action = IdentityAction::Register { display_name: username.to_owned(), invitation: invitation.clone(), password: register_password };
+    match authenticate(http, &info.server_id, identity, DEVICE_NAME, &action).await {
+        Ok(signed_in) => Ok(SignInOutcome::Done(signed_in)),
+        Err(error) if error.is_code(ErrorCode::AuthFailed) => {
+            let message = if invitation.is_some() { "This invitation is invalid, expired, or out of uses." } else { "Check the server password and try again." };
+            Ok(SignInOutcome::NeedsAccess(Some(message.into())))
+        }
+        Err(error) => Err(error),
+    }
+}

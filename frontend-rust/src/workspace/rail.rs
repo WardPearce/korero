@@ -2,14 +2,15 @@
 
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
-use crate::app::{KoreroApp, Modal, Route, RoomView, SettingsPage, RAIL_WIDTH};
-use crate::data::{CONTACTS, SERVERS};
+use crate::app::{KoreroApp, Route, RoomView, SettingsPage, RAIL_WIDTH};
+use crate::data::CONTACTS;
 use crate::theme::{self, *};
 use crate::ui::{self, Variant};
 
 impl KoreroApp {
     pub fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let servers = SERVERS.iter().enumerate().map(|(index, server)| {
+        let rows = self.server_rows();
+        let servers = rows.into_iter().enumerate().map(|(index, server)| {
             let focused = index == self.focused_server;
             let body = div()
                 .id(("rail-server", index))
@@ -26,15 +27,19 @@ impl KoreroApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(control_hover()))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.focused_server = index;
-                    this.show_room(RoomView::Chat, cx);
+                    if this.live.is_some() {
+                        this.focus_server(index, cx);
+                    } else {
+                        this.focused_server = index;
+                        this.show_room(RoomView::Chat, cx);
+                    }
                 }))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(div().truncate().font_weight(FontWeight::BOLD).child(server.name))
+                        .child(div().truncate().font_weight(FontWeight::BOLD).child(server.name.clone()))
                         .when_some(server.subtitle, |this, sub| {
                             this.child(div().truncate().text_size(text_caption()).text_color(muted_foreground()).child(sub))
                         }),
@@ -62,6 +67,7 @@ impl KoreroApp {
                             .rounded_r(radius_md())
                             .cursor_pointer()
                             .hover(|s| s.bg(control_hover()))
+                            .on_click(cx.listener(move |this, _, _, cx| this.disconnect_server(index, cx)))
                             .child(ui::icon("x", 16., foreground())),
                     )
             } else {
@@ -92,7 +98,7 @@ impl KoreroApp {
                     .px(px(8.))
                     .child(ui::icon("plus", 18., foreground()))
                     .child("Connect to server")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::Connect, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             )
             .child(
                 div()
@@ -106,6 +112,8 @@ impl KoreroApp {
             .child(self.render_contacts(cx));
 
         let settings_active = matches!(self.route, Route::Settings(_));
+        let account = self.account_name();
+        let online = self.account_online();
         let bottom = div()
             .flex()
             .flex_none()
@@ -129,13 +137,13 @@ impl KoreroApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(control_hover()))
                     .on_click(cx.listener(|this, _, _, cx| this.go(Route::Settings(SettingsPage::Account), cx)))
-                    .child(ui::avatar("Ward", 32., false, false))
+                    .child(ui::avatar(&account, 32., false, false))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .child(div().truncate().font_weight(FontWeight::BOLD).child("Ward"))
+                            .child(div().truncate().font_weight(FontWeight::BOLD).child(account.clone()))
                             .child(
                                 div()
                                     .flex()
@@ -143,8 +151,8 @@ impl KoreroApp {
                                     .gap(px(5.))
                                     .text_size(text_caption())
                                     .text_color(muted_foreground())
-                                    .child(ui::status_dot(true))
-                                    .child("Online"),
+                                    .child(ui::status_dot(online))
+                                    .child(if online { "Online" } else { "Offline" }),
                             ),
                     ),
             )
@@ -198,7 +206,10 @@ impl KoreroApp {
             RoomView::Contact(index) if self.route == Route::Workspace => Some(index),
             _ => None,
         };
-        let rows = CONTACTS.iter().enumerate().map(|(index, contact)| {
+        // Direct messages aren't implemented natively yet, so live mode lists no sample contacts.
+        let contacts: &[_] = if self.live.is_some() { &[] } else { CONTACTS };
+        let live = self.live.is_some();
+        let rows = contacts.iter().enumerate().map(|(index, contact)| {
             let current = selected == Some(index);
             div()
                 .id(("contact", index))
@@ -277,7 +288,16 @@ impl KoreroApp {
                         .p(px(4.))
                         .border_t_1()
                         .border_color(border())
-                        .children(rows),
+                        .children(rows)
+                        .when(live, |this| {
+                            this.child(
+                                div()
+                                    .p(px(6.))
+                                    .text_size(text_small())
+                                    .text_color(muted_foreground())
+                                    .child("Direct messages aren’t available in the native client yet."),
+                            )
+                        }),
                 )
             })
     }

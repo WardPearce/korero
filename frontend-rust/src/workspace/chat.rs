@@ -13,38 +13,32 @@ impl KoreroApp {
         let body: AnyElement = match self.room_view {
             RoomView::Chat => self.chat_view(cx).into_any_element(),
             RoomView::ServerSettings => self.server_settings(cx).into_any_element(),
-            RoomView::ChannelSettings(id) => self.channel_settings(id, cx).into_any_element(),
+            RoomView::ChannelSettings(id) if id < self.channels.len() => self.channel_settings(id, cx).into_any_element(),
+            RoomView::ChannelSettings(_) => self.empty_room().into_any_element(),
             RoomView::Contact(index) => self.contact_conversation(index, cx).into_any_element(),
         };
         div().flex().flex_col().flex_1().min_w_0().h_full().child(body)
     }
 
-    fn chat_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn chat_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let id = self.selected_channel;
-        let channel = self.channel(id);
+        let Some(channel) = self.channels.get(id).cloned() else {
+            return self.empty_room().into_any_element();
+        };
         let in_room = self.voice_channel == Some(id);
+        let live = self.live.is_some();
 
         let join = if in_room {
-            ui::button_with("leave-voice", Variant::Outline, Some("phone-off"), "Leave voice").on_click(cx.listener(|this, _, _, cx| {
-                this.voice_channel = None;
-                cx.notify();
-            }))
+            ui::button_with("leave-voice", Variant::Outline, Some("phone-off"), "Leave voice").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
         } else {
-            ui::button_with("join-voice", Variant::Outline, Some("headphones"), "Join voice").on_click(cx.listener(move |this, _, _, cx| {
-                if this.channel(id).password {
-                    this.modal = Some(Modal::JoinPassword(id));
-                } else {
-                    this.voice_channel = Some(id);
-                }
-                cx.notify();
-            }))
+            ui::button_with("join-voice", Variant::Outline, Some("headphones"), "Join voice").on_click(cx.listener(move |this, _, _, cx| this.join_voice(id, None, cx)))
         };
 
         let header = ui::workspace_header()
             .child(ui::heading_icon("message-circle"))
             .child(
-                ui::header_title(Some("Channel chat"), channel.name).child(
-                    div().truncate().text_size(text_small()).text_color(muted_foreground()).child(channel.description),
+                ui::header_title(Some("Channel chat"), channel.name.clone()).child(
+                    div().truncate().text_size(text_small()).text_color(muted_foreground()).child(channel.description.clone()),
                 ),
             )
             .child(ui::icon_button("chat-search", "search"))
@@ -85,6 +79,25 @@ impl KoreroApp {
                     .child("Welcome to Kōrero Dev! Be kind, keep voice channels on-topic, and check #Staff for moderation questions."),
             );
 
+        if live {
+            // Text chat isn't connected yet: say so instead of showing sample messages.
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(header)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p(ui_gap())
+                        .child(ui::hint_text("Text chat isn’t available in the native client yet. Voice channels and members are live.").text_center()),
+                )
+                .into_any_element();
+        }
+
         let log = message_log("chat-log", &self.messages);
         let composer = composer(&format!("Message #{}", channel.name), true);
 
@@ -97,6 +110,24 @@ impl KoreroApp {
             .child(log)
             .child(div().px(ui_gap()).h(px(20.)).text_size(text_caption()).text_color(muted_foreground()).child("Tama Wiremu is typing…"))
             .child(composer)
+            .into_any_element()
+    }
+
+    /// The room pane when the focused server has no channel to show.
+    fn empty_room(&self) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(ui::logo(140.))
+            .child(ui::hint_text(if self.live.as_ref().is_some_and(|l| l.servers.is_empty()) {
+                "Connect to a server to get started."
+            } else {
+                "Select a channel."
+            }))
     }
 
     fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {

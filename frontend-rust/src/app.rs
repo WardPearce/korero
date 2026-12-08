@@ -1,7 +1,8 @@
 //! The root view: holds navigation state and lays out the shell (`.shell` in `app.css`).
 //!
-//! Navigation, visual toggles and the appearance settings are wired up. Nothing connects to a
-//! server.
+//! In live mode (the default) the server rail, channel tree, members, voice channel and presence
+//! come from real servers through `state`. With `--demo` or `--view`, everything shows the sample
+//! data from `data.rs` and nothing connects.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -76,6 +77,8 @@ pub enum Modal {
     AfkMessage,
     SafetyCode,
     DeleteTheme,
+    /// Create or import the local identity used to sign in to servers.
+    LocalIdentity,
 }
 
 /// Which built-in themes the gallery shows.
@@ -88,10 +91,43 @@ pub enum ThemeFilter {
 }
 
 /// A text field that can take keyboard input.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TextField {
     ThemeName,
     ThemeColor(usize),
+    ServerAddress,
+    SetupToken,
+    ServerPassword,
+    InvitationCode,
+    DisplayName,
+    IdentityBackup,
+    IdentityPassphrase,
+    ChannelPassword,
+    AfkMessage,
+}
+
+impl TextField {
+    /// Form fields keep their text in `KoreroApp::form`; the theme editor fields edit the draft.
+    pub fn is_form(self) -> bool {
+        !matches!(self, TextField::ThemeName | TextField::ThemeColor(_))
+    }
+
+    /// Shown as dots.
+    pub fn is_secret(self) -> bool {
+        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::IdentityPassphrase | TextField::ChannelPassword)
+    }
+
+    pub fn max_len(self) -> usize {
+        match self {
+            TextField::ThemeName => MAX_NAME_LENGTH,
+            TextField::ThemeColor(_) => 7,
+            TextField::IdentityBackup => 1024,
+            TextField::ServerAddress => 512,
+            TextField::DisplayName => 64,
+            TextField::AfkMessage => 120,
+            _ => 128,
+        }
+    }
 }
 
 /// A slider that can be dragged.
@@ -171,10 +207,15 @@ pub struct KoreroApp {
     pub channels: Vec<Channel>,
     pub messages: Vec<Message>,
     pub direct_messages: Vec<Message>,
+
+    /// Live servers and sessions. `None` in demo mode, where nothing connects.
+    pub live: Option<crate::state::Live>,
+    /// Text typed into form fields.
+    pub form: HashMap<TextField, String>,
 }
 
 impl KoreroApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let checks = [
             "chat.avatars",
             "chat.timestamps",
@@ -196,7 +237,7 @@ impl KoreroApp {
             "connect.remember",
             "admin.mentionable",
         ];
-        Self {
+        let mut app = Self {
             route: Route::Workspace,
             room_view: RoomView::Chat,
             admin_tab: AdminTab::Overview,
@@ -204,7 +245,7 @@ impl KoreroApp {
             modal: None,
             focused_server: 0,
             selected_channel: 0,
-            voice_channel: Some(0),
+            voice_channel: demo.then_some(0),
             collapsed: HashSet::new(),
             contacts_open: true,
             channel_search_open: false,
@@ -227,10 +268,27 @@ impl KoreroApp {
                 this.system_dark = is_dark_appearance(window.appearance());
                 cx.notify();
             })],
-            channels: data::channels(),
+            channels: if demo { data::channels() } else { Vec::new() },
             messages: data::messages(),
             direct_messages: data::direct_messages(),
+            live: None,
+            form: HashMap::new(),
+        };
+        if !demo {
+            let live = crate::state::Live::load();
+            if live.identity.is_none() {
+                app.modal = Some(Modal::SignIn);
+            }
+            app.live = Some(live);
+            // Say goodbye to each server on quit so it frees the voice seat immediately instead
+            // of waiting for the idle timeout. GPUI gives quit handlers 100ms.
+            app._subscriptions.push(cx.on_app_quit(|this, _| this.close_all_sessions()));
+            // Reconnect the first saved server, as the web client does on launch.
+            if app.live.as_ref().is_some_and(|live| !live.servers.is_empty()) {
+                app.focus_server(0, cx);
+            }
         }
+        app
     }
 
     /// Jump straight to a page or dialog, for `--view <name>` on the command line.
@@ -323,35 +381,66 @@ impl KoreroApp {
         cx.notify();
     }
 
-    /// Typing into the active text field. Only plain characters, Backspace, Enter and Escape.
+    /// Typing into the active text field: plain characters, Backspace, Enter, Escape, Tab and
+    /// paste. Enter submits the dialog the field belongs to.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.active_field else { return };
+        let keystroke = &event.keystroke;
+        let paste = keystroke.key == "v" && (keystroke.modifiers.control || keystroke.modifiers.platform);
+        let pasted = if paste {
+            cx.read_from_clipboard().and_then(|item| item.text()).map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
+        } else {
+            None
+        };
+        if field.is_form() {
+            let text = self.form.entry(field).or_default();
+            match keystroke.key.as_str() {
+                "backspace" => {
+                    text.pop();
+                }
+                "escape" | "tab" => self.active_field = None,
+                "enter" => {
+                    self.active_field = None;
+                    self.submit_field(field, cx);
+                }
+                _ => {
+                    let typed = pasted.or_else(|| keystroke.key_char.clone().filter(|_| !keystroke.modifiers.control && !keystroke.modifiers.platform));
+                    match typed {
+                        Some(typed) if !typed.is_empty() => {
+                            let room = field.max_len().saturating_sub(text.chars().count());
+                            text.extend(typed.chars().take(room));
+                        }
+                        _ => return,
+                    }
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let Some(editor) = &mut self.theme_editor else {
             self.active_field = None;
             return;
         };
-        let keystroke = &event.keystroke;
         let text = match field {
             TextField::ThemeName => &mut editor.draft.name,
             TextField::ThemeColor(index) => &mut editor.hex[index],
+            _ => return,
         };
-        let limit = match field {
-            TextField::ThemeName => MAX_NAME_LENGTH,
-            TextField::ThemeColor(_) => 7,
-        };
+        let limit = field.max_len();
         match keystroke.key.as_str() {
             "backspace" => {
                 text.pop();
             }
             "enter" | "escape" | "tab" => self.active_field = None,
             _ => {
-                let typed = keystroke.key_char.as_deref().filter(|_| !keystroke.modifiers.control && !keystroke.modifiers.platform);
+                let typed = pasted.or_else(|| keystroke.key_char.clone().filter(|_| !keystroke.modifiers.control && !keystroke.modifiers.platform));
                 match typed {
                     Some(typed)
                         if text.chars().count() + typed.chars().count() <= limit
                             && (field == TextField::ThemeName || typed.chars().all(|ch| ch == '#' || ch.is_ascii_hexdigit())) =>
                     {
-                        text.push_str(typed)
+                        text.push_str(&typed)
                     }
                     _ => return,
                 }
@@ -368,12 +457,42 @@ impl KoreroApp {
         cx.notify();
     }
 
-    pub fn channel(&self, id: usize) -> &Channel {
-        &self.channels[id]
+    /// Enter in a form field submits its dialog.
+    fn submit_field(&mut self, field: TextField, cx: &mut Context<Self>) {
+        match field {
+            TextField::ServerAddress => self.connect_submit_address(cx),
+            TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode => self.connect_sign_in(cx),
+            TextField::ChannelPassword => {
+                if let Some(Modal::JoinPassword(id)) = self.modal {
+                    let password = self.field_text(TextField::ChannelPassword);
+                    self.join_voice(id, Some(password), cx);
+                }
+            }
+            TextField::AfkMessage => self.save_afk_message(cx),
+            TextField::DisplayName if self.form.get(&TextField::IdentityBackup).is_some_and(|b| !b.is_empty()) => self.import_local_identity(cx),
+            TextField::DisplayName => self.create_local_identity(cx),
+            TextField::IdentityBackup | TextField::IdentityPassphrase => self.import_local_identity(cx),
+            _ => {}
+        }
     }
 
-    pub fn server_name(&self) -> &'static str {
-        data::SERVERS[self.focused_server].name
+    /// A text input bound to a form field: click to type, dots for secrets.
+    pub fn form_input(&self, field: TextField, id: impl Into<gpui::ElementId>, placeholder: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let value = self.form.get(&field).map(String::as_str).unwrap_or("");
+        let shown = if field.is_secret() { "•".repeat(value.chars().count()) } else { value.to_owned() };
+        ui::text_input(id, &shown, placeholder, self.active_field == Some(field)).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                this.active_field = Some(field);
+                window.focus(&this.focus);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+    }
+
+    pub fn channel(&self, id: usize) -> &Channel {
+        &self.channels[id]
     }
 
     /// A checkbox whose ticked state lives in `self.checks`.

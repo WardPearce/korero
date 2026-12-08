@@ -1,21 +1,28 @@
-# Korero.chat in GPUI (UI prototype)
+# Korero.chat native client (GPUI)
 
-A recreation of the Korero.chat client's screens in Rust with [GPUI](https://crates.io/crates/gpui),
-Zed's GPU-accelerated UI framework. It copies the layout, design tokens and copy from the
-SvelteKit app in `../frontend`.
+The Korero.chat desktop client in Rust with [GPUI](https://crates.io/crates/gpui), Zed's
+GPU-accelerated UI framework. Its layout, design tokens and copy follow the SvelteKit app in
+`../frontend`. Networking is in [`crates/korero-client`](crates/korero-client), which doesn't
+depend on GPUI. See [`docs/native-client.md`](docs/native-client.md) for the design and status.
 
-**This is UI only.** It doesn't connect to a server, use audio or store anything. The data comes
-from `src/data.rs`. Navigation works: you can switch servers, channels, settings pages, admin tabs
-and contacts, and open the dialogs. Checkboxes, theme tiles, tree collapsing and the mute, deafen
-and AFK toggles change only what's on screen.
+## Live and demo mode
 
-## Run
+`cargo run` starts the **live** client. It talks to real Korero.chat servers:
 
-```sh
-cargo run
-```
+- a local identity (Ed25519 key in the OS credential store), created or restored from a backup;
+- connecting by address or invitation link, with certificate pinning and approval;
+- owner setup, login and registration (server password, invitation code);
+- saved servers and device sessions that resume on relaunch;
+- the channel tree, members, roles, presence and online counts from the server;
+- joining and leaving voice channels (including password-protected ones), mute, deafen and AFK;
+- automatic reconnection that restores your channel and presence.
 
-Open a page or dialog directly with `--view`:
+**Not implemented yet in live mode:** audio (joining a channel takes the seat but sends and plays
+nothing), text chat, direct messages, hosted accounts and device linking, administration,
+screen sharing and the settings pages' effects. These show a notice or keep their static UI.
+
+`cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no network.
+Open a page or dialog directly with `--view` (implies demo mode):
 
 ```sh
 cargo run -- --view admin-roles
@@ -25,6 +32,18 @@ Views: `chat`, `dm`, `server-settings`, `admin-users`, `admin-roles`, `admin-met
 `admin-audit`, `admin-invitations`, `admin-emojis`, `channel-settings`, `general`, `appearance`,
 `chat-settings`, `audio`, `shortcuts`, `account`, `identity`, `notifications`, `speech`, `update`,
 `sign-in`, `connect`, `create-channel`, `join-password`, `delete-channel`, `afk`, `safety-code`.
+
+`KORERO_GPUI_PROFILE=<name>` keeps a separate profile (saved servers, identity and sessions), so
+two clients can run side by side. If no OS credential store is reachable, secrets go to an
+owner-only `secrets.json` in the profile directory and the identity dialog says so.
+
+### Tests
+
+```sh
+cargo test --workspace
+# Against a real backend; needs `bun` and the repository's backend dependencies installed:
+cargo test -p korero-client --test backend -- --ignored --test-threads 3
+```
 
 ### Linux build dependencies (Fedora)
 
@@ -62,7 +81,8 @@ sticker pickers, context menus, tooltips, popovers (search and pins), and the mo
   emoji used in `data.rs` have SVGs. To add one, export its glyph as `assets/emoji/<hex codepoint>.svg`.
 - GPUI borders share one colour, so the "inset 3px primary" accents on selected rows and the red
   left edge of `.form-error` are drawn as separate bars.
-- Text inputs are static boxes. They show values and placeholders but don't take keyboard input.
+- Only the dialogs that live mode needs have working text inputs (typing, backspace, paste).
+  The rest are static boxes.
 - Icons in `assets/icons/` are Lucide SVGs, generated from `@lucide/svelte` in the frontend's
   `node_modules`.
 
