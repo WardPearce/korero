@@ -311,6 +311,11 @@ try {
           return video && video.videoWidth > 0 && !video.paused;
         });
       });
+      await screenGrid.getByRole("button", { name: "Fullscreen", exact: true }).click();
+      await screenGrid.waitForFunction(() => document.fullscreenElement === document.documentElement &&
+        document.body.classList.contains("fullscreen"));
+      await screenGrid.getByRole("button", { name: "Exit fullscreen" }).click();
+      await screenGrid.waitForFunction(() => !document.fullscreenElement && !document.body.classList.contains("fullscreen"));
       await screenGrid.getByRole("button", { name: "Return to app" }).click();
       await page.locator('video[aria-label="Your screen"]').waitFor();
       await shareScreen("Share another screen");
