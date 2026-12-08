@@ -1,0 +1,368 @@
+//! The room pane: `ChatView.svelte`, `ChatMessage.svelte`, `ChatComposer.svelte` and
+//! `ContactConversation.svelte`.
+
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
+
+use crate::app::{KoreroApp, Modal, RoomView};
+use crate::data::{Message, CONTACTS};
+use crate::theme::{self, *};
+use crate::ui::{self, Size, Variant};
+
+impl KoreroApp {
+    pub fn render_room(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let body: AnyElement = match self.room_view {
+            RoomView::Chat => self.chat_view(cx).into_any_element(),
+            RoomView::ServerSettings => self.server_settings(cx).into_any_element(),
+            RoomView::ChannelSettings(id) => self.channel_settings(id, cx).into_any_element(),
+            RoomView::Contact(index) => self.contact_conversation(index, cx).into_any_element(),
+        };
+        div().flex().flex_col().flex_1().min_w_0().h_full().child(body)
+    }
+
+    fn chat_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.selected_channel;
+        let channel = self.channel(id);
+        let in_room = self.voice_channel == Some(id);
+
+        let join = if in_room {
+            ui::button_with("leave-voice", Variant::Outline, Some("phone-off"), "Leave voice").on_click(cx.listener(|this, _, _, cx| {
+                this.voice_channel = None;
+                cx.notify();
+            }))
+        } else {
+            ui::button_with("join-voice", Variant::Outline, Some("headphones"), "Join voice").on_click(cx.listener(move |this, _, _, cx| {
+                if this.channel(id).password {
+                    this.modal = Some(Modal::JoinPassword(id));
+                } else {
+                    this.voice_channel = Some(id);
+                }
+                cx.notify();
+            }))
+        };
+
+        let header = ui::workspace_header()
+            .child(ui::heading_icon("message-circle"))
+            .child(
+                ui::header_title(Some("Channel chat"), channel.name).child(
+                    div().truncate().text_size(text_small()).text_color(muted_foreground()).child(channel.description),
+                ),
+            )
+            .child(ui::icon_button("chat-search", "search"))
+            .child(ui::icon_button("chat-pins", "pin"))
+            .child(ui::icon_button("chat-edit", "pencil").on_click(cx.listener(move |this, _, _, cx| {
+                this.show_room(RoomView::ChannelSettings(id), cx)
+            })))
+            .child(join);
+
+        let motd = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .mx(px(8.))
+            .mt(px(8.))
+            .rounded(radius_md())
+            .border_1()
+            .border_color(border())
+            .bg(theme::card())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ui::icon("megaphone", 15., accent()))
+                    .child(div().flex_1().child("Message of the day"))
+                    .child(ui::icon("chevron-down", 16., muted_foreground())),
+            )
+            .child(
+                div()
+                    .px(px(12.))
+                    .pb(px(10.))
+                    .text_size(text_small())
+                    .child("Welcome to Kōrero Dev! Be kind, keep voice channels on-topic, and check #Staff for moderation questions."),
+            );
+
+        let log = message_log("chat-log", &self.messages);
+        let composer = composer(&format!("Message #{}", channel.name), true);
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(motd)
+            .child(log)
+            .child(div().px(ui_gap()).h(px(20.)).text_size(text_caption()).text_color(muted_foreground()).child("Tama Wiremu is typing…"))
+            .child(composer)
+    }
+
+    fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let contact = &CONTACTS[index];
+        let header = ui::workspace_header()
+            .child(ui::icon_button("dm-back", "arrow-left").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))))
+            .child(ui::avatar(contact.name, 32., false, false))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_size(text_heading()).font_weight(FontWeight::SEMIBOLD).child(contact.name))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(text_caption())
+                            .text_color(muted_foreground())
+                            .child(ui::status_dot(contact.online))
+                            .child(if contact.online { "Online" } else { "Offline" })
+                            .child("·")
+                            .child(ui::icon("lock-keyhole", 12., success()))
+                            .child("End-to-end encrypted"),
+                    ),
+            )
+            .child(ui::icon_button("dm-poke", "bell-ring"))
+            .child(
+                ui::button_with("dm-safety", Variant::Outline, Some("shield-check"), "Safety code")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SafetyCode, cx))),
+            )
+            .child(ui::button_with("dm-route", Variant::Outline, Some("server"), "via Kōrero Dev"));
+
+        let body: AnyElement = if contact.blocked {
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .p(ui_gap())
+                .child(ui::notice(Some("ban"), format!("You blocked {}. Unblock them to exchange messages.", contact.name)))
+                .into_any_element()
+        } else {
+            message_log("dm-log", &self.direct_messages).into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .when(!contact.online && !contact.blocked, |this| {
+                this.child(
+                    div().px(px(8.)).pt(px(8.)).child(ui::notice(
+                        Some("circle-alert"),
+                        "This contact is offline. The server delivers your messages when they next connect.",
+                    )),
+                )
+            })
+            .child(body)
+            .child(composer(&format!("Message @{}", contact.name), !contact.blocked))
+    }
+}
+
+/// A scrolling list of chat messages, grouping consecutive messages from the same author.
+pub fn message_log(id: &'static str, messages: &[Message]) -> impl IntoElement {
+    let rows = messages.iter().enumerate().map(|(index, message)| {
+        let grouped = index > 0
+            && messages[index - 1].author == message.author
+            && message.reply_to.is_none()
+            && !message.pinned;
+        chat_message(message, grouped)
+    });
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .py(px(8.))
+        .child(
+            div()
+                .flex()
+                .justify_center()
+                .py(px(8.))
+                .child(ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child("Load older messages")),
+        )
+        .children(rows)
+}
+
+fn chat_message(message: &Message, grouped: bool) -> Div {
+    let mut row = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px(ui_gap())
+        .py(px(if grouped { 2. } else { 7. }))
+        .hover(|s| s.bg(control_hover()));
+
+    if message.mentions_me {
+        row = row.bg(primary().opacity(0.09)).child(
+            div().absolute().left_0().top_0().bottom_0().w(ACCENT_BAR).bg(primary().opacity(0.7)),
+        );
+    }
+
+    if let Some((name, text)) = message.reply_to {
+        row = row.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(42.))
+                .min_w_0()
+                .text_size(text_small())
+                .text_color(muted_foreground())
+                .child(ui::icon("corner-up-left", 13., muted_foreground()))
+                .child(ui::avatar(name, 16., false, false))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(foreground()).child(name))
+                .child(div().truncate().text_color(foreground().opacity(0.7)).child(text)),
+        );
+    }
+
+    let meta = div()
+        .flex()
+        .items_baseline()
+        .gap(px(8.))
+        .child(div().font_weight(FontWeight::BOLD).child(message.author))
+        .when(message.pinned, |this| {
+            this.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(accent())
+                    .child(ui::icon("pin", 11., accent()))
+                    .child("Pinned"),
+            )
+        })
+        .child(div().text_size(text_caption()).text_color(muted_foreground()).child(message.time));
+
+    let mut content = div().flex().flex_col().flex_1().min_w_0();
+    if !grouped {
+        content = content.child(meta);
+    }
+    content = content.child(div().child(message.text));
+
+    if let Some(file) = message.attachment {
+        content = content.child(
+            div()
+                .mt(px(6.))
+                .flex()
+                .flex_col()
+                .w(px(320.))
+                .rounded(radius_lg())
+                .border_1()
+                .border_color(border())
+                .bg(theme::card())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h(px(150.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::mix(primary(), 0.12, card()))
+                        .child(ui::icon("image", 40., muted_foreground())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .text_size(text_small())
+                        .child(ui::icon("paperclip", 14., muted_foreground()))
+                        .child(div().flex_1().truncate().child(file))
+                        .child(ui::icon("download", 14., muted_foreground())),
+                ),
+        );
+    }
+
+    if !message.reactions.is_empty() {
+        content = content.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .mt(px(4.))
+                .children(message.reactions.iter().map(|reaction| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .h(px(26.))
+                        .px(px(7.))
+                        .rounded_full()
+                        .border_1()
+                        .text_size(text_small())
+                        .cursor_pointer()
+                        .map(|this| {
+                            if reaction.mine {
+                                this.border_color(primary().opacity(0.6)).bg(primary().opacity(0.16)).text_color(primary())
+                            } else {
+                                this.border_color(border()).bg(theme::card()).hover(|s| s.bg(control_hover()))
+                            }
+                        })
+                        .child(ui::emoji(reaction.emoji, 14.))
+                        .child(reaction.count.to_string())
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(26.))
+                        .px(px(7.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(border())
+                        .bg(theme::card())
+                        .child(ui::icon("smile-plus", 14., muted_foreground())),
+                ),
+        );
+    }
+
+    let avatar_column = if grouped {
+        div().w(px(32.)).flex_none().into_any_element()
+    } else {
+        ui::avatar(message.author, 32., false, false).into_any_element()
+    };
+
+    row.child(div().flex().items_start().gap(px(10.)).child(avatar_column).child(content))
+}
+
+/// The message composer: an input plus attach / emoji / sticker / timestamp / voice memo / send.
+pub fn composer(placeholder: &str, enabled: bool) -> impl IntoElement {
+    let action = |id: &'static str, name: &'static str| ui::icon_button(id, name).when(!enabled, |this| this.opacity(0.5));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .px(ui_gap())
+        .pb(ui_gap())
+        .pt(px(4.))
+        .child(ui::input("", placeholder).bg(theme::card()).h(px(40.)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(action("compose-attach", "paperclip"))
+                .child(action("compose-emoji", "smile"))
+                .child(action("compose-sticker", "sticker"))
+                .child(action("compose-time", "clock"))
+                .child(action("compose-memo", "mic"))
+                .child(
+                    ui::button("compose-send", Variant::Default, Size::Icon)
+                        .opacity(0.5)
+                        .child(ui::icon("send", 17., primary_foreground())),
+                ),
+        )
+}
