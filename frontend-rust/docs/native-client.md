@@ -82,9 +82,9 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Audit and plan | done |
-| 2 | `korero-client`: types, TLS, identity, HTTP, session actor, tests against a real Bun server | in progress |
-| 3 | Auth flows and persistence: connect, trust, login, register, bootstrap, saved servers | planned |
-| 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | planned |
+| 2 | `korero-client`: types, TLS, identity, HTTP, session actor, tests against a real Bun server | done |
+| 3 | Auth flows and persistence: connect, trust, login, register, bootstrap, saved servers | done |
+| 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | done (signalling only, no audio) |
 | 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | planned, toolchain decision needed |
 | 6 | Rust voice manager (send/receive, permissions, recovery) | planned |
 | 7 | Voice in GPUI (toolbar, speaking, device selection) | planned |
@@ -94,8 +94,13 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 
 - Unit tests for the identity transcript bytes, base64url, PKCS#8 parsing and import/export, using
   vectors produced by the TypeScript implementation.
-- Outgoing WebSocket requests are checked against `#/$defs/websocketRequest` in the JSON Schema.
 - Integration tests (`cargo test -p korero-client -- --ignored`) start a real backend with
   `bun backend/src/index.ts` in a temporary data directory, read the setup token from stdout, pin
   the generated certificate, and exercise bootstrap, register, login, refresh, tickets, the
   WebSocket, join/leave, presence and reconnection.
+- `src/state` has unit tests for turning a snapshot into the channel tree and member rows.
+- The GPUI client was checked by hand against a local backend (X11, driven with `xdotool`): local
+  identity creation, connect, certificate approval, owner bootstrap with the setup token, the
+  channel tree, joining and leaving voice, mute and deafen round-tripping through the server,
+  reconnecting after the server restarts (channel, mute and deafen restored), resuming the saved
+  session on relaunch, and a clean exit.

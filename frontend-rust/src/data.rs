@@ -1,34 +1,53 @@
-//! Static sample data so every page has something realistic to show. Nothing here talks to a
-//! server; it stands in for the snapshots the Svelte client receives over its WebSocket.
+//! The view models the workspace renders, plus static sample data for `--demo` and `--view`.
+//!
+//! Live servers fill the same types from their snapshots (`state::live`), so the views draw both
+//! the same way. The sample data stands in for what a server would send, and is only used in demo
+//! mode. Chat, contacts and administration still show sample data in every mode until those
+//! features are connected.
 
+use gpui::SharedString;
+
+/// A row in the server rail.
 pub struct Server {
-    pub name: &'static str,
+    pub name: SharedString,
     pub connected: bool,
-    pub subtitle: Option<&'static str>,
+    pub subtitle: Option<SharedString>,
 }
 
-pub const SERVERS: &[Server] = &[
-    Server { name: "Kōrero Dev", connected: true, subtitle: None },
-    Server { name: "Friends & Whānau", connected: true, subtitle: None },
-    Server { name: "Gaming Night", connected: false, subtitle: Some("Select to connect") },
-    Server { name: "Book Club", connected: false, subtitle: None },
+pub const SERVERS: &[(&str, bool, Option<&str>)] = &[
+    ("Kōrero Dev", true, None),
+    ("Friends & Whānau", true, None),
+    ("Gaming Night", false, Some("Select to connect")),
+    ("Book Club", false, None),
 ];
 
+pub fn demo_servers() -> Vec<Server> {
+    SERVERS
+        .iter()
+        .map(|(name, connected, subtitle)| Server { name: SharedString::new_static(name), connected: *connected, subtitle: subtitle.map(SharedString::new_static) })
+        .collect()
+}
+
+#[derive(Clone)]
 pub struct Member {
-    pub name: &'static str,
-    pub role: Option<&'static str>,
-    pub badge: Option<&'static str>,
+    pub name: SharedString,
+    pub role: Option<SharedString>,
+    pub badge: Option<SharedString>,
     pub speaking: bool,
     pub muted: bool,
     pub deafened: bool,
-    pub afk: Option<&'static str>,
+    pub afk: Option<SharedString>,
     pub sharing_screen: bool,
     pub talk_request: bool,
+    /// The server's connection ID, for live members.
+    /// The server's connection ID in live mode. Voice uses it to match audio to members.
+    #[allow(dead_code)]
+    pub connection_id: Option<String>,
 }
 
 const fn member(name: &'static str) -> Member {
     Member {
-        name,
+        name: SharedString::new_static(name),
         role: None,
         badge: None,
         speaking: false,
@@ -37,17 +56,26 @@ const fn member(name: &'static str) -> Member {
         afk: None,
         sharing_screen: false,
         talk_request: false,
+        connection_id: None,
     }
 }
 
+const fn some(text: &'static str) -> Option<SharedString> {
+    Some(SharedString::new_static(text))
+}
+
+/// A channel in the tree. `id` and `parent` index `KoreroApp::channels`; `remote_id` is the
+/// server's channel ID for live channels.
+#[derive(Clone)]
 pub struct Channel {
     pub id: usize,
     pub parent: Option<usize>,
-    pub name: &'static str,
-    pub icon: Option<&'static str>,
-    pub description: &'static str,
+    pub name: SharedString,
+    pub icon: Option<SharedString>,
+    pub description: SharedString,
     pub password: bool,
     pub members: Vec<Member>,
+    pub remote_id: Option<String>,
 }
 
 pub fn channels() -> Vec<Channel> {
@@ -55,72 +83,79 @@ pub fn channels() -> Vec<Channel> {
         Channel {
             id: 0,
             parent: None,
-            name: "Lobby",
-            icon: Some("🏠"),
-            description: "Hang out, say kia ora, and find people to play with.",
+            name: "Lobby".into(),
+            icon: Some("🏠".into()),
+            description: "Hang out, say kia ora, and find people to play with.".into(),
             password: false,
             members: vec![
-                Member { role: Some("Owner"), speaking: true, ..member("Aroha Ngata") },
+                Member { role: some("Owner"), speaking: true, ..member("Aroha Ngata") },
                 Member { muted: true, ..member("Tama Wiremu") },
-                Member { role: Some("Moderator"), sharing_screen: true, ..member("Ward") },
+                Member { role: some("Moderator"), sharing_screen: true, ..member("Ward") },
             ],
+            remote_id: None,
         },
         Channel {
             id: 1,
             parent: Some(0),
-            name: "Games",
-            icon: Some("🎮"),
-            description: "Voice for whoever is gaming right now.",
+            name: "Games".into(),
+            icon: Some("🎮".into()),
+            description: "Voice for whoever is gaming right now.".into(),
             password: false,
             members: vec![
-                Member { afk: Some("brb, dinner"), ..member("Mere Tūhoe") },
+                Member { afk: some("brb, dinner"), ..member("Mere Tūhoe") },
                 Member { deafened: true, muted: true, ..member("Sam Carter") },
             ],
+            remote_id: None,
         },
         Channel {
             id: 2,
             parent: Some(1),
-            name: "Strategy room",
+            name: "Strategy room".into(),
             icon: None,
-            description: "Planning for the weekend tournament.",
+            description: "Planning for the weekend tournament.".into(),
             password: true,
             members: vec![],
+            remote_id: None,
         },
         Channel {
             id: 3,
             parent: Some(0),
-            name: "Quiet corner",
-            icon: Some("📚"),
-            description: "Co-working and study. Keep it low.",
+            name: "Quiet corner".into(),
+            icon: Some("📚".into()),
+            description: "Co-working and study. Keep it low.".into(),
             password: false,
             members: vec![Member { talk_request: true, ..member("Hemi Parata") }],
+            remote_id: None,
         },
         Channel {
             id: 4,
             parent: None,
-            name: "Music",
-            icon: Some("🎵"),
-            description: "Queue songs with /play.",
+            name: "Music".into(),
+            icon: Some("🎵".into()),
+            description: "Queue songs with /play.".into(),
             password: false,
-            members: vec![Member { badge: Some("Bot"), speaking: true, ..member("DJ Kiwi") }],
+            members: vec![Member { badge: some("Bot"), speaking: true, ..member("DJ Kiwi") }],
+            remote_id: None,
         },
         Channel {
             id: 5,
             parent: None,
-            name: "Staff",
-            icon: Some("🛡️"),
-            description: "Moderators only.",
+            name: "Staff".into(),
+            icon: Some("🛡️".into()),
+            description: "Moderators only.".into(),
             password: true,
             members: vec![],
+            remote_id: None,
         },
         Channel {
             id: 6,
             parent: None,
-            name: "AFK",
-            icon: Some("💤"),
-            description: "Idle members land here.",
+            name: "AFK".into(),
+            icon: Some("💤".into()),
+            description: "Idle members land here.".into(),
             password: false,
             members: vec![],
+            remote_id: None,
         },
     ]
 }

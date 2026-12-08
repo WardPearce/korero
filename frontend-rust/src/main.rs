@@ -1,7 +1,8 @@
-//! A UI-only recreation of the Korero.chat frontend in Rust and GPUI.
+//! The native Korero.chat desktop client, built with GPUI.
 //!
-//! Pages and dialogs mirror the SvelteKit client in `../frontend`; nothing connects to a server.
-//! Appearance settings work and are saved to disk.
+//! Pages and dialogs mirror the SvelteKit client in `../frontend`. Networking lives in the
+//! `korero-client` crate; `state` connects it to the UI. Run with `--demo` (or `--view <page>`)
+//! to browse the screens with sample data and no network.
 
 mod app;
 mod appearance;
@@ -9,6 +10,7 @@ mod appearance_page;
 mod data;
 mod modals;
 mod settings;
+mod state;
 mod theme;
 mod ui;
 mod workspace;
@@ -51,8 +53,9 @@ fn main() {
         };
         cx.open_window(options, |window, cx| {
             cx.new(|cx| {
-                let mut app = KoreroApp::new(window, cx);
                 let args: Vec<String> = std::env::args().collect();
+                let demo = args.iter().any(|a| a == "--demo" || a == "--view");
+                let mut app = KoreroApp::new(demo, window, cx);
                 if let Some(view) = args.iter().position(|a| a == "--view").and_then(|i| args.get(i + 1)) {
                     if !app.open_view(view) {
                         eprintln!("unknown view {view:?}; see `KoreroApp::open_view` for the list");
@@ -62,6 +65,18 @@ fn main() {
             })
         })
         .expect("failed to open the Korero window");
+        // Closing the window ends the app on every platform, so sessions close cleanly. Linux
+        // already stops when the last window closes; elsewhere quit on the next tick, since
+        // quitting from inside the platform's close callback re-enters it.
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.spawn(async |cx| {
+                    let _ = cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
