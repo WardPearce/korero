@@ -1,0 +1,101 @@
+# Native client: networking and voice plan
+
+This plan turns the GPUI UI prototype into a working Korero client. The Bun backend stays as it
+is. The UI stays as it is: real state replaces the mock data behind the existing views.
+
+## What the audit found
+
+**GPUI app (`src/`).** `KoreroApp` is a single root entity. It holds navigation state, the
+appearance settings and the mock data from `data.rs`. The views (`workspace/*`, `settings.rs`,
+`modals.rs`) are `impl KoreroApp` blocks that read `self.channels` and `data::SERVERS`. Channel IDs
+are `usize` indexes. Text inputs are static boxes. The only keyboard input is a small key handler
+for the theme editor (`TextField`, `active_field`).
+
+**Protocol sources.** The protocol is defined by `docs/protocol.md`, `docs/protocol-v2.schema.json`
+(requests, with `additionalProperties: false`), `sdk/src/session.ts` and
+`frontend/electron/session.mjs`. The Electron session is the closest model for a native client: it
+refreshes tokens before they expire, renews the ticket on the live socket, reconnects with
+exponential backoff, and after reconnecting restores presence and rejoins the previous channel.
+Some facts this plan relies on:
+
+- `capabilities.heartbeatSeconds` sets the heartbeat interval. Electron clamps it to 5–30 s. The
+  idle timeout is 60 s.
+- Request IDs start again at 1 on every socket. The 8 s request timeout matches the SDKs.
+- After `presence.changed`, `presence.offline`, `channel.member`, `channel.userChanged`,
+  `channel.changed` and `state.invalidated`, the TypeScript SDK fetches a new snapshot with
+  `state.get` instead of patching its copy. The Rust client does the same.
+- The identity challenge uses the server origin (`https://host:port`) as `origin`. The signed
+  transcript is `JSON.stringify` of the nine-element array. Private keys use an 83-byte PKCS#8
+  envelope, which is base64url-encoded to 111 characters.
+- Close codes: 4401 means sign in again (the session was revoked), 4403 means kicked, and 4429
+  means a limit was hit. 4401 and 4403 stop reconnection.
+
+**Server trust.** Electron probes the server without verifying its certificate and shows the
+SHA-256 of the leaf. After the user approves it, Electron uses that certificate as the only CA and
+still checks the hostname and validity period. `docs/server-identity.md` asks clients to pin the
+SPKI SHA-256 (`sha256/<base64>`). The server reports the same value as `fingerprint` in
+`server/info`, so a user can compare the two.
+
+**Voice (`frontend/src/lib/media/web-voice.ts`).** This is the reference state machine. It keeps
+separate generation counters for sending and receiving. `canReceive` is
+`!deafened && !adminDeafened && !afk`. `canSend` is
+`canReceive && !muted && !adminMuted && canTalk !== false`. When either flag changes, the client
+tears down that direction and builds it again. It consumes the producers listed by
+`media.producers` plus later `media.producerAvailable` events. It restarts a direction on
+`media.transportFailed`, and restarts both on `media.reset`.
+
+**libwebrtc.** libmediasoupclient 3.5.0 targets libwebrtc m140. Its own prebuilt libwebrtc is
+published for macOS arm64 only, because their Linux build is disabled. `crow-misia/libwebrtc-bin`
+140.7339.x publishes Linux, macOS and Windows builds. Its Linux build uses Chromium's bundled
+libc++ (`std::__Cr`), so the C++ side has to be compiled with clang against those headers. This
+machine has no clang, so Phase 5 starts by settling the toolchain.
+
+## Architecture
+
+```text
+frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
+  src/state/              live view model, GPUI glue (no protocol code)
+  crates/korero-client/   GPUI-free SDK: TLS trust, identity, HTTP, WebSocket session, protocol types
+  crates/korero-media/    cxx bridge + C++ wrapper around libmediasoupclient (Phase 5)
+```
+
+- **Runtime.** A shared multi-threaded tokio runtime runs all networking. GPUI receives
+  `SessionEvent`s through a channel, polled by a task started with `cx.spawn`, and applies them
+  with `entity.update`. Commands go the other way: `SessionHandle` methods return futures that run
+  on tokio, and GPUI tasks await their `JoinHandle`.
+- **Session actor.** One task per server owns the socket, credentials, heartbeat and reconnection.
+  Each socket gets a new generation number. Work started for an older generation is discarded.
+  The actor publishes an immutable `SessionView` (phase, snapshot, error) after every change.
+- **TLS.** Every server gets a rustls `ClientConfig`, shared by reqwest and tokio-tungstenite. It
+  trusts either the platform roots or a pinned SPKI. The pinned verifier checks the digest, the
+  validity period, the SAN and the handshake signature, using the approved leaf as the trust
+  anchor.
+- **Storage.** The identity private key and refresh tokens are kept in the OS keyring (`keyring`
+  crate, Secret Service on Linux). Saved servers (origin, server ID, SPKI pin, name) are kept in a
+  JSON file next to the appearance settings. Access tokens and tickets stay in memory.
+- **Voice manager (Rust).** A port of `WebVoice`. It owns the transports, the producer and the
+  consumers through opaque handles from `korero-media`, and it drives them from snapshots and
+  `media.*` events.
+
+## Phases and status
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Audit and plan | done |
+| 2 | `korero-client`: types, TLS, identity, HTTP, session actor, tests against a real Bun server | in progress |
+| 3 | Auth flows and persistence: connect, trust, login, register, bootstrap, saved servers | planned |
+| 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | planned |
+| 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | planned, toolchain decision needed |
+| 6 | Rust voice manager (send/receive, permissions, recovery) | planned |
+| 7 | Voice in GPUI (toolbar, speaking, device selection) | planned |
+| 8 | Reliability, shutdown, README | planned |
+
+## Testing
+
+- Unit tests for the identity transcript bytes, base64url, PKCS#8 parsing and import/export, using
+  vectors produced by the TypeScript implementation.
+- Outgoing WebSocket requests are checked against `#/$defs/websocketRequest` in the JSON Schema.
+- Integration tests (`cargo test -p korero-client -- --ignored`) start a real backend with
+  `bun backend/src/index.ts` in a temporary data directory, read the setup token from stdout, pin
+  the generated certificate, and exercise bootstrap, register, login, refresh, tickets, the
+  WebSocket, join/leave, presence and reconnection.

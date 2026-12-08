@@ -6,6 +6,10 @@ description = "UI-only recreation of the Korero.chat frontend using GPUI"
 license = "AGPL-3.0-only"
 publish = false
 
+[workspace]
+members = [".", "crates/korero-client"]
+resolver = "2"
+
 [dependencies]
 gpui = "0.2.2"
 anyhow = "1"
@@ -16,3 +20,11 @@ uuid = { version = "1", features = ["v4"] }
 # current libc releases. The vendored copy differs only in using ENODATA in place of ENOATTR.
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+
+# Identity exports use 600,000 PBKDF2 rounds; unoptimized that takes seconds.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
