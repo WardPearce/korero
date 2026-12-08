@@ -1,0 +1,17 @@
+#!/bin/sh
+# The workspace's C++ compiler: clang against the libc++ that the prebuilt libwebrtc bundles
+# (std::__Cr). Every C++ object in the client, including cxx's runtime, must use the same
+# standard library, so .cargo/config.toml points CXX here.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+deps="${KORERO_MEDIA_DEPS:-$here/third_party/media}"
+libcxx="$deps/libcxx"
+libcxxabi="$deps/libcxxabi"
+if [ ! -f "$libcxx/__config" ]; then
+  echo "tools/clang++: native media dependencies are missing; run scripts/fetch-media-deps.sh" >&2
+  exit 1
+fi
+exec "${KORERO_CLANGXX:-clang++}" -nostdinc++ \
+  -isystem "$here/crates/korero-media/cxx/libcxx" -isystem "$libcxx" -isystem "$libcxxabi" \
+  -D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS \
+  -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE -D_LIBCPP_INSTRUMENTED_WITH_ASAN=0 \
+  "$@"

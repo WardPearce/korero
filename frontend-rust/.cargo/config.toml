@@ -1,0 +1,5 @@
+[env]
+# All C++ in the client builds against the libc++ bundled in libwebrtc. See tools/clang++.
+CXX = { value = "tools/clang++", relative = true }
+# libc++ is linked from libwebrtc.a, not from the system.
+CXXSTDLIB = ""

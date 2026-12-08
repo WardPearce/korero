@@ -47,8 +47,27 @@ tears down that direction and builds it again. It consumes the producers listed 
 **libwebrtc.** libmediasoupclient 3.5.0 targets libwebrtc m140. Its own prebuilt libwebrtc is
 published for macOS arm64 only, because their Linux build is disabled. `crow-misia/libwebrtc-bin`
 140.7339.x publishes Linux, macOS and Windows builds. Its Linux build uses Chromium's bundled
-libc++ (`std::__Cr`), so the C++ side has to be compiled with clang against those headers. This
-machine has no clang, so Phase 5 starts by settling the toolchain.
+libc++ (`std::__Cr`), so the C++ side has to be compiled with clang against those headers.
+
+**Media build (Phase 5).** `scripts/fetch-media-deps.sh` downloads the pinned dependencies into
+`third_party/media` (gitignored): libwebrtc-bin 140.7339.2.0 (checked by SHA-256),
+libmediasoupclient 3.5.0, libsdptransform 1.2.10, and the libc++/libc++abi headers at the
+revisions WebRTC M140 pins. The prebuilt ships only libc++'s `.h` files, which is why the headers
+are fetched separately. Chromium's `__config_site` and `__assertion_handler` are vendored in
+`crates/korero-media/cxx/libcxx`. `.cargo/config.toml` sets `CXX` to `tools/clang++`, which
+compiles all of the workspace's C++ against that libc++ (cxx's runtime included) with Chromium's
+defines. `libwebrtc.a` provides libc++ and libc++abi at link time, and `link-cplusplus` is set to
+link nothing, so libstdc++ never enters the binary.
+
+The prebuilt has three gaps, filled in `cxx/webrtc_missing.cc`:
+- Its patched headers declare `RtpStreamConfig::Rtx::Rtx()` and `LossBasedBweV2::Config::Config()`
+  but the archive doesn't define them. Both are defaulted.
+- `api/field_trials.cc` is missing. Only libmediasoupclient's fallback factory uses it, and the
+  engine always supplies its own, so `FieldTrials::Create` aborts if it is ever called.
+
+libmediasoupclient copies WebRTC's `networkPriority` into the encodings it sends with
+`media.producer.create`. The server's schema rejects unknown fields (mediasoup-client in the
+browser doesn't send it), so the engine keeps only mediasoup's encoding fields.
 
 ## Architecture
 
@@ -56,7 +75,8 @@ machine has no clang, so Phase 5 starts by settling the toolchain.
 frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   src/state/              live view model, GPUI glue (no protocol code)
   crates/korero-client/   GPUI-free SDK: TLS trust, identity, HTTP, WebSocket session, protocol types
-  crates/korero-media/    cxx bridge + C++ wrapper around libmediasoupclient (Phase 5)
+  crates/korero-media/    cxx bridge + C++ engine around libmediasoupclient: one Device, one send
+                          and one receive transport, platform or synthetic audio device
 ```
 
 - **Runtime.** A shared multi-threaded tokio runtime runs all networking. GPUI receives
@@ -85,7 +105,7 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | 2 | `korero-client`: types, TLS, identity, HTTP, session actor, tests against a real Bun server | done |
 | 3 | Auth flows and persistence: connect, trust, login, register, bootstrap, saved servers | done |
 | 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | done (signalling only, no audio) |
-| 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | planned, toolchain decision needed |
+| 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | done (Linux x64) |
 | 6 | Rust voice manager (send/receive, permissions, recovery) | planned |
 | 7 | Voice in GPUI (toolbar, speaking, device selection) | planned |
 | 8 | Reliability, shutdown, README | planned |
@@ -98,6 +118,10 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   `bun backend/src/index.ts` in a temporary data directory, read the setup token from stdout, pin
   the generated certificate, and exercise bootstrap, register, login, refresh, tickets, the
   WebSocket, join/leave, presence and reconnection.
+- `cargo test -p korero-media --test backend -- --ignored` sends a synthetic 440 Hz tone from one
+  client through a real backend to another and checks the server's transport stats, the
+  receiver's inbound RTP and the decoded playback level, then gates the microphone and checks
+  for silence. `cargo run -p korero-media --example devices` lists the platform's audio devices.
 - `src/state` has unit tests for turning a snapshot into the channel tree and member rows.
 - The GPUI client was checked by hand against a local backend (X11, driven with `xdotool`): local
   identity creation, connect, certificate approval, owner bootstrap with the setup token, the
