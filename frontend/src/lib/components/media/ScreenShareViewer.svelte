@@ -3,7 +3,7 @@
   import Avatar from "#lib/components/Avatar.svelte";
   import { _ } from "#lib/i18n";
   import { Portal } from "bits-ui";
-  import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Volume2, VolumeX, X } from "@lucide/svelte";
+  import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Users, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
@@ -477,7 +477,7 @@
           {#if tile.live && tile.viewerCount !== undefined}
             {@const label = $_("screen.viewer.viewerCount", { count: tile.viewerCount })}
             <span class="viewer-count" role="img" aria-label={label} title={label}>
-              <Eye size={14} aria-hidden="true" /> {tile.viewerCount}
+              <Users size={14} aria-hidden="true" /> {tile.viewerCount}
             </span>
           {/if}
           {#if canFocus && !compact}
@@ -530,7 +530,8 @@
               </Button>
             {/snippet}</Tooltip>
           {:else if tile.share && (tile.stream || tile.share.loading)}
-            <Button size="sm" variant="ghost" aria-label={$_("screen.viewer.stopWatchingNamed", { name: tile.title })}
+            <span class="header-divider" aria-hidden="true"></span>
+            <Button size="sm" variant="ghost" class="stop-watching" aria-label={$_("screen.viewer.stopWatchingNamed", { name: tile.title })}
               onclick={tile.share.stop}>
               <X aria-hidden="true" /> {$_("screenPopout.stopWatching")}
             </Button>
@@ -896,7 +897,10 @@
   .tile-header { padding: 4px 6px 4px 8px; min-height: 39px; }
   .tile-name { flex: 1; min-width: 0; font-size: var(--type-small); font-weight: 600; }
   .live-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: var(--destructive); }
-  .viewer-count { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+  .viewer-count { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-right: 4px; color: var(--muted-foreground); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+  .header-divider { flex: none; width: 1px; height: 18px; margin: 0 2px; background: var(--border); }
+  .tile-header :global(.stop-watching) { color: var(--muted-foreground); }
+  .tile-header :global(.stop-watching:hover) { background: color-mix(in oklab, var(--destructive) 14%, transparent); color: var(--destructive); }
   .tile-placeholder {
     display: flex;
     flex-wrap: wrap;
