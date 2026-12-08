@@ -1,0 +1,18 @@
+[package]
+name = "korero-gpui"
+version = "0.1.0"
+edition = "2021"
+description = "UI-only recreation of the Korero.chat frontend using GPUI"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+gpui = "0.2.2"
+anyhow = "1"
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+# gpui 0.2.2 depends (via zed-async-tar) on xattr 0.2.3, which no longer compiles against
+# current libc releases. The vendored copy differs only in using ENODATA in place of ENOATTR.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
