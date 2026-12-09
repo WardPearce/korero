@@ -3,9 +3,9 @@
   import { _, locale } from "#lib/i18n";
   import { ChevronDown, LockKeyhole, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
-  import ChannelMember from "#lib/components/server/ChannelMember.svelte";
-  import TalkRequests from "#lib/components/server/TalkRequests.svelte";
-  import MobileChannelSheet from "#lib/components/server/MobileChannelSheet.svelte";
+  import ChannelMember from "#lib/components/servers/ChannelMember.svelte";
+  import TalkRequests from "#lib/components/servers/TalkRequests.svelte";
+  import MobileChannelSheet from "#lib/components/servers/MobileChannelSheet.svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";

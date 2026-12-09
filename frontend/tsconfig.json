@@ -1,5 +1,5 @@
 {
-  "extends": "./.svelte-kit/tsconfig.json",
+  "extends": "$app/tsconfig",
   "compilerOptions": {
     "target": "esnext",
     "module": "esnext",
@@ -12,6 +12,10 @@
     "strict": true,
     "skipLibCheck": true,
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "bun"]
-  }
+    "types": ["$app/types", "vite/client", "bun"],
+    // Repeated from SvelteKit's config so Bun, which cannot follow `extends: "$app/tsconfig"`, resolves `#lib` in tests.
+    "paths": { "#lib": ["./src/lib"], "#lib/*": ["./src/lib/*"] }
+  },
+  "include": ["src", "tests", "*"],
+  "exclude": ["src/service-worker"]
 }

@@ -21,16 +21,16 @@
   import MobileNav from "#lib/components/MobileNav.svelte";
   import UpdatePrompt from "#lib/components/UpdatePrompt.svelte";
   import WindowTitleBar from "#lib/components/WindowTitleBar.svelte";
-  import ConnectServerModal from "#lib/components/server/ConnectServerModal.svelte";
-  import ConnectionInfo from "#lib/components/server/ConnectionInfo.svelte";
-  import RemoveServerDialog from "#lib/components/server/RemoveServerDialog.svelte";
-  import ServerSettingsPane from "#lib/components/server/ServerSettingsPane.svelte";
+  import ConnectServerModal from "#lib/components/servers/ConnectServerModal.svelte";
+  import ConnectionInfo from "#lib/components/servers/ConnectionInfo.svelte";
+  import RemoveServerDialog from "#lib/components/servers/RemoveServerDialog.svelte";
+  import ServerSettingsPane from "#lib/components/servers/ServerSettingsPane.svelte";
   import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
   import CapturePicker from "#lib/components/media/CapturePicker.svelte";
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";
   import CallPictureInPicture from "#lib/components/media/CallPictureInPicture.svelte";
   import { callPip } from "#lib/media/call-pip";
-  import ServerRail from "#lib/components/server/ServerRail.svelte";
+  import ServerRail from "#lib/components/servers/ServerRail.svelte";
   import {
     apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession, watchDesktopSession,
     type DesktopStateSnapshot, type DesktopStateUpdate, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,

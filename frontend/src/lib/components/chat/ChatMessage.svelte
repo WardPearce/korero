@@ -11,7 +11,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ContextMenu from "#lib/components/ui/context-menu/index.js";
-  import MemberMenu from "#lib/components/server/MemberMenu.svelte";
+  import MemberMenu from "#lib/components/servers/MemberMenu.svelte";
   import { messageFrom, type Channel, type Member, type MessageReaction, type ReplyPreview } from "#lib/connection/client";
   import { parseCustomReaction } from "#lib/chat/custom-emojis";
   import { speech } from "#lib/speech/speech.svelte";

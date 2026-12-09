@@ -280,8 +280,8 @@
 						<td>
 							<code>
 								serverId, name, version, protocolVersions, registration, setupRequired,
-								ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl,
-								richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?
+								ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration,
+								bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?
 							</code>
 						</td>
 					</tr>
@@ -1130,13 +1130,14 @@
 			still requires <code>deleteChannels</code>.
 		</p>
 		<p>
-			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not matter:
-			anyone with <code>move</code> may move any other account, including the Owner, but not their own.
-			The caller must also hold <code>join</code> in the destination and, when it has a password, must
-			have entered its current password before or hold <code>bypassChannelPassword</code> there. The
-			targets never need the password. An account enters a channel password once; joining again skips it
-			until the password changes. <code>bypassChannelPassword</code>, held by Administrators and the
-			Owner by default, skips the password entirely.
+			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not
+			matter: anyone with <code>move</code> may move any other account, including the Owner, but not
+			their own. The caller must also hold <code>join</code> in the destination and, when it has a
+			password, must have entered its current password before or hold
+			<code>bypassChannelPassword</code>
+			there. The targets never need the password. An account enters a channel password once; joining again
+			skips it until the password changes. <code>bypassChannelPassword</code>, held by
+			Administrators and the Owner by default, skips the password entirely.
 		</p>
 		<h3 id="moderation-history-and-files">
 			<a href="#moderation-history-and-files" class="heading-link">Moderation, history and files</a>

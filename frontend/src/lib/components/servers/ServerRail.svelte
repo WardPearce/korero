@@ -8,7 +8,7 @@
   import { page } from "$app/state";
   import Avatar from "#lib/components/Avatar.svelte";
   import ContextActions from "#lib/components/ContextActions.svelte";
-  import ContactsPane from "#lib/components/server/ContactsPane.svelte";
+  import ContactsPane from "#lib/components/servers/ContactsPane.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getWorkspace } from "#lib/workspace";
 
@@ -163,7 +163,7 @@
 <aside id="server-rail" class="server-rail" aria-label={$_("rail.servers")}>
   <div class="rail-top" bind:this={scrollArea}>
     <svg class="brand" viewBox="2 0 126 29" role="img" aria-label="Kōrero.">
-      <use href={asset("/korero-logo.svg") + "#wordmark"} />
+      <use href={asset("korero-logo.svg") + "#wordmark"} />
     </svg>
     <Button variant="outline" class="rail-connect" disabled={!identityReady || connectBusy || Boolean(pending)} onclick={onconnect}><Plus size={18} /> {$_("rail.connect")}</Button>
     <section class="rail-section">

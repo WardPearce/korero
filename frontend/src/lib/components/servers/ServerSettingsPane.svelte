@@ -14,7 +14,7 @@
   } = $props();
 </script>
 
-{#await import("#lib/components/server/ServerAdministration.svelte") then { default: ServerAdministration }}
+{#await import("#lib/components/servers/ServerAdministration.svelte") then { default: ServerAdministration }}
   <ServerAdministration {origin} {title} {permissions} extended={Boolean(info.extendedServerAdministration)}
     bannerSupported={info.bannerImageUrl !== undefined} {bannerImageUrl} {onclose} />
 {:catch error}

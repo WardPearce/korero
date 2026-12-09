@@ -64,7 +64,7 @@ export function sanitizeChatMarkup(html: string) {
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
   });
-  if (!fragment.textContent?.trim()) return undefined;
+  if (!fragment?.textContent?.trim()) return undefined;
   // Mirrors the server: only spans may carry a mention, and only in the `kind:target` form.
   for (const element of fragment.querySelectorAll("[data-mention]")) {
     if (element.localName !== "span" || !mentionAttribute.test(element.getAttribute("data-mention") ?? "")) element.removeAttribute("data-mention");

@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { parse } from "smol-toml";
 import { defineConfig, searchForWorkspaceRoot } from "vite";
@@ -15,7 +17,7 @@ const ortAssets = [
 ];
 
 function loadBackendConfig() {
-  const backend = resolve(__dirname, "../backend");
+  const backend = resolve(import.meta.dirname, "../backend");
   const directory = resolve(backend, process.env.VOICE_DATA_DIR ?? "data");
   const file = process.env.VOICE_CONFIG ? resolve(backend, process.env.VOICE_CONFIG)
     : [resolve(directory, "server.toml"), resolve(backend, "server.toml")].find(existsSync);
@@ -34,7 +36,25 @@ export default defineConfig(({ command, isPreview }) => {
   const backendProtocol = (process.env.VOICE_TLS_MODE ?? tls?.mode) === "proxy" ? "http" : "https";
 
   return {
-    plugins: [tailwindcss(), sveltekit()],
+    plugins: [
+      tailwindcss(),
+      sveltekit({
+        preprocess: vitePreprocess(),
+        adapter: adapter({ pages: "dist", assets: "dist", fallback: "index.html" }),
+        alias: { "#lib": "./src/lib" },
+        csp: {
+          mode: "auto",
+          directives: {
+            // On-device inference compiles WebAssembly. Watch Party loads the official IFrame API when it displays a YouTube source.
+            "script-src": ["self", "wasm-unsafe-eval", "https://www.youtube.com/iframe_api", "https://www.youtube.com/s/player/", "https://s.ytimg.com/yts/"],
+            "worker-src": ["self", "blob:"], // Tone.js creates a Blob worker for UI sounds.
+            "object-src": ["none"],
+            "frame-src": ["https://www.youtube-nocookie.com"], // Restrict video frames to YouTube’s privacy-enhanced embed host.
+            "base-uri": ["none"],
+          },
+        },
+      }),
+    ],
     clearScreen: false,
     resolve: { alias: ortAssets },
     worker: { format: "es" },
@@ -48,7 +68,7 @@ export default defineConfig(({ command, isPreview }) => {
       host: "127.0.0.1",
       port: 1420,
       strictPort: true,
-      fs: { allow: [searchForWorkspaceRoot(__dirname), resolve(__dirname, "../sdk")] },
+      fs: { allow: [searchForWorkspaceRoot(import.meta.dirname), resolve(import.meta.dirname, "../sdk")] },
       proxy: {
         "/api/v1/hosted-account/": {
           target: `${backendProtocol}://127.0.0.1:${port}`,

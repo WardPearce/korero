@@ -20,7 +20,7 @@
     "@capacitor/android": "8.6.3",
     "@capacitor/core": "8.6.3",
     "@capacitor/filesystem": "8.1.5",
-    "@capacitor/ios": "9.0.0",
+    "@capacitor/ios": "8.6.3",
     "@capacitor/share": "8.0.3",
     "@friendofsvelte/tipex": "^0.3.1",
     "@hiseb/confetti": "^2.2.0",
@@ -64,9 +64,9 @@
     "@studio-sadola/flexaudio-win32-x64-msvc": "0.8.2"
   },
   "devDependencies": {
-    "@capacitor/cli": "9.0.0",
+    "@capacitor/cli": "8.6.3",
     "@svelte-put/swipeable": "^1.2.1",
-    "@sveltejs/adapter-static": "3.0.11",
+    "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.5.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tailwindcss/vite": "^4.3.5",
@@ -92,7 +92,7 @@
     "email": "wardpearce@pm.me"
   },
   "overrides": {
-    "cookie": "^0.7.2",
+    "cookie": "^2.0.1",
     "cross-spawn": "^7.1.2",
     "sharp": "^0.35.6",
     "tar": "^8.1.3"
