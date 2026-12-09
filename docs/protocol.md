@@ -491,7 +491,8 @@ Up to 10 files are sent together as one channel message with an optional caption
 padded base64 for each file's `data`. Download each file by its `index` in `attachments`.
 Reply, pin and search previews name the first file as `attachmentName`. Server info and connection snapshots advertise the current
 decoded file limit as `maxAttachmentBytes`. Administrators can set `maxAttachmentMiB`
-from 1 to 32 in `PATCH /api/v1/admin/preferences`. The default is 4 MiB.
+from 1 up to `maxSupportedAttachmentMiB` in `PATCH /api/v1/admin/preferences`, which is
+`limits.stored_attachment_bytes` in whole MiB (2048 by default). The default is 4 MiB.
 Upload and download both require chat access to the message's channel, as described
 above. Uploads also require `attachFiles` permission, reflected by the channel's
 `canAttachFiles` field (the snapshot's `canAttachFiles` covers the joined channel). Downloads return encoded data separately from history and events.

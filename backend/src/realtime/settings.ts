@@ -32,8 +32,8 @@ export class ServerSettings {
     const bitrate = read("defaultAudioBitrate");
     this.defaultAudioBitrate = bitrate === undefined ? null : Number(bitrate);
     const attachmentLimit = Number(read("maxAttachmentMiB"));
-    this.maxAttachmentMiB = Number.isInteger(attachmentLimit) && attachmentLimit >= 1 && attachmentLimit <= maxSupportedAttachmentMiB
-      ? attachmentLimit : defaultAttachmentMiB;
+    this.maxAttachmentMiB = Number.isInteger(attachmentLimit) && attachmentLimit >= 1
+      ? Math.min(attachmentLimit, this.maxSupportedAttachmentMiB) : defaultAttachmentMiB;
     const afkTimeout = Number(read("afkTimeoutMinutes") ?? defaultAfkTimeoutMinutes);
     this.afkTimeoutMinutes = Number.isInteger(afkTimeout) && afkTimeout >= 0 && afkTimeout <= maxAfkTimeoutMinutes
       ? afkTimeout : defaultAfkTimeoutMinutes;
@@ -47,6 +47,11 @@ export class ServerSettings {
   get targetAudioBitrate() {
     return this.audioBitrateLocked ? this.config.media.target_audio_bitrate :
       this.defaultAudioBitrate ?? this.config.media.target_audio_bitrate;
+  }
+
+  /** The largest file limit administrators may choose, bounded by the persistent attachment storage pool. */
+  get maxSupportedAttachmentMiB() {
+    return maxSupportedAttachmentMiB(this.config.limits.stored_attachment_bytes);
   }
 
   get maxAttachmentBytes() {

@@ -4,7 +4,7 @@ import { audit, DEFAULT_ROLE_KEY } from "../../database";
 import { accounts, auditEvents, channels, hostedAccounts, hostedAccountUsage, rolesTable, storedMessageUsage } from "../../database/schema";
 import type { Account } from "../../modules/auth";
 import { attachmentUsage } from "../../modules/message-storage";
-import { maxAfkTimeoutMinutes, maxSupportedAttachmentMiB, type httpBodies } from "../../protocol";
+import { maxAfkTimeoutMinutes, type httpBodies } from "../../protocol";
 import { fail } from "../../security/errors";
 import { sanitizeChatHtml } from "../../security/html";
 import type { Hub } from "../hub";
@@ -30,7 +30,7 @@ export class Administration {
       defaultRoles: canSetDefaultRole ? hub.permissions.registrationRoles().filter((role) => hub.permissions.canManageRole(actor, role)) : [],
       defaultAudioBitrate: settings.defaultAudioBitrate, configuredAudioBitrate: hub.config.media.target_audio_bitrate,
       audioBitrateLocked: settings.audioBitrateLocked,
-      maxAttachmentMiB: settings.maxAttachmentMiB, maxSupportedAttachmentMiB,
+      maxAttachmentMiB: settings.maxAttachmentMiB, maxSupportedAttachmentMiB: settings.maxSupportedAttachmentMiB,
       afkTimeoutMinutes: settings.afkTimeoutMinutes, maxAfkTimeoutMinutes };
   }
 
@@ -51,6 +51,7 @@ export class Administration {
       if (!hub.permissions.registrationRoles().includes(defaultRole) || !hub.permissions.canManageRole(actor, defaultRole)) fail("FORBIDDEN");
     }
     if (bitrate !== settings.defaultAudioBitrate && settings.audioBitrateLocked) fail("FORBIDDEN");
+    if (attachmentMiB !== settings.maxAttachmentMiB && attachmentMiB > settings.maxSupportedAttachmentMiB) fail("INVALID_REQUEST");
     hub.db.transaction((tx) => {
       if (motdHtml !== settings.motdHtml) saveSetting(tx, "motdHtml", motdHtml || null);
       if (motd !== settings.motd || motdHtml !== settings.motdHtml) {

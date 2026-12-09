@@ -2,11 +2,12 @@ import { and, eq, inArray, isNotNull, lt, sum } from "drizzle-orm";
 import type { Config } from "../config";
 import type { Queries, Store } from "../database";
 import { attachments, directAttachments, directMessages, messages, storedMessageUsage } from "../database/schema";
-import { bytesPerMiB, maxSupportedAttachmentMiB } from "../protocol";
+import { bytesPerMiB } from "../protocol";
 import { fail } from "../security/errors";
 
 const rowsPerSweep = 1000;
-const attachmentBytesPerSweep = maxSupportedAttachmentMiB * bytesPerMiB;
+/** Each sweep deletes at least one message or file, then stops once it has freed this much. */
+const attachmentBytesPerSweep = 32 * bytesPerMiB;
 
 /** Bytes of stored channel and direct message files, in total and sent by `senderId`. */
 export function attachmentUsage(db: Queries, senderId: string) {

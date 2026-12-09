@@ -481,7 +481,9 @@ test("live server preferences and paged audit history enforce role permissions",
     expect((await server.fail(settings, undefined, member.accessToken)).status).toBe(403);
     expect((await save({ defaultRole: roleIds.Administrator })).response.status).toBe(403);
     expect((await save({ defaultAudioBitrate: 128001 })).response.status).toBe(400);
-    expect((await save({ maxAttachmentMiB: 33 })).response.status).toBe(400);
+    expect((await save({ maxAttachmentMiB: 2049 })).response.status).toBe(400);
+    expect((await save({ maxAttachmentMiB: 2048 })).payload).toMatchObject({ maxAttachmentMiB: 2048, maxSupportedAttachmentMiB: 2048 });
+    expect((await save({ maxAttachmentMiB: 4 })).response.status).toBe(200);
     expect((await server.fail(settings, { maxAttachmentMiB: 8 }, member.accessToken, "PATCH")).status).toBe(403);
 
     const ownerWs = await server.ws(owner);

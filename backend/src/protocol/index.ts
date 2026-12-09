@@ -27,7 +27,8 @@ const password = text(128);
 const invitationExpiry = int(1, 8640000000000000);
 export const bytesPerMiB = 1024 * 1024;
 export const defaultAttachmentMiB = 4;
-export const maxSupportedAttachmentMiB = 32;
+/** The largest file limit administrators may choose: the server's persistent attachment storage, in whole MiB. */
+export const maxSupportedAttachmentMiB = (storedAttachmentBytes: number) => Math.floor(storedAttachmentBytes / bytesPerMiB);
 /** Minutes without activity before the server marks a voice connection AFK. Zero turns the timer off. */
 export const defaultAfkTimeoutMinutes = 15;
 export const maxAfkTimeoutMinutes = 1440;
@@ -78,7 +79,8 @@ export const httpBodies = {
     motdHtml: optional(t.String({ maxLength: 32768 })),
     defaultRole: optional(roleId),
     defaultAudioBitrate: optional(nullable(int(32000, 128000))),
-    maxAttachmentMiB: optional(int(1, maxSupportedAttachmentMiB)),
+    /** Checked against `limits.stored_attachment_bytes` when saved. */
+    maxAttachmentMiB: optional(int(1, Number.MAX_SAFE_INTEGER)),
     afkTimeoutMinutes: optional(int(0, maxAfkTimeoutMinutes)),
   }),
   channelOrder: object({ channelId: id, targetId: id, placement: t.UnionEnum(["before", "after", "inside"]),
@@ -90,11 +92,12 @@ export const httpBodies = {
     kind: t.UnionEnum(["emoji", "sticker"]), name: text(32),
     data: t.String({ minLength: 4, maxLength: attachmentDataLength(4194304), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
   }),
+  /** File sizes are checked against the administrator's current limit after the bounded body is read. */
   attachmentUpload: object({
     connectionId: id, channelId: id, text: text(8192, 0), html: richMessageHtml, replyTo: optional(id), mentions: messageMentions,
     files: list(object({
       name: t.String({ minLength: 1, maxLength: 255, pattern: "^[^\\u0000-\\u001f\\u007f/:\\\\]+$" }),
-      data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB), pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+      data: t.String({ minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
     }), maxAttachmentsPerMessage, 1),
   }),
   /** A direct message packet with its files, each encrypted by the sender. The file names travel inside the ciphertext. */
@@ -104,8 +107,7 @@ export const httpBodies = {
     ciphertext: t.String({ minLength: 23, maxLength: 10944, pattern: "^[A-Za-z0-9_-]+$" }),
     signature: t.String({ minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]+$" }),
     files: list(object({
-      data: t.String({ minLength: 4, maxLength: attachmentDataLength(maxSupportedAttachmentMiB * bytesPerMiB + directAttachmentOverhead),
-        pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+      data: t.String({ minLength: 4, pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
     }), maxAttachmentsPerMessage, 1),
   }),
 };

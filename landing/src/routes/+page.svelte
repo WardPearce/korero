@@ -74,7 +74,7 @@
 		{
 			title: 'Chat that keeps up',
 			body: 'Formatting, replies, reactions, mentions, pins and search. Links unfurl into previews, including posts from X. Send up to ten files at once, and you decide how big they can be.',
-			tech: 'Up to 32 MiB per file, with storage limits per server and per account.'
+			tech: 'Files as large as your server’s storage pool allows, with storage limits per server and per account.'
 		},
 		{
 			title: 'You choose what is kept',
