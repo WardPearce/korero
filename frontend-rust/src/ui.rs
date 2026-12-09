@@ -180,8 +180,9 @@ fn input_border() -> Hsla {
 }
 
 /// An input that takes keyboard input through `KoreroApp`: shows a caret and a primary ring
-/// while `active`. The caller wires the click that activates it.
-pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, active: bool) -> Stateful<Div> {
+/// while `active`, and highlights the text while it's all `selected`. The caller wires the click
+/// that activates it.
+pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, active: bool, selected: bool) -> Stateful<Div> {
     let (text, color) = if value.is_empty() && !active {
         (placeholder.to_string(), muted_foreground())
     } else {
@@ -202,7 +203,13 @@ pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, acti
         .text_size(text_small())
         .text_color(color)
         .cursor_text()
-        .child(div().min_w_0().truncate().child(text))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(selected && !value.is_empty(), |this| this.rounded(px(2.)).bg(primary().opacity(0.35)))
+                .child(text),
+        )
         .when(active, |this| this.child(div().flex_none().w(px(1.5)).h(px(16.)).bg(foreground())))
 }
 

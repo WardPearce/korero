@@ -174,10 +174,11 @@ impl KoreroApp {
 
     /// A text input that takes focus when clicked.
     fn text_field(&self, field: TextField, id: impl Into<ElementId>, value: &str, cx: &mut Context<Self>) -> Stateful<Div> {
-        ui::text_input(id, value, "", self.active_field == Some(field)).on_mouse_down(
+        ui::text_input(id, value, "", self.active_field == Some(field), self.is_selected_all(field)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
                 this.active_field = Some(field);
+                this.selected_all = None;
                 window.focus(&this.focus);
                 cx.stop_propagation();
                 cx.notify();
