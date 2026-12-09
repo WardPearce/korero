@@ -14,6 +14,7 @@
   let {
     open = $bindable(false),
     connectBusy,
+    connectVerifying = false,
     connectError,
     trustPrompt,
     discovery,
@@ -34,6 +35,8 @@
   }: {
     open?: boolean;
     connectBusy: boolean;
+    /** Registration is solving the server's proof-of-work check, which can take a few seconds. */
+    connectVerifying?: boolean;
     connectError: string;
     trustPrompt: (CertificateContact & { previous?: string }) | null;
     discovery: Target | null;
@@ -54,6 +57,7 @@
   } = $props();
 
   const title = $derived(trustPrompt ? (trustPrompt.previous ? $_("connect.certificateChanged") : $_("connect.trustServer")) : discovery ? discovery.info.name : $_("connect.title"));
+  const busyLabel = $derived(connectVerifying ? $_("connect.verifying") : $_("connect.connecting"));
   const description = $derived(discovery ? shortHost(discovery.origin) : $_("connect.description"));
 </script>
 
@@ -91,14 +95,14 @@
       {/if}
       <div class="dialog-actions">
         <Button variant="outline" type="button" disabled={connectBusy} onclick={onreset}>{$_("common.back")}</Button>
-        <Button type="submit" variant="default" disabled={connectBusy}>{connectBusy ? $_("connect.connecting") : claimOwnership ? $_("connect.setUpServer") : $_("connect.connect")} <ArrowRight size={16} /></Button>
+        <Button type="submit" variant="default" disabled={connectBusy}>{connectBusy ? busyLabel : claimOwnership ? $_("connect.setUpServer") : $_("connect.connect")} <ArrowRight size={16} /></Button>
       </div>
     </form>
   {:else}
     <form class="dialog-form" onsubmit={ondiscover}>
       <label>{$_("connect.address")}<Input required autocomplete="off" inputmode="url" placeholder="example.com:8443" spellcheck="false" disabled={connectBusy} bind:value={discoverAddress} /></label>
       <Checkbox label={$_("connect.saveAddress")} bind:checked={remembered} />
-      <Button variant="default" type="submit" disabled={connectBusy}>{connectBusy ? $_("connect.connecting") : $_("connect.connect")} <ArrowRight size={16} /></Button>
+      <Button variant="default" type="submit" disabled={connectBusy}>{connectBusy ? busyLabel : $_("connect.connect")} <ArrowRight size={16} /></Button>
     </form>
   {/if}
 </Modal>

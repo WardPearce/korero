@@ -249,8 +249,9 @@ export class KoreroClient {
   private async identityRequest(path: string, body: unknown): Promise<RelayResponse> {
     if (this.closed) throw new Error("The selected server changed.");
     const response = await this.post(path, body);
-    const result = await response.json();
-    if (response.ok && path !== "/api/v1/auth/identity/challenge") {
+    // Servers without a route answer with a non-JSON 404.
+    const result = await response.json().catch(() => null);
+    if (response.ok && path !== "/api/v1/auth/identity/challenge" && path !== "/api/v1/auth/work") {
       if (this.closed) throw new Error("The selected server changed.");
       const { accessToken, refreshToken, accessExpiresAt, account } = result;
       if (!accessToken || !refreshToken || !accessExpiresAt) throw new Error("The server did not create a session.");

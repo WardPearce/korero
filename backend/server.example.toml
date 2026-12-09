@@ -142,6 +142,10 @@ ticket_seconds = 20
 refresh_retry_seconds = 10
 # Maximum active device sessions per account. A new sign-in revokes the oldest sessions as needed. Valid: 1-1000.
 max_sessions = 32
+# Proof-of-work a new identity must solve before it joins this server for the first time, as the largest
+# number of PBKDF2 attempts (5,000 iterations each) a challenge may need. Clients solve it automatically; the
+# default takes a second or two on a desktop and longer on phones. Valid: 0-1000000, where 0 turns it off.
+registration_work = 5000
 
 # ---------------------------------------------------------------------------
 # Resource and rate limits (integers). Per-minute limits are token buckets, enforced

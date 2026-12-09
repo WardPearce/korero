@@ -34,9 +34,10 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, fingerprint?` |
 | GET `/api/v1/server/capabilities` | Optional | — | `protocolVersions, websocketPath, audio, targetAudioBitrate, heartbeatSeconds, maxWebSocketBytes, udp, tcp, textPersistence, iceServers?` |
 | POST `/api/v1/auth/identity/challenge` | Public | `operation, publicKey, deviceName, origin` | Single-use challenge |
+| POST `/api/v1/auth/work` | Public | — | `{challenge}`, a signed [ALTCHA](https://altcha.org) PBKDF2/SHA-256 proof-of-work challenge, or `null` when `authentication.registration_work` is 0. Valid for 10 minutes. |
 | POST `/api/v1/auth/identity/login` | Signed login challenge and configured server password for accounts created without an invitation | `id, signature, password?` | Account and new session |
 | POST `/api/v1/admin/bootstrap` | Setup token, signed bootstrap challenge, and server password when configured | `token, displayName, deviceName, identity, password?` | Account and session |
-| POST `/api/v1/auth/register` | Signed registration challenge, registration policy, and server password when configured for registration without an invitation | `displayName, deviceName, identity, invitation?, password?` | Account and session |
+| POST `/api/v1/auth/register` | Signed registration challenge, registration policy, server password when configured for registration without an invitation, and a solved work challenge unless the server turned that off | `displayName, deviceName, identity, invitation?, password?, work?` where `work` is `{challenge, solution}` and each solved challenge is accepted once | Account and session |
 | POST `/api/v1/auth/refresh` | Refresh token in body | `refreshToken` | Rotated session credentials |
 | POST `/api/v1/auth/logout` | Access token | — | `{}` |
 | POST `/api/v1/auth/logout-all` | Access token | — | `{}` |

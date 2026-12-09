@@ -1194,7 +1194,7 @@
   transfer={(provider, name, password) => profile.transfer(provider, name, password)}
   oncontinuelocally={continueLocally} onhosted={useHostedIdentity} onlocal={useLocalIdentity} />
 
-<ConnectServerModal bind:open={connect.open} connectBusy={connect.busy} connectError={connect.error} trustPrompt={connect.trustPrompt}
+<ConnectServerModal bind:open={connect.open} connectBusy={connect.busy} connectVerifying={connect.verifying} connectError={connect.error} trustPrompt={connect.trustPrompt}
   discovery={connect.discovery} accessPrompt={connect.accessPrompt} needsPassword={connect.needsPassword}
   claimOwnership={connect.claimOwnership} invitationRequired={connect.invitationRequired}
   bind:setupToken={connect.setupToken} bind:serverPassword={connect.serverPassword} bind:serverCode={connect.serverCode}

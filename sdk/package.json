@@ -25,7 +25,8 @@
     "prepack": "npm run build && node -e \"require('node:fs').copyFileSync('../LICENSE', 'dist/LICENSE')\""
   },
   "dependencies": {
-    "@noble/curves": "2.4.0"
+    "@noble/curves": "2.4.0",
+    "altcha-lib": "2.10.0"
   },
   "devDependencies": {
     "typescript": "7.0.2"

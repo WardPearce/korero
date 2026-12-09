@@ -424,6 +424,8 @@ try {
     VOICE_SERVER_NAME: "SDK Test Server",
     VOICE_SERVER_ORIGINS: JSON.stringify([webOrigin]),
     VOICE_SERVER_REGISTRATION: "open",
+    // Small enough to stay fast, but makes the app solve real registration proof-of-work.
+    VOICE_AUTHENTICATION_REGISTRATION_WORK: "50",
     VOICE_AUTHENTICATION_ACCESS_SECONDS: "25",
     VOICE_MESSAGING_PER_MINUTE: "125",
   } });

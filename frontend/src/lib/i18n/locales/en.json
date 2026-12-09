@@ -1037,6 +1037,7 @@
     "serverPassword": "Server password",
     "invitationCode": "Invitation code",
     "connecting": "Connecting…",
+    "verifying": "Running security check…",
     "setUpServer": "Set up server",
     "connect": "Connect",
     "address": "Server address or invitation link",
