@@ -455,11 +455,6 @@ impl KoreroApp {
             .border_b_1()
             .border_color(border())
             .child(split(mic, "voice-mic-menu"))
-            // As in the web client's `VoiceToolbar`, this shows while the talk shortcut is engaged
-            // (push-to-talk or toggle-to-talk), not whenever the microphone hears speech.
-            .when(self.audio_ui.talking, |this| {
-                this.child(div().text_size(text_caption()).font_weight(FontWeight::MEDIUM).text_color(success()).child("Transmitting"))
-            })
             .child(split(deafen, "voice-deafen-menu"))
             .child(ui::icon_button("voice-leave", "phone-off").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx))))
             .child(afk)
