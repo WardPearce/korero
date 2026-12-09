@@ -56,6 +56,8 @@ public class ServerTransportPlugin extends Plugin {
         .readTimeout(timeout, TimeUnit.MILLISECONDS)
         .writeTimeout(timeout, TimeUnit.MILLISECONDS)
         .build();
+    // Account providers are not reviewed like servers; like a browser, they need a device-trusted certificate.
+    private final OkHttpClient accountProviders = base.newBuilder().followRedirects(false).followSslRedirects(false).build();
     private final Map<String, OkHttpClient> clients = new ConcurrentHashMap<>();
     private final Map<Integer, OpenSocket> sockets = new ConcurrentHashMap<>();
     private final AtomicInteger nextSocket = new AtomicInteger();
@@ -130,6 +132,7 @@ public class ServerTransportPlugin extends Plugin {
         String method = call.getString("method", "GET").toUpperCase();
         String endpoint = endpoint(origin);
         OkHttpClient client = endpoint == null ? null : clients.get(endpoint);
+        if (client == null && endpoint != null && path.startsWith("/api/v1/hosted-account/")) client = accountProviders;
         if (client == null) {
             call.reject("Review the server certificate before connecting.");
             return;

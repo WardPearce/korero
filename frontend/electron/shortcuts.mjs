@@ -1,19 +1,37 @@
 import { globalShortcut } from "electron";
 
 const modifiers = new Map([["Shift", 1], ["Control", 4], ["Alt", 8], ["Super", 64]]);
-const keys = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Space)$/;
-
-function keysym(code) {
-  if (code === "Space") return 32;
-  if (code.startsWith("F")) return 0xffbd + Number(code.slice(1));
-  return code.at(-1).toLowerCase().charCodeAt(0);
+/**
+ * DOM key codes the settings page can record, mapped to the Electron accelerator key, the Windows virtual-key code
+ * and the X11 keysym. Keep in sync with supportedCode in src/lib/media/talk-shortcut.ts.
+ */
+const keys = new Map([
+  ["Space", ["Space", 0x20, 0x20]],
+  ["Minus", ["-", 0xbd, 0x2d]], ["Equal", ["=", 0xbb, 0x3d]], ["BracketLeft", ["[", 0xdb, 0x5b]],
+  ["BracketRight", ["]", 0xdd, 0x5d]], ["Backslash", ["\\", 0xdc, 0x5c]], ["Semicolon", [";", 0xba, 0x3b]],
+  ["Quote", ["'", 0xde, 0x27]], ["Backquote", ["`", 0xc0, 0x60]], ["Comma", [",", 0xbc, 0x2c]],
+  ["Period", [".", 0xbe, 0x2e]], ["Slash", ["/", 0xbf, 0x2f]],
+  ["NumpadDecimal", ["numdec", 0x6e, 0xffae]], ["NumpadAdd", ["numadd", 0x6b, 0xffab]],
+  ["NumpadSubtract", ["numsub", 0x6d, 0xffad]], ["NumpadMultiply", ["nummult", 0x6a, 0xffaa]],
+  ["NumpadDivide", ["numdiv", 0x6f, 0xffaf]],
+  ["Insert", ["Insert", 0x2d, 0xff63]], ["Delete", ["Delete", 0x2e, 0xffff]], ["Home", ["Home", 0x24, 0xff50]],
+  ["End", ["End", 0x23, 0xff57]], ["PageUp", ["PageUp", 0x21, 0xff55]], ["PageDown", ["PageDown", 0x22, 0xff56]],
+  ["ArrowUp", ["Up", 0x26, 0xff52]], ["ArrowDown", ["Down", 0x28, 0xff54]], ["ArrowLeft", ["Left", 0x25, 0xff51]],
+  ["ArrowRight", ["Right", 0x27, 0xff53]],
+  ["CapsLock", ["Capslock", 0x14, 0xffe5]], ["ScrollLock", ["Scrolllock", 0x91, 0xff14]],
+]);
+for (let index = 0; index < 26; index++) {
+  const letter = String.fromCharCode(0x41 + index);
+  keys.set(`Key${letter}`, [letter, 0x41 + index, 0x61 + index]);
 }
-
-function virtualKey(code) {
-  if (code === "Space") return 0x20;
-  if (code.startsWith("F")) return 0x6f + Number(code.slice(1));
-  return code.at(-1).charCodeAt(0);
+for (let digit = 0; digit < 10; digit++) {
+  keys.set(`Digit${digit}`, [String(digit), 0x30 + digit, 0x30 + digit]);
+  keys.set(`Numpad${digit}`, [`num${digit}`, 0x60 + digit, 0xffb0 + digit]);
 }
+for (let number = 1; number <= 24; number++) keys.set(`F${number}`, [`F${number}`, 0x6f + number, 0xffbd + number]);
+
+/** Keys that neither type text nor move the caret, so grabbing them alone leaves typing intact. */
+const standalone = /^(?:F(?:[1-9]|1[0-9]|2[0-4])|Insert|CapsLock|ScrollLock)$/;
 
 let keyState;
 
@@ -23,9 +41,9 @@ async function windowsShortcut(shortcut, parts, key, notify) {
     const { default: koffi } = await import("koffi");
     keyState = koffi.load("user32.dll").func("short __stdcall GetAsyncKeyState(int vKey)");
   }
-  const code = virtualKey(key);
+  const [name, code] = keys.get(key);
   const down = () => (keyState(code) & 0x8000) !== 0;
-  const accelerator = [...parts, key.replace(/^(?:Key|Digit)/, "")].join("+");
+  const accelerator = [...parts, name].join("+");
   let poll;
   let released = 0;
   const release = () => {
@@ -87,7 +105,8 @@ async function x11Shortcut(shortcut, parts, key, notify, lost) {
     const [layout, mapping] = await Promise.all([
       query("GetKeyboardMapping", first, display.max_keycode - first + 1), query("GetModifierMapping"),
     ]);
-    const codes = layout.flatMap((symbols, index) => symbols.includes(keysym(key)) ? [first + index] : []);
+    const keysym = keys.get(key)[2];
+    const codes = layout.flatMap((symbols, index) => symbols.includes(keysym) ? [first + index] : []);
     if (!codes.length) throw new Error("The shortcut key is unavailable on the current keyboard.");
     const mask = parts.reduce((value, name) => value | modifiers.get(name), 0);
     const locks = [0xffe5, 0xff7f, 0xff14]; // Caps Lock, Num Lock and Scroll Lock.
@@ -123,7 +142,7 @@ async function x11Shortcut(shortcut, parts, key, notify, lost) {
 function parse(shortcut) {
   const parts = typeof shortcut === "string" ? shortcut.split("+") : [];
   const key = parts.pop();
-  if (!key || !keys.test(key) || (!parts.length && !key.startsWith("F")) ||
+  if (!key || !keys.has(key) || (!parts.length && !standalone.test(key)) ||
       new Set(parts).size !== parts.length || parts.some((name) => !modifiers.has(name))) {
     throw new Error("Invalid system-wide shortcut.");
   }
