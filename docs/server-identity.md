@@ -53,9 +53,10 @@ reconnecting. Restore the full data directory to preserve both the logical ID an
 
 ## Desktop and mobile clients
 
-The Electron main process keeps access and refresh credentials in memory. It
-uses a separate connection pool for each server and shares its TLS settings
-between HTTPS and WebSocket requests. For a private server, Electron displays
+The Electron renderer runs the same SDK session as the web client and keeps
+access and refresh credentials in memory. The main process relays its HTTPS and
+WebSocket traffic through a separate connection pool for each server, sharing
+its TLS settings between both. For a private server, Electron displays
 the SHA-256 digest of the leaf certificate for explicit approval. Subsequent
 connections check the trust chain, hostname, validity period, and approved
 certificate. A replacement certificate requires a new approval.

@@ -1,7 +1,7 @@
 import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
-import { call, desktopApp, type ScreenShare } from "../connection/client";
+import { desktopApp, type ScreenShare } from "../connection/client";
 import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
@@ -64,9 +64,7 @@ export class ScreenMedia {
 
   private request<T>(kind: string, payload: Record<string, unknown>) {
     const { connectionId, channelId } = this;
-    return desktopApp()
-      ? call<T>("media_request", { connectionId, channelId, kind, payload })
-      : browserSessions.screenRequest<T>(connectionId, channelId, kind, payload);
+    return browserSessions.screenRequest<T>(connectionId, channelId, kind, payload);
   }
 
   private checkOpen() {

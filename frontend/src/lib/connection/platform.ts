@@ -1,7 +1,7 @@
 import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
 
-type DesktopEvent = "korero:state" | "korero:media" | "korero:shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:fullscreen-pointer" | "korero:popup-state" | "korero:update-state";
+type DesktopEvent = "korero:socket" | "korero:shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:fullscreen-pointer" | "korero:popup-state" | "korero:update-state";
 
 /** `attention` flashes the taskbar entry (or bounces the dock) while the window is unfocused. */
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
@@ -81,6 +81,15 @@ export function call<T = void>(command: string, args: Record<string, unknown> = 
   const bridge = desktop();
   if (bridge) return bridge.invoke<T>(command, args);
   return Promise.reject(new Error(t("errors.desktopRequired")));
+}
+
+let voiceActive = false;
+
+/** Tells the desktop app whether a voice call is active, so it stops throttling the window in the background. */
+export function reportVoiceActive(active: boolean) {
+  if (!desktopApp() || active === voiceActive) return;
+  voiceActive = active;
+  void call("voice_active", { active }).catch(() => { voiceActive = !active; });
 }
 
 export async function watchDesktop<T>(event: DesktopEvent, callback: (payload: T) => void) {

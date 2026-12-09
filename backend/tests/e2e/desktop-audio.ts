@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { _electron as electron, chromium } from "playwright";
+import { _electron as electron, chromium, type Page } from "playwright";
 import { fingerprint } from "../../src/security/tls";
 import { fixture, until, type Snapshot } from "../server";
 import type { harness } from "./browser";
@@ -16,11 +16,23 @@ declare global {
 }
 
 const frontend = resolve(import.meta.dir, "../../../frontend");
+
+/** Signs in through the app's own connect flow, approving the test server's private certificate. */
+async function enroll(page: Page, address: string) {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Continue without an account").click();
+  await page.getByRole("textbox", { name: "Username" }).fill("Electron voice peer");
+  await button("Continue").click();
+  await button("Connect to server").click();
+  await page.getByRole("textbox", { name: "Server address or invitation link" }).fill(address);
+  await button("Connect").click();
+  await button("Trust and continue").click();
+  await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor({ timeout: 20000 });
+}
 const server = await fixture();
 try {
   const owner = await server.ws(await server.owner());
   const { channelId: whisperRoom } = await owner.rpc<{ channelId: string }>("channel.create", { name: "Whisper destination" });
-  const { payload: { serverId } } = await server.call<{ serverId: string }>("/api/v1/server/info");
   const bundle = await Bun.build({ entrypoints: [import.meta.dir + "/browser.ts"], target: "browser", format: "iife" });
   if (!bundle.success) throw new Error("Could not build the browser peer");
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
@@ -78,65 +90,58 @@ try {
         };
       });
       await page.waitForFunction(async () => (await indexedDB.databases()).some(({ name }) => name === "korero-device"));
-      await page.evaluate(async ({ origin, serverId }) => {
+      await page.evaluate(async (origin) => {
         const { invoke } = window.koreroDesktop;
+        const relay = (url: string) => invoke("server_request", { url, method: "GET", headers: {}, timeout: 8000 })
+          .then(() => "allowed", (error: Error) => error.message);
         const { fingerprint } = await invoke<{ fingerprint: string }>("inspect_server", { address: origin });
         const rejected = await invoke("prepare_server", { origin, fingerprint: "" }).then(() => false, () => true);
         if (!rejected) throw new Error("Electron accepted an unapproved certificate");
+        if (!(await relay(origin + "/api/v1/server/info")).includes("Check the server certificate first")) {
+          throw new Error("Electron relayed a request to a server whose certificate was not approved");
+        }
         await invoke("inspect_server", { address: origin });
         await invoke("prepare_server", { origin, fingerprint });
-        const badgeDenied = await invoke("api_fetch", { origin, method: "PATCH", path: "/api/v1/admin/badges" })
-          .then(() => false, (error: Error) => error.message.includes("You are not signed in"));
-        if (!badgeDenied) throw new Error("The badge relay did not require an authenticated session");
-        const identity = await invoke<{ publicKey: string; privateKey: string }>("generate_identity", {});
-        const { privateKey } = identity;
+        if (!(await relay("https://localhost:1/api/v1/server/info")).includes("Check the server certificate first")) {
+          throw new Error("Electron relayed a request to another origin");
+        }
         await new Promise<void>((resolve, reject) => {
           const request = indexedDB.open("korero-device");
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
             const database = request.result;
-            const transaction = database.transaction(["identities", "local"], "readwrite");
+            const transaction = database.transaction(["local"], "readwrite");
             transaction.onerror = () => reject(transaction.error);
             transaction.oncomplete = () => { database.close(); resolve(); };
-            transaction.objectStore("identities").put({ id: "default", ...identity });
             const local = transaction.objectStore("local");
-            local.put({ key: "username", value: "Electron voice peer" });
             local.put({ key: "capture:screen", value: { audioMode: "source" } });
             local.put({ key: "audio", value: {
               transmitMode: "pushToTalk", talkShortcut: { code: "F8", alt: false, ctrl: false, shift: false, meta: false },
             } });
           };
         });
-        localStorage.setItem("korero:identity-mode", "local");
-        const { status, body } = await invoke<{ status: number; body: unknown }>("authenticate_identity", {
-          origin, serverId, privateKey, deviceName: "Electron", action: { operation: "register", displayName: "Electron voice peer" },
-        });
-        if (status !== 201) throw new Error("Electron sign-in failed");
-        if (!body || typeof body !== "object" || Object.keys(body).some((key) => key !== "account")) {
-          throw new Error("The desktop sign-in exposed session credentials to the renderer");
-        }
-        await invoke("start_session", { origin });
-      }, { origin: server.origin, serverId });
-      const state = await until(() => page.evaluate(async () => {
-        const [state] = await window.koreroDesktop.invoke<{ snapshot: (Snapshot & { targetAudioBitrate: number }) | null }[]>("voice_state", {});
-        return state?.snapshot;
-      }), Boolean);
-      if (!state) throw new Error("Electron session did not connect");
-      const { connectionId, targetAudioBitrate } = state;
-      const channelId = state.channels.find(({ name }) => name === "Lobby")!.id;
+      }, server.origin);
+      // The seeded preferences load on start.
+      await page.reload();
+      await enroll(page, server.origin);
+      const lobby = owner.state.channels.find(({ name }) => name === "Lobby")!;
+      const channelId = lobby.id;
+      const { targetAudioBitrate } = owner.state as Snapshot & { targetAudioBitrate: number };
 
       const throttled = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.getBackgroundThrottling());
       if (!await throttled()) throw new Error("An idle desktop window must throttle background work");
 
-      // The renderer restores the signed-in session and handles subsequent channel changes.
+      // A reload ends the page's sessions; the app signs in to the saved server again.
       await page.reload();
-      const command = (kind: string, payload: Record<string, unknown> = {}) => page.evaluate(
-        ({ kind, args }) => window.koreroDesktop.invoke(kind, args), { kind, args: { origin: server.origin, ...payload } });
+      await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor({ timeout: 20000 });
+      const joinChannel = (name: string) => page.locator("button.channel-target", { hasText: name }).first().dblclick();
       const producers = () => peer.evaluate(() => window.harness.rpc<{ connectionId: string; producerId: string }[]>("media.producers"));
-      await command("join_channel", { channelId });
+      await joinChannel("Lobby");
       await until(throttled, (enabled) => enabled === false);
-      const producer = await until(async () => (await producers()).find((entry) => entry.connectionId === connectionId), Boolean);
+      // The peer is not publishing yet, so the only producer in the channel is Electron's.
+      const producer = await until(async () => (await producers())[0], Boolean);
       if (!producer) throw new Error("Electron did not publish a producer");
+      const { connectionId } = producer;
       const microphoneEnabled = (enabled: boolean) => page.waitForFunction((expected) => window.voiceConnections.some(
         (connection) => connection.getSenders().some(({ track }) => track?.readyState === "live" && track.enabled === expected)),
       enabled, { timeout: 8000 });
@@ -199,9 +204,10 @@ try {
       await waitForSuppression(true, true);
       await page.getByRole("link", { name: "Back", exact: true }).click();
 
-      await command("set_presence", { muted: true });
+      const voiceControls = page.getByRole("group", { name: "Voice controls" }).first();
+      await voiceControls.getByRole("button", { name: "Mute microphone", exact: true }).click();
       await until(async () => !(await producers()).some(({ connectionId: id }) => id === connectionId), Boolean);
-      await command("set_presence", { muted: false });
+      await voiceControls.getByRole("button", { name: "Unmute microphone", exact: true }).click();
       await until(async () => (await producers()).some(({ connectionId: id }) => id === connectionId), Boolean);
       await owner.rpc("channel.join", { channelId });
       await peer.evaluate((id) => window.harness.join(id), whisperRoom);
@@ -225,11 +231,6 @@ try {
       await microphoneEnabled(false);
 
       await whisperDialog.getByRole("button", { name: "Close dialog" }).click();
-      for (const direction of ["send", "receive"]) {
-        const result = await command("media_request", { connectionId, channelId: whisperRoom, kind: "media.transport.create",
-          payload: { direction, kind: "video" } }).then(() => "allowed", (error: Error) => error.message);
-        if (!result.includes("The active channel changed")) throw new Error(`Unexpected desktop screen transport result across channels: ${result}`);
-      }
       await peer.evaluate((id) => window.harness.join(id), channelId);
       await peer.evaluate(() => window.harness.publish(false));
       await page.waitForFunction(() => window.voiceConnections.some((connection) => connection.getReceivers()
@@ -345,12 +346,12 @@ try {
       await until(async () => !(await owner.rpc<{ connectionId: string }[]>("media.producers"))
         .some((entry) => entry.connectionId === connectionId), Boolean);
 
-      await command("join_channel", { channelId });
+      await joinChannel("Lobby");
       await watch.waitFor();
       if (await stopWatching.count() || await activeScreens()) throw new Error("Rejoining voice restored a previous screen share");
       await shareScreen("Screenshare");
       await until(activeScreens, (count) => count === 1);
-      await command("join_channel", { channelId: whisperRoom });
+      await joinChannel("Whisper destination");
       await until(activeScreens, (count) => count === 0);
       await page.waitForFunction(() => window.screenCaptures.at(-1)?.readyState === "ended");
       if (await watch.count()) throw new Error("Switching channels kept the previous channel’s screen-share controls");

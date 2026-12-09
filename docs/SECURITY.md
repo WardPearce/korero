@@ -167,11 +167,13 @@ served from a privileged `korero://` scheme. The main process:
 - grants microphone, camera, screen capture, notification and clipboard permissions
   only to the app's main frame;
 - accepts IPC commands only from the main window's top frame on the app origin;
-- verifies HTTPS and WebSocket connections itself. For a private server, it shows
-  the certificate digest for approval and requires a new approval when the
-  certificate changes;
-- keeps access and refresh tokens in memory and signs identity challenges, so the
-  renderer never holds session credentials.
+- relays HTTPS and WebSocket traffic for the renderer, only to servers whose
+  certificate was approved, and verifies those connections itself. For a private
+  server, the app shows the certificate digest for approval and requires a new
+  approval when the certificate changes.
+
+The renderer runs the SDK session, as the web client does, so it holds the access
+and refresh tokens in memory and signs identity challenges.
 
 ### Mobile
 

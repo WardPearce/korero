@@ -11,7 +11,7 @@
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
   import { voiceShortcutActions, type VoicePresence } from "#lib/media/voice-shortcuts";
-  import { DesktopVoice, type DesktopMediaEvent } from "#lib/media/desktop-voice";
+  import { DesktopVoice } from "#lib/media/desktop-voice";
   import { VoiceCues } from "#lib/media/voice-cues";
   import PaneDivider from "#lib/components/PaneDivider.svelte";
   import { defaultMemberVolume, getMemberVolumes, preferences, saveMemberVolumes, type SavedServer } from "#lib/preferences";
@@ -32,12 +32,12 @@
   import { callPip } from "#lib/media/call-pip";
   import ServerRail from "#lib/components/servers/ServerRail.svelte";
   import {
-    apiFor, call, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession, watchDesktopSession,
-    type DesktopStateSnapshot, type DesktopStateUpdate, type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
+    apiFor, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession,
+    type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { runBrowserCommand } from "#lib/connection/browser-commands";
   import { ConnectFlow, deviceName, fetchServerInfo } from "#lib/connection/connect-flow.svelte";
-  import { framelessDesktopWindow, mobileApp, setNativeTitleBar, voiceApp, watchDesktop } from "#lib/connection/platform";
+  import { framelessDesktopWindow, mobileApp, reportVoiceActive, setNativeTitleBar, voiceApp } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
   import { archiveChange, archiveMessages, backfillContactRoutes, backfillRetainedContacts, forgetIdentityArchive,
     forgetServerArchive, updateContactPreferences, watchContactRoutes } from "#lib/chat/direct-archive";
@@ -69,6 +69,7 @@
 
   let { children } = $props();
   const desktopVoice = new DesktopVoice(updateDesktopVoice);
+  if (desktopApp()) browserSessions.useDesktopMedia((origin) => desktopVoice.adapter(origin));
   const audio = setAudioSettings(new AudioSettings(desktopVoice));
   const shortcuts = setShortcutSettings(new ShortcutSettings(audio));
   const voiceAvailable = voiceApp();
@@ -338,9 +339,7 @@
     viewChannel(connectionId, channelId) {
       const origin = serverOrigin;
       if (!origin) return;
-      const request = desktopApp() ? call("view_channel", { origin, connectionId, channelId })
-        : browserSessions.session(origin).viewChannel(connectionId, channelId);
-      void request.catch(() => {});
+      void browserSessions.session(origin).viewChannel(connectionId, channelId).catch(() => {});
     },
     sendTyping(target, origin = serverOrigin) {
       const entry = connections.get(origin);
@@ -436,7 +435,7 @@
         if (typeof channel?.value === "number") savedChannelWidth = Math.max(222, Math.min(500, channel.value));
         if (Array.isArray(order?.value)) serverOrder ??= order.value.filter((origin): origin is string => typeof origin === "string");
       }).catch((error) => { actionError = messageFrom(error); });
-    const stop = desktopApp() ? watchDesktopSessions() : watchBrowserSessions();
+    const stop = watchBrowserSessions();
     return () => {
       stop();
       shortcuts.dispose();
@@ -447,62 +446,8 @@
 
   function watchBrowserSessions() {
     resolveRestored();
+    if (desktopApp()) warmUpUiSounds();
     return browserSessions.watch(applyView);
-  }
-
-  /** Follows the desktop service's sessions, first adopting any that outlived a renderer reload. */
-  function watchDesktopSessions() {
-    let mounted = true;
-    let unlisten: (() => void) | undefined;
-    let stopMedia: (() => void) | undefined;
-    void watchDesktop<DesktopMediaEvent>("korero:media", (event) => desktopVoice.event(event)).then((stop) => {
-      if (mounted) stopMedia = stop;
-      else stop();
-    }).catch((error) => { if (mounted) actionError = messageFrom(error); });
-    let receivedBeforeRestore: DesktopStateUpdate[] | undefined = [];
-    let desktopRevision = 0;
-    function receiveDesktopUpdate({ origin, changes, revision }: DesktopStateUpdate) {
-      if (revision <= desktopRevision) return;
-      desktopRevision = revision;
-      const previous = connections.get(origin)?.view;
-      if (!previous) return;
-      applyView(origin, { ...previous, directChange: undefined, contactProof: undefined, activityClosed: undefined, ...changes });
-    }
-    watchDesktopSession((state) => {
-      if (!mounted) return;
-      if (receivedBeforeRestore) receivedBeforeRestore.push(state);
-      else receiveDesktopUpdate(state);
-    }).then(async (stop) => {
-      if (!mounted) return stop();
-      unlisten = stop;
-      const { revision, sessions } = await call<DesktopStateSnapshot>("voice_state", { withRevision: true });
-      if (!mounted) return;
-      desktopRevision = revision;
-      for (const state of sessions) {
-        if (connections.has(state.origin)) continue;
-        setConnection(state.origin, {});
-        applyView(state.origin, { ...offline, ...state }, false);
-        serverOrigin ||= state.origin;
-        void fetchServerInfo(state.origin).then(async (info) => {
-          setConnection(state.origin, { info }, false);
-          const memberVolumes = await getMemberVolumes(info.serverId).catch(() => ({}));
-          if (connections.has(state.origin)) desktopVoice.setVolumes(state.origin, memberVolumes);
-          setConnection(state.origin, { memberVolumes }, false);
-        }).catch(() => {});
-      }
-      for (const state of receivedBeforeRestore ?? []) receiveDesktopUpdate(state);
-      receivedBeforeRestore = undefined;
-      warmUpUiSounds();
-      await audio.load();
-    }).catch((error: unknown) => {
-      receivedBeforeRestore = undefined;
-      if (mounted) actionError = messageFrom(error);
-    }).finally(resolveRestored);
-    return () => {
-      mounted = false;
-      unlisten?.();
-      stopMedia?.();
-    };
   }
 
   async function restoreIdentityMode() {
@@ -594,12 +539,7 @@
     return connections.get(origin)?.info?.name ?? profile.savedServers.find((entry) => entry.origin === origin)?.name ?? shortHost(origin);
   }
 
-  function applyView(origin: string | undefined, state: VoiceState, notify = true) {
-    // The desktop service reports a crash without an origin. It affects every server.
-    if (!origin) {
-      for (const key of connections.keys()) applyView(key, state, notify);
-      return;
-    }
+  function applyView(origin: string, state: VoiceState, notify = true) {
     const entry = connections.get(origin);
     if (!entry) return;
     const previous = entry.view;
@@ -617,8 +557,7 @@
       alertMention(notifications, origin, serverName(origin), mention, state.snapshot, () => openChannelChat(origin, mention.channelId));
     }
     const archiving = archiveDirectMessages(entry, previous, state);
-    const roomChanged = previous.snapshot?.channelId !== channel || previous.snapshot?.connectionId !== state.snapshot?.connectionId;
-    const view = desktopApp() ? { ...state, ...desktopVoice.update(origin, state, entry.memberVolumes, roomChanged) } : state;
+    const view = desktopApp() ? { ...state, ...desktopVoice.status(origin) } : state;
     setConnection(origin, { view }, false);
     const snapshot = state.snapshot;
     if (archiving && snapshot) void archiving.then((result) => {
@@ -709,6 +648,7 @@
 
   // Push-to-talk follows the server with the active voice channel, which may be in the background.
   function updateTalkContext() {
+    reportVoiceActive([...connections.values()].some((entry) => Boolean(entry.view.snapshot?.channelId)));
     const state = [...connections.values()].map((entry) => entry.view).find((entry) => entry.voice === "active" && entry.snapshot?.channelId);
     const channel = state?.snapshot?.channelId;
     const connection = state?.snapshot?.connectionId;
@@ -763,7 +703,7 @@
         if (!connections.has(origin)) return;
         await trustServer(origin, previous ?? null);
       }
-      if (!desktopApp()) await browserSessions.select(origin);
+      await browserSessions.select(origin);
       const info = await fetchServerInfo(origin);
       setConnection(origin, { info }, false);
       if (!info.identityAuthentication || !info.identityEnrollment || info.setupRequired) {
@@ -850,7 +790,7 @@
   function runFor(origin: string, action: string, command: string, args?: Record<string, unknown>) {
     return runAction(action, () => {
       if (!origin) throw new Error(t("errors.connectFirst"));
-      return desktopApp() ? call(command, { ...args, origin }) : runBrowserCommand(origin, command, args);
+      return runBrowserCommand(origin, command, args);
     });
   }
 
@@ -927,8 +867,7 @@
 
   function memberAction(request: MemberRequest) {
     const origin = serverOrigin;
-    return runAction(request.kind, () => desktopApp() ? call("member_action", { ...request, origin })
-      : browserSessions.session(origin).memberAction(request));
+    return runAction(request.kind, () => browserSessions.session(origin).memberAction(request));
   }
 
   async function requestTalk(options?: { message?: string; cancel?: boolean }) {
@@ -937,13 +876,9 @@
     const origin = connection.origin;
     const message = options?.message?.trim();
     return runAction("requestTalk", async () => {
-      if (desktopApp()) {
-        await call("request_talk", { origin, cancel: options?.cancel === true, ...(message ? { message } : {}) });
-      } else {
-        const session = browserSessions.session(origin);
-        if (options?.cancel) await session.cancelTalkRequest();
-        else await session.requestTalk(message || undefined);
-      }
+      const session = browserSessions.session(origin);
+      if (options?.cancel) await session.cancelTalkRequest();
+      else await session.requestTalk(message || undefined);
     });
   }
 
@@ -955,12 +890,11 @@
       if (!isCurrentServer() || view.phase !== "online" || pending === "disconnect") return false;
       actionError = "";
       try {
-        if (!desktopApp()) browserSessions.session(origin).setMemberVolume(accountId, level);
+        browserSessions.session(origin).setMemberVolume(accountId, level);
         if (!isCurrentServer()) return false;
         const next = { ...memberVolumes };
         if (level === defaultMemberVolume) delete next[accountId];
         else next[accountId] = level;
-        desktopVoice.setVolumes(origin, next);
         setConnection(origin, { memberVolumes: next }, false);
         if (serverId) await saveMemberVolumes(serverId, next);
         return true;
@@ -975,8 +909,7 @@
   function previewMemberVolume(accountId: string, level: number) {
     const origin = serverOrigin;
     if (view.phase !== "online" || pending === "disconnect") return;
-    if (!desktopApp()) browserSessions.session(origin).setMemberVolume(accountId, level);
-    desktopVoice.setVolume(origin, accountId, level);
+    browserSessions.session(origin).setMemberVolume(accountId, level);
   }
 
   async function disconnect(origin = serverOrigin) {
@@ -994,8 +927,7 @@
       openWorkspace("room");
     }
     updateTalkContext();
-    if (desktopApp()) await call("disconnect", { origin });
-    else await browserSessions.disconnect(origin);
+    await browserSessions.disconnect(origin);
   }
 
   async function disconnectAll() {

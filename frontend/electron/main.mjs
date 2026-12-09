@@ -88,10 +88,6 @@ async function hostedAccountRequest(args) {
 function sendToWindow(event, payload) {
   const contents = window?.webContents;
   if (!contents || contents.isDestroyed()) return;
-  if (event === "korero:state" && Object.hasOwn(payload.changes, "snapshot")) {
-    const throttle = !desktop.hasActiveVoice;
-    if (contents.getBackgroundThrottling() !== throttle) contents.setBackgroundThrottling(throttle);
-  }
   contents.send(event, payload);
 }
 
@@ -217,8 +213,8 @@ function openWindow(bounds) {
     // Windows and Linux render their own top bar; macOS keeps the native traffic lights.
     ...(nativeTitleBar || process.platform === "darwin" ? {} : { frame: false }),
     webPreferences: {
-      // Active voice relies on timely push-to-talk leases and media control timers.
-      backgroundThrottling: !desktop?.hasActiveVoice,
+      // The renderer turns throttling off while it is in a voice channel.
+      backgroundThrottling: true,
       preload: join(directory, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -244,6 +240,11 @@ function openWindow(bounds) {
   const resetCaptures = () => { cancelCaptures(); applicationAudio.reset(); };
   contents.on("did-start-loading", resetCaptures);
   contents.on("render-process-gone", resetCaptures);
+  // Server sockets belong to the page that opened them; a reload starts its sessions again.
+  const releaseSockets = () => desktop?.release(contents);
+  contents.on("did-navigate", releaseSockets);
+  contents.on("render-process-gone", releaseSockets);
+  contents.once("destroyed", releaseSockets);
   contents.on("will-navigate", (event, url) => {
     if (!isAppPage(url)) event.preventDefault();
   });
@@ -309,7 +310,9 @@ else {
       callback({ requestHeaders: headers });
     });
     appSession.setDisplayMediaRequestHandler(chooseCapture, { useSystemPicker: true });
-    desktop = new Desktop(sendToWindow);
+    desktop = new Desktop((owner, event, payload) => {
+      if (!owner.isDestroyed()) owner.send(event, payload);
+    });
     const updates = await createUpdater(sendToWindow);
     ipcMain.handle("korero:command", async (event, command, args) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||
@@ -334,7 +337,13 @@ else {
             if (typeof args.enabled !== "boolean") throw new Error("Invalid update preference.");
             return updates.setAutomatic(args.enabled);
           }
-          default: return await desktop.invoke(command, args);
+          // Active voice relies on timely push-to-talk leases and media control timers.
+          case "voice_active": {
+            if (typeof args.active !== "boolean") throw new Error("Invalid voice state.");
+            if (event.sender.getBackgroundThrottling() === args.active) event.sender.setBackgroundThrottling(!args.active);
+            return;
+          }
+          default: return await desktop.invoke(event.sender, command, args);
         }
       }
       finally { pendingCommands--; }

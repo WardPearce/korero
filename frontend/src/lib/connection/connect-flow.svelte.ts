@@ -156,7 +156,7 @@ export class ConnectFlow {
 
   private async loadServer(contact: CertificateContact, fingerprint: string | null, rememberTrust = false) {
     const origin = await trustServer(contact.origin, fingerprint);
-    if (!desktopApp()) await browserSessions.select(origin);
+    await browserSessions.select(origin);
     if (rememberTrust) await preferences.trust.put({ origin, fingerprint: contact.fingerprint });
     await this.discoverServerInfo(origin);
   }

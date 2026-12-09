@@ -41,6 +41,12 @@ function mobileMedia(): SessionMediaAdapter {
 class BrowserSessions {
   private readonly sessions = new Map<string, KoreroClient>();
   private update: (origin: string, view: VoiceState) => void = () => {};
+  private desktopMedia?: (origin: string) => SessionMediaAdapter;
+
+  /** Plays voice through the desktop app's audio pipeline for sessions selected from now on. */
+  useDesktopMedia(media: (origin: string) => SessionMediaAdapter) {
+    this.desktopMedia = media;
+  }
 
   watch(update: (origin: string, view: VoiceState) => void) {
     this.update = update;
@@ -58,7 +64,7 @@ class BrowserSessions {
   async select(origin: string) {
     await this.disconnect(origin);
     const session = new KoreroClient(origin, { transport: { fetch: serverFetch, openSocket: openServerSocket },
-      media: mobileApp() && voiceApp() ? mobileMedia() : undefined });
+      media: this.desktopMedia?.(origin) ?? (mobileApp() && voiceApp() ? mobileMedia() : undefined) });
     session.on("state", (view) => {
       if (this.sessions.get(origin) === session) this.update(origin, view);
     });

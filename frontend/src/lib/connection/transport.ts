@@ -1,28 +1,93 @@
 import { t } from "#lib/i18n";
 import { webTransport, type ServerSocket } from "korero-chat/source";
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import { call, desktopApp, watchDesktop } from "./platform";
 
 export interface CertificateContact { origin: string; fingerprint: string; publiclyTrusted: boolean }
 
 type SocketEvent = { id: number; type: "open" | "message" | "error" | "close"; data?: string; code?: number; reason?: string };
+type NativeRequest = { url: string; method: string; headers: Record<string, string>; body?: Uint8Array; timeout: number };
+type NativeResponse = { status: number; headers: Record<string, string>; body: string | Uint8Array };
 
 /**
- * Android sends server traffic natively, like the desktop main process, so a private
- * certificate can be pinned and requests are not subject to WebView CORS.
+ * Android sends server traffic natively, so a private certificate can be pinned and
+ * requests are not subject to WebView CORS.
  */
 export const androidTransport = registerPlugin<{
   inspect(options: { origin: string }): Promise<CertificateContact>;
   allow(options: { origin: string; fingerprint: string | null }): Promise<void>;
   request(options: { origin: string; method: string; path: string; headers: Record<string, string>; body?: string; timeout: number }):
-    Promise<{ status: number; headers: Record<string, string>; body: string }>;
+    Promise<NativeResponse>;
   open(options: { url: string }): Promise<{ id: number }>;
   send(options: { id: number; data: string }): Promise<void>;
   close(options: { id: number }): Promise<void>;
   addListener(event: "socket", listener: (event: SocketEvent) => void): Promise<PluginListenerHandle>;
 }>("ServerTransport");
 
+/** Server traffic sent by the host app instead of the page: the Electron main process or Android. */
+interface NativeServer {
+  inspect(origin: string): Promise<CertificateContact>;
+  allow(origin: string, fingerprint: string | null): Promise<string>;
+  request(request: NativeRequest): Promise<NativeResponse>;
+  /** Opens a socket, passing its ID to `bind` before any event for it can arrive through `listen`. */
+  open(url: string, bind: (id: number) => void): Promise<number>;
+  send(id: number, data: string): Promise<void>;
+  close(id: number): Promise<void>;
+  listen(listener: (event: SocketEvent) => void): Promise<unknown>;
+}
+
+const android: NativeServer = {
+  inspect: (origin) => androidTransport.inspect({ origin }),
+  allow: (origin, fingerprint) => androidTransport.allow({ origin, fingerprint }).then(() => origin),
+  request({ url, method, headers, body, timeout }) {
+    const { origin, pathname, search } = new URL(url);
+    return androidTransport.request({ origin, path: pathname + search, method, headers, timeout,
+      body: body && new TextDecoder().decode(body) });
+  },
+  open: (url, bind) => androidTransport.open({ url }).then(({ id }) => {
+    bind(id);
+    return id;
+  }),
+  send: (id, data) => androidTransport.send({ id, data }),
+  close: (id) => androidTransport.close({ id }),
+  listen: (listener) => androidTransport.addListener("socket", listener),
+};
+
+let nextDesktopSocket = 0;
+
+/** The Electron main process relays requests through an agent pinned to the approved certificate. */
+const desktop: NativeServer = {
+  inspect: (address) => call<CertificateContact>("inspect_server", { address }),
+  allow: (origin, fingerprint) => call<string>("prepare_server", { origin, fingerprint }),
+  request: (request) => call<NativeResponse>("server_request", request),
+  // The page picks the ID, so no event can arrive for a socket it does not know yet.
+  open: (url, bind) => {
+    const id = ++nextDesktopSocket;
+    bind(id);
+    return call("socket_open", { id, url }).then(() => id);
+  },
+  send: (id, data) => call("socket_send", { id, data }),
+  close: (id) => call("socket_close", { id }),
+  listen: (listener) => watchDesktop<SocketEvent>("korero:socket", listener),
+};
+
+/** Whether server traffic goes through the host app rather than the page. */
 export function nativeTransport() {
-  return Capacitor.getPlatform() === "android";
+  return desktopApp() || Capacitor.getPlatform() === "android";
+}
+
+function nativeServer() {
+  return desktopApp() ? desktop : android;
+}
+
+/** Reads the certificate a server presents, without sending credentials. */
+export function inspectNativeServer(origin: string) {
+  return nativeServer().inspect(origin);
+}
+
+/** Accepts a certificate for later requests. A null fingerprint allows only a publicly trusted one. */
+export function allowNativeServer(origin: string, fingerprint: string | null) {
+  return nativeServer().allow(origin, fingerprint);
 }
 
 const emptyBody = new Set([101, 204, 205, 304]);
@@ -32,13 +97,11 @@ export async function serverFetch(input: string | Request, init: RequestInit & {
   const { timeout, ...options } = init;
   if (!nativeTransport()) return webTransport.fetch(input, init);
   const request = new Request(input, options);
-  const url = new URL(request.url);
-  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
-  const reply = await androidTransport.request({
-    origin: url.origin, path: url.pathname + url.search, method: request.method,
-    headers: Object.fromEntries(request.headers.entries()), body, timeout,
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(await request.arrayBuffer());
+  const reply = await nativeServer().request({
+    url: request.url, method: request.method, headers: Object.fromEntries(request.headers.entries()), body, timeout,
   });
-  return new Response(emptyBody.has(reply.status) ? null : reply.body, { status: reply.status, headers: reply.headers });
+  return new Response(emptyBody.has(reply.status) ? null : reply.body as BodyInit, { status: reply.status, headers: reply.headers });
 }
 
 const sockets = new Map<number, NativeSocket>();
@@ -54,13 +117,20 @@ class NativeSocket {
   private id?: Promise<number>;
 
   constructor(url: string) {
-    listening ??= androidTransport.addListener("socket", (event) => sockets.get(event.id)?.receive(event));
-    this.id = listening.then(() => androidTransport.open({ url })).then(({ id }) => {
-      if (this.readyState === WebSocket.CLOSED) void androidTransport.close({ id });
-      else sockets.set(id, this);
+    const native = nativeServer();
+    listening ??= native.listen((event) => sockets.get(event.id)?.receive(event));
+    let bound: number | undefined;
+    this.id = listening.then(() => native.open(url, (id) => {
+      bound = id;
+      if (this.readyState !== WebSocket.CLOSED) sockets.set(id, this);
+    })).then((id) => {
+      if (this.readyState === WebSocket.CLOSED) void native.close(id);
       return id;
     });
-    this.id.catch(() => this.receive({ id: -1, type: "error" }).receive({ id: -1, type: "close" }));
+    this.id.catch(() => {
+      if (bound !== undefined) sockets.delete(bound);
+      this.receive({ id: -1, type: "error" }).receive({ id: -1, type: "close" });
+    });
   }
 
   private receive(event: SocketEvent) {
@@ -81,13 +151,13 @@ class NativeSocket {
   send(data: string) {
     if (this.readyState !== WebSocket.OPEN) throw new Error(t("errors.connectionClosed"));
     // Frames go out in order because the bridge handles calls in sequence.
-    void this.id!.then((id) => androidTransport.send({ id, data })).catch(() => {});
+    void this.id!.then((id) => nativeServer().send(id, data)).catch(() => {});
   }
 
   close() {
     if (this.readyState === WebSocket.CLOSED) return;
     this.readyState = WebSocket.CLOSING;
-    void this.id!.then((id) => androidTransport.close({ id })).catch(() => {});
+    void this.id!.then((id) => nativeServer().close(id)).catch(() => {});
   }
 }
 
