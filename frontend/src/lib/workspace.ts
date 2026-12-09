@@ -100,6 +100,8 @@ interface Workspace {
   requestTalk(options?: { message?: string; cancel?: boolean }): Promise<boolean>;
   memberVolume(accountId: string): number;
   setMemberVolume(accountId: string, level: number): Promise<boolean>;
+  /** Plays a person at the given volume while it is being adjusted, without saving it. */
+  previewMemberVolume(accountId: string, level: number): void;
   reorderChannel(channelId: string, targetId: string, placement: ChannelPlacement, parentId?: string | null): Promise<boolean>;
   disconnect(): Promise<boolean>;
 }

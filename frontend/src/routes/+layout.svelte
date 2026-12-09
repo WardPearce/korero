@@ -378,6 +378,7 @@
     requestTalk,
     memberVolume(accountId) { return memberVolumes[accountId] ?? defaultMemberVolume; },
     setMemberVolume,
+    previewMemberVolume,
     reorderChannel,
     disconnect,
   });
@@ -969,6 +970,13 @@
       }
     });
     return memberVolumeUpdate;
+  }
+
+  function previewMemberVolume(accountId: string, level: number) {
+    const origin = serverOrigin;
+    if (view.phase !== "online" || pending === "disconnect") return;
+    if (!desktopApp()) browserSessions.session(origin).setMemberVolume(accountId, level);
+    desktopVoice.setVolume(origin, accountId, level);
   }
 
   async function disconnect(origin = serverOrigin) {

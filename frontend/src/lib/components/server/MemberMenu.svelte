@@ -140,6 +140,7 @@
   function previewVolume(level: number | undefined) {
     volumePreview = level;
     volumeRevision++;
+    if (level !== undefined) workspace.previewMemberVolume(accountId, level);
   }
 
   async function commitVolume(level: number) {
