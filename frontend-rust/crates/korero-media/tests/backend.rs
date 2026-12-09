@@ -44,6 +44,14 @@ fn signalling(session: SessionHandle) -> impl Fn(Signal) + Send + Sync + 'static
     }
 }
 
+/// Playback peak after the audio path has had time to settle.
+async fn peak_after(engine: &MediaEngine) -> f32 {
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    engine.take_levels().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    engine.take_levels().await.unwrap().1
+}
+
 fn inbound_bytes(stats: &Value) -> u64 {
     stats.as_array().into_iter().flatten().filter(|s| s["type"] == "inbound-rtp").filter_map(|s| s["bytesReceived"].as_u64()).sum()
 }
@@ -103,6 +111,19 @@ async fn sends_a_tone_through_the_server_and_plays_it() {
     assert!(server_stats.as_array().unwrap().iter().any(|s| s["bytesReceived"].as_u64().unwrap_or(0) > 1000), "{server_stats}");
     let (sent_level, _) = sender.take_levels().await.unwrap();
     assert!(sent_level > 0.2, "microphone peak {sent_level}");
+
+    let state = sender.take_transmit_state().await.unwrap();
+    assert!(state.speaking && state.open, "{state:?}");
+
+    // Push-to-talk sends silence until the key is held, through WebRTC's audio processing.
+    sender.set_transmit_config(TransmitConfig { mode: TransmitMode::PushToTalk, ..TransmitConfig::open() }).await.unwrap();
+    let released = peak_after(&receiver).await;
+    assert!(released < 0.01, "playback peak with the talk key up {released}");
+    assert!(!sender.take_transmit_state().await.unwrap().speaking);
+    sender.set_talking(true).await.unwrap();
+    let held = peak_after(&receiver).await;
+    assert!(held > 0.2, "playback peak with the talk key held {held}");
+    sender.set_transmit_config(TransmitConfig::open()).await.unwrap();
 
     // Gating the microphone silences Bob's playback without renegotiating.
     sender.set_sending(false).await.unwrap();

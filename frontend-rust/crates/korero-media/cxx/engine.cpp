@@ -9,6 +9,9 @@
 #include <thread>
 #include <vector>
 
+#include <deque>
+
+#include <api/audio/builtin_audio_processing_builder.h>
 #include <api/audio/create_audio_device_module.h>
 #include <api/audio_codecs/builtin_audio_decoder_factory.h>
 #include <api/audio_codecs/builtin_audio_encoder_factory.h>
@@ -23,6 +26,7 @@
 #include <api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h>
 #include <modules/audio_device/include/audio_device_data_observer.h>
 #include <modules/audio_device/include/audio_device_default.h>
+#include <modules/audio_processing/audio_buffer.h>
 #include <rtc_base/thread.h>
 
 #include "Consumer.hpp"
@@ -181,6 +185,256 @@ class SyntheticAudioDevice : public webrtc::webrtc_impl::AudioDeviceModuleDefaul
   std::thread thread;
 };
 
+
+// The microphone's transmit decision: input level, input mode, noise gate and speaking
+// detection. A port of `frontend/src/lib/media/voice-processor.js`, run on each capture frame
+// (10 ms) instead of each 128-sample render quantum.
+class VoiceGate {
+ public:
+  VoiceGate() {
+    config.mode = TransmitMode::Open;
+    config.input_level = 1;
+    config.activity_threshold = 0.08f;
+    config.activity_hold_ms = 250;
+    config.noise_gate = false;
+    config.gate_threshold_db = -45;
+    config.gate_attenuation_db = 30;
+    config.gate_hold_ms = 150;
+  }
+
+  void configure(const TransmitConfig& next) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (next.mode != config.mode || next.input_level != config.input_level) {
+      activity_until = 0;
+      automatic_active = false;
+      automatic_level = 0;
+      has_noise_floor = false;
+      quietest_level = INFINITY;
+      loudest_level = 0;
+      noise_window_end = 0;
+    } else if (next.mode != TransmitMode::Automatic) {
+      activity_until = 0;
+    }
+    config = next;
+    gate_until = 0;
+    gate_open = false;
+  }
+
+  void set_talking(bool value) { talking.store(value, std::memory_order_relaxed); }
+
+  TransmitState take_state() {
+    TransmitState state;
+    state.speaking = speaking.load(std::memory_order_relaxed);
+    state.open = open.load(std::memory_order_relaxed);
+    state.level = peak.exchange(0, std::memory_order_relaxed);
+    return state;
+  }
+
+  // `channels` holds `frames` samples per channel; a sample times `scale` is in -1..1. The first
+  // channel decides; every channel gets the same gain.
+  void process(float* const* channels, size_t channel_count, size_t frames, int rate, float scale) {
+    if (!channel_count || !frames || rate <= 0) return;
+    std::lock_guard<std::mutex> lock(mutex);
+    const float* input = channels[0];
+    const double duration = double(frames) / rate;
+    const float level = config.input_level;
+    float raw_peak = 0, sum = 0;
+    for (size_t i = 0; i < frames; i++) {
+      float sample = input[i] * scale;
+      raw_peak = std::max(raw_peak, std::abs(sample));
+      sum += sample * sample;
+    }
+    raise(peak, raw_peak);
+
+    const auto mode = config.mode;
+    const bool needs_talk = mode == TransmitMode::PushToTalk || mode == TransmitMode::ToggleToTalk;
+    if (needs_talk && !talking.load(std::memory_order_relaxed)) {
+      gain = 0;
+      for (size_t c = 0; c < channel_count; c++) std::fill(channels[c], channels[c] + frames, 0.0f);
+      speaking_until = 0;
+      speaking.store(false, std::memory_order_relaxed);
+      open.store(false, std::memory_order_relaxed);
+      now += duration;
+      return;
+    }
+
+    bool active = true;
+    if (mode == TransmitMode::Automatic || mode == TransmitMode::Activity) {
+      bool above;
+      if (mode == TransmitMode::Automatic) {
+        above = automatic_above_threshold(std::sqrt(sum / frames) * level, duration);
+      } else {
+        above = raw_peak * level >= config.activity_threshold;
+      }
+      if (above) activity_until = now + config.activity_hold_ms / 1000.0;
+      active = above || now < activity_until;
+      if (mode == TransmitMode::Automatic) automatic_active = active;
+    }
+    float target = active ? 1 : 0;
+    if (config.noise_gate) {
+      const float threshold = std::pow(10.0f, (config.gate_threshold_db - (gate_open ? 3 : 0)) / 20);
+      const bool above_gate = raw_peak * level >= threshold;
+      if (above_gate) gate_until = now + config.gate_hold_ms / 1000.0;
+      gate_open = above_gate || now < gate_until;
+      if (!gate_open) target *= std::pow(10.0f, -config.gate_attenuation_db / 20);
+    }
+    const float step = (target - gain) / frames;
+    for (size_t c = 0; c < channel_count; c++) {
+      float* samples = channels[c];
+      for (size_t i = 0; i < frames; i++) samples[i] *= level * (gain + step * (i + 1));
+    }
+    gain = target;
+
+    // Matches the server's audio level observer, so the local indicator agrees with what others
+    // see.
+    float output_power = 0;
+    for (size_t i = 0; i < frames; i++) output_power += (channels[0][i] * scale) * (channels[0][i] * scale);
+    if (std::sqrt(output_power / frames) >= kSpeakingLevel) speaking_until = now + kSpeakingHoldSeconds;
+    speaking.store(now < speaking_until, std::memory_order_relaxed);
+    open.store(active, std::memory_order_relaxed);
+    now += duration;
+  }
+
+ private:
+  static constexpr double kNoiseWindowSeconds = 0.3;
+  static constexpr double kSettlingSeconds = 0.03;
+  static constexpr float kMaximumBackgroundLevel = 0.025f;
+  static constexpr float kMinimumOpenLevel = 0.004f;
+  static constexpr float kMinimumCloseLevel = 0.0025f;
+  static constexpr float kSpeakingLevel = 0.0017782794f;  // -55 dBFS
+  static constexpr double kSpeakingHoldSeconds = 0.3;
+
+  // Tracks the background level over 300 ms windows and opens well above it.
+  bool automatic_above_threshold(float rms, double duration) {
+    automatic_level += (rms - automatic_level) * float(1 - std::exp(-duration / 0.008));
+    if (noise_window_end == 0) noise_window_end = now + kSettlingSeconds + kNoiseWindowSeconds;
+    if (now >= noise_window_end) {
+      const float quietest = quietest_level;
+      // Pauses lower the estimate quickly. Raising it requires low, steady sound.
+      if (quietest <= kMaximumBackgroundLevel) {
+        if (!has_noise_floor) {
+          noise_floor = quietest;
+          has_noise_floor = true;
+        } else if (quietest < noise_floor) {
+          noise_floor += (quietest - noise_floor) * 0.5f;
+        } else if (loudest_level <= quietest * 1.5f) {
+          noise_floor += (quietest - noise_floor) * 0.25f;
+        }
+      }
+      quietest_level = INFINITY;
+      loudest_level = 0;
+      noise_window_end = now + kNoiseWindowSeconds;
+    }
+    if (now >= noise_window_end - kNoiseWindowSeconds) {
+      quietest_level = std::min(quietest_level, automatic_level);
+      loudest_level = std::max(loudest_level, automatic_level);
+    }
+    if (!has_noise_floor) return automatic_level >= (automatic_active ? 0.007f : 0.012f);
+    const float threshold = automatic_active ? std::max(kMinimumCloseLevel, noise_floor * 1.5f)
+                                             : std::max(kMinimumOpenLevel, noise_floor * 2.5f);
+    return automatic_level >= threshold;
+  }
+
+  std::mutex mutex;
+  TransmitConfig config;
+  std::atomic<bool> talking{false}, speaking{false}, open{false};
+  std::atomic<float> peak{0};
+  // Audio-thread state, under `mutex`.
+  double now = 0;
+  double activity_until = 0, gate_until = 0, speaking_until = 0, noise_window_end = 0;
+  bool automatic_active = false, gate_open = false, has_noise_floor = false;
+  float automatic_level = 0, noise_floor = 0, quietest_level = INFINITY, loudest_level = 0, gain = 0;
+};
+
+namespace {
+
+// Runs the gate inside WebRTC's audio processing, after echo cancellation, noise suppression and
+// gain control, as the web client's worklet runs after getUserMedia's processing.
+class GateProcessor : public webrtc::CustomProcessing {
+ public:
+  explicit GateProcessor(std::shared_ptr<VoiceGate> gate) : gate(std::move(gate)) {}
+  void Initialize(int sample_rate_hz, int) override { rate = sample_rate_hz; }
+  // AudioBuffer holds floats on the 16-bit scale.
+  void Process(webrtc::AudioBuffer* audio) override {
+    gate->process(audio->channels(), audio->num_channels(), audio->num_frames(), rate, 1.0f / 32768);
+  }
+  std::string ToString() const override { return "KoreroVoiceGate"; }
+
+ private:
+  std::shared_ptr<VoiceGate> gate;
+  int rate = 48000;
+};
+
+void list_devices(webrtc::AudioDeviceModule& module, bool input, rust::Vec<DeviceInfo>& devices) {
+  int16_t count = input ? module.RecordingDevices() : module.PlayoutDevices();
+  for (int16_t i = 0; i < count; i++) {
+    char name[webrtc::kAdmMaxDeviceNameSize] = {0};
+    char guid[webrtc::kAdmMaxGuidSize] = {0};
+    int32_t result = input ? module.RecordingDeviceName(i, name, guid) : module.PlayoutDeviceName(i, name, guid);
+    if (result == 0) devices.push_back(DeviceInfo{rust::String::lossy(name), rust::String::lossy(guid)});
+  }
+}
+
+}  // namespace
+
+// Forwards to the gate what the monitor's device records, and plays the gated result back.
+class MonitorTransport : public webrtc::AudioTransport {
+ public:
+  explicit MonitorTransport(std::shared_ptr<VoiceGate> gate) : gate(std::move(gate)) {}
+
+  int32_t RecordedDataIsAvailable(const void* samples, size_t count, size_t bytes_per_sample, size_t channels,
+                                  uint32_t rate, uint32_t, int32_t, uint32_t, bool, uint32_t& new_mic_level) override {
+    new_mic_level = 0;
+    if (bytes_per_sample != 2 * channels || channels == 0) return 0;
+    auto pcm = static_cast<const int16_t*>(samples);
+    buffer.resize(count);
+    for (size_t i = 0; i < count; i++) buffer[i] = pcm[i * channels];
+    float* data = buffer.data();
+    gate->process(&data, 1, count, int(rate), 1.0f / 32768);
+    std::lock_guard<std::mutex> lock(mutex);
+    capture_rate = rate;
+    queue.insert(queue.end(), buffer.begin(), buffer.end());
+    // Keep the delay short: drop what playback hasn't taken after 200 ms.
+    size_t limit = rate / 5;
+    if (queue.size() > limit) queue.erase(queue.begin(), queue.begin() + (queue.size() - limit));
+    return 0;
+  }
+
+  int32_t NeedMorePlayData(size_t count, size_t bytes_per_sample, size_t channels, uint32_t rate, void* samples,
+                           size_t& written, int64_t* elapsed_ms, int64_t* ntp_ms) override {
+    written = count;
+    if (elapsed_ms) *elapsed_ms = -1;
+    if (ntp_ms) *ntp_ms = -1;
+    auto pcm = static_cast<int16_t*>(samples);
+    if (bytes_per_sample != 2 * channels || channels == 0) return 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    // Nearest-sample rate conversion is enough to hear yourself.
+    double step = capture_rate && rate ? double(capture_rate) / rate : 1.0;
+    for (size_t i = 0; i < count; i++) {
+      float value = 0;
+      size_t index = size_t(position);
+      if (index < queue.size()) value = queue[index];
+      position += step;
+      auto sample = int16_t(std::clamp(value, -32768.0f, 32767.0f));
+      for (size_t c = 0; c < channels; c++) pcm[i * channels + c] = sample;
+    }
+    size_t used = std::min(size_t(position), queue.size());
+    queue.erase(queue.begin(), queue.begin() + used);
+    position -= double(size_t(position));
+    return 0;
+  }
+
+  void PullRenderData(int, int, size_t, size_t, void*, int64_t*, int64_t*) override {}
+
+ private:
+  std::shared_ptr<VoiceGate> gate;
+  std::vector<float> buffer;
+  std::mutex mutex;
+  std::deque<float> queue;
+  uint32_t capture_rate = 0;
+  double position = 0;
+};
+
 // Forwards mediasoupclient's transport callbacks to Rust.
 class Listener : public mediasoupclient::SendTransport::Listener,
                  public mediasoupclient::Producer::Listener,
@@ -293,6 +547,7 @@ Engine::Engine(rust::Box<Callbacks> callbacks_, bool use_synthetic)
   }
 
   meter = std::make_unique<LevelMeter>();
+  gate = std::make_shared<VoiceGate>();
   adm = std::make_unique<webrtc::scoped_refptr<webrtc::AudioDeviceModule>>();
   // The audio device belongs to the worker thread.
   worker->BlockingCall([&] {
@@ -312,7 +567,10 @@ Engine::Engine(rust::Box<Callbacks> callbacks_, bool use_synthetic)
       network.get(), worker.get(), signaling.get(), *adm, webrtc::CreateBuiltinAudioEncoderFactory(),
       webrtc::CreateBuiltinAudioDecoderFactory(),
       std::make_unique<webrtc::VideoEncoderFactoryTemplate<webrtc::LibvpxVp8EncoderTemplateAdapter>>(),
-      std::make_unique<webrtc::VideoDecoderFactoryTemplate<webrtc::LibvpxVp8DecoderTemplateAdapter>>(), nullptr, nullptr));
+      std::make_unique<webrtc::VideoDecoderFactoryTemplate<webrtc::LibvpxVp8DecoderTemplateAdapter>>(), nullptr,
+      webrtc::BuiltinAudioProcessingBuilder()
+          .SetCapturePostProcessing(std::make_unique<GateProcessor>(gate))
+          .Build(webrtc::CreateEnvironment())));
   if (!*factory) throw std::runtime_error("Couldn't create the WebRTC factory.");
 
   device = std::make_unique<mediasoupclient::Device>();
@@ -482,16 +740,7 @@ rust::String Engine::consumer_stats(rust::Str producer_id) const {
 
 rust::Vec<DeviceInfo> Engine::audio_devices(bool input) const {
   rust::Vec<DeviceInfo> devices;
-  worker->BlockingCall([&] {
-    auto& module = *adm;
-    int16_t count = input ? module->RecordingDevices() : module->PlayoutDevices();
-    for (int16_t i = 0; i < count; i++) {
-      char name[webrtc::kAdmMaxDeviceNameSize] = {0};
-      char guid[webrtc::kAdmMaxGuidSize] = {0};
-      int32_t result = input ? module->RecordingDeviceName(i, name, guid) : module->PlayoutDeviceName(i, name, guid);
-      if (result == 0) devices.push_back(DeviceInfo{rust::String::lossy(name), rust::String::lossy(guid)});
-    }
-  });
+  worker->BlockingCall([&] { list_devices(**adm, input, devices); });
   return devices;
 }
 
@@ -516,6 +765,18 @@ void Engine::select_audio_device(bool input, int32_t index) {
   if (!ok) throw std::runtime_error("Couldn't select that audio device.");
 }
 
+void Engine::set_transmit_config(const TransmitConfig& config) const {
+  gate->configure(config);
+}
+
+void Engine::set_talking(bool talking) const {
+  gate->set_talking(talking);
+}
+
+TransmitState Engine::take_transmit_state() const {
+  return gate->take_state();
+}
+
 float Engine::take_input_level() const {
   return meter->input.exchange(0, std::memory_order_relaxed);
 }
@@ -526,6 +787,96 @@ float Engine::take_output_level() const {
 
 std::unique_ptr<Engine> new_engine(rust::Box<Callbacks> callbacks, bool synthetic) {
   return std::make_unique<Engine>(std::move(callbacks), synthetic);
+}
+
+namespace {
+
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> create_device(bool synthetic) {
+  if (synthetic) return webrtc::make_ref_counted<SyntheticAudioDevice>();
+  return webrtc::CreateAudioDeviceModule(webrtc::CreateEnvironment(), webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+}
+
+}  // namespace
+
+Monitor::Monitor(bool synthetic, const TransmitConfig& config, int32_t input, int32_t output)
+    : gate(std::make_shared<VoiceGate>()) {
+  gate->configure(config);
+  transport = std::make_unique<MonitorTransport>(gate);
+  adm = std::make_unique<webrtc::scoped_refptr<webrtc::AudioDeviceModule>>();
+  worker = webrtc::Thread::Create();
+  worker->SetName("korero-monitor", nullptr);
+  if (!worker->Start()) throw std::runtime_error("Couldn't start the microphone preview.");
+  std::string error;
+  worker->BlockingCall([&] {
+    auto module = create_device(synthetic);
+    if (!module || module->Init() != 0) {
+      error = "No audio device is available.";
+      return;
+    }
+    *adm = module;
+    module->RegisterAudioCallback(transport.get());
+    if (module->SetRecordingDevice(uint16_t(std::max(0, input))) != 0 || module->InitRecording() != 0 ||
+        module->StartRecording() != 0) {
+      error = "Could not access the microphone.";
+      return;
+    }
+    // Playback is best effort: the meter still works without it.
+    if (module->SetPlayoutDevice(uint16_t(std::max(0, output))) == 0 && module->InitPlayout() == 0) module->StartPlayout();
+  });
+  if (!error.empty()) {
+    shutdown();
+    throw std::runtime_error(error);
+  }
+}
+
+Monitor::~Monitor() {
+  shutdown();
+}
+
+void Monitor::shutdown() {
+  if (!worker) return;
+  worker->BlockingCall([&] {
+    if (adm && *adm) {
+      auto& module = *adm;
+      if (module->Recording()) module->StopRecording();
+      if (module->Playing()) module->StopPlayout();
+      module->RegisterAudioCallback(nullptr);
+      module->Terminate();
+      *adm = nullptr;
+    }
+  });
+  worker->Stop();
+  worker.reset();
+}
+
+void Monitor::set_transmit_config(const TransmitConfig& config) const {
+  gate->configure(config);
+}
+
+void Monitor::set_talking(bool talking) const {
+  gate->set_talking(talking);
+}
+
+TransmitState Monitor::take_transmit_state() const {
+  return gate->take_state();
+}
+
+std::unique_ptr<Monitor> new_monitor(bool synthetic, const TransmitConfig& config, int32_t input, int32_t output) {
+  return std::make_unique<Monitor>(synthetic, config, input, output);
+}
+
+rust::Vec<DeviceInfo> list_audio_devices(bool synthetic, bool input) {
+  rust::Vec<DeviceInfo> devices;
+  auto thread = webrtc::Thread::Create();
+  if (!thread->Start()) return devices;
+  thread->BlockingCall([&] {
+    auto module = create_device(synthetic);
+    if (!module || module->Init() != 0) return;
+    list_devices(*module, input, devices);
+    module->Terminate();
+  });
+  thread->Stop();
+  return devices;
 }
 
 }  // namespace korero_media
