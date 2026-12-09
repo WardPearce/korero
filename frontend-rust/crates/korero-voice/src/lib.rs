@@ -18,21 +18,18 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use korero_client::{Event, Phase, SessionHandle, SessionView, Snapshot};
-pub use korero_media::{AudioBackend, AudioSettings, DeviceInfo};
+pub use korero_media::{AudioBackend, AudioSettings, DeviceInfo, TransmitConfig, TransmitMode};
 use korero_media::{Direction, MediaEngine, Signal};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 /// Consecutive rebuilds of a failing direction before it reports an error and stops.
 pub const MAX_RETRIES: u32 = 3;
-/// Microphone peak above which the user counts as talking (about -30 dBFS).
-const TALKING_LEVEL: f32 = 0.03;
-/// How long "transmitting" stays on after the level drops, so it doesn't flicker between words.
-const TALKING_HOLD: Duration = Duration::from_millis(300);
+/// How often "transmitting" is read from the engine. The engine holds it for 300 ms itself.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,13 +39,25 @@ pub struct VoiceSettings {
     /// Device names from [`Voice::devices`]. `None`, or a name that's gone, uses the default.
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    /// Input level, input mode and noise gate.
+    pub transmit: TransmitConfig,
+    /// Gain for all playback, on top of each person's volume; 1.0 is unchanged.
+    pub output_level: f64,
     /// Per-account playback gain; 1.0 is unchanged.
     pub volumes: HashMap<String, f64>,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        VoiceSettings { backend: AudioBackend::Platform, audio: AudioSettings::default(), input_device: None, output_device: None, volumes: HashMap::new() }
+        VoiceSettings {
+            backend: AudioBackend::Platform,
+            audio: AudioSettings::default(),
+            input_device: None,
+            output_device: None,
+            transmit: TransmitConfig::default(),
+            output_level: 1.0,
+            volumes: HashMap::new(),
+        }
     }
 }
 
@@ -69,7 +78,7 @@ pub struct VoiceStatus {
     pub channel_id: Option<String>,
     pub mode: VoiceMode,
     pub error: Option<String>,
-    /// The microphone is being sent and picking up sound.
+    /// The microphone is being sent and the input mode lets speech through.
     pub transmitting: bool,
 }
 
@@ -85,7 +94,7 @@ enum Command {
     TransportState { room: u64, transport_id: String, state: String },
     Configure(VoiceSettings),
     SetVolume(String, f64),
-    SetTransmit(bool),
+    SetTalking(bool),
     Devices(bool, oneshot::Sender<Vec<DeviceInfo>>),
     Levels(oneshot::Sender<(f32, f32)>),
     Close(oneshot::Sender<()>),
@@ -109,8 +118,8 @@ impl Voice {
             room: None,
             rooms: 0,
             snapshot: None,
-            transmit: true,
-            talking_until: None,
+            talking: false,
+            speaking: false,
             status: VoiceStatus::off(),
         };
         tokio::spawn(actor.run(queue));
@@ -137,9 +146,9 @@ impl Voice {
         let _ = self.commands.send(Command::SetVolume(account_id.to_owned(), gain));
     }
 
-    /// Lets the microphone through, or sends silence (push-to-talk).
-    pub fn set_transmit(&self, enabled: bool) {
-        let _ = self.commands.send(Command::SetTransmit(enabled));
+    /// Presses or releases the talk key, for push-to-talk and toggle-to-talk.
+    pub fn set_talking(&self, talking: bool) {
+        let _ = self.commands.send(Command::SetTalking(talking));
     }
 
     /// Audio devices of the open room's engine, or none when not in voice.
@@ -205,8 +214,10 @@ struct Actor {
     room: Option<Room>,
     rooms: u64,
     snapshot: Option<(u64, Arc<Snapshot>)>,
-    transmit: bool,
-    talking_until: Option<Instant>,
+    /// The talk key is held.
+    talking: bool,
+    /// The engine reports speech getting through the input mode.
+    speaking: bool,
     status: VoiceStatus,
 }
 
@@ -250,8 +261,13 @@ impl Actor {
             }
             Command::Configure(settings) => {
                 let previous = std::mem::replace(&mut self.settings, settings);
-                for (account, gain) in self.settings.volumes.clone() {
-                    self.apply_volume(&account, gain).await;
+                if previous.volumes != self.settings.volumes || previous.output_level != self.settings.output_level {
+                    self.apply_volumes().await;
+                }
+                if previous.transmit != self.settings.transmit {
+                    if let Some(room) = &self.room {
+                        let _ = room.engine.set_transmit_config(self.settings.transmit).await;
+                    }
                 }
                 if previous.backend != self.settings.backend {
                     self.rebuild_room().await;
@@ -263,13 +279,13 @@ impl Actor {
                 }
             }
             Command::SetVolume(account, gain) => {
-                self.settings.volumes.insert(account.clone(), gain);
-                self.apply_volume(&account, gain).await;
+                self.settings.volumes.insert(account, gain);
+                self.apply_volumes().await;
             }
-            Command::SetTransmit(enabled) => {
-                self.transmit = enabled;
+            Command::SetTalking(talking) => {
+                self.talking = talking;
                 if let Some(room) = &self.room {
-                    let _ = room.engine.set_sending(enabled).await;
+                    let _ = room.engine.set_talking(talking).await;
                 }
             }
             Command::Devices(input, reply) => {
@@ -323,7 +339,8 @@ impl Actor {
         let engine = tokio::task::spawn_blocking(move || MediaEngine::start(backend, signals)).await.map_err(error_text)?.map_err(error_text)?;
         let engine = Arc::new(engine);
         select_devices(&engine, &self.settings).await;
-        let _ = engine.set_sending(self.transmit).await;
+        let _ = engine.set_transmit_config(self.settings.transmit).await;
+        let _ = engine.set_talking(self.talking).await;
         self.room = Some(Room {
             id,
             generation,
@@ -356,7 +373,7 @@ impl Actor {
         let engine = room.engine;
         // Stopping the engine joins its thread.
         let _ = tokio::task::spawn_blocking(move || drop(engine)).await;
-        self.talking_until = None;
+        self.speaking = false;
     }
 
     /// Replaces the room with a fresh engine, keeping the channel.
@@ -473,7 +490,7 @@ impl Actor {
         if let Some(transport_id) = transport {
             let _ = self.session.request_on(room.generation, "media.transport.close", json!({ "transportId": transport_id })).await;
         }
-        self.talking_until = None;
+        self.speaking = false;
     }
 
     async fn restart_sending(&mut self) {
@@ -573,7 +590,7 @@ impl Actor {
         };
         let consumer_id = options["id"].as_str().unwrap_or_default().to_owned();
         let account_id = options["accountId"].as_str().unwrap_or_default().to_owned();
-        let gain = self.settings.volumes.get(&account_id).copied().unwrap_or(1.0);
+        let gain = self.settings.volumes.get(&account_id).copied().unwrap_or(1.0) * self.settings.output_level;
         let mut result = room.engine.consume(&options, gain).await.map_err(error_text).map(|_| Value::Null);
         if result.is_ok() {
             result = self.session.request_on(room.generation, "media.consumer.resume", json!({ "consumerId": consumer_id })).await.map_err(error_text);
@@ -597,12 +614,15 @@ impl Actor {
         }
     }
 
-    async fn apply_volume(&mut self, account_id: &str, gain: f64) {
+    /// Playback gain for one person: their volume times the output level.
+    fn gain(&self, account_id: &str) -> f64 {
+        self.settings.volumes.get(account_id).copied().unwrap_or(1.0) * self.settings.output_level
+    }
+
+    async fn apply_volumes(&mut self) {
         let Some(room) = self.room.as_ref() else { return };
         for (producer_id, (_, account)) in &room.receive.consumers {
-            if account == account_id {
-                let _ = room.engine.set_volume(producer_id, gain).await;
-            }
+            let _ = room.engine.set_volume(producer_id, self.gain(account)).await;
         }
     }
 
@@ -610,9 +630,8 @@ impl Actor {
 
     async fn measure(&mut self) {
         let Some(room) = self.room.as_ref() else { return };
-        let Ok((input, _)) = room.engine.take_levels().await else { return };
-        if input > TALKING_LEVEL && self.transmit {
-            self.talking_until = Some(Instant::now() + TALKING_HOLD);
+        if let Ok(state) = room.engine.take_transmit_state().await {
+            self.speaking = state.speaking;
         }
     }
 
@@ -633,7 +652,7 @@ impl Actor {
                 } else {
                     VoiceMode::Idle
                 };
-                let transmitting = room.send.producing && self.transmit && self.talking_until.is_some_and(|until| Instant::now() < until);
+                let transmitting = room.send.producing && self.speaking;
                 VoiceStatus { channel_id: Some(room.channel_id.clone()), mode, error, transmitting }
             }
         };

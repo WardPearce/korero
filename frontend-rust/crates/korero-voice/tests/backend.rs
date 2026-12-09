@@ -112,6 +112,29 @@ async fn follows_the_session_through_permissions_and_reconnects() {
     alice.mode(VoiceMode::Active).await;
     bob.hears(true).await;
 
+    // Push-to-talk: silence until Alice holds the key, without touching the producer.
+    let settings = |transmit: TransmitConfig| VoiceSettings {
+        backend: AudioBackend::Synthetic,
+        audio: AudioSettings { echo_cancellation: false, noise_suppression: false, auto_gain_control: false, high_pass_filter: false },
+        transmit,
+        ..Default::default()
+    };
+    alice.voice.configure(settings(TransmitConfig { mode: TransmitMode::PushToTalk, ..TransmitConfig::default() }));
+    alice.until("not transmitting with the key up", |s| !s.transmitting && s.mode == VoiceMode::Active).await;
+    bob.hears(false).await;
+    alice.voice.set_talking(true);
+    alice.until("transmitting with the key held", |s| s.transmitting).await;
+    bob.hears(true).await;
+    alice.voice.set_talking(false);
+    alice.voice.configure(settings(TransmitConfig::default()));
+    alice.until("transmitting in automatic mode", |s| s.transmitting).await;
+
+    // Bob turns Alice down to nothing and back up.
+    bob.voice.set_volume(&owner.account.id, 0.0);
+    bob.hears(false).await;
+    bob.voice.set_volume(&owner.account.id, 1.0);
+    bob.hears(true).await;
+
     // Deafening stops both directions; undeafening finds Alice through media.producers.
     bob.presence(PresenceUpdate { deafened: Some(true), ..Default::default() }).await;
     bob.mode(VoiceMode::Deafened).await;
