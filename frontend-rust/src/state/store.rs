@@ -1,7 +1,7 @@
 //! What the client remembers between runs.
 //!
-//! - `profile.json` in the config directory: display name and saved servers (origin, server ID,
-//!   certificate trust). Nothing secret.
+//! - `profile.json` in the config directory: display name, saved servers (origin, server ID,
+//!   certificate trust), audio preferences and member volumes. Nothing secret.
 //! - The OS credential store (Secret Service, Keychain or Credential Manager): the identity's
 //!   private key and each server's device credentials, as `docs/authentication.md` asks. When no
 //!   credential store is reachable, they go to an owner-only `secrets.json` instead.
@@ -33,6 +33,13 @@ pub struct Profile {
     pub username: String,
     #[serde(default)]
     pub servers: Vec<SavedServer>,
+    /// The Audio settings page.
+    #[serde(default)]
+    pub audio: super::audio_prefs::AudioPreferences,
+    /// Per-person playback volume (percent) by server ID, then account ID. Only changed volumes
+    /// are kept.
+    #[serde(default)]
+    pub member_volumes: std::collections::HashMap<String, std::collections::HashMap<String, u32>>,
 }
 
 /// Device credentials for one server, bound to the server ID they were issued by.

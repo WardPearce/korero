@@ -459,6 +459,7 @@ pub fn secondary() -> Hsla { c(color::SECONDARY) }
 pub fn accent() -> Hsla { c(color::ACCENT) }
 pub fn success() -> Hsla { c(color::SUCCESS) }
 pub fn destructive() -> Hsla { c(color::DANGER) }
+pub fn warning() -> Hsla { c(color::WARNING) }
 pub fn info() -> Hsla { c(color::INFO) }
 pub fn border() -> Hsla { c(color::BORDER) }
 pub fn input() -> Hsla { c(color::INPUT) }

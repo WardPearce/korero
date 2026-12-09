@@ -39,9 +39,10 @@ pub struct Member {
     pub afk: Option<SharedString>,
     pub sharing_screen: bool,
     pub talk_request: bool,
-    /// The server's connection ID, for live members.
     /// The server's connection ID in live mode, to find our own row.
     pub connection_id: Option<String>,
+    /// The member's account in live mode, for per-person volume.
+    pub account_id: Option<String>,
 }
 
 const fn member(name: &'static str) -> Member {
@@ -56,6 +57,7 @@ const fn member(name: &'static str) -> Member {
         sharing_screen: false,
         talk_request: false,
         connection_id: None,
+        account_id: None,
     }
 }
 

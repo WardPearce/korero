@@ -5,6 +5,8 @@
 //! holds what the UI needs to know about it and the GPUI glue (`live.rs`).
 
 pub mod account;
+pub mod audio;
+pub mod audio_prefs;
 pub mod live;
 pub mod runtime;
 pub mod store;
@@ -168,6 +170,7 @@ fn member_view(snapshot: &Snapshot, member: &korero_client::Member) -> Member {
         sharing_screen,
         talk_request: member.talk_request.is_some(),
         connection_id: Some(member.connection_id.clone()),
+        account_id: Some(member.account_id.clone()),
     }
 }
 

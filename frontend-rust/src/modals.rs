@@ -14,7 +14,7 @@ fn actions() -> Div {
 }
 
 impl KoreroApp {
-    pub fn render_modal(&self, modal: Modal, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_modal(&mut self, modal: Modal, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, title, description, body): (Option<&str>, String, Option<String>, AnyElement) = match modal {
             Modal::Connect => self.connect_dialog(cx),
             Modal::SignIn => self.sign_in_dialog(cx),
@@ -104,6 +104,7 @@ impl KoreroApp {
             ),
             Modal::LocalIdentity => self.local_identity_dialog(cx),
             Modal::RevokeSession => self.revoke_session_dialog(cx),
+            Modal::MemberVolume => self.member_volume_dialog(cx),
             Modal::SafetyCode => (
                 Some("shield-check"),
                 "Compare safety codes".into(),
@@ -161,7 +162,7 @@ impl KoreroApp {
             })
             .child(body);
 
-        div()
+        let backdrop = div()
             .id("backdrop")
             .absolute()
             .inset_0()
@@ -178,7 +179,8 @@ impl KoreroApp {
                     }
                 }),
             )
-            .child(dialog)
+            .child(dialog);
+        self.track_slider_drag(backdrop, cx)
     }
 }
 
@@ -194,6 +196,31 @@ impl KoreroApp {
             Modal::RevokeSession => !self.live.as_ref().is_some_and(|live| live.account.revoking),
             _ => true,
         }
+    }
+
+    /// `MemberMenu`'s volume slider, as a dialog: how loud someone plays on this device.
+    fn member_volume_dialog(&mut self, cx: &mut Context<Self>) -> DialogParts {
+        let name = self.audio_ui.member_volume.as_ref().map(|(_, name)| name.clone()).unwrap_or_default();
+        (
+            Some("volume-2"),
+            format!("Volume for {name}"),
+            Some("Only changes how loud they play on this device.".into()),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(self.slider_control(crate::app::SliderKind::MemberVolume, "Volume", cx))
+                .child(
+                    actions()
+                        .child(ui::button("volume-reset", Variant::Outline, Size::Default).child("Reset to 100%").on_click(cx.listener(|this, _, _, cx| {
+                            if let Some((account, _)) = this.audio_ui.member_volume.clone() {
+                                this.set_member_volume(&account, 100, true, cx);
+                            }
+                        })))
+                        .child(ui::button("volume-done", Variant::Default, Size::Default).child("Done").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// `ServerSessions.svelte`'s confirmation before revoking a session.

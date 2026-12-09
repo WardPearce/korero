@@ -1,6 +1,6 @@
 //! `ChannelPane.svelte`, `ChannelMember.svelte` and `VoiceToolbar.svelte`.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, SharedString};
 
 use crate::app::{KoreroApp, Modal, RoomView, CHANNEL_WIDTH};
 use crate::data::Member;
@@ -270,6 +270,7 @@ impl KoreroApp {
     }
 
     fn member_row(&self, channel: usize, index: usize, member: &Member, cx: &mut Context<Self>) -> impl IntoElement {
+        let own_account = self.focused_snapshot().map(|s| s.account.id.clone());
         let mut states: Vec<AnyElement> = Vec::new();
         if member.talk_request {
             states.push(ui::icon("hand", 16., accent()).into_any_element());
@@ -327,6 +328,17 @@ impl KoreroApp {
                     this.show_room(RoomView::Contact(0), cx);
                 }
             }))
+            // Right-click sets their volume (`MemberMenu`), except for yourself.
+            .when_some(member.account_id.clone().filter(|account| Some(account.as_str()) != own_account.as_deref()), |this, account| {
+                let name = member.name.to_string();
+                this.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_member_volume(account.clone(), name.clone(), cx);
+                    }),
+                )
+            })
             .child(ui::avatar(&member.name, 32., member.speaking, member.afk.is_some()))
             .child(details)
             .when(!states.is_empty(), |this| this.child(div().flex().flex_none().gap(px(4.)).children(states)))

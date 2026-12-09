@@ -14,7 +14,7 @@ use korero_client::{
 };
 
 use super::runtime::{run, runtime};
-use super::voice::{AudioSettings, Voice, VoiceMode, VoiceSettings, VoiceStatus};
+use super::voice::{Voice, VoiceMode, VoiceSettings, VoiceStatus};
 use super::store::{SavedServer, StoredSession};
 use super::{channels_from_snapshot, ConnectFlow, ConnectStep, Discovery, LiveServer, DEVICE_NAME};
 use crate::app::{KoreroApp, Modal, RoomView, TextField};
@@ -395,7 +395,8 @@ impl KoreroApp {
         let (events, mut session_events) = futures::channel::mpsc::unbounded();
         let (forward, mut receiver) = futures::channel::mpsc::unbounded();
         let (status_tx, mut statuses) = futures::channel::mpsc::unbounded();
-        let settings = self.voice_settings();
+        let settings = self.voice_settings(index);
+        let talking = self.audio_ui.talking;
         let live = self.live_mut();
         let server = &mut live.servers[index];
         if let Some(previous) = server.voice.take() {
@@ -408,6 +409,7 @@ impl KoreroApp {
             let voice = std::sync::Arc::new(Voice::start(handle.clone(), settings, move |status| {
                 let _ = status_tx.unbounded_send(status);
             }));
+            voice.set_talking(talking);
             // Voice hears the session on the networking runtime, without waiting for the UI.
             let pump = voice.clone();
             runtime().spawn(async move {
@@ -457,30 +459,23 @@ impl KoreroApp {
         cx.notify();
     }
 
-    /// Voice settings from the Audio page.
-    pub fn voice_settings(&self) -> VoiceSettings {
-        let mut settings = VoiceSettings::default();
-        settings.audio = AudioSettings {
-            echo_cancellation: self.checks.contains("audio.echo"),
-            noise_suppression: self.checks.contains("audio.noise"),
-            auto_gain_control: self.checks.contains("audio.agc"),
-            high_pass_filter: true,
-        };
-        // KORERO_GPUI_AUDIO=synthetic swaps the sound card for a test tone and a silent output,
-        // to try voice without a microphone or speakers.
-        #[cfg(feature = "voice")]
-        if std::env::var("KORERO_GPUI_AUDIO").as_deref() == Ok("synthetic") {
-            settings.backend = super::voice::AudioBackend::Synthetic;
-        }
-        settings
+    /// Voice settings for one server: the Audio page plus that server's member volumes.
+    pub fn voice_settings(&self, index: usize) -> VoiceSettings {
+        let empty = std::collections::HashMap::new();
+        let volumes = self
+            .live
+            .as_ref()
+            .and_then(|live| live.servers.get(index).and_then(|s| live.profile.member_volumes.get(&s.saved.server_id)))
+            .unwrap_or(&empty);
+        super::voice::voice_settings(&self.audio, volumes)
     }
 
     /// Applies the Audio page to every session's voice.
     pub fn apply_voice_settings(&mut self) {
-        let settings = self.voice_settings();
-        if let Some(live) = self.live.as_ref() {
-            for voice in live.servers.iter().filter_map(|s| s.voice.as_ref()) {
-                voice.configure(settings.clone());
+        let Some(live) = self.live.as_ref() else { return };
+        for (index, server) in live.servers.iter().enumerate() {
+            if let Some(voice) = server.voice.as_ref() {
+                voice.configure(self.voice_settings(index));
             }
         }
     }

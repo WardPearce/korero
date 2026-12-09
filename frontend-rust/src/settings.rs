@@ -2,7 +2,11 @@
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, Stateful};
 
-use crate::app::{KoreroApp, Route, SettingsPage};
+use gpui::SharedString;
+
+use crate::app::{KoreroApp, Route, SettingsPage, SliderKind};
+use crate::state::audio_prefs::{AudioPreferences, InputMode};
+use crate::state::voice::PreviewState;
 use crate::theme::*;
 use crate::ui::{self, Size, Variant};
 
@@ -99,7 +103,7 @@ impl KoreroApp {
             SettingsPage::Appearance => self.appearance_page(cx).into_any_element(),
             SettingsPage::Chat => self.chat_page(cx).into_any_element(),
             SettingsPage::Audio => self.audio_page(cx).into_any_element(),
-            SettingsPage::Shortcuts => shortcuts_page().into_any_element(),
+            SettingsPage::Shortcuts => self.shortcuts_page(cx).into_any_element(),
             SettingsPage::Account => self.account_page(cx),
             SettingsPage::Identity => identity_page().into_any_element(),
             SettingsPage::Notifications => self.notifications_page(cx).into_any_element(),
@@ -212,82 +216,201 @@ impl KoreroApp {
         )
     }
 
-    fn audio_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let level = div()
+    /// A checkbox bound to an audio preference.
+    fn audio_check(&self, id: &'static str, label: &'static str, checked: bool, set: fn(&mut AudioPreferences, bool), cx: &mut Context<Self>) -> Stateful<Div> {
+        ui::checkbox(id, label, checked).on_click(cx.listener(move |this, _, _, cx| this.update_audio(true, |audio| set(audio, !checked), cx)))
+    }
+
+    /// `AudioDeviceFields`' device select: "System default", the saved device if it's gone, then
+    /// every device the platform lists.
+    fn device_field(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
+        let selected = if input { self.audio.input.clone() } else { self.audio.output.clone() };
+        let listed = self.audio_ui.devices.as_ref().map(|(inputs, outputs)| if input { inputs.clone() } else { outputs.clone() });
+        let unavailable = !selected.is_empty() && listed.as_ref().is_some_and(|devices| !devices.contains(&selected));
+        let mut options: Vec<(SharedString, bool)> = vec![("System default".into(), false)];
+        let mut values: Vec<String> = vec![String::new()];
+        if unavailable {
+            options.push(("Saved device unavailable".into(), true));
+            values.push(selected.clone());
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for name in listed.iter().flatten() {
+            // `audio.devices.duplicate`: "Name (2)".
+            let count = seen.iter().filter(|n| *n == name).count();
+            seen.push(name.clone());
+            options.push((if count == 0 { name.clone().into() } else { format!("{name} ({})", count + 1).into() }, false));
+            values.push(name.clone());
+        }
+        let shown: SharedString = if selected.is_empty() {
+            "System default".into()
+        } else if unavailable {
+            "Saved device unavailable".into()
+        } else {
+            selected.clone().into()
+        };
+        let id = if input { "mic-device" } else { "out-device" };
+        let select = self.dropdown(id, shown, options, move |this, index, cx| {
+            let value = values[index].clone();
+            this.update_audio(true, |audio| if input { audio.input = value } else { audio.output = value }, cx);
+        }, cx);
+        div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(
-                div()
-                    .relative()
-                    .h(px(14.))
-                    .rounded_full()
-                    .bg(muted())
-                    .border_1()
-                    .border_color(border())
-                    .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(0.42)).rounded_full().bg(success()))
-                    .child(div().absolute().left(gpui::relative(0.3)).top(px(-3.)).bottom(px(-3.)).w(px(2.)).bg(foreground())),
-            )
-            .child(
+            .gap(px(4.))
+            .child(ui::field(if input { "Microphone device" } else { "Playback device" }, select))
+            .when(listed.as_ref().is_some_and(|devices| devices.is_empty()), |this| this.child(ui::hint_text("Using the system default.")))
+            .when(unavailable, |this| this.child(ui::hint_text("Using the system default until the saved device returns.")))
+    }
+
+    fn audio_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.audio_ui.devices.is_none() && !self.audio_ui.loading_devices {
+            self.load_devices(cx);
+        }
+        let audio = self.audio.clone();
+        let mode = audio.transmit_mode;
+        let in_voice = self.focused_snapshot().is_some_and(|s| s.channel_id.is_some());
+        let preview = self.audio_ui.preview.as_ref().map(|p| p.state);
+        let starting = self.audio_ui.preview_starting;
+        let talking = self.audio_ui.talking;
+
+        let devices = ui::card()
+            .child(ui::settings_row(
+                ui::card_title_icon("headphones", "Devices"),
+                ui::button("refresh-devices", Variant::Outline, Size::Default)
+                    .child("Refresh devices")
+                    .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx))),
+            ))
+            .child(self.device_field(true, cx))
+            .child(self.slider_control(SliderKind::InputLevel, "Input level (%)", cx))
+            .child(self.device_field(false, cx))
+            .child(self.slider_control(SliderKind::OutputLevel, "Output level (%)", cx));
+
+        let mode_select = self.dropdown(
+            "input-mode",
+            mode.label(),
+            InputMode::ALL.iter().map(|m| (SharedString::from(m.label()), false)).collect(),
+            |this, index, cx| this.update_audio(true, |audio| audio.transmit_mode = InputMode::ALL[index], cx),
+            cx,
+        );
+        let live_level = |state: PreviewState| format!("Live {}%", (state.level * 100.).round() as u32);
+        let reading = |open: bool, left: String, right: &'static str| {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap(px(12.))
+                .text_size(text_small())
+                .child(div().flex().items_center().gap(px(6.)).child(ui::live_dot(open)).child(left))
+                .child(right)
+        };
+        let mut transmission = ui::card()
+            .child(ui::settings_row(
                 div()
                     .flex()
-                    .justify_between()
-                    .text_size(text_caption())
-                    .text_color(muted_foreground())
-                    .child("Cut off below 30%")
-                    .child("Live 42%"),
-            );
-
-        settings_pane(
-            "headphones",
-            "Audio",
-            None,
-            vec![
-                ui::card()
-                    .child(ui::card_title_icon("headphones", "Devices"))
-                    .child(ui::select_field("mic-device", "Microphone", "Default — Blue Yeti"))
-                    .child(ui::slider_field("Microphone volume", "100%", 0.5))
-                    .child(ui::select_field("out-device", "Playback", "Default — Speakers"))
-                    .child(ui::slider_field("Playback volume", "80%", 0.4))
-                    .child(div().flex().child(ui::button("refresh-devices", Variant::Outline, Size::Default).child("Refresh devices")))
-                    .into_any_element(),
-                ui::card()
+                    .flex_col()
+                    .gap(px(4.))
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(ui::card_title_icon("radio", "Transmission"))
+                    .when(in_voice, |this| this.child(ui::hint_text("Your voice channel microphone is muted during the preview."))),
+                ui::button_with("listen", Variant::Outline, Some("audio-lines"), if preview.is_some() { "Stop listening" } else { "Listen to microphone" })
+                    .when(starting, |this| this.opacity(0.5))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
+            ))
+            .when_some(self.audio_ui.preview_error.clone(), |this, error| this.child(ui::form_error(error)))
+            .child(ui::field("Input mode", mode_select));
+        match mode {
+            InputMode::PushToTalk | InputMode::ToggleToTalk => {
+                transmission = transmission
                     .child(ui::settings_row(
-                        ui::card_title_icon("radio", "Transmission"),
-                        ui::button_with("listen", Variant::Outline, Some("mic"), "Listen to microphone"),
+                        ui::hint_text(if mode == InputMode::PushToTalk { "Hold the shortcut to transmit." } else { "Press once to transmit and again to stop." }).flex_1(),
+                        ui::button_with("configure-shortcut", Variant::Outline, Some("keyboard"), "Configure talk shortcut")
+                            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Settings(SettingsPage::Shortcuts), cx))),
                     ))
-                    .child(ui::select_field("input-mode", "Input mode", "Automatic voice activation (Recommended)"))
-                    .child(ui::hint_text("Adjusts when your microphone starts and stops transmitting as background noise changes."))
-                    .child(level)
-                    .into_any_element(),
-                ui::card()
-                    .child(ui::card_title_icon("sliders-horizontal", "Processing"))
-                    .child(self.check("audio.noise", "Noise suppression", cx))
-                    .child(ui::hint_text("Reduce steady background noise in the microphone signal."))
-                    .child(self.check("audio.echo", "Echo cancellation", cx))
-                    .child(ui::hint_text("Reduce playback audio picked up by your microphone."))
-                    .child(self.check("audio.agc", "Automatic gain control", cx))
-                    .child(ui::hint_text("Adjust the microphone signal when your voice gets louder or quieter."))
-                    .child(self.check("audio.gate", "Noise gate", cx))
-                    .child(ui::hint_text("Turn down quiet sounds between words, even when the microphone is open."))
-                    .when(self.checks.contains("audio.gate"), |this| {
-                        this.child(ui::slider_field("Gate threshold", "-50 dB", 0.45))
-                            .child(ui::slider_field("Closed attenuation", "-30 dB", 0.6))
-                            .child(ui::slider_field("Gate hold", "250 ms", 0.25))
-                    })
-                    .child(self.check("audio.enhanced", "Enhanced (FastEnhancer)", cx))
-                    .child(ui::hint_text("Reduce background noise such as fans and typing. Adds a short microphone delay."))
-                    .into_any_element(),
-                ui::card()
-                    .child(ui::card_title_icon("gamepad-2", "Game audio"))
-                    .child(ui::hint_text(
-                        "Sounds from games in voice channels. This only changes what you hear on this device; voice, member volumes and app sounds are not affected.",
-                    ))
-                    .child(ui::slider_field("Game volume", "70%", 0.7))
-                    .child(self.check("audio.mute-games", "Mute game sounds", cx))
-                    .into_any_element(),
-            ],
-        )
+                    .child(ui::hint_text(format!("Talk shortcut: {}. It works while Korero.chat is the focused window.", audio.talk_shortcut.label())))
+                    .when(talking, |this| this.child(ui::form_status("Transmitting microphone audio")));
+            }
+            InputMode::Activity => {
+                let threshold = audio.activity_threshold;
+                transmission = transmission
+                    .child(self.slider_control(SliderKind::ActivityThreshold, "Microphone activation level (%)", cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(14.))
+                            .text_size(text_caption())
+                            .text_color(muted_foreground())
+                            .child(div().flex().items_center().gap(px(6.)).child(ui::live_dot(false)).child(format!("Cut off below {threshold}%")))
+                            .child(div().flex().items_center().gap(px(6.)).child(ui::live_dot(true)).child(format!("Transmitting above {threshold}%"))),
+                    )
+                    .child(match preview {
+                        Some(state) => reading(state.open, live_level(state), if state.open { "Voice activity open" } else { "Voice activity closed" }).into_any_element(),
+                        None => ui::hint_text("Use “Listen to microphone” above to preview your live level on the bar.").into_any_element(),
+                    });
+            }
+            InputMode::Automatic => {
+                transmission = transmission.child(ui::hint_text("Adjusts when your microphone starts and stops transmitting as background noise changes."));
+            }
+            InputMode::Open => {}
+        }
+        if matches!(mode, InputMode::Activity | InputMode::Automatic) {
+            transmission = transmission
+                .child(self.slider_control(SliderKind::ActivityHold, "Voice activity hold", cx))
+                .child(ui::hint_text("Keep transmitting briefly after your level falls below the activation threshold."));
+        }
+        if let Some(state) = preview.filter(|_| mode != InputMode::Activity) {
+            let status = match mode {
+                InputMode::Open => "Open microphone · transmitting",
+                InputMode::Automatic if state.open => "Transmitting microphone audio",
+                InputMode::Automatic => "Waiting for voice",
+                _ if state.open => "Talk control active · transmitting",
+                _ => "Talk control inactive · cutoff",
+            };
+            transmission = transmission
+                .child(reading(state.open, live_level(state), status))
+                .child(ui::meter(state.level, state.open));
+        }
+
+        let mut processing = ui::card()
+            .child(ui::card_title_icon("sliders-horizontal", "Processing"))
+            .child(self.audio_check("audio-gate", "Noise gate", audio.noise_gate, |a, v| a.noise_gate = v, cx))
+            .child(ui::hint_text("Turn down quiet sounds between words, even when the microphone is open."));
+        if audio.noise_gate {
+            processing = processing
+                .child(self.slider_control(SliderKind::GateThreshold, "Gate threshold", cx))
+                .child(ui::hint_text("Raise the threshold until background sounds stay below it and speech still opens the gate."))
+                .child(self.slider_control(SliderKind::GateAttenuation, "Closed attenuation", cx))
+                .child(ui::hint_text("Higher attenuation makes the background quieter when the gate closes."))
+                .child(self.slider_control(SliderKind::GateHold, "Gate hold", cx))
+                .child(ui::hint_text("Keep the gate open through short pauses in speech."));
+        }
+        processing = processing
+            .child(self.audio_check("audio-noise", "Noise suppression", audio.noise_suppression, |a, v| a.noise_suppression = v, cx))
+            .child(ui::hint_text("Reduce steady background noise in the microphone signal."))
+            .child(self.audio_check("audio-agc", "Automatic gain control", audio.automatic_gain, |a, v| a.automatic_gain = v, cx))
+            .child(ui::hint_text("Adjust the microphone signal when your voice gets louder or quieter."))
+            .child(self.audio_check("audio-echo", "Echo cancellation", audio.echo_cancellation, |a, v| a.echo_cancellation = v, cx))
+            .child(ui::hint_text("Reduce playback audio picked up by your microphone."));
+
+        let mut cards = Vec::new();
+        if !crate::state::voice::AVAILABLE {
+            cards.push(ui::notice(None, "This build has no voice support, so these settings have no effect.").into_any_element());
+        }
+        cards.extend([
+            devices.into_any_element(),
+            transmission.into_any_element(),
+            processing.into_any_element(),
+            ui::card()
+                .child(ui::card_title_icon("gamepad-2", "Game audio"))
+                .child(ui::hint_text(
+                    "Sounds from games in voice channels. This only changes what you hear on this device; voice, member volumes and app sounds are not affected.",
+                ))
+                .child(ui::slider_field("Game volume", "70%", 0.7))
+                .child(self.check("audio.mute-games", "Mute game sounds", cx))
+                .into_any_element(),
+        ]);
+        settings_pane("headphones", "Audio", None, cards)
     }
 
     /// The Account page. Live mode shows the focused server's profile and sessions; demo mode
@@ -691,58 +814,81 @@ impl KoreroApp {
     }
 }
 
-fn shortcuts_page() -> impl IntoElement {
-    let binding = |index: usize, label: &str, keys: &str| {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .py(px(6.))
-            .border_b_1()
-            .border_color(border())
-            .child(div().font_weight(FontWeight::MEDIUM).child(label.to_string()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(
-                        ui::button(("shortcut", index), Variant::Outline, Size::Default)
-                            .min_w(px(140.))
-                            .font_family("monospace")
-                            .when(keys.is_empty(), |this| this.text_color(muted_foreground()))
-                            .child(if keys.is_empty() { "Not set".to_string() } else { keys.to_string() }),
-                    )
-                    .child(ui::button(("shortcut-clear", index), Variant::Ghost, Size::Icon).child(ui::icon("x", 16., muted_foreground()))),
-            )
-    };
-    settings_pane(
-        "keyboard",
-        "Shortcuts",
-        None,
-        vec![
-            ui::hint_text(
-                "Select a shortcut button, then press a letter, number, function key, or Space. You can include modifiers. Press Escape to cancel.",
-            )
-            .into_any_element(),
-            ui::card()
+impl KoreroApp {
+    /// The Shortcuts page. The talk shortcut is live; the voice control shortcuts aren't
+    /// implemented yet and keep their sample keys.
+    fn shortcuts_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = |label: &str, button: Stateful<Div>, clear: Stateful<Div>| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
                 .gap(px(8.))
-                .child(ui::card_title("Transmission"))
-                .child(binding(0, "Talk shortcut", "Ctrl + Space"))
-                .child(ui::hint_text("Select Push-to-talk or Toggle-to-talk in Audio settings to use this binding."))
-                .child(binding(1, "Whisper shortcut", "F8"))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(border())
+                .child(div().font_weight(FontWeight::MEDIUM).child(label.to_string()))
+                .child(div().flex().gap(px(4.)).child(button).child(clear))
+        };
+        let key_button = |index: usize, keys: &str| {
+            ui::button(("shortcut", index), Variant::Outline, Size::Default)
+                .min_w(px(140.))
+                .font_family("monospace")
+                .when(keys.is_empty(), |this| this.text_color(muted_foreground()))
+                .child(if keys.is_empty() { "Not set".to_string() } else { keys.to_string() })
+        };
+        let clear_button = |index: usize| ui::button(("shortcut-clear", index), Variant::Ghost, Size::Icon).child(ui::icon("x", 16., muted_foreground()));
+        let binding = |index: usize, label: &str, keys: &str| row(label, key_button(index, keys), clear_button(index));
+
+        let capturing = self.audio_ui.capturing_shortcut;
+        let talk_keys = if capturing { "Press a key…".to_owned() } else { self.audio.talk_shortcut.label() };
+        let talk = row(
+            "Talk shortcut",
+            key_button(0, &talk_keys)
+                .when(capturing, |this| this.border_color(primary()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus);
+                    this.capture_talk_shortcut(cx);
+                })),
+            // The talk shortcut can't be empty; clearing restores the default.
+            clear_button(0).on_click(cx.listener(|this, _, _, cx| {
+                this.audio_ui.capturing_shortcut = false;
+                this.update_audio(true, |audio| audio.talk_shortcut = Default::default(), cx);
+            })),
+        );
+        let talk_hint = if self.audio.transmit_mode.uses_talk_key() {
+            format!("Used by {}. It works while Korero.chat is the focused window.", self.audio.transmit_mode.label())
+        } else {
+            "Select Push-to-talk or Toggle-to-talk in Audio settings to use this binding. It works while Korero.chat is the focused window.".to_owned()
+        };
+        settings_pane(
+            "keyboard",
+            "Shortcuts",
+            None,
+            vec![
+                ui::hint_text(
+                    "Select a shortcut button, then press a letter, number, function key, or Space. You can include modifiers. Press Escape to cancel.",
+                )
                 .into_any_element(),
-            ui::card()
-                .gap(px(8.))
-                .child(ui::heading("Voice controls", "These shortcuts work while you’re in a voice channel, even when other apps are focused."))
-                .child(binding(2, "Mute microphone", "Ctrl + Shift + M"))
-                .child(binding(3, "Deafen", "Ctrl + Shift + D"))
-                .child(binding(4, "Mark as AFK", ""))
-                .child(binding(5, "Leave voice", ""))
-                .into_any_element(),
-        ],
-    )
+                ui::card()
+                    .gap(px(8.))
+                    .child(ui::card_title("Transmission"))
+                    .child(talk)
+                    .child(ui::hint_text(talk_hint))
+                    .child(binding(1, "Whisper shortcut", "F8"))
+                    .into_any_element(),
+                ui::card()
+                    .gap(px(8.))
+                    .child(ui::heading("Voice controls", "These shortcuts aren’t available in the native client yet."))
+                    .child(binding(2, "Mute microphone", "Ctrl + Shift + M"))
+                    .child(binding(3, "Deafen", "Ctrl + Shift + D"))
+                    .child(binding(4, "Mark as AFK", ""))
+                    .child(binding(5, "Leave voice", ""))
+                    .into_any_element(),
+            ],
+        )
+    }
 }
 
 fn identity_page() -> impl IntoElement {

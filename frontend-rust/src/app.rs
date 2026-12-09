@@ -81,6 +81,8 @@ pub enum Modal {
     LocalIdentity,
     /// Confirm revoking a session on the Account page.
     RevokeSession,
+    /// Someone's playback volume (`MemberMenu`'s volume slider).
+    MemberVolume,
 }
 
 /// Which built-in themes the gallery shows.
@@ -140,11 +142,19 @@ impl TextField {
 }
 
 /// A slider that can be dragged.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SliderKind {
     GlassIntensity,
     ThemeRadius,
     ThemeTextSize,
+    InputLevel,
+    OutputLevel,
+    ActivityThreshold,
+    ActivityHold,
+    GateThreshold,
+    GateAttenuation,
+    GateHold,
+    MemberVolume,
 }
 
 impl SliderKind {
@@ -154,7 +164,18 @@ impl SliderKind {
             SliderKind::GlassIntensity => (GLASS_MIN as f32, GLASS_MAX as f32, 5.),
             SliderKind::ThemeRadius => (0., 24., 1.),
             SliderKind::ThemeTextSize => (90., 130., 1.),
+            SliderKind::InputLevel | SliderKind::OutputLevel => (0., 100., 1.),
+            SliderKind::ActivityThreshold => (1., 100., 1.),
+            SliderKind::ActivityHold | SliderKind::GateHold => (0., 1000., 10.),
+            SliderKind::GateThreshold => (-80., -5., 1.),
+            SliderKind::GateAttenuation => (0., 60., 1.),
+            SliderKind::MemberVolume => (0., crate::state::audio_prefs::MAX_MEMBER_VOLUME as f32, 1.),
         }
+    }
+
+    /// Audio sliders change voice while dragging and save when released.
+    pub fn is_audio(self) -> bool {
+        !matches!(self, SliderKind::GlassIntensity | SliderKind::ThemeRadius | SliderKind::ThemeTextSize | SliderKind::MemberVolume)
     }
 }
 
@@ -225,6 +246,13 @@ pub struct KoreroApp {
     pub form: HashMap<TextField, String>,
     /// Secret fields whose text is shown, toggled by their eye button (`PasswordField`).
     pub revealed: HashSet<TextField>,
+
+    /// The Audio page's saved preferences.
+    pub audio: crate::state::audio_prefs::AudioPreferences,
+    pub audio_ui: crate::state::audio::AudioUi,
+    /// The dropdown whose options are showing.
+    pub open_select: Option<&'static str>,
+    pub select_bounds: HashMap<&'static str, Rc<Cell<Bounds<Pixels>>>>,
 }
 
 impl KoreroApp {
@@ -242,9 +270,6 @@ impl KoreroApp {
             "notify.pokes.sound",
             "notify.mentions.sound",
             "notify.dms.sound",
-            "audio.noise",
-            "audio.echo",
-            "audio.agc",
             "update.auto",
             "speech.enable",
             "connect.remember",
@@ -289,9 +314,14 @@ impl KoreroApp {
             // `defaultAccountProvider` in the web client.
             form: HashMap::from([(TextField::AccountProvider, "account.korero.chat".to_owned())]),
             revealed: HashSet::new(),
+            audio: Default::default(),
+            audio_ui: Default::default(),
+            open_select: None,
+            select_bounds: HashMap::new(),
         };
         if !demo {
             let live = crate::state::Live::load();
+            app.audio = live.profile.audio.clone();
             if live.identity.is_none() {
                 app.modal = Some(Modal::SignIn);
             }
@@ -299,6 +329,11 @@ impl KoreroApp {
             // Say goodbye to each server on quit so it frees the voice seat immediately instead
             // of waiting for the idle timeout. GPUI gives quit handlers 100ms.
             app._subscriptions.push(cx.on_app_quit(|this, _| this.close_all_sessions()));
+            app._subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.window_deactivated(cx);
+                }
+            }));
             // Reconnect the first saved server, as the web client does on launch.
             if app.live.as_ref().is_some_and(|live| !live.servers.is_empty()) {
                 app.focus_server(0, cx);
@@ -367,6 +402,27 @@ impl KoreroApp {
         cx.notify();
     }
 
+    /// Follows a slider drag. Mouse moves only reach hovered elements, so both the root and
+    /// the modal backdrop (which occludes the root) need these.
+    pub fn track_slider_drag<E: InteractiveElement>(&self, element: E, cx: &mut Context<Self>) -> E {
+        element
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some(kind) = this.dragging else { return };
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.drag_slider(kind, event.position.x, cx);
+                } else {
+                    // The button was released outside the window.
+                    this.dragging = None;
+                    this.finish_slider(kind, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if let Some(kind) = this.dragging.take() {
+                    this.finish_slider(kind, cx);
+                }
+            }))
+    }
+
     /// Where a slider's track was last laid out, so clicks and drags can map to a value.
     pub fn slider_bounds(&mut self, kind: SliderKind) -> Rc<Cell<Bounds<Pixels>>> {
         self.slider_bounds.entry(kind).or_default().clone()
@@ -393,8 +449,130 @@ impl KoreroApp {
                     editor.draft.text_size = value as u16;
                 }
             }
+            SliderKind::MemberVolume => {
+                if let Some((account, _)) = self.audio_ui.member_volume.clone() {
+                    self.set_member_volume(&account, value as u32, false, cx);
+                }
+            }
+            kind => self.update_audio(false, |audio| match kind {
+                SliderKind::InputLevel => audio.input_level = value as u32,
+                SliderKind::OutputLevel => audio.output_level = value as u32,
+                SliderKind::ActivityThreshold => audio.activity_threshold = value as u32,
+                SliderKind::ActivityHold => audio.activity_hold_ms = value as u32,
+                SliderKind::GateThreshold => audio.gate_threshold_db = value as i32,
+                SliderKind::GateAttenuation => audio.gate_attenuation_db = value as u32,
+                SliderKind::GateHold => audio.gate_hold_ms = value as u32,
+                _ => {}
+            }, cx),
         }
         cx.notify();
+    }
+
+    /// A slider's current value and how it reads.
+    pub fn slider_value(&self, kind: SliderKind) -> (f32, String) {
+        let draft = self.theme_editor.as_ref().map(|editor| &editor.draft);
+        let audio = &self.audio;
+        let percent = |value: u32| (value as f32, format!("{value}%"));
+        match kind {
+            SliderKind::GlassIntensity => percent(self.appearance.glass_intensity as u32),
+            SliderKind::ThemeRadius => {
+                let value = draft.map_or(0, |draft| draft.radius);
+                (value as f32, format!("{value} px"))
+            }
+            SliderKind::ThemeTextSize => percent(draft.map_or(100, |draft| draft.text_size) as u32),
+            SliderKind::InputLevel => percent(audio.input_level),
+            SliderKind::OutputLevel => percent(audio.output_level),
+            SliderKind::ActivityThreshold => percent(audio.activity_threshold),
+            SliderKind::ActivityHold => (audio.activity_hold_ms as f32, format!("{} ms", audio.activity_hold_ms)),
+            SliderKind::GateThreshold => (audio.gate_threshold_db as f32, format!("{} dBFS", audio.gate_threshold_db)),
+            SliderKind::GateAttenuation => (audio.gate_attenuation_db as f32, format!("{} dB", audio.gate_attenuation_db)),
+            SliderKind::GateHold => (audio.gate_hold_ms as f32, format!("{} ms", audio.gate_hold_ms)),
+            SliderKind::MemberVolume => percent(self.audio_ui.member_volume.as_ref().map_or(100, |(account, _)| self.member_volume(account))),
+        }
+    }
+
+    /// A slider was released: save what it changed, like the web client's `change` event.
+    fn finish_slider(&mut self, kind: SliderKind, cx: &mut Context<Self>) {
+        match kind {
+            SliderKind::GlassIntensity => self.update_appearance(None, |_| {}, cx),
+            SliderKind::MemberVolume => {
+                if let Some((account, _)) = self.audio_ui.member_volume.clone() {
+                    let volume = self.member_volume(&account);
+                    self.set_member_volume(&account, volume, true, cx);
+                }
+            }
+            kind if kind.is_audio() => self.save_audio(),
+            _ => {}
+        }
+    }
+
+    /// A dropdown's options: a trigger showing `value` and, while open, the options below it.
+    /// `choose` gets the chosen option's index. Disabled options show but can't be chosen.
+    pub fn dropdown(
+        &mut self,
+        id: &'static str,
+        value: impl Into<SharedString>,
+        options: Vec<(SharedString, bool)>,
+        choose: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.open_select == Some(id);
+        let bounds = self.select_bounds.entry(id).or_default().clone();
+        let measured = bounds.clone();
+        let trigger = ui::select(id, value)
+            .child(gpui::canvas(move |area, _, _| measured.set(area), |_, _, _, _| {}).absolute().size_full())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_select = if this.open_select == Some(id) { None } else { Some(id) };
+                    this.active_field = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        let choose = Rc::new(choose);
+        div().relative().w_full().min_w_0().child(trigger).when(open, |this| {
+            let area = bounds.get();
+            let list = div()
+                .id(SharedString::from(format!("{id}-options")))
+                .flex()
+                .flex_col()
+                .w(area.size.width)
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .rounded(radius_lg())
+                .border_1()
+                .border_color(border())
+                .bg(popover())
+                .shadow(shadow_floating())
+                .occlude()
+                .children(options.into_iter().enumerate().map(|(index, (label, disabled))| {
+                    let choose = choose.clone();
+                    div()
+                        .id((SharedString::from(id), index))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(radius_md())
+                        .text_size(text_small())
+                        .when(disabled, |this| this.text_color(muted_foreground()))
+                        .when(!disabled, |this| this.cursor_pointer().hover(|s| s.bg(control_hover())))
+                        .child(label)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !disabled {
+                                    this.open_select = None;
+                                    choose(this, index, cx);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                }));
+            let position = gpui::point(area.origin.x, area.origin.y + area.size.height + px(4.));
+            this.child(gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(8.)).child(list)).with_priority(1))
+        })
     }
 
     /// The text of a field that takes keyboard input.
@@ -594,9 +772,6 @@ impl KoreroApp {
             if !this.checks.remove(key) {
                 this.checks.insert(key);
             }
-            if key.starts_with("audio.") {
-                this.apply_voice_settings();
-            }
             cx.notify();
         }))
     }
@@ -617,6 +792,11 @@ impl KoreroApp {
     }
 
     pub fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        // Leaving the Audio page stops the microphone preview, as the web page does on unmount.
+        if route != Route::Settings(SettingsPage::Audio) {
+            self.stop_preview(cx);
+        }
+        self.audio_ui.capturing_shortcut = false;
         self.route = route;
         cx.notify();
     }
@@ -683,7 +863,7 @@ impl Render for KoreroApp {
             Route::Settings(page) => shell.child(self.render_settings(page, cx)),
         };
 
-        div()
+        let root = div()
             .relative()
             .size_full()
             .flex()
@@ -694,31 +874,25 @@ impl Render for KoreroApp {
             .bg(background())
             .text_color(foreground())
             .track_focus(&self.focus)
+            // The talk key comes first, before text fields see it.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.talk_key_down(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
-            // Clicking anywhere ends text editing; a field's own click handler starts it again.
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| this.talk_key_up(event, cx)))
+            .on_modifiers_changed(cx.listener(|this, event: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers_changed(event, cx)))
+            // Clicking anywhere ends text editing and closes dropdowns; their own click handlers
+            // start them again.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if this.active_field.take().is_some() {
+                let editing = this.active_field.take().is_some();
+                let selecting = this.open_select.take().is_some();
+                if editing || selecting {
                     cx.notify();
                 }
-            }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let Some(kind) = this.dragging else { return };
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.drag_slider(kind, event.position.x, cx);
-                } else {
-                    // The button was released outside the window.
-                    this.dragging = None;
-                    if kind == SliderKind::GlassIntensity {
-                        this.update_appearance(None, |_| {}, cx);
-                    }
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                // The glass slider saves when released, like the web client's `change` event.
-                if this.dragging.take() == Some(SliderKind::GlassIntensity) {
-                    this.update_appearance(None, |_| {}, cx);
-                }
-            }))
+            }));
+        self.track_slider_drag(root, cx)
             .when(theme::glass_enabled(), |this| this.child(glass_backdrop()))
             .child(shell)
             .when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))

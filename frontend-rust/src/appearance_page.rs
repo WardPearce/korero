@@ -187,30 +187,23 @@ impl KoreroApp {
     }
 
     /// A labelled slider that can be clicked or dragged.
-    fn slider_control(&mut self, kind: SliderKind, label: &str, cx: &mut Context<Self>) -> Div {
+    pub fn slider_control(&mut self, kind: SliderKind, label: &str, cx: &mut Context<Self>) -> Div {
         let (min, max, _) = kind.range();
-        let draft = self.theme_editor.as_ref().map(|editor| &editor.draft);
-        let (value, shown, id) = match kind {
-            SliderKind::GlassIntensity => {
-                let value = self.appearance.glass_intensity as f32;
-                (value, format!("{value}%"), "glass-slider")
-            }
-            SliderKind::ThemeRadius => {
-                let value = draft.map_or(0, |draft| draft.radius) as f32;
-                (value, format!("{value} px"), "radius-slider")
-            }
-            SliderKind::ThemeTextSize => {
-                let value = draft.map_or(100, |draft| draft.text_size) as f32;
-                (value, format!("{value}%"), "text-size-slider")
-            }
-        };
+        let (value, shown) = self.slider_value(kind);
+        let id = SharedString::from(format!("{kind:?}-slider"));
         let bounds = self.slider_bounds(kind);
         let track = div()
             .id(id)
             .relative()
             .w_full()
             .cursor_pointer()
-            .child(ui::slider((value - min) / (max - min)))
+            .child(if kind == SliderKind::ActivityThreshold {
+                // The live level is 0..1 on the same scale as the threshold percentage.
+                let level = self.audio_ui.preview.as_ref().map(|p| p.state.level);
+                ui::threshold_slider((value - min) / (max - min), level.map(|l| (l * 100. - min) / (max - min)))
+            } else {
+                ui::slider((value - min) / (max - min))
+            })
             .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
             .on_mouse_down(
                 MouseButton::Left,

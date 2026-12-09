@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use korero_client::{Event, Phase, SessionHandle, SessionView, Snapshot};
-pub use korero_media::{AudioBackend, AudioSettings, DeviceInfo, TransmitConfig, TransmitMode};
+pub use korero_media::{audio_devices, AudioBackend, AudioSettings, DeviceInfo, Monitor, TransmitConfig, TransmitMode, TransmitState};
 use korero_media::{Direction, MediaEngine, Signal};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
