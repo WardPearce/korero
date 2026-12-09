@@ -8,7 +8,7 @@
         "@capacitor/android": "8.6.3",
         "@capacitor/core": "8.6.3",
         "@capacitor/filesystem": "8.1.5",
-        "@capacitor/ios": "8.6.3",
+        "@capacitor/ios": "9.0.0",
         "@capacitor/share": "8.0.3",
         "@friendofsvelte/tipex": "^0.3.1",
         "@hiseb/confetti": "^2.2.0",
@@ -99,7 +99,7 @@
 
     "@capacitor/filesystem": ["@capacitor/filesystem@8.1.5", "", { "dependencies": { "@capacitor/synapse": "^1.0.4" }, "peerDependencies": { "@capacitor/core": ">=8.0.0" } }, "sha512-m1RkI8L83NJeppEKyRWioK3MDp2vjlA+QfUQcF8/xRlcXNC2HYxqoyYJ+K4M0EcVovy+g+4F24S05+bhK4Vgdg=="],
 
-    "@capacitor/ios": ["@capacitor/ios@8.6.3", "", { "peerDependencies": { "@capacitor/core": "^8.6.0" } }, "sha512-6J51zrE2pjH5SuQJ7n8WfffDGKeK1N504cydhxiuY5R0gfndyIajnhmhPlyA6BYKXObVC3ylwXPBdwFiInGvTA=="],
+    "@capacitor/ios": ["@capacitor/ios@9.0.0", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-7gpian5iCiUzWNDFbPDEr9Du7cyvgwLR1+bG2gbaow0hyscW1Smg0gihtFtyf4L2ojLy69+1wrgIJYa9RPzQ3Q=="],
 
     "@capacitor/share": ["@capacitor/share@8.0.3", "", { "peerDependencies": { "@capacitor/core": ">=8.0.0" } }, "sha512-gnvZBV1NPu2B8vd1UKncR56G15ueHd0aZLqgDov++t3SmTBG9Q0VrAZ1VnHn5stxlmglVaTb4RwopMgbpLzroA=="],
 
