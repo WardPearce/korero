@@ -367,10 +367,19 @@ dialog *,
   gap: 8px;
   flex: 1;
   min-width: 0;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: inherit;
 }
 .account-profile:hover { background: var(--control-hover); }
+.account-profile[aria-current="page"] {
+  border-color: var(--primary);
+  background: var(--control-selected);
+  box-shadow: var(--shadow-inset);
+}
+.account-settings-icon { flex: none; color: var(--muted-foreground); }
+.account-profile:hover .account-settings-icon, .account-profile[aria-current="page"] .account-settings-icon { color: var(--foreground); }
 .account-status { display: flex; align-items: center; gap: 5px; }
 
 .channel-pane { background: var(--muted); container-type: inline-size; container-name: channel-pane; }
@@ -592,6 +601,11 @@ dialog *,
 /* Members without the create-channel permission get no button; drop the bar until controls are portalled in. */
 .channel-footer:not(:has(> :not(.contents:empty))) { display: none; }
 
+/* While speaking, ring the mic. */
+.voice-toolbar.talking > .voice-split:first-child > .icon-button {
+  box-shadow: 0 0 0 2px var(--success);
+}
+
 /* A narrow channel pane compacts its top and bottom controls so they hold their
    shape instead of wrapping into tall, awkward stacks. */
 @container channel-pane (max-width: 300px) {
@@ -606,19 +620,6 @@ dialog *,
   }
   .channel-pane .voice-toolbar :is(.quick-audio button, .afk-menu) { width: 18px; }
   .channel-pane .voice-toolbar .afk-main { padding-inline: 6px; }
-  /* The "Transmitting" caption would wrap onto its own row; ring the mic instead and keep the
-     caption for screen readers. */
-  .channel-pane .voice-transmitting {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .channel-pane .voice-toolbar:has(.voice-transmitting) > .voice-split:first-child > .icon-button {
-    box-shadow: 0 0 0 2px var(--success);
-  }
   .channel-pane .channel-search {
     margin: 8px;
   }
@@ -661,8 +662,7 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   background: var(--control-hover);
   box-shadow: var(--shadow-hover);
 }
-.icon-button[aria-pressed="true"], .admin-tabs [aria-pressed="true"],
-.account-line .icon-button[aria-current="page"] {
+.icon-button[aria-pressed="true"], .admin-tabs [aria-pressed="true"] {
   border-color: var(--primary);
   background: var(--control-selected);
   color: var(--foreground);
@@ -688,7 +688,6 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   background: var(--background);
   color: var(--foreground);
 }
-.account-line .icon-button { width: max(34px, var(--control-height)); height: var(--control-height); }
 
 .workspace { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--ui-gap); padding: var(--ui-gap); }
 .chat-workspace { overflow: hidden; padding: 0; }

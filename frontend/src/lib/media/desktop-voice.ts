@@ -76,6 +76,11 @@ export class DesktopVoice {
     if (this.room?.origin === origin) this.room.voice.setVolumes(volumes);
   }
 
+  /** Changes one person's playback volume right away without replacing the saved volumes. */
+  setVolume(origin: string, accountId: string, level: number) {
+    if (this.room?.origin === origin) this.room.voice.setVolume(accountId, level);
+  }
+
   setTalking(pressed: boolean) {
     this.room?.voice.setTalking(pressed);
   }

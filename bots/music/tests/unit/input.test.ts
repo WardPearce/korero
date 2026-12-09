@@ -22,8 +22,22 @@ describe("YouTube URL validation", () => {
     });
   }
 
-  it("treats a watch URL inside a playlist as the single video", () => {
-    assert.equal(parseYoutubeUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456789").kind, "video");
+  it("queues the playlist a watch URL was opened from, starting at that video", () => {
+    const playlist = { kind: "playlist", id: "PL123456789", url: "https://www.youtube.com/playlist?list=PL123456789", startId: "dQw4w9WgXcQ" };
+    assert.deepEqual(parseYoutubeUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456789&index=3"), playlist);
+    assert.deepEqual(parseYoutubeUrl("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123456789"), playlist);
+    assert.deepEqual(parseYoutubeUrl("https://youtu.be/dQw4w9WgXcQ?list=PL123456789&si=x"), playlist);
+  });
+
+  it("keeps a watch URL from a mix, a private list or a malformed list as the single video", () => {
+    for (const list of ["RDdQw4w9WgXcQ", "RDMMdQw4w9WgXcQ", "LL", "WL", "LM", "bad%20list"]) {
+      assert.deepEqual(parseYoutubeUrl(`https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=${list}`), { kind: "video", id: "dQw4w9WgXcQ", url: watch }, list);
+    }
+  });
+
+  it("recognises YouTube Music browse links to playlists", () => {
+    assert.deepEqual(parseYoutubeUrl("https://music.youtube.com/browse/VLPL123456789"),
+      { kind: "playlist", id: "PL123456789", url: "https://www.youtube.com/playlist?list=PL123456789" });
   });
 
   it("recognises playlist URLs and rebuilds them", () => {
@@ -43,6 +57,8 @@ describe("YouTube URL validation", () => {
     "https://www.youtube.com/watch?v=dQw4w9WgXcQ%0A--exec",
     "https://www.youtube.com/channel/UC123",
     "https://www.youtube.com/playlist?list=bad%20list",
+    "https://music.youtube.com/browse/MPREb_album",
+    "https://music.youtube.com/browse/VL",
   ]) {
     it(`rejects ${url}`, () => {
       assert.throws(() => parseYoutubeUrl(url), InputError);

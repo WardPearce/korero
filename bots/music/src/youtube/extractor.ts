@@ -2,7 +2,7 @@ import { Semaphore } from "../utils/limits.ts";
 import { errorMessage, type Logger } from "../utils/logger.ts";
 import { ProcessError, run, type RunOptions, type RunResult } from "../utils/process.ts";
 import type { PlayRequest } from "./input.ts";
-import { extractedTrack, MetadataError, trackInfo, type YtDlpInfo } from "./metadata.ts";
+import { clean, extractedTrack, MetadataError, trackInfo, type YtDlpInfo } from "./metadata.ts";
 import type { TrackInfo } from "./types.ts";
 
 export type Runner = (command: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>;
@@ -28,6 +28,15 @@ export class ExtractionError extends Error {
     this.kind = kind;
   }
 }
+
+/** A playlist's name and the tracks taken from it. */
+export interface PlaylistInfo {
+  title: string | null;
+  tracks: TrackInfo[];
+}
+
+/** How far into a playlist to look for the video a `watch?v=…&list=…` link opened it at. */
+export const scanLimit = 500;
 
 /** Prefer Opus (no transcode of the codec family WebRTC uses), then any audio-only stream, then a muxed one. */
 export const audioFormat = "bestaudio[acodec=opus]/bestaudio/best";
@@ -130,13 +139,18 @@ export class YoutubeExtractor {
     });
   }
 
-  /** Lists up to `limit` entries of a playlist without resolving their streams. */
-  playlist(request: Extract<PlayRequest, { kind: "playlist" }>, limit: number, signal?: AbortSignal): Promise<TrackInfo[]> {
-    return this.once(`playlist:${request.url}:${limit}`, async () => {
-      const info = await this.json(["-J", "--flat-playlist", "--playlist-items", `1:${limit}`, "--", request.url], signal);
+  /**
+   * Lists up to `limit` entries of a playlist without resolving their streams. With a `startId`, the list starts at
+   * that video, which is looked for among the first `scanLimit` entries; when it is not there, the list starts at the
+   * top and the caller decides what to do about the missing video.
+   */
+  playlist(request: Extract<PlayRequest, { kind: "playlist" }>, limit: number, signal?: AbortSignal): Promise<PlaylistInfo> {
+    const scan = request.startId ? Math.max(limit, scanLimit) : limit;
+    return this.once(`playlist:${request.url}:${request.startId ?? ""}:${limit}`, async () => {
+      const info = await this.json(["-J", "--flat-playlist", "--playlist-items", `1:${scan}`, "--", request.url], signal);
       const tracks: TrackInfo[] = [];
       for (const entry of info.entries ?? []) {
-        if (!entry || tracks.length >= limit) continue;
+        if (!entry || tracks.length >= scan) continue;
         try {
           tracks.push(trackInfo(entry));
         } catch {
@@ -144,7 +158,8 @@ export class YoutubeExtractor {
         }
       }
       if (!tracks.length) throw new ExtractionError("That playlist has no playable videos.", "notFound");
-      return tracks;
+      const start = Math.max(0, request.startId ? tracks.findIndex((track) => track.id === request.startId) : 0);
+      return { title: clean(info.title), tracks: tracks.slice(start, start + limit) };
     });
   }
 

@@ -106,7 +106,8 @@ export interface Snapshot {
   channelId: string | null;
   totalUsers?: number;
   channels: ChannelData[];
-  presence: { accountId: string; displayName: string; connections: number; avatarId?: string | null }[];
+  /** Online accounts. `roles` (highest rank first) and `badge` are left out by older servers. */
+  presence: { accountId: string; displayName: string; connections: number; avatarId?: string | null; roles?: string[]; badge?: string | null }[];
   members: Member[];
   channelMembers?: Record<string, Member[]>;
   serverPermissions: string[];

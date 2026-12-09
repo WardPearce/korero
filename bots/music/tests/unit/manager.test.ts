@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { describeTrack, formatDuration } from "../../src/queue/manager.ts";
+import { rich } from "../../src/utils/rich.ts";
 import { ExtractionError } from "../../src/youtube/extractor.ts";
 import { controllerFixture, requester, searchFor, track } from "./helpers.ts";
 
@@ -67,6 +68,31 @@ describe("MusicController", () => {
     assert.equal(result.added.length, 2);
     assert.equal(result.skipped.length, 1);
     assert.equal(controller.queue.current?.track.title, "a");
+  });
+
+  it("puts the video a playlist link opened at first when the listing did not reach it", async () => {
+    const { controller, extractor } = controllerFixture();
+    extractor.playlistTracks = [track("a"), track("b"), track("c")];
+    extractor.tracks.set("zzzzzzzzzzz", track("zzzzzzzzzzz"));
+    const result = await controller.enqueue({ kind: "playlist", id: "PLx", url: "https://www.youtube.com/playlist?list=PLx", startId: "zzzzzzzzzzz" }, requester);
+    assert.deepEqual(result.added.map(({ track }) => track.title), ["zzzzzzzzzzz", "a", "b"]);
+    assert.equal(result.playlistTitle, "Mixtape");
+  });
+
+  it("reports the first track's start and failure through the request's status instead of announcing", async () => {
+    const { controller, player, extractor, announcements } = controllerFixture({ maxRecoveries: 0 });
+    extractor.tracks.set("a", track("a"));
+    extractor.tracks.set("b", track("b"));
+    const status: string[] = [];
+    await controller.enqueue(searchFor("a"), requester, { status: (line) => status.push(rich(line).text) });
+    await controller.enqueue(searchFor("b"), requester, { status: (line) => status.push(rich(line).text) });
+    player.emit("started");
+    assert.deepEqual(status, ["▶️ Now playing: a — uploaded by Uploader [3:00] · requested by @Ana"]);
+    assert.deepEqual(announcements, []);
+    player.emit("finished");
+    player.emit("started");
+    assert.equal(status.length, 1, "a queued request answers when queued; its start is a new notice");
+    assert.match(announcements[0]!, /^▶️ Now playing: b/);
   });
 
   it("advances when a track finishes and goes idle at the end", async () => {

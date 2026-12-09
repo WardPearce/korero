@@ -128,6 +128,8 @@
 
   const display = getChatDisplay();
   const compact = $derived(display.value.density === "compact");
+  /** Opens the shared mention card for the sender when their name or picture is hovered. */
+  const authorCard = $derived(`account:${message.senderId}`);
   const elapsed = $derived(message.createdAt - (previous?.createdAt ?? message.createdAt));
   const grouped = $derived(display.value.groupMessages && previous?.senderId === message.senderId &&
     elapsed >= 0 && elapsed <= 5 * 60_000 && !replyTo);
@@ -172,13 +174,13 @@
           <MemberMenu accountId={message.senderId} displayName={name} member={sender.member} channel={sender.channel} disabled={sender.disabled}>
             {#snippet trigger(props)}
               <!-- The name button is the keyboard and screen reader path; this is its pointer twin. -->
-              <button {...props} type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true"
+              <button {...props} type="button" class="chat-avatar-button" data-mention-card={authorCard} tabindex={-1} aria-hidden="true"
                 onclick={onmention}>{@render avatar()}</button>
             {/snippet}
           </MemberMenu>
         </div>
       {:else if onmention}
-        <button type="button" class="chat-avatar-button" tabindex={-1} aria-hidden="true" onclick={onmention}>{@render avatar()}</button>
+        <button type="button" class="chat-avatar-button" data-mention-card={authorCard} tabindex={-1} aria-hidden="true" onclick={onmention}>{@render avatar()}</button>
       {:else}
         {@render avatar()}
       {/if}
@@ -190,16 +192,16 @@
           <div class="chat-author-menu" role="presentation" onpointerdown={(event) => event.stopPropagation()}>
             <MemberMenu accountId={message.senderId} displayName={name} member={sender.member} channel={sender.channel} disabled={sender.disabled}>
               {#snippet trigger(props)}
-                <button {...props} type="button" class="chat-author" aria-haspopup="menu"
+                <button {...props} type="button" class="chat-author" data-mention-card={authorCard} aria-haspopup="menu"
                   aria-label={onmention ? $_("chat.message.mention", { name }) : undefined}
                   onclick={onmention}><strong>{name}</strong></button>
               {/snippet}
             </MemberMenu>
           </div>
         {:else if onmention && !grouped}
-          <button type="button" class="chat-author" aria-label={$_("chat.message.mention", { name })} onclick={onmention}><strong>{name}</strong></button>
+          <button type="button" class="chat-author" data-mention-card={authorCard} aria-label={$_("chat.message.mention", { name })} onclick={onmention}><strong>{name}</strong></button>
         {:else}
-          <strong class={grouped ? "sr-only" : undefined}>{name}</strong>
+          <strong class={grouped ? "sr-only" : undefined} data-mention-card={grouped ? undefined : authorCard}>{name}</strong>
         {/if}
         {#if pinned}
           <span class="chat-pin-tag"><Pin size={11} strokeWidth={2.5} aria-hidden="true" />{$_("chat.message.pinned")}</span>

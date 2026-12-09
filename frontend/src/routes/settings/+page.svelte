@@ -5,11 +5,21 @@
   import Modal from "#lib/components/Modal.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import { ArrowDownLeft, LogOut, UserRound } from "@lucide/svelte";
+  import DeviceLinkExport from "#lib/components/DeviceLinkExport.svelte";
+  import { ArrowDownLeft, LogOut, Smartphone, UserRound } from "@lucide/svelte";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
+  import { downloadFile } from "#lib/download-file";
+  import { exportIdentity } from "#lib/identity/identity";
   import { getWorkspace } from "#lib/workspace";
 
   const workspace = getWorkspace();
+  const identity = $derived(workspace.identity);
+  const providerHost = $derived(identity?.provider ? new URL(identity.provider).host : undefined);
+  let passphrase = $state("");
+  let backupBusy = $state(false);
+  let backupStatus = $state("");
+  let backupError = $state("");
+  let linking = $state(false);
   let account = $derived(workspace.view.snapshot?.account);
   // Depend on the name string, not the account object: the snapshot is replaced on every
   // server update, which would otherwise reset the field while the user is typing.
@@ -51,6 +61,24 @@
   async function signOut() {
     signOutError = "";
     if (!await workspace.signOut()) signOutError = workspace.actionError;
+  }
+
+  async function exportKey(event: SubmitEvent) {
+    event.preventDefault();
+    if (backupBusy) return;
+    backupBusy = true;
+    backupStatus = "";
+    backupError = "";
+    try {
+      const blob = await exportIdentity(passphrase);
+      await downloadFile("korero.identity", new Blob([blob], { type: "text/plain" }));
+      passphrase = "";
+      backupStatus = $_("settings.identity.exported");
+    } catch (error) {
+      backupError = messageFrom(error);
+    } finally {
+      backupBusy = false;
+    }
   }
 
   async function createRecoveryCode() {
@@ -96,19 +124,70 @@
     <h1>{$_("settings.account.title")}</h1>
   </header>
   <div class="workspace settings-content">
-    {#if workspace.identity?.provider}
-      <section class="settings-card" aria-labelledby="hosted-account-heading">
+    {#if identity}
+      <section class="settings-card" aria-labelledby="identity-heading">
         <div class="settings-row">
           <div class="settings-heading">
-            <h2 id="hosted-account-heading">{$_("settings.account.hostedAccount")}</h2>
-            <p class="field-hint">{workspace.identity.username} · {new URL(workspace.identity.provider).host}</p>
+            <h2 id="identity-heading">{identity.username}</h2>
+            <p class="field-hint">{providerHost ? $_("settings.identity.hostedBy", { host: providerHost }) : $_("settings.identity.local")}</p>
           </div>
           <Button variant="outline" disabled={Boolean(workspace.pending)} onclick={signOut}>
             <LogOut size={16} aria-hidden="true" /> {$_("settings.account.signOut")}
           </Button>
         </div>
+        <div class="identity-field">
+          <h3>{$_("settings.identity.publicKey")}</h3>
+          <div class="key-display"><code>{identity.publicKey}</code></div>
+        </div>
         {#if signOutError}<p class="form-error" role="alert">{signOutError}</p>{/if}
       </section>
+
+      <section class="settings-card" aria-labelledby="link-heading">
+        <div class="settings-row">
+          <div class="settings-heading">
+            <h2 id="link-heading">{$_("settings.identity.linkPhone")}</h2>
+            <p class="field-hint">
+              {providerHost ? $_("settings.identity.linkHostedHint") : $_("settings.identity.linkLocalHint")}
+              {$_("settings.identity.linkScanHint")}
+            </p>
+          </div>
+          <Button onclick={() => { linking = true; }}>
+            <Smartphone size={16} aria-hidden="true" /> {$_("settings.identity.showLinkCode")}
+          </Button>
+        </div>
+      </section>
+
+      <form class="settings-card dialog-form" aria-labelledby="backup-heading" onsubmit={exportKey}>
+        <div class="settings-heading">
+          <h2 id="backup-heading">{$_("settings.identity.backup")}</h2>
+          <p class="field-hint" id="backup-hint">{$_("settings.identity.backupHint")}</p>
+        </div>
+        <div class="settings-form-row">
+          <label>{$_("settings.identity.passphrase")}<Input type="password" autocomplete="off" required minlength={12} aria-describedby="backup-hint"
+            bind:value={passphrase} disabled={backupBusy} /></label>
+          <Button variant="outline" type="submit" disabled={backupBusy || passphrase.length < 12}>
+            {backupBusy ? $_("settings.identity.exporting") : $_("settings.identity.export")}
+          </Button>
+        </div>
+        {#if backupStatus}<p class="form-status" role="status">{backupStatus}</p>{/if}
+        {#if backupError}<p class="form-error" role="alert">{backupError}</p>{/if}
+      </form>
+
+      <section class="settings-card" aria-labelledby="provider-heading">
+        <div class="settings-row">
+          <div class="settings-heading">
+            <h2 id="provider-heading">{providerHost ? $_("account.provider") : $_("settings.account.hostedAccount")}</h2>
+            <p class="field-hint">{providerHost ? $_("settings.identity.moveHint") : $_("settings.identity.convertHint")}</p>
+          </div>
+          <Button variant="outline" disabled={Boolean(workspace.pending)} onclick={workspace.showAccountSetup}>
+            {providerHost ? $_("account.titleTransfer") : $_("account.titleConvert")}
+          </Button>
+        </div>
+      </section>
+
+      {#if linking}<DeviceLinkExport create={workspace.createDeviceLink} onclose={() => { linking = false; }} />{/if}
+    {/if}
+    {#if workspace.identity?.provider}
       <section class="settings-card" aria-labelledby="recovery-heading">
         <div class="settings-row">
           <div class="settings-heading">
@@ -172,3 +251,16 @@
     {/if}
   </div>
 </main>
+
+<style>
+  .identity-field {
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .identity-field h3 {
+    color: var(--muted-foreground);
+    font-size: var(--type-small);
+    font-weight: 500;
+  }
+</style>

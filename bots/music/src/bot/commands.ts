@@ -36,6 +36,8 @@ export interface CommandContext {
   reply(content: Content): void;
   /** Posts a placeholder straight away, for commands that take a while. */
   loading(content: Content): void;
+  /** Replaces the command's latest message (posting one if there is none), for news that arrives later. */
+  update(content: Content): void;
 }
 
 /** Where a command's answers go: the bot's channel. */
@@ -94,27 +96,38 @@ function lookingUp(request: PlayRequest): Inline[] {
 const definitions: Record<string, CommandDefinition> = {
   play: {
     usage: "play <YouTube link or search>", summary: "Play now if idle, otherwise add to the queue", control: true,
-    async run({ args, requester, reply, loading }, services) {
+    async run({ args, requester, reply, loading, update }, services) {
       if (!args) return reply(`Usage: ${services.prefix}play <YouTube link or search words>`);
       const request = parsePlayInput(args, services.maxQueryLength);
       const wait = services.extractionLimiter.take(requester.accountId);
       if (wait) return reply(`Slow down a little — try again in ${Math.ceil(wait / 1000)}s.`);
       // Looking a track up and joining voice take seconds; say so at once. The answer replaces this message.
       loading(rich(lookingUp(request)));
-      const result = await services.controller.enqueue(request, requester);
+      // When the request starts playback, "Now playing" (or a failure) replaces this command's message as well.
+      let extra: Inline[][] = [];
+      let started = false;
+      const result = await services.controller.enqueue(request, requester, {
+        status: (line) => { started = true; update(rich(line, ...extra)); },
+      });
       const notes: string[] = [];
       if (result.skipped.length) notes.push(`skipped ${result.skipped.length} (too long or live)`);
       if (result.overflow) notes.push(`${result.overflow} didn't fit in the queue`);
       const suffix = notes.length ? ` (${notes.join("; ")})` : "";
       const by = [" · requested by ", mention(requester)];
-      if (result.added.length === 1) {
-        const [{ track, position }] = result.added as [typeof result.added[number]];
-        // "Now playing" is announced by the controller when the audio starts.
-        reply(result.startsNow
-          ? rich(["🎶 Found ", ...trackInline(track), ", starting it now", ...by, suffix])
-          : rich([`➕ Queued #${position}: `, ...trackInline(track), ...by, suffix]));
+      const from: Inline[] = result.playlistTitle ? [" from ", bold(result.playlistTitle)] : [" from the playlist"];
+      const [first] = result.added as [typeof result.added[number]];
+      if (result.startsNow) {
+        const more = result.added.length - 1;
+        extra = more || suffix ? [[more ? `➕ ${more} more queued` : "", ...(more ? from : []), suffix]] : [];
+        // Audio can, in principle, beat this reply; then "Now playing" is already showing.
+        if (started) return;
+        reply(result.added.length === 1
+          ? rich(["🎶 Found ", ...trackInline(first.track), ", starting it now", ...by, suffix])
+          : rich(["🎶 Loaded ", bold(`${result.added.length} tracks`), ...from, ", starting with ", ...trackInline(first.track), ...by, suffix]));
+      } else if (result.added.length === 1) {
+        reply(rich([`➕ Queued #${first.position}: `, ...trackInline(first.track), ...by, suffix]));
       } else {
-        reply(rich(["➕ Queued ", bold(`${result.added.length} tracks`), " from the playlist", ...by, suffix]));
+        reply(rich(["➕ Queued ", bold(`${result.added.length} tracks`), ...from, ...by, suffix]));
       }
     },
   },
@@ -268,28 +281,30 @@ export class CommandRouter {
   async handle(text: string, requester: Requester, respond: Responder) {
     const parsed = parseCommand(text, this.services.prefix);
     if (!parsed) return false;
-    let placeholder: Promise<string | null> | undefined;
-    let posting: Promise<unknown> = Promise.resolve();
-    const reply = (content: Content) => {
-      const pending = placeholder;
-      placeholder = undefined;
-      posting = pending
-        ? pending.then(async (id) => (id !== null && await respond.edit(id, content)) || respond.send(content))
+    // The command's latest message, and whether the next reply replaces it (after `loading`) or follows it.
+    let latest: Promise<string | null> | undefined;
+    let replaceNext = false;
+    const post = (content: Content, replace: boolean) => {
+      const previous = replace ? latest : undefined;
+      latest = previous
+        ? previous.catch(() => null).then(async (id) => id !== null && await respond.edit(id, content) ? id : respond.send(content))
         : respond.send(content);
     };
-    const loading = (content: Content) => {
-      placeholder = respond.send(content);
-      posting = placeholder;
+    const context = {
+      reply: (content: Content) => { post(content, replaceNext); replaceNext = false; },
+      loading: (content: Content) => { post(content, false); replaceNext = true; },
+      update: (content: Content) => post(content, true),
     };
     try {
-      await this.dispatch(parsed, requester, reply, loading);
+      await this.dispatch(parsed, requester, context);
     } finally {
-      await posting.catch(() => {});
+      await latest?.catch(() => {});
     }
     return true;
   }
 
-  private async dispatch(parsed: ParsedCommand, requester: Requester, reply: CommandContext["reply"], loading: CommandContext["loading"]) {
+  private async dispatch(parsed: ParsedCommand, requester: Requester, context: Pick<CommandContext, "reply" | "loading" | "update">) {
+    const { reply } = context;
     const definition = definitions[parsed.name]!;
     const { logger, authorizer } = this.services;
     const wait = this.spam.take(requester.accountId);
@@ -311,7 +326,7 @@ export class CommandRouter {
     // Not awaited: playback waits for voice anyway, and the reply should not wait on a server round trip.
     void this.services.voice.wake();
     try {
-      await definition.run({ args: parsed.args, requester, reply, loading }, this.services);
+      await definition.run({ args: parsed.args, requester, ...context }, this.services);
     } catch (error) {
       const message = userMessage(error);
       if (!message) logger.error("Command failed", { command: parsed.name, error });

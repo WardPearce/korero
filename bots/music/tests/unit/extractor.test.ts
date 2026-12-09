@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { silentLogger } from "../../src/utils/logger.ts";
 import { ProcessError, type RunOptions, type RunResult } from "../../src/utils/process.ts";
-import { audioFormat as formatSelector, describeFailure, ExtractionError, YoutubeExtractor, type Runner } from "../../src/youtube/extractor.ts";
+import { audioFormat as formatSelector, describeFailure, ExtractionError, scanLimit, YoutubeExtractor, type Runner } from "../../src/youtube/extractor.ts";
 import { parsePlayInput } from "../../src/youtube/input.ts";
 import { extractedTrack, trackInfo } from "../../src/youtube/metadata.ts";
 
@@ -101,14 +101,28 @@ describe("YoutubeExtractor", () => {
   });
 
   it("lists a bounded flat playlist and skips unusable entries", async () => {
-    const { instance, calls } = extractor(async () => ok({ _type: "playlist", entries: [
+    const { instance, calls } = extractor(async () => ok({ _type: "playlist", title: "Road\u0000trip", entries: [
       { id: "aaaaaaaaaaa", title: "A", duration: 10 }, null, { id: "[Deleted]", title: "gone" }, { id: "bbbbbbbbbbb", title: "B", duration: 20 },
     ] }));
-    const tracks = await instance.playlist({ kind: "playlist", id: "PLx", url: "https://www.youtube.com/playlist?list=PLx" }, 5);
+    const { title, tracks } = await instance.playlist({ kind: "playlist", id: "PLx", url: "https://www.youtube.com/playlist?list=PLx" }, 5);
+    assert.equal(title, "Road trip");
     assert.deepEqual(tracks.map((track) => track.title), ["A", "B"]);
     const args = calls[0]!.args;
     assert.ok(args.includes("--flat-playlist"));
     assert.equal(args[args.indexOf("--playlist-items") + 1], "1:5");
+  });
+
+  it("starts a playlist at the video a watch link opened it at", async () => {
+    const entries = ["a", "b", "c", "d", "e"].map((letter) => ({ id: letter.repeat(11), title: letter.toUpperCase() }));
+    const { instance, calls } = extractor(async () => ok({ _type: "playlist", entries }));
+    const request = { kind: "playlist", id: "PLx", url: "https://www.youtube.com/playlist?list=PLx" } as const;
+    const { tracks } = await instance.playlist({ ...request, startId: "ccccccccccc" }, 2);
+    assert.deepEqual(tracks.map((track) => track.title), ["C", "D"]);
+    const args = calls[0]!.args;
+    assert.equal(args[args.indexOf("--playlist-items") + 1], `1:${scanLimit}`);
+    // Not in the listing: start from the top and let the controller add the video.
+    const missing = await instance.playlist({ ...request, startId: "zzzzzzzzzzz" }, 2);
+    assert.deepEqual(missing.tracks.map((track) => track.title), ["A", "B"]);
   });
 
   it("builds streaming arguments that write audio to stdout for the canonical URL", () => {

@@ -228,17 +228,14 @@
   <div class="rail-bottom">
     <div class="account-line">
       <Tooltip text={$_("rail.accountSettings")}>{#snippet child({ props })}
-      <a {...props} class="account-profile" href={resolve("/settings")}>
+      <a {...props} class="account-profile" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined}>
         <Avatar name={me?.displayName ?? username} accountId={me?.id} />
         <div class="flex-content">
           <strong class="truncate">{me?.displayName ?? (username || $_("rail.guest"))}</strong>
           <span class="account-status"><span class="connection-dot" data-online={online}></span>{status}</span>
         </div>
+        <Settings2 size={17} class="account-settings-icon" aria-hidden="true" />
       </a>
-      {/snippet}</Tooltip>
-
-      <Tooltip text={$_("rail.accountSettings")}>{#snippet child({ props })}
-        <a {...props} class="icon-button rail-icon" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined}><Settings2 size={17} /></a>
       {/snippet}</Tooltip>
     </div>
   </div>

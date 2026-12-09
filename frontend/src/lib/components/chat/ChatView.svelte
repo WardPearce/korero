@@ -10,6 +10,7 @@
   import ChatMessage from "#lib/components/chat/ChatMessage.svelte";
   import StickerMessage from "./StickerMessage.svelte";
   import RichMessage from "#lib/components/chat/RichMessage.svelte";
+  import MentionCard, { type MentionCardData } from "./MentionCard.svelte";
   import OlderMessages from "./OlderMessages.svelte";
   import MessageMedia from "./MessageMedia.svelte";
   import FileDropZone from "./FileDropZone.svelte";
@@ -25,7 +26,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { matchParts } from "#lib/chat/search-highlight";
   import { mentionsMe, type MentionKind, type MessageMentions } from "#lib/chat/mentions";
-  import { roleName } from "#lib/roles";
+  import { heldRoles, roleName } from "#lib/roles";
   import { voiceApp } from "#lib/connection/platform";
   import { playUiSound } from "#lib/ui-sounds";
   import { getWorkspace } from "#lib/workspace";
@@ -298,6 +299,20 @@
     return { label, me: target === me?.id };
   }
 
+  /** The hover card for a mention pill: the person's held roles when they are known here, or the role itself. */
+  function mentionCard(kind: MentionKind, target: string): MentionCardData {
+    const { label, me: mine } = mentionLabel(kind, target);
+    const unknown = $_("roles.unknown");
+    if (kind === "role") return { kind, name: label ?? unknown, me: mine };
+    const member = mine ? me : sender(target).member ?? snapshot?.presence.find(({ accountId }) => accountId === target);
+    const name = label ?? member?.displayName ?? messages.findLast(({ senderId }) => senderId === target)?.senderName ?? unknown;
+    return {
+      kind, accountId: target, name, me: mine, badge: member?.badge,
+      roles: member && heldRoles(member).map((id) => roleName(snapshot?.roles, id, unknown)),
+      online: mine || Boolean(snapshot?.presence.some(({ accountId }) => accountId === target)),
+    };
+  }
+
   function focusComposer() {
     void tick().then(() => document.querySelector<HTMLElement>(".chat-pane .composer .tiptap, .chat-pane .composer input")?.focus());
   }
@@ -456,7 +471,8 @@
                 {#if entry.stickerId}
                   <StickerMessage stickerId={entry.stickerId} />
                 {:else}
-                  <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel} />
+                  <RichMessage text={entry.text} html={entry.html} edited={entry.editedAt} mention={mentionLabel}
+                    onpickmention={canChat ? (picked) => void composer?.insertMention(picked) : undefined} />
                 {/if}
                 <MessageMedia text={entry.text} html={entry.html} origin={workspace.serverOrigin}
                   attachments={entry.attachments?.length && snapshot ? {
@@ -491,6 +507,7 @@
         ontyping={pingTyping} />
     {/key}
   </FileDropZone>
+  <MentionCard resolve={mentionCard} />
 </div>
 
 {#snippet searchResults()}

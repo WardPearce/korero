@@ -1,7 +1,8 @@
 /** What a `play` argument resolved to. URLs are rebuilt from validated IDs, so yt-dlp never sees user-supplied hosts. */
 export type PlayRequest =
   | { kind: "video"; id: string; url: string }
-  | { kind: "playlist"; id: string; url: string }
+  /** `startId` is the video a `watch?v=…&list=…` link opened the playlist at; playback starts there. */
+  | { kind: "playlist"; id: string; url: string; startId?: string }
   | { kind: "search"; query: string; target: string };
 
 export class InputError extends Error {
@@ -11,6 +12,12 @@ export class InputError extends Error {
 const videoId = /^[A-Za-z0-9_-]{11}$/;
 const playlistId = /^[A-Za-z0-9_-]{2,64}$/;
 const youtubeHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"]);
+
+/**
+ * Lists that are not real playlists to queue from a watch link: auto-generated mixes (RD…, effectively endless and
+ * personalised), Liked videos, Watch later and the YouTube Music likes list, which are private to their owner.
+ */
+const personalList = /^(RD|UL|LL$|WL$|LM$)/;
 
 const watchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const playlistUrl = (id: string) => `https://www.youtube.com/playlist?list=${id}`;
@@ -36,15 +43,23 @@ export function parseYoutubeUrl(value: string): PlayRequest {
     if (!id || !videoId.test(id)) throw new InputError("That YouTube link does not contain a valid video ID.");
     return { kind: "video", id, url: watchUrl(id) } as const;
   };
-  if (host.endsWith("youtu.be")) return checkVideo(segments[0]);
+  const playlist = (list: string | null | undefined, startId?: string): PlayRequest => {
+    if (!list || !playlistId.test(list)) throw new InputError("That YouTube playlist link is not valid.");
+    return { kind: "playlist", id: list, url: playlistUrl(list), ...(startId ? { startId } : {}) };
+  };
+  /** A video opened from a playlist queues the playlist from that video on; mixes and private lists stay one video. */
+  const videoIn = (id: string | undefined | null) => {
+    const video = checkVideo(id);
+    const list = url.searchParams.get("list");
+    return list && playlistId.test(list) && !personalList.test(list) ? playlist(list, video.id) : video;
+  };
+  if (host.endsWith("youtu.be")) return videoIn(segments[0]);
   const [first, second] = segments;
   if (!first) throw new InputError("That YouTube link does not point to a video.");
-  if (first === "watch") return checkVideo(url.searchParams.get("v"));
-  if (first === "playlist") {
-    const list = url.searchParams.get("list");
-    if (!list || !playlistId.test(list)) throw new InputError("That YouTube playlist link is not valid.");
-    return { kind: "playlist", id: list, url: playlistUrl(list) };
-  }
+  if (first === "watch") return videoIn(url.searchParams.get("v"));
+  if (first === "playlist") return playlist(url.searchParams.get("list"));
+  // YouTube Music shows playlists at /browse/VL<playlist ID>.
+  if (first === "browse" && second?.startsWith("VL")) return playlist(second.slice(2));
   if (["shorts", "live", "embed", "v"].includes(first)) return checkVideo(second);
   throw new InputError("That YouTube link does not point to a video or playlist.");
 }

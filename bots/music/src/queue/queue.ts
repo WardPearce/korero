@@ -40,7 +40,7 @@ export class TrackQueue {
   add(tracks: TrackInfo[], requestedBy: Requester) {
     if (!tracks.length) return [];
     if (this.space === 0) throw new QueueFullError(`The queue is full (${this.maxSize} tracks).`);
-    const added = tracks.slice(0, this.space).map((track) => ({ key: this.nextKey++, track, requestedBy, recoveries: 0 }));
+    const added = tracks.slice(0, this.space).map((track): QueueEntry => ({ key: this.nextKey++, track, requestedBy, recoveries: 0 }));
     this.entries.push(...added);
     return added.map((entry) => ({ entry, position: this.entries.indexOf(entry) + 1 }));
   }

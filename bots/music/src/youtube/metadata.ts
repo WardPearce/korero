@@ -38,7 +38,8 @@ export class MetadataError extends Error {
 
 const videoId = /^[A-Za-z0-9_-]{11}$/;
 
-const clean = (value: unknown, max = 200) =>
+/** A display string from yt-dlp: no control characters, trimmed, bounded; null when empty. */
+export const clean = (value: unknown, max = 200) =>
   // eslint-disable-next-line no-control-regex
   typeof value === "string" && value.trim() ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : null;
 

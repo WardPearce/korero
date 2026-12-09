@@ -2,7 +2,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { ArrowDownToLine, ArrowLeft, AudioLines, Bell, Fingerprint, Headphones, Keyboard, MessageCircle, Palette, Settings, UserRound } from "@lucide/svelte";
+  import { ArrowDownToLine, ArrowLeft, AudioLines, Bell, Headphones, Keyboard, MessageCircle, Palette, Settings, UserRound } from "@lucide/svelte";
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";
   import { desktopApp } from "#lib/connection/platform";
   import { getWorkspace } from "#lib/workspace";
@@ -19,7 +19,6 @@
     { path: "/settings/audio", label: "settings.nav.audio", icon: Headphones },
     { path: "/settings/shortcuts", label: "settings.nav.shortcuts", icon: Keyboard },
     { path: "/settings", label: "settings.nav.account", icon: UserRound },
-    { path: "/settings/identity", label: "settings.nav.identity", icon: Fingerprint },
     { path: "/settings/notifications", label: "settings.nav.notifications", icon: Bell },
     { path: "/settings/speech", label: "settings.nav.speech", icon: AudioLines },
     { path: "/settings/update", label: "settings.nav.update", icon: ArrowDownToLine },

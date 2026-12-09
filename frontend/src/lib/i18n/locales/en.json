@@ -8,7 +8,6 @@
       "chat": "Chat",
       "audio": "Audio",
       "shortcuts": "Shortcuts",
-      "identity": "Identity",
       "general": "General",
       "update": "Update",
       "notifications": "Notifications",
@@ -107,8 +106,6 @@
     },
     "identity": {
       "exported": "Encrypted identity exported.",
-      "pageTitle": "Identity settings · Korero.chat",
-      "title": "Identity",
       "hostedBy": "Hosted by {{host}}",
       "local": "Local identity",
       "publicKey": "Ed25519 public key",
@@ -123,8 +120,7 @@
       "exporting": "Exporting…",
       "export": "Export identity",
       "moveHint": "Move your identity and saved servers to a different provider.",
-      "convertHint": "Store your encrypted identity and saved servers with a provider so you can sign in on any device.",
-      "signInFirst": "Sign in or create a local identity to manage device links and backups."
+      "convertHint": "Store your encrypted identity and saved servers with a provider so you can sign in on any device."
     },
     "shortcuts": {
       "pageTitle": "Shortcuts · Korero.chat",
@@ -701,6 +697,12 @@
         "likes_other": "{{count}} likes"
       }
     },
+    "mentionCard": {
+      "you": "You",
+      "online": "Online",
+      "offline": "Offline",
+      "yourRole": "Role · You have this role"
+    },
     "message": {
       "attachmentLower": "attachment",
       "mention": "Mention {{name}}",
@@ -1044,7 +1046,6 @@
     "controls": "Voice controls",
     "unmute": "Unmute microphone",
     "mute": "Mute microphone",
-    "transmitting": "Transmitting",
     "serverDeafened": "Server deafened",
     "undeafen": "Undeafen",
     "deafen": "Deafen",
