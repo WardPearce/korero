@@ -4,8 +4,7 @@
 //!   certificate trust). Nothing secret.
 //! - The OS credential store (Secret Service, Keychain or Credential Manager): the identity's
 //!   private key and each server's device credentials, as `docs/authentication.md` asks. When no
-//!   credential store is reachable, they go to an owner-only `secrets.json` instead, and
-//!   [`Store::secret_backend`] reports that so the UI can say so.
+//!   credential store is reachable, they go to an owner-only `secrets.json` instead.
 //!
 //! `KORERO_GPUI_PROFILE=<name>` keeps a separate profile, for running two clients side by side.
 
@@ -82,10 +81,6 @@ impl Store {
             }
         };
         Store { dir, service, backend }
-    }
-
-    pub fn secret_backend(&self) -> SecretBackend {
-        self.backend
     }
 
     fn path(&self, name: &str) -> Option<PathBuf> {

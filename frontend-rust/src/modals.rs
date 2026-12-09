@@ -17,51 +17,7 @@ impl KoreroApp {
     pub fn render_modal(&self, modal: Modal, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, title, description, body): (Option<&str>, String, Option<String>, AnyElement) = match modal {
             Modal::Connect => self.connect_dialog(cx),
-            Modal::SignIn => (
-                Some("fingerprint"),
-                "Sign in to Korero.chat".into(),
-                Some("Your account keeps your identity and saved servers in sync across devices.".into()),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(ui::field("Account provider", ui::input("", "https://id.korero.chat")))
-                    .child(ui::field("Username", ui::input("", "")))
-                    .child(ui::field("Password", ui::password_input(0)))
-                    .child(div().flex().child(ui::button("forgot", Variant::Link, Size::Default).child("Forgot password?")))
-                    .child(
-                        actions()
-                            .child(ui::button("create-account", Variant::Outline, Size::Default).child("Create account").on_click(cx.listener(hosted_unavailable)))
-                            .child(ui::button("sign-in", Variant::Default, Size::Default).child("Sign in").on_click(cx.listener(hosted_unavailable))),
-                    )
-                    .when_some(self.live.as_ref().and_then(|live| live.identity_error.clone()), |this, error| this.child(ui::form_error(error)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .mt(px(4.))
-                            .pt(px(16.))
-                            .border_t_1()
-                            .border_color(border())
-                            .child(
-                                ui::button("continue-local", Variant::Outline, Size::Default)
-                                    .w_full()
-                                    .child("Continue with a local identity")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.live.is_none() {
-                                            return this.close_modal(cx);
-                                        }
-                                        this.live.as_mut().unwrap().identity_error = None;
-                                        this.active_field = Some(TextField::DisplayName);
-                                        this.open_modal(Modal::LocalIdentity, cx);
-                                    })),
-                            )
-                            .child(ui::hint_text("Your private key stays on this device only.").text_center())
-                            .child(ui::button("link-device", Variant::Outline, Size::Default).w_full().child("Link this device").on_click(cx.listener(hosted_unavailable))),
-                    )
-                    .into_any_element(),
-            ),
+            Modal::SignIn => self.sign_in_dialog(cx),
             Modal::CreateChannel => (
                 None,
                 "Create a channel".into(),
@@ -225,22 +181,14 @@ impl KoreroApp {
     }
 }
 
-fn hosted_unavailable(this: &mut KoreroApp, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<KoreroApp>) {
-    if let Some(live) = this.live.as_mut() {
-        live.identity_error = Some("Hosted accounts aren’t available in the native client yet. Continue with a local identity.".into());
-        cx.notify();
-    }
-}
-
 type DialogParts = (Option<&'static str>, String, Option<String>, AnyElement);
 
 impl KoreroApp {
     /// Sign-in dialogs can't be dismissed until there is an identity to connect with.
     fn modal_dismissible(&self, modal: Modal) -> bool {
-        let needs_identity = self.live.as_ref().is_some_and(|live| live.identity.is_none());
         match modal {
-            Modal::SignIn => false,
-            Modal::LocalIdentity => !needs_identity,
+            // `dismissible={false}` in AccountSetup and LocalIdentitySetup.
+            Modal::SignIn | Modal::LocalIdentity => false,
             Modal::Connect => !self.live.as_ref().is_some_and(|live| live.connect.busy),
             _ => true,
         }
@@ -369,54 +317,129 @@ impl KoreroApp {
         )
     }
 
-    /// Creating a local identity, or restoring one from an encrypted backup.
-    fn local_identity_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
-        let live = self.live.as_ref();
-        let busy = live.is_some_and(|live| live.identity_busy);
-        let error = live.and_then(|live| live.identity_error.clone());
+    /// `AccountSetup.svelte` in sign-in mode.
+    fn sign_in_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let live = self.live.is_some();
+        let error = self.live.as_ref().and_then(|live| live.identity_error.clone());
         (
-            Some("key-round"),
-            "Set up a local identity".into(),
-            Some("Your private key stays on this device. Servers see the display name you choose.".into()),
+            Some("fingerprint"),
+            "Sign in to Korero.chat".into(),
+            Some("Sign in on any device to restore your encrypted identity, server bookmarks, saved server passwords and themes.".into()),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(12.))
                 .when_some(error, |this, error| this.child(ui::form_error(error)))
-                .when(live.is_some_and(|live| live.store.secret_backend() == crate::state::store::SecretBackend::File), |this| {
-                    this.child(ui::hint_text("No system credential store is available, so keys are kept in a file only your user account can read."))
-                })
-                .child(ui::field("Display name", self.form_input(TextField::DisplayName, "display-name", "", cx)))
+                .child(ui::field("Account provider", self.form_input(TextField::AccountProvider, "account-provider", "account.korero.chat", cx)))
+                .child(ui::field("Username", self.form_input(TextField::AccountUsername, "account-username", "", cx)))
+                .child(ui::field("Password", self.form_password(TextField::AccountPassword, "account-password", cx)))
                 .child(
-                    ui::button("identity-create", Variant::Default, Size::Default)
-                        .w_full()
-                        .child("Create identity")
-                        .on_click(cx.listener(|this, _, _, cx| this.create_local_identity(cx))),
+                    div().flex().child(
+                        ui::button("forgot", Variant::Link, Size::Default)
+                            .px_0()
+                            .child("Forgot password?")
+                            .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
+                    ),
+                )
+                .child(
+                    actions()
+                        .child(
+                            ui::button("create-account", Variant::Outline, Size::Default)
+                                .child("Create account")
+                                .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
+                        )
+                        .child(
+                            ui::button("sign-in", Variant::Default, Size::Default)
+                                .child("Sign in")
+                                .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(px(8.))
                         .mt(px(4.))
                         .pt(px(16.))
                         .border_t_1()
                         .border_color(border())
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Restore an identity backup"))
-                        .child(ui::hint_text("Use an export from Identity settings in any Korero.chat app to keep your existing accounts."))
-                        .child(ui::field("Identity backup", self.form_input(TextField::IdentityBackup, "identity-backup", "Paste the exported text", cx)))
-                        .child(ui::field("Passphrase", self.form_input(TextField::IdentityPassphrase, "identity-passphrase", "", cx)))
                         .child(
-                            ui::button("identity-import", Variant::Outline, Size::Default)
+                            ui::button("continue-local", Variant::Outline, Size::Default)
                                 .w_full()
-                                .child(if busy { "Restoring…" } else { "Restore identity" })
-                                .on_click(cx.listener(|this, _, _, cx| this.import_local_identity(cx))),
-                        ),
+                                .child("Continue without an account")
+                                .on_click(cx.listener(|this, _, _, cx| this.continue_without_account(cx))),
+                        )
+                        .child(ui::hint_text("Your private key is stored on this device.").text_center())
+                        .child(ui::button("link-device", Variant::Outline, Size::Default).w_full().child("Link from another device").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if live {
+                                    this.device_link_unavailable(cx);
+                                }
+                            },
+                        ))),
                 )
+                .into_any_element(),
+        )
+    }
+
+    /// `LocalIdentitySetup.svelte`.
+    fn local_identity_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let live = self.live.as_ref();
+        let busy = live.is_some_and(|live| live.identity_busy);
+        let error = live.and_then(|live| live.identity_error.clone());
+        let importing = self.checks.contains("identity.useBackup");
+        let backup = live.and_then(|live| live.backup_name.clone());
+        (
+            Some("fingerprint"),
+            "Set up a local identity".into(),
+            Some("This device stores your private key. Export an encrypted backup from Identity settings to use your identity on another device.".into()),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .when_some(error, |this, error| this.child(ui::form_error(error)))
+                .child(ui::field("Username", self.form_input(TextField::DisplayName, "local-username", "", cx)))
+                .child(self.check("identity.useBackup", "Use an identity backup", cx))
+                .when(importing, |this| {
+                    this.child(ui::field(
+                        "Identity backup",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                ui::button("identity-backup", Variant::Outline, Size::Small)
+                                    .child("Choose file…")
+                                    .on_click(cx.listener(|this, _, _, cx| this.choose_identity_backup(cx))),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text_small())
+                                    .text_color(muted_foreground())
+                                    .child(backup.unwrap_or_else(|| "No file chosen".into())),
+                            ),
+                    ))
+                    .child(ui::field("Backup passphrase", self.form_input(TextField::IdentityPassphrase, "identity-passphrase", "", cx)))
+                })
                 .child(
-                    ui::button("identity-back", Variant::Link, Size::Default)
-                        .child("Back")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SignIn, cx))),
+                    actions()
+                        .child(
+                            ui::button("identity-back", Variant::Outline, Size::Default)
+                                .child("Back")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(live) = this.live.as_mut() {
+                                        live.identity_error = None;
+                                    }
+                                    this.open_modal(Modal::SignIn, cx);
+                                })),
+                        )
+                        .child(
+                            ui::button("identity-continue", Variant::Default, Size::Default)
+                                .child(if busy { "Saving…" } else { "Continue" })
+                                .on_click(cx.listener(|this, _, _, cx| this.submit_local_identity(cx))),
+                        ),
                 )
                 .into_any_element(),
         )

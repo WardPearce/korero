@@ -42,36 +42,82 @@ impl KoreroApp {
     // Local identity
     // ---------------------------------------------------------------------------------------
 
-    /// Creates a new identity with the display name from the dialog.
-    pub fn create_local_identity(&mut self, cx: &mut Context<Self>) {
-        let name = self.field_text(TextField::DisplayName).trim().to_owned();
-        let Some(live) = self.live.as_mut() else { return };
-        if name.is_empty() || name.chars().count() > 64 {
-            live.identity_error = Some("Choose a display name of 1 to 64 characters.".into());
-            cx.notify();
-            return;
+    /// `AccountSetup`'s "Continue without an account": use the stored identity, or set one up.
+    pub fn continue_without_account(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return self.close_modal(cx) };
+        live.identity_error = None;
+        if live.identity.is_some() {
+            return self.close_modal(cx);
         }
-        let identity = korero_client::Identity::generate();
-        if let Err(error) = live.store.save_identity(&identity) {
-            live.identity_error = Some(error);
-            cx.notify();
-            return;
-        }
-        live.identity = Some(identity);
-        live.profile.username = name;
-        live.identity_error = live.save_profile().err();
-        self.modal = None;
-        cx.notify();
+        self.active_field = Some(TextField::DisplayName);
+        self.open_modal(Modal::LocalIdentity, cx);
     }
 
-    /// Restores an identity from an encrypted export made by any Korero client.
-    pub fn import_local_identity(&mut self, cx: &mut Context<Self>) {
+    /// Hosted accounts and device linking need the account provider API, which the native
+    /// client doesn't speak yet.
+    pub fn hosted_unavailable(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            live.identity_error = Some("Hosted accounts aren’t available in the native client yet. Continue without an account.".into());
+            cx.notify();
+        }
+    }
+
+    pub fn device_link_unavailable(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            live.identity_error = Some("Linking from another device isn’t available in the native client yet.".into());
+            cx.notify();
+        }
+    }
+
+    /// Picks the `.identity` file for "Use an identity backup".
+    pub fn choose_identity_backup(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let contents = std::fs::metadata(&path)
+                .ok()
+                .filter(|m| m.len() <= 4096)
+                .and_then(|_| std::fs::read_to_string(&path).ok());
+            let _ = this.update(cx, |app, cx| {
+                let live = app.live_mut();
+                match contents {
+                    Some(text) => {
+                        live.backup_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                        live.identity_error = None;
+                        app.form.insert(TextField::IdentityBackup, text.trim().to_owned());
+                    }
+                    None => live.identity_error = Some("Couldn’t read that identity backup.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `LocalIdentitySetup`: saves a new identity, or one restored from a backup, with the
+    /// username the dialog asked for.
+    pub fn submit_local_identity(&mut self, cx: &mut Context<Self>) {
+        let name = self.field_text(TextField::DisplayName).trim().to_owned();
+        let importing = self.checks.contains("identity.useBackup");
         let blob = self.field_text(TextField::IdentityBackup);
         let passphrase = self.field_text(TextField::IdentityPassphrase);
-        let name = self.field_text(TextField::DisplayName).trim().to_owned();
         let Some(live) = self.live.as_mut() else { return };
-        if name.is_empty() {
-            live.identity_error = Some("Choose the display name new servers should see.".into());
+        if live.identity_busy {
+            return;
+        }
+        let length = name.chars().count();
+        let error = if !(4..=32).contains(&length) {
+            Some("Choose a username of 4 to 32 characters.")
+        } else if importing && blob.is_empty() {
+            Some("Choose an identity backup.")
+        } else if importing && passphrase.chars().count() < 12 {
+            Some("The backup passphrase has at least 12 characters.")
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            live.identity_error = Some(error.into());
             cx.notify();
             return;
         }
@@ -79,8 +125,15 @@ impl KoreroApp {
         live.identity_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // 600,000 PBKDF2 rounds: keep them off the UI thread.
-            let result = run(async move { korero_client::Identity::import(&blob, &passphrase) }).await;
+            // Restoring runs 600,000 PBKDF2 rounds: keep them off the UI thread.
+            let result = run(async move {
+                if importing {
+                    korero_client::Identity::import(&blob, &passphrase)
+                } else {
+                    Ok(korero_client::Identity::generate())
+                }
+            })
+            .await;
             let _ = this.update(cx, |app, cx| {
                 let live = app.live_mut();
                 live.identity_busy = false;
@@ -88,6 +141,7 @@ impl KoreroApp {
                     Ok(identity) => {
                         live.identity = Some(identity);
                         live.profile.username = name;
+                        live.backup_name = None;
                         live.identity_error = live.save_profile().err();
                         app.form.remove(&TextField::IdentityBackup);
                         app.form.remove(&TextField::IdentityPassphrase);

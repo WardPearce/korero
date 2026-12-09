@@ -99,6 +99,9 @@ pub enum TextField {
     SetupToken,
     ServerPassword,
     InvitationCode,
+    AccountProvider,
+    AccountUsername,
+    AccountPassword,
     DisplayName,
     IdentityBackup,
     IdentityPassphrase,
@@ -114,7 +117,7 @@ impl TextField {
 
     /// Shown as dots.
     pub fn is_secret(self) -> bool {
-        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::IdentityPassphrase | TextField::ChannelPassword)
+        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::AccountPassword | TextField::IdentityPassphrase | TextField::ChannelPassword)
     }
 
     pub fn max_len(self) -> usize {
@@ -123,7 +126,8 @@ impl TextField {
             TextField::ThemeColor(_) => 7,
             TextField::IdentityBackup => 1024,
             TextField::ServerAddress => 512,
-            TextField::DisplayName => 64,
+            TextField::AccountUsername | TextField::DisplayName => 32,
+            TextField::AccountPassword => 256,
             TextField::AfkMessage => 120,
             _ => 128,
         }
@@ -212,6 +216,8 @@ pub struct KoreroApp {
     pub live: Option<crate::state::Live>,
     /// Text typed into form fields.
     pub form: HashMap<TextField, String>,
+    /// Secret fields whose text is shown, toggled by their eye button (`PasswordField`).
+    pub revealed: HashSet<TextField>,
 }
 
 impl KoreroApp {
@@ -272,7 +278,9 @@ impl KoreroApp {
             messages: data::messages(),
             direct_messages: data::direct_messages(),
             live: None,
-            form: HashMap::new(),
+            // `defaultAccountProvider` in the web client.
+            form: HashMap::from([(TextField::AccountProvider, "account.korero.chat".to_owned())]),
+            revealed: HashSet::new(),
         };
         if !demo {
             let live = crate::state::Live::load();
@@ -469,9 +477,8 @@ impl KoreroApp {
                 }
             }
             TextField::AfkMessage => self.save_afk_message(cx),
-            TextField::DisplayName if self.form.get(&TextField::IdentityBackup).is_some_and(|b| !b.is_empty()) => self.import_local_identity(cx),
-            TextField::DisplayName => self.create_local_identity(cx),
-            TextField::IdentityBackup | TextField::IdentityPassphrase => self.import_local_identity(cx),
+            TextField::DisplayName | TextField::IdentityBackup | TextField::IdentityPassphrase => self.submit_local_identity(cx),
+            TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword => self.hosted_unavailable(cx),
             _ => {}
         }
     }
@@ -479,7 +486,7 @@ impl KoreroApp {
     /// A text input bound to a form field: click to type, dots for secrets.
     pub fn form_input(&self, field: TextField, id: impl Into<gpui::ElementId>, placeholder: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let value = self.form.get(&field).map(String::as_str).unwrap_or("");
-        let shown = if field.is_secret() { "•".repeat(value.chars().count()) } else { value.to_owned() };
+        let shown = if field.is_secret() && !self.revealed.contains(&field) { "•".repeat(value.chars().count()) } else { value.to_owned() };
         ui::text_input(id, &shown, placeholder, self.active_field == Some(field)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
@@ -489,6 +496,24 @@ impl KoreroApp {
                 cx.notify();
             }),
         )
+    }
+
+    /// `PasswordField`: the input with a separate show/hide button beside it.
+    pub fn form_password(&self, field: TextField, id: &'static str, cx: &mut Context<Self>) -> Div {
+        let visible = self.revealed.contains(&field);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(self.form_input(field, id, "", cx).flex_1())
+            .child(ui::icon_button(ElementId::Name(format!("{id}-reveal").into()), if visible { "eye-off" } else { "eye" }).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if !this.revealed.remove(&field) {
+                        this.revealed.insert(field);
+                    }
+                    cx.notify();
+                },
+            )))
     }
 
     pub fn channel(&self, id: usize) -> &Channel {
