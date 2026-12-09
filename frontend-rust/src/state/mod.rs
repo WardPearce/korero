@@ -7,6 +7,7 @@
 pub mod live;
 pub mod runtime;
 pub mod store;
+pub mod voice;
 
 use std::collections::HashMap;
 
@@ -31,11 +32,14 @@ pub struct LiveServer {
     pub error: Option<String>,
     /// Polls the session's events; dropping it stops updates.
     pub events: Option<Task<()>>,
+    /// Audio for this session's voice channel.
+    pub voice: Option<std::sync::Arc<voice::Voice>>,
+    pub voice_status: Option<voice::VoiceStatus>,
 }
 
 impl LiveServer {
     pub fn new(saved: SavedServer, remembered: bool) -> Self {
-        LiveServer { saved, remembered, session: None, view: None, error: None, events: None }
+        LiveServer { saved, remembered, session: None, view: None, error: None, events: None, voice: None, voice_status: None }
     }
 
     pub fn snapshot(&self) -> Option<&Snapshot> {

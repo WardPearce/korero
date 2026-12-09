@@ -108,7 +108,7 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | done (signalling only, no audio) |
 | 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | done (Linux x64) |
 | 6 | Rust voice manager (send/receive, permissions, recovery) | done |
-| 7 | Voice in GPUI (toolbar, speaking, device selection) | planned |
+| 7 | Voice in GPUI (toolbar, speaking, device selection) | done except device selection and the level meter, which still show sample data |
 | 8 | Reliability, shutdown, README | planned |
 
 ## Testing
@@ -133,3 +133,10 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   channel tree, joining and leaving voice, mute and deafen round-tripping through the server,
   reconnecting after the server restarts (channel, mute and deafen restored), resuming the saved
   session on relaunch, and a clean exit.
+- Voice in the GPUI client was checked off-screen: two instances on an Xvfb display (lavapipe
+  Vulkan, `KORERO_GPUI_AUDIO=synthetic`) against a local backend. Both joined the Lobby and
+  showed "Transmitting" with their own speaking ring. The other member's ring follows the
+  server's `channel.voiceActivity`. Muting one client cleared its ring on the other and showed the
+  muted icon there. Leaving updated both. The synthetic 440 Hz tone is steady, so noise
+  suppression removes it and the server stops reporting speech. Turn noise suppression off in
+  Audio settings to see the remote ring; the change applies to the running call.
