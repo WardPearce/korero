@@ -17,7 +17,7 @@ use cxx::{SharedPtr, UniquePtr};
 use futures::channel::oneshot;
 use serde_json::Value;
 
-pub use ffi::bridge::{AudioSettings, DeviceInfo};
+pub use ffi::bridge::{AudioSettings, DeviceInfo, TransmitConfig, TransmitMode, TransmitState};
 use ffi::bridge::{Engine, Responder};
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -39,6 +39,29 @@ impl From<cxx::Exception> for MediaError {
 impl Default for AudioSettings {
     fn default() -> Self {
         AudioSettings { echo_cancellation: true, noise_suppression: true, auto_gain_control: true, high_pass_filter: true }
+    }
+}
+
+impl Default for TransmitConfig {
+    /// The web client's defaults (`defaultAudio`).
+    fn default() -> Self {
+        TransmitConfig {
+            mode: TransmitMode::Automatic,
+            input_level: 1.0,
+            activity_threshold: 0.08,
+            activity_hold_ms: 250,
+            noise_gate: false,
+            gate_threshold_db: -45.0,
+            gate_attenuation_db: 30.0,
+            gate_hold_ms: 150,
+        }
+    }
+}
+
+impl TransmitConfig {
+    /// Sends the microphone as it is, for tests.
+    pub fn open() -> Self {
+        TransmitConfig { mode: TransmitMode::Open, ..TransmitConfig::default() }
     }
 }
 
@@ -311,6 +334,21 @@ impl MediaEngine {
         Ok(self.call(move |engine| engine.select_audio_device(input, index)).await??)
     }
 
+    /// Sets the microphone's input level, input mode and noise gate. Applies to the next frame.
+    pub async fn set_transmit_config(&self, config: TransmitConfig) -> Result<()> {
+        self.call(move |engine| engine.as_ref().set_transmit_config(&config)).await
+    }
+
+    /// Presses or releases the talk key, for push-to-talk and toggle-to-talk.
+    pub async fn set_talking(&self, talking: bool) -> Result<()> {
+        self.call(move |engine| engine.as_ref().set_talking(talking)).await
+    }
+
+    /// Whether the microphone is open and speaking, and its raw peak since the last call.
+    pub async fn take_transmit_state(&self) -> Result<TransmitState> {
+        self.call(|engine| engine.as_ref().take_transmit_state()).await
+    }
+
     /// Peak microphone and playback levels (0 to 1) since the last call.
     pub async fn take_levels(&self) -> Result<(f32, f32)> {
         self.call(|engine| (engine.as_ref().take_input_level(), engine.as_ref().take_output_level())).await
@@ -327,6 +365,50 @@ impl Drop for MediaEngine {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// The audio devices, without a running engine. Opens the audio layer briefly, so call it off the
+/// UI thread. On Linux and macOS the first entry is the system default.
+pub fn audio_devices(backend: AudioBackend, input: bool) -> Vec<DeviceInfo> {
+    ffi::bridge::list_audio_devices(backend == AudioBackend::Synthetic, input)
+}
+
+/// Finds a device by name in a list from [`audio_devices`]. `None`, or a name that's gone,
+/// means the system default.
+pub fn device_index(devices: &[DeviceInfo], name: Option<&str>) -> Option<usize> {
+    name.and_then(|name| devices.iter().position(|d| d.name == name))
+}
+
+/// "Listen to microphone": plays the microphone back through the input level, input mode and
+/// noise gate a call would use. Opens its own audio device; dropping it closes the device.
+pub struct Monitor {
+    inner: UniquePtr<ffi::bridge::Monitor>,
+}
+
+impl Monitor {
+    /// Starts the preview on the named devices (`None` for the default). Blocks while the audio
+    /// device opens, so call it off the UI thread.
+    pub fn start(backend: AudioBackend, config: TransmitConfig, input: Option<&str>, output: Option<&str>) -> Result<Monitor> {
+        let synthetic = backend == AudioBackend::Synthetic;
+        let index = |is_input: bool, name: Option<&str>| match name {
+            Some(_) => device_index(&ffi::bridge::list_audio_devices(synthetic, is_input), name).map_or(-1, |i| i as i32),
+            None => -1,
+        };
+        let inner = ffi::bridge::new_monitor(synthetic, &config, index(true, input), index(false, output))?;
+        Ok(Monitor { inner })
+    }
+
+    pub fn set_transmit_config(&self, config: TransmitConfig) {
+        self.inner.set_transmit_config(&config);
+    }
+
+    pub fn set_talking(&self, talking: bool) {
+        self.inner.set_talking(talking);
+    }
+
+    pub fn take_transmit_state(&self) -> TransmitState {
+        self.inner.take_transmit_state()
     }
 }
 
@@ -351,5 +433,64 @@ mod tests {
         let error = futures::executor::block_on(engine.produce_audio(AudioSettings::default(), 64_000)).unwrap_err();
         assert_eq!(error, MediaError::Engine("No send transport.".into()));
         drop(engine);
+    }
+
+    #[test]
+    fn lists_devices_without_an_engine() {
+        let inputs = audio_devices(AudioBackend::Synthetic, true);
+        assert_eq!(inputs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Synthetic tone"]);
+        assert_eq!(device_index(&inputs, Some("Synthetic tone")), Some(0));
+        assert_eq!(device_index(&inputs, Some("Gone")), None);
+    }
+
+    /// Waits for the monitor's gate, polling its state.
+    fn watch(monitor: &Monitor, millis: u64) -> TransmitState {
+        let mut seen = TransmitState::default();
+        for _ in 0..millis / 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let state = monitor.take_transmit_state();
+            seen.level = seen.level.max(state.level);
+            seen.speaking = state.speaking;
+            seen.open = state.open;
+        }
+        seen
+    }
+
+    #[test]
+    fn monitor_follows_the_input_mode() {
+        // The synthetic microphone is a steady 440 Hz tone with a peak of 0.3.
+        let monitor = Monitor::start(AudioBackend::Synthetic, TransmitConfig::open(), None, None).unwrap();
+        let state = watch(&monitor, 300);
+        assert!((state.level - 0.3).abs() < 0.02, "{state:?}");
+        assert!(state.open && state.speaking, "{state:?}");
+
+        // Push-to-talk stays closed until the key is held.
+        monitor.set_transmit_config(TransmitConfig { mode: TransmitMode::PushToTalk, ..TransmitConfig::default() });
+        let state = watch(&monitor, 400);
+        assert!(!state.open && !state.speaking, "{state:?}");
+        assert!(state.level > 0.2, "the meter shows the raw microphone: {state:?}");
+        monitor.set_talking(true);
+        let state = watch(&monitor, 300);
+        assert!(state.open && state.speaking, "{state:?}");
+        monitor.set_talking(false);
+
+        // Voice activity opens above its threshold and stays shut below it.
+        let activity = |threshold: f32| TransmitConfig { mode: TransmitMode::Activity, activity_threshold: threshold, activity_hold_ms: 0, ..TransmitConfig::default() };
+        monitor.set_transmit_config(activity(0.2));
+        assert!(watch(&monitor, 300).open);
+        monitor.set_transmit_config(activity(0.5));
+        let state = watch(&monitor, 400);
+        assert!(!state.open && !state.speaking, "{state:?}");
+
+        // The input level scales the signal before the threshold: 0.3 at 50% is under 0.2.
+        monitor.set_transmit_config(TransmitConfig { input_level: 0.5, ..activity(0.2) });
+        assert!(!watch(&monitor, 400).open);
+
+        // Automatic mode opens for sound well above the background. The tone is too loud to count
+        // as background, so it stays open.
+        monitor.set_transmit_config(TransmitConfig::default());
+        let state = watch(&monitor, 600);
+        assert!(state.open && state.speaking, "{state:?}");
+        drop(monitor);
     }
 }

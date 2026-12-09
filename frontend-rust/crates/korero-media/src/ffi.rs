@@ -17,6 +17,45 @@ pub(crate) mod bridge {
         id: String,
     }
 
+    /// When the microphone transmits (`AudioPreferences.transmitMode` in the web client).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[repr(u8)]
+    enum TransmitMode {
+        /// Opens above an estimate of the background noise.
+        Automatic,
+        Open,
+        /// Opens above `activity_threshold`.
+        Activity,
+        PushToTalk,
+        ToggleToTalk,
+    }
+
+    /// The microphone's input level, input mode and noise gate.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct TransmitConfig {
+        mode: TransmitMode,
+        /// Gain applied to the microphone, 0..1.
+        input_level: f32,
+        /// Peak level that opens `Activity` mode, 0..1.
+        activity_threshold: f32,
+        /// How long `Automatic` and `Activity` stay open after the level drops.
+        activity_hold_ms: u32,
+        noise_gate: bool,
+        gate_threshold_db: f32,
+        gate_attenuation_db: f32,
+        gate_hold_ms: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct TransmitState {
+        /// The transmitted audio is above the server's speaking threshold (-55 dBFS).
+        speaking: bool,
+        /// The input mode lets the microphone through.
+        open: bool,
+        /// Peak of the raw microphone since the last read, 0..1.
+        level: f32,
+    }
+
     extern "Rust" {
         type Callbacks;
         fn connect(self: &Callbacks, request: u64, transport_id: &str, dtls_parameters: &str);
@@ -51,8 +90,18 @@ pub(crate) mod bridge {
 
         fn audio_devices(self: &Engine, input: bool) -> Vec<DeviceInfo>;
         fn select_audio_device(self: Pin<&mut Engine>, input: bool, index: i32) -> Result<()>;
+        fn set_transmit_config(self: &Engine, config: &TransmitConfig);
+        fn set_talking(self: &Engine, talking: bool);
+        fn take_transmit_state(self: &Engine) -> TransmitState;
         fn take_input_level(self: &Engine) -> f32;
         fn take_output_level(self: &Engine) -> f32;
+
+        type Monitor;
+        fn new_monitor(synthetic: bool, config: &TransmitConfig, input: i32, output: i32) -> Result<UniquePtr<Monitor>>;
+        fn set_transmit_config(self: &Monitor, config: &TransmitConfig);
+        fn set_talking(self: &Monitor, talking: bool);
+        fn take_transmit_state(self: &Monitor) -> TransmitState;
+        fn list_audio_devices(synthetic: bool, input: bool) -> Vec<DeviceInfo>;
 
         fn resolve_connect(self: &Responder, request: u64, error: &str);
         fn resolve_produce(self: &Responder, request: u64, producer_id: &str, error: &str);
@@ -63,5 +112,9 @@ pub(crate) mod bridge {
 // SAFETY: Responder guards its state with a mutex and is built to be answered from any thread.
 unsafe impl Send for bridge::Responder {}
 unsafe impl Sync for bridge::Responder {}
+// SAFETY: Monitor's methods only touch the gate (a mutex and atomics); its audio runs on its own
+// threads, and construction and destruction block on its worker thread from any caller.
+unsafe impl Send for bridge::Monitor {}
+unsafe impl Sync for bridge::Monitor {}
 
 pub(crate) use crate::Callbacks;
