@@ -107,6 +107,8 @@ pub struct Live {
     /// Set while the local identity dialog works.
     pub identity_busy: bool,
     pub identity_error: Option<String>,
+    /// File name of the identity backup chosen in the local identity dialog.
+    pub backup_name: Option<String>,
 }
 
 impl Live {
@@ -118,7 +120,7 @@ impl Live {
             Err(error) => (None, Some(error)),
         };
         let servers = profile.servers.iter().cloned().map(|saved| LiveServer::new(saved, true)).collect();
-        Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error }
+        Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error, backup_name: None }
     }
 
     pub fn index_of(&self, origin: &korero_client::Origin) -> Option<usize> {
