@@ -455,7 +455,9 @@ impl KoreroApp {
             .border_b_1()
             .border_color(border())
             .child(split(mic, "voice-mic-menu"))
-            .when(!self.muted && !self.deafened && self.transmitting(), |this| {
+            // As in the web client's `VoiceToolbar`, this shows while the talk shortcut is engaged
+            // (push-to-talk or toggle-to-talk), not whenever the microphone hears speech.
+            .when(self.audio_ui.talking, |this| {
                 this.child(div().text_size(text_caption()).font_weight(FontWeight::MEDIUM).text_color(success()).child("Transmitting"))
             })
             .child(split(deafen, "voice-deafen-menu"))
