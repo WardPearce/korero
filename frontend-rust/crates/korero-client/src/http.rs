@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::origin::Origin;
-use crate::protocol::{AccountSession, Capabilities, ConnectionTicket, Credentials, ServerInfo};
+use crate::protocol::{Account, AccountSession, Capabilities, ConnectionTicket, Credentials, ServerInfo};
 use crate::trust::{client_config, Trust};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -110,6 +110,12 @@ impl ServerHttp {
     pub async fn logout(&self, token: &str) -> Result<()> {
         let _: Value = self.request(Method::POST, "/api/v1/auth/logout", None::<&()>, Some(token)).await?;
         Ok(())
+    }
+
+    /// Renames the signed-in account on this server. The server trims surrounding whitespace.
+    pub async fn update_account(&self, token: &str, display_name: &str) -> Result<Account> {
+        let body = serde_json::json!({ "displayName": display_name });
+        self.request(Method::PATCH, "/api/v1/account", Some(&body), Some(token)).await
     }
 
     pub async fn sessions(&self, token: &str) -> Result<Vec<AccountSession>> {

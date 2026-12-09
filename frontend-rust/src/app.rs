@@ -79,6 +79,8 @@ pub enum Modal {
     DeleteTheme,
     /// Create or import the local identity used to sign in to servers.
     LocalIdentity,
+    /// Confirm revoking a session on the Account page.
+    RevokeSession,
 }
 
 /// Which built-in themes the gallery shows.
@@ -107,6 +109,8 @@ pub enum TextField {
     IdentityPassphrase,
     ChannelPassword,
     AfkMessage,
+    /// The display name on the Account page.
+    ProfileName,
 }
 
 impl TextField {
@@ -129,6 +133,7 @@ impl TextField {
             TextField::AccountUsername | TextField::DisplayName => 32,
             TextField::AccountPassword => 256,
             TextField::AfkMessage => 120,
+            TextField::ProfileName => 80,
             _ => 128,
         }
     }
@@ -540,6 +545,7 @@ impl KoreroApp {
             TextField::AfkMessage => self.save_afk_message(cx),
             TextField::DisplayName | TextField::IdentityBackup | TextField::IdentityPassphrase => self.submit_local_identity(cx),
             TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword => self.hosted_unavailable(cx),
+            TextField::ProfileName => self.save_display_name(cx),
             _ => {}
         }
     }
@@ -601,6 +607,11 @@ impl KoreroApp {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if self.modal == Some(Modal::RevokeSession) {
+            if let Some(live) = self.live.as_mut() {
+                live.account.revoke = None;
+            }
+        }
         self.modal = None;
         cx.notify();
     }

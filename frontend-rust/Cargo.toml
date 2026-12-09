@@ -13,6 +13,7 @@ resolver = "2"
 [dependencies]
 gpui = "0.2.2"
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
 korero-client = { path = "crates/korero-client" }
 korero-voice = { path = "crates/korero-voice", optional = true }

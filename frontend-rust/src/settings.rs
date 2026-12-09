@@ -100,7 +100,7 @@ impl KoreroApp {
             SettingsPage::Chat => self.chat_page(cx).into_any_element(),
             SettingsPage::Audio => self.audio_page(cx).into_any_element(),
             SettingsPage::Shortcuts => shortcuts_page().into_any_element(),
-            SettingsPage::Account => self.account_page(cx).into_any_element(),
+            SettingsPage::Account => self.account_page(cx),
             SettingsPage::Identity => identity_page().into_any_element(),
             SettingsPage::Notifications => self.notifications_page(cx).into_any_element(),
             SettingsPage::Speech => self.speech_page(cx).into_any_element(),
@@ -171,7 +171,7 @@ impl KoreroApp {
                                     .child(
                                         div()
                                             .flex()
-                                            .items_baseline()
+                                            .items_center()
                                             .gap(px(8.))
                                             .child(div().font_weight(FontWeight::BOLD).child("Aroha Ngata"))
                                             .when(self.checks.contains("chat.timestamps"), |this| {
@@ -290,7 +290,123 @@ impl KoreroApp {
         )
     }
 
-    fn account_page(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
+    /// The Account page. Live mode shows the focused server's profile and sessions; demo mode
+    /// keeps the sample page.
+    fn account_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.live.is_none() {
+            return self.demo_account_page().into_any_element();
+        }
+        self.sync_account_page(cx);
+        let Some(display_name) = self.focused_snapshot().map(|s| s.account.display_name.clone()) else {
+            return settings_pane(
+                "user-round",
+                "Account",
+                None,
+                vec![ui::notice(None, "Connect to a voice server to manage your profile and sessions there.").into_any_element()],
+            )
+            .into_any_element();
+        };
+        let page = &self.live.as_ref().unwrap().account;
+        let server = self.server_name();
+        let draft = self.field_text(crate::app::TextField::ProfileName);
+        let can_save = !page.saving && !draft.trim().is_empty() && draft.trim() != display_name;
+
+        let profile = ui::card()
+            .child(ui::settings_row(
+                ui::heading("Server profile", server.clone()),
+                ui::button_with("disconnect", Variant::Outline, Some("arrow-down-left"), "Disconnect").on_click(cx.listener(|this, _, _, cx| {
+                    let index = this.focused_server;
+                    this.disconnect_server(index, cx);
+                })),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w(px(240.)).child(ui::field(
+                        "Display name",
+                        self.form_input(crate::app::TextField::ProfileName, "profile-name", "", cx),
+                    )))
+                    .child(
+                        ui::button("save-name", Variant::Default, Size::Default)
+                            .when(!can_save, |this| this.opacity(0.5))
+                            .child(if page.saving { "Saving…" } else { "Save name" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if can_save {
+                                    this.save_display_name(cx);
+                                }
+                            })),
+                    ),
+            )
+            .when_some(page.status.clone(), |this, status| this.child(ui::form_status(status)))
+            .when_some(page.error.clone(), |this, error| this.child(ui::form_error(error)));
+
+        let busy = page.loading || page.revoke.is_some();
+        let mut sessions = ui::card().child(ui::settings_row(
+            ui::heading("Server sessions", server),
+            ui::button("sessions-refresh", Variant::Outline, Size::Default)
+                .when(busy, |this| this.opacity(0.5))
+                .child("Refresh")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !busy {
+                        this.load_sessions(cx);
+                    }
+                })),
+        ));
+        if page.loading {
+            sessions = sessions.child(ui::hint_text("Loading sessions…"));
+        } else if let Some(error) = page.load_error.clone() {
+            sessions = sessions.child(ui::form_error(error));
+        } else if page.sessions.is_empty() {
+            sessions = sessions.child(ui::hint_text("No active sessions."));
+        } else {
+            sessions = sessions.children(page.sessions.iter().enumerate().map(|(index, session)| {
+                let target = session.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(border())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(2.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(12.))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(session.device_name.clone()))
+                                    .when(session.current, |this| this.child(ui::hint_text("Current session"))),
+                            )
+                            .child(ui::hint_text(format!("Last active {}", crate::state::account::format_time(session.last_active))))
+                            .child(ui::hint_text(format!("Signed in {}", crate::state::account::format_time(session.created_at)))),
+                    )
+                    .child(
+                        ui::button(("revoke", index), Variant::Outline, Size::Default)
+                            .flex_none()
+                            .child("Revoke")
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose_revoke(Some(target.clone()), cx))),
+                    )
+            }));
+        }
+        if page.revoked {
+            sessions = sessions.child(ui::form_status("Session revoked."));
+        }
+
+        settings_pane("user-round", "Account", None, vec![profile.into_any_element(), sessions.into_any_element()]).into_any_element()
+    }
+
+    fn demo_account_page(&mut self) -> impl IntoElement {
         let sessions = [
             ("Korero.chat desktop · Linux", "Signed in 2 Dec · Current session", true),
             ("Firefox · Windows", "Signed in 18 Nov · Last active yesterday", false),

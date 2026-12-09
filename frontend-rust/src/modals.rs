@@ -103,6 +103,7 @@ impl KoreroApp {
                     .into_any_element(),
             ),
             Modal::LocalIdentity => self.local_identity_dialog(cx),
+            Modal::RevokeSession => self.revoke_session_dialog(cx),
             Modal::SafetyCode => (
                 Some("shield-check"),
                 "Compare safety codes".into(),
@@ -190,8 +191,56 @@ impl KoreroApp {
             // `dismissible={false}` in AccountSetup and LocalIdentitySetup.
             Modal::SignIn | Modal::LocalIdentity => false,
             Modal::Connect => !self.live.as_ref().is_some_and(|live| live.connect.busy),
+            Modal::RevokeSession => !self.live.as_ref().is_some_and(|live| live.account.revoking),
             _ => true,
         }
+    }
+
+    /// `ServerSessions.svelte`'s confirmation before revoking a session.
+    fn revoke_session_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let page = self.live.as_ref().map(|live| &live.account);
+        let target = page.and_then(|page| page.revoke.as_ref());
+        let server = self.server_name();
+        let description = match target {
+            Some(session) if session.current => format!("You’ll be disconnected from {server} on this device."),
+            Some(session) => format!(
+                "The {} session that signed in {} will be disconnected from {server}.",
+                session.device_name,
+                crate::state::account::format_time(session.created_at)
+            ),
+            None => String::new(),
+        };
+        let revoking = page.is_some_and(|page| page.revoking);
+        (
+            None,
+            "Revoke session?".into(),
+            Some(description),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .when_some(page.and_then(|page| page.revoke_error.clone()), |this, error| this.child(ui::form_error(error)))
+                .child(
+                    actions()
+                        .child(
+                            ui::button("revoke-cancel", Variant::Outline, Size::Default)
+                                .when(revoking, |this| this.opacity(0.5))
+                                .child("Cancel")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !revoking {
+                                        this.choose_revoke(None, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            ui::button("revoke-confirm", Variant::Destructive, Size::Default)
+                                .when(revoking, |this| this.opacity(0.5))
+                                .child(if revoking { "Revoking…" } else { "Revoke" })
+                                .on_click(cx.listener(|this, _, _, cx| this.revoke_session(cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// `ConnectServerModal.svelte`: address, certificate approval, then access details.
