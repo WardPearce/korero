@@ -204,6 +204,8 @@ pub struct KoreroApp {
 
     pub focus: FocusHandle,
     pub active_field: Option<TextField>,
+    /// The field whose whole text is selected (Ctrl+A). Typing or Backspace replaces it.
+    pub selected_all: Option<TextField>,
     pub dragging: Option<SliderKind>,
     pub slider_bounds: HashMap<SliderKind, Rc<Cell<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
@@ -267,6 +269,7 @@ impl KoreroApp {
             system_dark: is_dark_appearance(window.appearance()),
             focus: cx.focus_handle(),
             active_field: None,
+            selected_all: None,
             dragging: None,
             slider_bounds: HashMap::new(),
             // Re-render when the system switches between light and dark, for "Match device".
@@ -389,17 +392,67 @@ impl KoreroApp {
         cx.notify();
     }
 
-    /// Typing into the active text field: plain characters, Backspace, Enter, Escape, Tab and
-    /// paste. Enter submits the dialog the field belongs to.
+    /// The text of a field that takes keyboard input.
+    fn field_text_mut(&mut self, field: TextField) -> Option<&mut String> {
+        if field.is_form() {
+            return Some(self.form.entry(field).or_default());
+        }
+        let editor = self.theme_editor.as_mut()?;
+        match field {
+            TextField::ThemeName => Some(&mut editor.draft.name),
+            TextField::ThemeColor(index) => Some(&mut editor.hex[index]),
+            _ => None,
+        }
+    }
+
+    /// Whether `field` has its whole text selected.
+    pub fn is_selected_all(&self, field: TextField) -> bool {
+        self.selected_all == Some(field) && self.active_field == Some(field)
+    }
+
+    /// Typing into the active text field: plain characters, Backspace, Enter, Escape, Tab,
+    /// paste, and select all with copy and cut. Enter submits the dialog the field belongs to.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.active_field else { return };
         let keystroke = &event.keystroke;
-        let paste = keystroke.key == "v" && (keystroke.modifiers.control || keystroke.modifiers.platform);
+        let command = keystroke.modifiers.control || keystroke.modifiers.platform;
+        if command && matches!(keystroke.key.as_str(), "a" | "c" | "x") {
+            let selected = self.is_selected_all(field);
+            let text = self.field_text_mut(field).map(|text| text.clone()).unwrap_or_default();
+            match keystroke.key.as_str() {
+                "a" => self.selected_all = (!text.is_empty()).then_some(field),
+                // Secrets stay out of the clipboard, as in a browser's password field.
+                key if selected && !field.is_secret() => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    if key == "x" {
+                        self.replace_selection(field);
+                    }
+                }
+                _ => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let paste = keystroke.key == "v" && command;
         let pasted = if paste {
             cx.read_from_clipboard().and_then(|item| item.text()).map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
         } else {
             None
         };
+        if self.is_selected_all(field) {
+            let replaces = keystroke.key == "backspace" || pasted.is_some() || (keystroke.key_char.is_some() && !command);
+            if replaces {
+                self.replace_selection(field);
+                if keystroke.key == "backspace" {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            } else if !keystroke.modifiers.modified() {
+                self.selected_all = None;
+            }
+        }
         if field.is_form() {
             let text = self.form.entry(field).or_default();
             match keystroke.key.as_str() {
@@ -465,6 +518,14 @@ impl KoreroApp {
         cx.notify();
     }
 
+    /// Deletes the selected text: the whole field, since that's the only selection there is.
+    fn replace_selection(&mut self, field: TextField) {
+        self.selected_all = None;
+        if let Some(text) = self.field_text_mut(field) {
+            text.clear();
+        }
+    }
+
     /// Enter in a form field submits its dialog.
     fn submit_field(&mut self, field: TextField, cx: &mut Context<Self>) {
         match field {
@@ -487,10 +548,11 @@ impl KoreroApp {
     pub fn form_input(&self, field: TextField, id: impl Into<gpui::ElementId>, placeholder: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let value = self.form.get(&field).map(String::as_str).unwrap_or("");
         let shown = if field.is_secret() && !self.revealed.contains(&field) { "•".repeat(value.chars().count()) } else { value.to_owned() };
-        ui::text_input(id, &shown, placeholder, self.active_field == Some(field)).on_mouse_down(
+        ui::text_input(id, &shown, placeholder, self.active_field == Some(field), self.is_selected_all(field)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
                 this.active_field = Some(field);
+                this.selected_all = None;
                 window.focus(&this.focus);
                 cx.stop_propagation();
                 cx.notify();
