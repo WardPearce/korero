@@ -107,7 +107,10 @@ concurrently. The matching settings are `limits.websocket_requests_per_minute`,
 `limits.attachment_uploads_concurrent`. With persistence enabled, stored
 attachments are limited to 2 GiB per server and 256 MiB per sender by default
 (`limits.stored_attachment_bytes` and
-`limits.stored_attachment_bytes_per_account`). HTTP sign-in requests are limited
+`limits.stored_attachment_bytes_per_account`). Administrators can raise the
+per-file attachment limit as high as `limits.stored_attachment_bytes`. Files larger
+than `limits.attachment_download_bytes_per_minute` or the per-sender storage cannot
+be downloaded or stored, so raise those too. HTTP sign-in requests are limited
 to 60 per client IP per minute (`limits.auth_per_minute`). Server-wide, they are
 also capped at the largest of 240, eight times that value and four per allowed
 user (`server.max_users`). Addresses that have signed in, refreshed a session,

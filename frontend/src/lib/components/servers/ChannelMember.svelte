@@ -2,7 +2,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { Gamepad2, Hand, Megaphone, MonitorUp, HeadphoneOff, MicOff } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
-  import MemberMenu from "#lib/components/server/MemberMenu.svelte";
+  import MemberMenu from "#lib/components/servers/MemberMenu.svelte";
   import { displayedRole as displayedRoleId, roleName } from "#lib/roles";
   import type { Channel, Member } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";

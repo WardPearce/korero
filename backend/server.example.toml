@@ -142,6 +142,10 @@ ticket_seconds = 20
 refresh_retry_seconds = 10
 # Maximum active device sessions per account. A new sign-in revokes the oldest sessions as needed. Valid: 1-1000.
 max_sessions = 32
+# Proof-of-work a new identity must solve before it joins this server for the first time, as the largest
+# number of PBKDF2 attempts (5,000 iterations each) a challenge may need. Clients solve it automatically; the
+# default takes a second or two on a desktop and longer on phones. Valid: 0-1000000, where 0 turns it off.
+registration_work = 5000
 
 # ---------------------------------------------------------------------------
 # Resource and rate limits (integers). Per-minute limits are token buckets, enforced
@@ -193,7 +197,8 @@ attachment_download_bytes_per_minute = 134217728
 # Concurrent attachment uploads across the server. Valid: 1-256.
 attachment_uploads_concurrent = 32
 # Persistent attachment storage across the server. Valid: 33554432-1099511627776 bytes
-# (32 MiB-1 TiB). Applies only when messaging.persistence is true.
+# (32 MiB-1 TiB). Applies only when messaging.persistence is true. Also the largest
+# per-file attachment limit administrators can choose in server settings.
 stored_attachment_bytes = 2147483648
 # Persistent attachment storage per sender. Valid: 33554432-1099511627776 bytes
 # (32 MiB-1 TiB), and no more than stored_attachment_bytes.

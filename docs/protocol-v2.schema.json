@@ -6202,7 +6202,7 @@
         },
         "maxAttachmentMiB": {
           "minimum": 1,
-          "maximum": 32,
+          "maximum": 9007199254740991,
           "anyOf": [
             {
               "format": "integer",
@@ -6211,7 +6211,7 @@
             },
             {
               "minimum": 1,
-              "maximum": 32,
+              "maximum": 9007199254740991,
               "type": "integer"
             }
           ]
@@ -6461,7 +6461,6 @@
               },
               "data": {
                 "minLength": 4,
-                "maxLength": 44739244,
                 "pattern": "^[A-Za-z0-9+/]+={0,2}$",
                 "type": "string"
               }
@@ -6526,7 +6525,6 @@
             "properties": {
               "data": {
                 "minLength": 4,
-                "maxLength": 44739280,
                 "pattern": "^[A-Za-z0-9+/]+={0,2}$",
                 "type": "string"
               }

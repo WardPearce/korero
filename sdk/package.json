@@ -1,6 +1,6 @@
 {
   "name": "korero-chat",
-  "version": "0.1.28",
+  "version": "0.1.32",
   "description": "TypeScript client for the Korero.chat v2 protocol",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -25,10 +25,11 @@
     "prepack": "npm run build && node -e \"require('node:fs').copyFileSync('../LICENSE', 'dist/LICENSE')\""
   },
   "dependencies": {
-    "@noble/curves": "2.4.0"
+    "@noble/curves": "2.4.0",
+    "altcha-lib": "2.10.0"
   },
   "devDependencies": {
-    "typescript": "6.0.3"
+    "typescript": "7.0.2"
   },
   "repository": {
     "type": "git",

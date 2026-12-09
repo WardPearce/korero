@@ -190,7 +190,7 @@ frontend over HTTPS or localhost and add its origin to `server.origins`.
 
 # Share and chat
 
-- **Files:** attach up to 10 files per message, each up to 4 MiB by default; admins can set 1 to 32 MiB in **Server settings → Overview**.
+- **Files:** attach up to 10 files per message, each up to 4 MiB by default; admins can raise this in **Server settings → Overview** up to the server's attachment storage pool (`limits.stored_attachment_bytes`, 2 GiB by default).
 - **Direct messages:** compare safety codes with your contact before reading or sending. Without persistence, the server deletes each message once delivered, or after `messaging.offline_delivery_hours`.
 - **Screenshare and camera:** choose **Screenshare** or **Turn on camera**, adjust quality and start when ready. Available sources depend on your browser and OS.
   On Windows 11 and Linux desktop, choose **Selected applications** under **Screen share audio** to include individual apps and set the volume viewers hear for each. Start playback in each app so it appears in the list. Linux requires `pactl` and `parec` (in `pulseaudio-utils` on Debian and Fedora), plus PulseAudio or PipeWire’s PulseAudio service.

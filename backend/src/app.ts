@@ -26,7 +26,7 @@ export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAcco
   const app = new Elysia({
     name: "voice-api",
     normalize: false,
-    serve: { maxRequestBodySize: attachmentBodyLimit(maxSupportedAttachmentMiB * bytesPerMiB), idleTimeout: 30 },
+    serve: { maxRequestBodySize: attachmentBodyLimit(maxSupportedAttachmentMiB(config.limits.stored_attachment_bytes) * bytesPerMiB), idleTimeout: 30 },
     websocket: { maxPayloadLength: config.limits.websocket_bytes,
       idleTimeout: 60, backpressureLimit: 262144, closeOnBackpressureLimit: true, perMessageDeflate: false },
   });

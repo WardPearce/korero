@@ -125,12 +125,12 @@
     "shortcuts": {
       "pageTitle": "Shortcuts · Korero.chat",
       "title": "Shortcuts",
-      "hint": "Select a shortcut button, then press a letter, number, function key, or Space. You can include modifiers. Press Escape to cancel.",
+      "hint": "Select a shortcut button, then press a key such as a letter, number, punctuation, numpad, function key, Caps Lock, or Space. You can include modifiers. Press Escape to cancel.",
       "loading": "Loading shortcuts…",
       "transmission": "Transmission",
       "talkModeBefore": "Select Push-to-talk or Toggle-to-talk in",
       "talkModeAfter": "to use this binding.",
-      "focusedOnly": "Works only while Korero.chat is focused. Add Ctrl, Alt or Super, or use a function key, to use it in other apps.",
+      "focusedOnly": "Works only while Korero.chat is focused. Add Ctrl, Alt or Super, or use a function key, Caps Lock, Scroll Lock or Insert, to use it in other apps.",
       "globalHint": "These shortcuts work while you’re in a voice channel, even when other apps are focused.",
       "voiceHint": "These shortcuts work while Korero.chat is focused and you’re in a voice channel.",
       "clear": "Clear {{action}} shortcut"
@@ -1037,6 +1037,7 @@
     "serverPassword": "Server password",
     "invitationCode": "Invitation code",
     "connecting": "Connecting…",
+    "verifying": "Running security check…",
     "setUpServer": "Set up server",
     "connect": "Connect",
     "address": "Server address or invitation link",

@@ -6,8 +6,8 @@
   import IconButton from "#lib/components/IconButton.svelte";
   import Modal from "#lib/components/Modal.svelte";
   import PaneDivider from "#lib/components/PaneDivider.svelte";
-  import ChannelForm from "#lib/components/server/ChannelForm.svelte";
-  import ChannelPane from "#lib/components/server/ChannelPane.svelte";
+  import ChannelForm from "#lib/components/servers/ChannelForm.svelte";
+  import ChannelPane from "#lib/components/servers/ChannelPane.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import type { Channel } from "#lib/connection/client";

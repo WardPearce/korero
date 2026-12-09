@@ -35,6 +35,8 @@
   }
 </script>
 
+<!-- A focusable separator with a value is an ARIA widget, which Svelte's a11y rules do not recognise. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="pane-divider" role="separator" tabindex="0" aria-label={label} aria-controls={controls}
   aria-orientation="vertical" aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
   onkeydown={key} onpointerdown={start} onpointermove={move} onlostpointercapture={finish}></div>

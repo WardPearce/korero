@@ -47,7 +47,7 @@ function readPreference(): LocalePreference {
 export const localePreference = writable<LocalePreference>(readPreference());
 export const locale = writable<LocaleCode>(defaultLocale);
 /** Reactive translator: use `$_("key")` in components so text updates when the language changes. */
-export const _ = writable((key: string, options?: TOptions) => i18next.t(key, options));
+export const _ = writable((key: string, options?: TOptions) => i18next.t(key, options ?? {}));
 
 /** Non-reactive translator for code that runs outside components, such as error messages. */
 export function t(key: string, options?: TOptions): string {
@@ -75,7 +75,7 @@ async function applyLocale(code: LocaleCode) {
   } else dayjs.locale("en");
   if (browser) document.documentElement.lang = code;
   locale.set(code);
-  _.set((key, options) => i18next.t(key, options));
+  _.set((key, options) => i18next.t(key, options ?? {}));
 }
 
 let started: Promise<void> | undefined;

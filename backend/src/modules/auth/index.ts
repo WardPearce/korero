@@ -5,6 +5,7 @@ import { audit, DEFAULT_ROLE_KEY, INITIAL_ROLE, isBaseRole, roleIds, type Querie
 import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions, invitations, profilePictures, refreshHistory, sessions, settings, setup } from "../../database/schema";
 import { Credentials, equalDigest, randomToken } from "../../security/credentials";
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
+import { RegistrationWork } from "../../security/registration-work";
 import { PasswordWork } from "../../security/work";
 import { activeAt, findSession, getAccount, hasOwner, isBanned, sessionColumns, type Account, type Session } from "./accounts";
 import { IdentityChallenges, type AuthClient, type IdentityChallenge } from "./identity-challenges";
@@ -55,9 +56,12 @@ export class Auth {
   onAccountChanged: (accountId: string) => void = () => {};
   onAccountCreated: () => void = () => {};
   readonly invitations: Invitations;
+  /** Proof-of-work that registration requires, see `authentication.registration_work`. */
+  readonly registrationWork: RegistrationWork;
 
   constructor(private readonly db: Store, private readonly credentials: Credentials, private readonly config: Config) {
     this.invitations = new Invitations(db, credentials, config);
+    this.registrationWork = new RegistrationWork(config.authentication.registration_work);
     this.refreshRate = new RateLimit(Math.max(4, config.limits.auth_per_minute));
     this.ticketRate = new RateLimit(Math.max(config.limits.connections_per_account, config.limits.auth_per_minute));
     this.profileUpdateRate = new RateLimit(config.limits.profile_updates_per_minute);

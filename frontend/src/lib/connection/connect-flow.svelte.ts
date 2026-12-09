@@ -39,6 +39,8 @@ export interface ConnectFlowHost {
 export class ConnectFlow {
   open = $state(false);
   busy = $state(false);
+  /** Whether registration is solving the server's proof-of-work check. */
+  verifying = $state(false);
   error = $state("");
   /** The saved server being reconnected, so the rail can show it connecting. */
   bookmarkOrigin = $state("");
@@ -156,7 +158,7 @@ export class ConnectFlow {
 
   private async loadServer(contact: CertificateContact, fingerprint: string | null, rememberTrust = false) {
     const origin = await trustServer(contact.origin, fingerprint);
-    if (!desktopApp()) await browserSessions.select(origin);
+    await browserSessions.select(origin);
     if (rememberTrust) await preferences.trust.put({ origin, fingerprint: contact.fingerprint });
     await this.discoverServerInfo(origin);
   }
@@ -237,7 +239,9 @@ export class ConnectFlow {
     const result = await authenticateIdentity(target.origin, target.info.serverId, deviceName,
       bootstrap
         ? { operation: "bootstrap", displayName, token: this.setupToken.trim(), password }
-        : { operation: "register", displayName, invitation: code || undefined, password });
+        : { operation: "register", displayName, invitation: code || undefined, password },
+      (state) => { this.verifying = state === "solving"; })
+      .finally(() => { this.verifying = false; });
     if (bootstrap && result.status === 404) {
       // A recovery token that expired or was already used must not fall through to joining as a member.
       if (target.info.ownerRecovery) {

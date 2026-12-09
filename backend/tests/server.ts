@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkServerIdentity } from "node:tls";
 import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
+import { solveChallenge, type Challenge } from "altcha-lib";
+import { deriveKey } from "altcha-lib/algorithms/pbkdf2";
 import { endpoint } from "../src/config";
 import { fingerprint } from "../src/security/tls";
 import { roleIds } from "../src/database";
@@ -84,7 +86,9 @@ async function startFixture(options: FixtureOptions) {
   const defaultEnv = { ...process.env, VOICE_DATA_DIR: directory, VOICE_SERVER_HOST: options.host ?? "::",
     VOICE_SERVER_PORT: String(port), VOICE_MEDIA_PORT: String(mediaPort),
     VOICE_MEDIA_LISTEN_IPS: JSON.stringify([ip]), VOICE_SERVER_ORIGINS: JSON.stringify([origin]),
-    VOICE_LIMITS_AUTH_PER_MINUTE: "200", VOICE_LIMITS_REGISTRATION_PER_MINUTE: "100", ...options.environment };
+    VOICE_LIMITS_AUTH_PER_MINUTE: "200", VOICE_LIMITS_REGISTRATION_PER_MINUTE: "100",
+    // Registration proof-of-work is covered by its own tests and would only slow the rest down.
+    VOICE_AUTHENTICATION_REGISTRATION_WORK: "0", ...options.environment };
   const name = `voice-e2e-${crypto.randomUUID().slice(0, 12)}`;
   const dockerArgs = options.dockerImage ? ["docker", "run", "--rm", "--name", name, "--volume", `${name}:/data`,
     "--publish", `127.0.0.1:${port}:${port}/tcp`, "--publish", `127.0.0.1:${mediaPort}:${mediaPort}/udp`,
@@ -166,10 +170,18 @@ async function startFixture(options: FixtureOptions) {
       const transcript = ["korero-identity-v1", serverId, challengeOrigin, operation, id, publicKey, binding, deviceName, expiresAt];
       return { id, signature: sign(null, Buffer.from(JSON.stringify(transcript)), identity.privateKey).toString("base64url") };
     }
-    return { directory, port, mediaPort, origin, ca, tls, command, defaultEnv, setupToken, stop, cleanup, call, proof, roleId,
+    /** A solved registration proof-of-work challenge, or `undefined` when the server does not ask for one. */
+    async function work() {
+      const { payload } = await call<{ challenge: Challenge | null }>("/api/v1/auth/work", {});
+      if (!payload.challenge) return undefined;
+      const solution = await solveChallenge({ challenge: payload.challenge, deriveKey });
+      if (!solution) throw new Error("Could not solve the registration proof-of-work challenge");
+      return { challenge: payload.challenge, solution };
+    }
+    return { directory, port, mediaPort, origin, ca, tls, command, defaultEnv, setupToken, stop, cleanup, call, proof, work, roleId,
       async register(name: string, identity = testIdentity()) {
         return (await call<Device>("/api/v1/auth/register", {
-          displayName: name, deviceName: "Test", identity: await proof("register", identity),
+          displayName: name, deviceName: "Test", work: await work(), identity: await proof("register", identity),
         })).payload;
       },
       async owner(identity = testIdentity()) {

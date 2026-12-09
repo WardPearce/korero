@@ -1,4 +1,4 @@
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import { MediaQuery } from "svelte/reactivity";
 import { applySystemBars } from "./system-bars";
 import logo from "../../static/korero-logo.svg?raw";

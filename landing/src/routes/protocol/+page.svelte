@@ -280,8 +280,8 @@
 						<td>
 							<code>
 								serverId, name, version, protocolVersions, registration, setupRequired,
-								ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl,
-								richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?
+								ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration,
+								bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, fingerprint?
 							</code>
 						</td>
 					</tr>
@@ -1130,13 +1130,14 @@
 			still requires <code>deleteChannels</code>.
 		</p>
 		<p>
-			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not matter:
-			anyone with <code>move</code> may move any other account, including the Owner, but not their own.
-			The caller must also hold <code>join</code> in the destination and, when it has a password, must
-			have entered its current password before or hold <code>bypassChannelPassword</code> there. The
-			targets never need the password. An account enters a channel password once; joining again skips it
-			until the password changes. <code>bypassChannelPassword</code>, held by Administrators and the
-			Owner by default, skips the password entirely.
+			<code>channel.move</code> requires the server-wide <code>move</code> grant. Rank does not
+			matter: anyone with <code>move</code> may move any other account, including the Owner, but not
+			their own. The caller must also hold <code>join</code> in the destination and, when it has a
+			password, must have entered its current password before or hold
+			<code>bypassChannelPassword</code>
+			there. The targets never need the password. An account enters a channel password once; joining again
+			skips it until the password changes. <code>bypassChannelPassword</code>, held by
+			Administrators and the Owner by default, skips the password entirely.
 		</p>
 		<h3 id="moderation-history-and-files">
 			<a href="#moderation-history-and-files" class="heading-link">Moderation, history and files</a>
@@ -1179,15 +1180,16 @@
 			caption. Use standard padded base64 for <code>data</code>. Server info and connection
 			snapshots advertise the current decoded file limit as <code>maxAttachmentBytes</code>.
 			Administrators can set
-			<code>maxAttachmentMiB</code> from 1 to 32 in <code>PATCH /api/v1/admin/preferences</code>.
-			The default is 4 MiB. Uploads and downloads require chat access to the message's channel.
+			<code>maxAttachmentMiB</code> from 1 up to <code>maxSupportedAttachmentMiB</code> in
+			<code>PATCH /api/v1/admin/preferences</code>, which is <code>limits.stored_attachment_bytes</code>
+			in whole MiB (2048 by default). The default is 4 MiB. Uploads and downloads require chat access to the message's channel.
 			Uploads also require <code>attachFiles</code> permission, reflected by the channel's
 			<code>canAttachFiles</code> field. The snapshot's top-level <code>canAttachFiles</code> field
 			covers the joined channel. Downloads return encoded data separately from history and events.
 			Persistent attachments expire and are deleted with their message. In-memory attachments are
 			available for up to one hour. The in-memory quotas are 8 MiB per sender and 32 MiB per server
 			by default. A higher file limit raises those caps to at least one file per sender and four
-			files per server. Persistent storage is limited to 32 MiB per sender and 256 MiB per server.
+			files per server. Persistent storage is limited to 256 MiB per sender and 2 GiB per server by default.
 			By default each account has a download budget of 240 requests and 128 MiB of decoded file
 			data, refilled over one minute, and uploads are capped at 120 requests per minute. Hosts can
 			adjust these with

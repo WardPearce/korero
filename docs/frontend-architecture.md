@@ -84,11 +84,11 @@ phrases use the default event text. Spoken notification choices are disabled whi
 ## Electron desktop
 
 Electron serves the local app from a secure custom origin with a sandboxed
-renderer. The preload exposes the client operations and state events used by
-Svelte. The Electron main process verifies HTTPS and WebSocket connections,
-signs identity challenges, and keeps session credentials in memory. It relays
-media signaling for the renderer, which uses `mediasoup-client` for voice, camera
-and screen sharing. Electron supplies microphone and camera permissions and the
+renderer. The renderer runs the SDK session, as the web and Android clients do.
+The Electron main process only relays its HTTPS requests and signaling socket,
+through a connection pinned to the approved server certificate, like Android's
+native transport. The renderer uses `mediasoup-client` for voice, camera and
+screen sharing. Electron supplies microphone and camera permissions and the
 screen or window picker.
 
 Enhanced noise suppression in Audio settings runs FastEnhancer Base on the

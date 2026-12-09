@@ -15,8 +15,14 @@ export function authRoutes({ auth, info, bearer, limitAuth, authenticated }: Htt
       authenticated(request);
       return result;
     }, { body: httpBodies.identityProof })
+    .post("/api/v1/auth/work", async ({ request }) => {
+      // Issuing costs a key derivation, so only real challenges draw on the sign-in budget.
+      if (auth.registrationWork.required) limitAuth(request);
+      return { challenge: await auth.registrationWork.challenge() };
+    })
     .post("/api/v1/auth/register", async ({ request, body, set }) => {
       const { address } = limitAuth(request, true);
+      await auth.registrationWork.verify(body.work);
       const identity = auth.proveEnrollment(info.serverId, "register", body.deviceName, body.identity);
       const result = await auth.register(address, body.displayName.trim(), body.deviceName.trim(), identity, body.invitation, body.password);
       authenticated(request);

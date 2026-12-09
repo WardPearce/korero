@@ -1,5 +1,6 @@
 import { t } from "#lib/i18n";
 import { call, desktopApp } from "../connection/platform";
+import { nativeTransport, serverFetch } from "../connection/transport";
 import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { preferences, type SavedServer } from "../preferences";
 import { parseAppearance, type Appearance } from "../theme";
@@ -142,19 +143,25 @@ async function providerRequest(origin: string, action: ProviderAction, data: Rec
   const local = import.meta.env.DEV && origin === providerOrigin(defaultAccountProvider);
   const url = (local ? "" : origin) + "/api/v1/hosted-account/" + action;
   const body = JSON.stringify(data);
-  // The desktop app sends these from its main process, so a provider without CORS headers still works.
-  const response = await (!local && desktopApp()
-    ? call<{ status: number; body: string }>("hosted_account_request", { origin, action, body })
-      .then((result) => new Response([204, 205, 304].includes(result.status) ? null : result.body, { status: result.status }))
-    : fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    })).catch(() => { throw new Error(t("errors.providerUnreachable")); });
+  const init: RequestInit = {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+  };
+  // The desktop and Android apps send these natively, so a provider without CORS headers still works.
+  // There is no shipped web or iOS client, so a plain browser fetch is only used for the dev proxy.
+  const response = await (async () => {
+    if (local) return fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
+    if (desktopApp()) {
+      const result = await call<{ status: number; body: string }>("hosted_account_request", { origin, action, body });
+      return new Response([204, 205, 304].includes(result.status) ? null : result.body, { status: result.status });
+    }
+    if (nativeTransport()) return serverFetch(url, { ...init, timeout: 10000 });
+    throw new Error(t("errors.providerUnreachable"));
+  })().catch(() => { throw new Error(t("errors.providerUnreachable")); });
   const recovering = action === "recovery/read" || action === "recovery/reset";
   if (response.status === 401) {
     throw new ProviderError(401, t(recovering ? "errors.wrongRecoveryCode" : "errors.wrongCredentials"));

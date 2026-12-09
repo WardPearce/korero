@@ -5,16 +5,9 @@ import { checkServerIdentity, connect, getCACertificates } from "node:tls";
 import WebSocket from "ws";
 
 const timeout = 8000;
+const methods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+const forwardedHeaders = ["accept", "authorization", "content-type"];
 const roots = [...new Set([...getCACertificates("default"), ...getCACertificates("system")])];
-
-export function remoteError(error, fallback = "Server rejected the request") {
-  return new Error(`${error?.code ?? "SIGNALING_ERROR"}: ${error?.message ?? fallback}`);
-}
-
-export function requireSuccess({ status, body }) {
-  if (status >= 200 && status < 300) return body;
-  throw remoteError(body?.error, `Request failed with HTTP ${status}`);
-}
 
 function hasExplicitPort(source) {
   const authority = source.slice(source.indexOf("//") + 2).split(/[/?#]/, 1)[0] ?? "";
@@ -74,108 +67,38 @@ export class Server {
     });
   }
 
-  http(method, path, body, token, signal) {
+  /** Sends one request and returns the raw response. The renderer's SDK handles the API itself. */
+  request({ method, path, headers, body, timeout: limit }) {
+    if (!methods.has(method) || typeof path !== "string") throw new Error("Invalid server request.");
+    // The agent is pinned to this server's certificate, so requests stay on its origin.
     const url = new URL(path, this.origin);
-    if (url.origin !== this.origin || !url.pathname.startsWith("/api/v1/")) throw new Error("Invalid API path.");
-    const payload = body == null ? undefined : JSON.stringify(body);
-    const headers = { accept: "application/json" };
-    if (payload !== undefined) {
-      headers["content-type"] = "application/json";
-      headers["content-length"] = Buffer.byteLength(payload);
-    }
-    if (token) headers.authorization = `Bearer ${token}`;
-    const attachment = url.pathname === "/api/v1/chat/attachments" || url.pathname.startsWith("/api/v1/chat/attachments/");
-    const limit = attachment ? 120000 : timeout;
-    // The server supports attachments up to 32 MiB, sent as base64 JSON.
-    const maxResponseBytes = (attachment ? 48 : 16) * 1024 * 1024;
-    const deadline = AbortSignal.timeout(limit);
+    if (url.origin !== this.origin) throw new Error("Invalid server request.");
+    const outgoing = {};
+    for (const name of forwardedHeaders) if (typeof headers?.[name] === "string") outgoing[name] = headers[name];
+    const payload = body == null ? undefined : Buffer.from(body);
+    if (payload) outgoing["content-length"] = payload.length;
+    const deadline = AbortSignal.timeout(Math.max(Number(limit) || timeout, 1000));
     return new Promise((resolve, reject) => {
-      const outgoing = request(url, {
-        headers, method, agent: this.agent, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-      }, async (response) => {
+      const outgoingRequest = request(url, { headers: outgoing, method, agent: this.agent, signal: deadline }, async (response) => {
         try {
           const chunks = [];
-          let size = 0;
-          for await (const chunk of response) {
-            size += chunk.length;
-            if (size > maxResponseBytes) throw new Error("The server response is too large.");
-            chunks.push(chunk);
-          }
-          const data = Buffer.concat(chunks, size).toString("utf8");
-          resolve({ status: response.statusCode, body: data ? JSON.parse(data) : null });
+          for await (const chunk of response) chunks.push(chunk);
+          const type = response.headers["content-type"];
+          resolve({ status: response.statusCode, headers: type ? { "content-type": type } : {}, body: new Uint8Array(Buffer.concat(chunks)) });
         } catch (error) {
           reject(error);
         }
       });
-      outgoing.once("error", reject);
-      outgoing.end(payload);
+      outgoingRequest.once("error", reject);
+      outgoingRequest.end(payload);
     });
   }
 
-  socket(maxBytes, onEvent, onClose) {
-    return new Wire(this.origin.replace(/^https:/, "wss:") + "/api/v1/ws", this.agent, maxBytes, onEvent, onClose);
+  /** Opens the signaling socket through the pinned agent. */
+  socket() {
+    return new WebSocket(this.origin.replace(/^https:/, "wss:") + "/api/v1/ws",
+      { agent: this.agent, maxPayload: 256 * 1024, handshakeTimeout: timeout, perMessageDeflate: false });
   }
 
   close() { this.agent.destroy(); }
-}
-
-class Wire {
-  #pending = new Map();
-  #id = 0;
-  #failure;
-
-  constructor(url, agent, maxBytes, onEvent, onClose) {
-    const socket = new WebSocket(url, { agent, maxPayload: 256 * 1024, handshakeTimeout: timeout, perMessageDeflate: false });
-    this.socket = socket;
-    this.maxBytes = maxBytes;
-    this.opened = Promise.withResolvers();
-    socket.once("open", () => this.opened.resolve());
-    const fail = (error) => {
-      if (this.#failure) return;
-      this.#failure = error;
-      this.opened.reject(error);
-      for (const { finish } of this.#pending.values()) finish(error);
-      onClose(this, error);
-    };
-    socket.on("error", fail);
-    socket.once("close", (code, reason) => fail(new Error(`Server closed signaling (${code}): ${reason}`)));
-    socket.on("message", (data, binary) => {
-      let frame;
-      try { if (!binary) frame = JSON.parse(data.toString()); } catch {}
-      if (frame?.version !== 1 || typeof frame.type !== "string") {
-        fail(new Error("Server sent an invalid signaling message."));
-        this.close();
-        return;
-      }
-      if (frame.type === "response") {
-        this.#pending.get(frame.id)?.finish(frame.success === true ? null : remoteError(frame.error), frame.payload);
-      } else {
-        onEvent(this, frame);
-      }
-    });
-  }
-
-  async rpc(type, payload = {}) {
-    await this.opened.promise;
-    if (this.#failure || this.socket.readyState !== WebSocket.OPEN) throw this.#failure ?? new Error("The server connection closed.");
-    if (this.#pending.size >= 128) throw new Error("Too many pending server requests.");
-    const id = ++this.#id;
-    const data = JSON.stringify({ version: 1, id, type, payload });
-    if (Buffer.byteLength(data) > this.maxBytes) throw new Error("Request exceeds the server's message limit.");
-    return new Promise((resolve, reject) => {
-      const finish = (error, response) => {
-        if (!this.#pending.delete(id)) return;
-        clearTimeout(timer);
-        if (error) reject(error);
-        else resolve(response);
-      };
-      const timer = setTimeout(() => finish(new Error("The server request timed out.")), timeout);
-      this.#pending.set(id, { finish });
-      this.socket.send(data, (error) => { if (error) finish(error); });
-    });
-  }
-
-  close() {
-    if (this.socket.readyState !== WebSocket.CLOSED) this.socket.terminate();
-  }
 }

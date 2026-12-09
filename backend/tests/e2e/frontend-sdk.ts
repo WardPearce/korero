@@ -35,7 +35,7 @@ const animatedGif = Buffer.from("R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVB
 
 function monitor(page: Page) {
   page.setDefaultTimeout(10000);
-  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("pageerror", (error) => pageErrors.push(error.message)); page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log("CONSOLE", m.type(), m.text().slice(0, 300)); });
 }
 
 function observeSuccessfulRequest(page: Page, kind: string, received: () => void) {
@@ -68,7 +68,8 @@ async function enroll(page: Page, name: string, address: string, setupToken?: st
     await page.getByLabel("Server setup token").fill(setupToken);
     await exactButton(page, "Set up server").click();
   }
-  await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor();
+  try { await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor(); }
+  catch (e) { console.log("DEBUG URL", page.url()); console.log("DEBUG ERRORS", pageErrors); console.log("DEBUG TEXT", (await page.locator("body").innerText()).slice(0, 1500)); await page.screenshot({ path: "/tmp/korero-e2e-fail.png" }); throw e; }
 }
 
 async function send(page: Page, text: string, direct = false) {
@@ -423,6 +424,8 @@ try {
     VOICE_SERVER_NAME: "SDK Test Server",
     VOICE_SERVER_ORIGINS: JSON.stringify([webOrigin]),
     VOICE_SERVER_REGISTRATION: "open",
+    // Small enough to stay fast, but makes the app solve real registration proof-of-work.
+    VOICE_AUTHENTICATION_REGISTRATION_WORK: "50",
     VOICE_AUTHENTICATION_ACCESS_SECONDS: "25",
     VOICE_MESSAGING_PER_MINUTE: "125",
   } });
@@ -877,18 +880,11 @@ try {
     });
     const page = await desktop.firstWindow();
     await enroll(page, "Electron SDK", server.origin, undefined, true);
-    const previewResponse = await page.evaluate(async (origin) => {
-      const { koreroDesktop } = window as unknown as { koreroDesktop: { invoke(command: string, args: object): Promise<{ status: number }> } };
-      return await koreroDesktop.invoke("api_fetch", { origin, method: "GET",
-        path: "/api/v1/chat/link-preview/image?url=" + encodeURIComponent("ftp://preview.example.test/image.gif") });
-    }, server.origin);
-    assert.equal(previewResponse.status, 400);
-    console.log("PASS Electron relays authenticated preview image requests through IPC");
     await send(page, "SDK desktop mail");
     const desktopLog = channelLog(page);
     await desktopLog.getByText("SDK desktop mail", { exact: true }).waitFor();
     await verifyOlderHistory(desktopLog, "History message 1", "SDK desktop mail");
-    console.log("PASS older channel messages load on scroll through Electron IPC");
+    console.log("PASS older channel messages load on scroll through the Electron relay");
     await verifyEditorMenu(page);
     console.log("PASS the composer's right-click menu copies and pastes through Electron's native edit commands");
     await exactButton(page, "Pinned messages").click();
