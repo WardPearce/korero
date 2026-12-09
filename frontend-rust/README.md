@@ -18,15 +18,22 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 - the channel tree, members, roles, presence and online counts from the server;
 - voice: joining and leaving channels (including password-protected ones), sending and hearing
   audio, mute, deafen and AFK, speaking indicators, and recovery after the connection drops;
-- the echo cancellation, noise suppression and automatic gain toggles in Audio settings, which
-  apply to the running call;
+- Audio settings: microphone and playback devices, input and output levels, a microphone
+  preview with a level meter, the input modes (automatic voice activation, open microphone,
+  voice activity with a threshold, push-to-talk and toggle-to-talk), the noise gate, and the
+  echo cancellation, noise suppression and automatic gain toggles. Changes apply to the running
+  call;
+- the talk shortcut (Shortcuts page). GPUI has no global hotkeys, so it works only while the
+  Korero.chat window is focused, and push-to-talk releases when the window loses focus;
+- per-person volume (right-click a member in your voice channel), saved per server;
+- Account settings: display name and signed-in sessions, with revoke;
+- select all, copy and cut in text fields;
 - automatic reconnection that restores your channel and presence.
 
-**Not implemented yet in live mode:** audio device selection and the microphone level meter
-(Audio settings shows sample devices), push-to-talk and the voice activation threshold (the
-microphone transmits whenever it's unmuted), per-user volume, text chat, direct messages, hosted
-accounts and device linking, administration, screen sharing and the other settings pages'
-effects. These show a notice or keep their static UI.
+**Not implemented yet in live mode:** text chat, direct messages, hosted accounts and device
+linking, administration, screen sharing, the voice control shortcuts (mute, deafen, AFK, leave)
+and whisper shortcut, game audio, the Identity page (still sample data) and the other settings
+pages' effects. These show a notice or keep their static UI.
 
 `cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no network.
 Open a page or dialog directly with `--view` (implies demo mode):

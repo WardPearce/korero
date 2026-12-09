@@ -358,6 +358,64 @@ pub fn slider(value: f32) -> Div {
         )
 }
 
+/// The activation-level slider (`AudioLevel variant="threshold"`): cut off below the thumb,
+/// transmitting above it, with the live microphone level drawn along the track while previewing.
+pub fn threshold_slider(value: f32, level: Option<f32>) -> Div {
+    let value = value.clamp(0., 1.);
+    div()
+        .relative()
+        .h(px(18.))
+        .w_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(8.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(success().opacity(0.35))
+                .border_1()
+                .border_color(border())
+                .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(value)).bg(warning().opacity(0.45)))
+                .when_some(level, |this, level| {
+                    let color = if level >= value { success() } else { warning() };
+                    this.child(div().absolute().left_0().top(px(1.)).bottom(px(1.)).w(gpui::relative(level.clamp(0., 1.))).rounded_full().bg(color))
+                }),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(gpui::relative(value))
+                .ml(px(-9.))
+                .size(px(18.))
+                .rounded_full()
+                .bg(foreground())
+                .border_2()
+                .border_color(primary()),
+        )
+}
+
+/// `AudioMeter`: the live microphone level, green while transmitting.
+pub fn meter(level: f32, active: bool) -> Div {
+    div()
+        .relative()
+        .h(px(8.))
+        .w_full()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(muted())
+        .border_1()
+        .border_color(border())
+        .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(level.clamp(0., 1.))).bg(if active { success() } else { muted_foreground() }))
+}
+
+/// `.live-dot`: green while open, amber while cut off.
+pub fn live_dot(open: bool) -> Div {
+    div().flex_none().size(px(8.)).rounded_full().bg(if open { success() } else { warning() })
+}
+
 /// `SliderField`: label, current value and a slider.
 pub fn slider_field(label: impl Into<SharedString>, shown: impl Into<SharedString>, value: f32) -> Div {
     div()

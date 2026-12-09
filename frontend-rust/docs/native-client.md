@@ -108,7 +108,7 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | done (signalling only, no audio) |
 | 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | done (Linux x64) |
 | 6 | Rust voice manager (send/receive, permissions, recovery) | done |
-| 7 | Voice in GPUI (toolbar, speaking, device selection) | done except device selection and the level meter, which still show sample data |
+| 7 | Voice in GPUI (toolbar, speaking, device selection) | done: devices, levels, input modes, preview meter, talk shortcut and per-person volume |
 | 8 | Reliability, shutdown, README | done: voice closes before exit, README covers the media build |
 
 ## Testing
@@ -137,6 +137,13 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   Vulkan, `KORERO_GPUI_AUDIO=synthetic`) against a local backend. Both joined the Lobby and
   showed "Transmitting" with their own speaking ring. The other member's ring follows the
   server's `channel.voiceActivity`. Muting one client cleared its ring on the other and showed the
-  muted icon there. Leaving updated both. The synthetic 440 Hz tone is steady, so noise
-  suppression removes it and the server stops reporting speech. Turn noise suppression off in
-  Audio settings to see the remote ring; the change applies to the running call.
+  muted icon there. Leaving updated both. Every synthetic client plays the same steady tone, so
+  once a client hears another one, its echo canceller and noise suppression remove its own tone
+  and it stops transmitting. Turn both off in Audio settings for two-client tests; the change
+  applies to the running call.
+- Audio settings were checked the same way: device lists from the synthetic backend, the
+  microphone preview and meter, the voice activity threshold closing above the live level,
+  push-to-talk and toggle-to-talk with the talk shortcut, capturing a new shortcut, settings
+  surviving a relaunch, and per-person volume saved from the member dialog. The preview gates the
+  raw microphone, while a call gates after echo cancellation and noise suppression (as the web
+  client gates after the browser's processing), so the two can read differently.
