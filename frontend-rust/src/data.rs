@@ -40,8 +40,7 @@ pub struct Member {
     pub sharing_screen: bool,
     pub talk_request: bool,
     /// The server's connection ID, for live members.
-    /// The server's connection ID in live mode. Voice uses it to match audio to members.
-    #[allow(dead_code)]
+    /// The server's connection ID in live mode, to find our own row.
     pub connection_id: Option<String>,
 }
 

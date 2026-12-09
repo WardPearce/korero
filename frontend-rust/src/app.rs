@@ -526,6 +526,9 @@ impl KoreroApp {
             if !this.checks.remove(key) {
                 this.checks.insert(key);
             }
+            if key.starts_with("audio.") {
+                this.apply_voice_settings();
+            }
             cx.notify();
         }))
     }

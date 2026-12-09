@@ -3295,6 +3295,7 @@ dependencies = [
  "gpui",
  "keyring",
  "korero-client",
+ "korero-voice",
  "serde",
  "serde_json",
  "tokio",

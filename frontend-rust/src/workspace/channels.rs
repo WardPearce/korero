@@ -133,7 +133,7 @@ impl KoreroApp {
             .child(top)
             .child(counts)
             .when(self.voice_channel.is_some(), |this| this.child(self.voice_toolbar(cx)))
-            .when_some(self.live.as_ref().and_then(|live| live.notice.clone()), |this, notice| {
+            .when_some(self.live.as_ref().and_then(|live| live.notice.clone()).or_else(|| self.voice_error()), |this, notice| {
                 this.child(div().px(px(12.)).pt(px(8.)).child(ui::form_error(notice)))
             })
             .child(search)

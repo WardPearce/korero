@@ -14,6 +14,7 @@ use korero_client::{
 };
 
 use super::runtime::{run, runtime};
+use super::voice::{AudioSettings, Voice, VoiceMode, VoiceSettings, VoiceStatus};
 use super::store::{SavedServer, StoredSession};
 use super::{channels_from_snapshot, ConnectFlow, ConnectStep, Discovery, LiveServer, DEVICE_NAME};
 use crate::app::{KoreroApp, Modal, RoomView, TextField};
@@ -391,21 +392,97 @@ impl KoreroApp {
                 return;
             }
         };
-        let (events, mut receiver) = futures::channel::mpsc::unbounded();
-        let handle = {
+        let (events, mut session_events) = futures::channel::mpsc::unbounded();
+        let (forward, mut receiver) = futures::channel::mpsc::unbounded();
+        let (status_tx, mut statuses) = futures::channel::mpsc::unbounded();
+        let settings = self.voice_settings();
+        let live = self.live_mut();
+        let server = &mut live.servers[index];
+        if let Some(previous) = server.voice.take() {
+            close_voice(previous);
+        }
+        server.voice_status = None;
+        let (handle, voice) = {
             let _guard = runtime().enter();
-            Session::start(http, stored.credentials, events)
+            let handle = Session::start(http, stored.credentials, events);
+            let voice = std::sync::Arc::new(Voice::start(handle.clone(), settings, move |status| {
+                let _ = status_tx.unbounded_send(status);
+            }));
+            // Voice hears the session on the networking runtime, without waiting for the UI.
+            let pump = voice.clone();
+            runtime().spawn(async move {
+                while let Some(event) = session_events.next().await {
+                    match &event {
+                        SessionEvent::View(view) => pump.view(view),
+                        SessionEvent::Event { generation, event, .. } => pump.event(*generation, event),
+                        SessionEvent::Credentials(_) => {}
+                    }
+                    if forward.unbounded_send(event).is_err() {
+                        break;
+                    }
+                }
+            });
+            (handle, voice)
         };
         server.session = Some(handle);
+        server.voice = Some(voice);
         let origin = server.saved.origin.clone();
         server.events = Some(cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.next().await {
-                if this.update(cx, |app, cx| app.on_session_event(&origin, event, cx)).is_err() {
+            loop {
+                let update = futures::select! {
+                    event = receiver.next() => match event {
+                        Some(event) => this.update(cx, |app, cx| app.on_session_event(&origin, event, cx)),
+                        None => break,
+                    },
+                    status = statuses.next() => match status {
+                        Some(status) => this.update(cx, |app, cx| app.on_voice_status(&origin, status, cx)),
+                        None => continue,
+                    },
+                };
+                if update.is_err() {
                     break;
                 }
             }
         }));
         cx.notify();
+    }
+
+    fn on_voice_status(&mut self, origin: &Origin, status: VoiceStatus, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return };
+        let Some(index) = live.index_of(origin) else { return };
+        live.servers[index].voice_status = Some(status);
+        if index == self.focused_server {
+            self.sync_channels();
+        }
+        cx.notify();
+    }
+
+    /// Voice settings from the Audio page.
+    pub fn voice_settings(&self) -> VoiceSettings {
+        let mut settings = VoiceSettings::default();
+        settings.audio = AudioSettings {
+            echo_cancellation: self.checks.contains("audio.echo"),
+            noise_suppression: self.checks.contains("audio.noise"),
+            auto_gain_control: self.checks.contains("audio.agc"),
+            high_pass_filter: true,
+        };
+        // KORERO_GPUI_AUDIO=synthetic swaps the sound card for a test tone and a silent output,
+        // to try voice without a microphone or speakers.
+        #[cfg(feature = "voice")]
+        if std::env::var("KORERO_GPUI_AUDIO").as_deref() == Ok("synthetic") {
+            settings.backend = super::voice::AudioBackend::Synthetic;
+        }
+        settings
+    }
+
+    /// Applies the Audio page to every session's voice.
+    pub fn apply_voice_settings(&mut self) {
+        let settings = self.voice_settings();
+        if let Some(live) = self.live.as_ref() {
+            for voice in live.servers.iter().filter_map(|s| s.voice.as_ref()) {
+                voice.configure(settings.clone());
+            }
+        }
     }
 
     fn on_session_event(&mut self, origin: &Origin, event: SessionEvent, cx: &mut Context<Self>) {
@@ -465,8 +542,16 @@ impl KoreroApp {
     pub fn disconnect_server(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_mut() else { return };
         let Some(server) = live.servers.get_mut(index) else { return };
+        let voice = server.voice.take();
+        server.voice_status = None;
         if let Some(session) = server.session.take() {
-            runtime().spawn(async move { session.close().await });
+            runtime().spawn(async move {
+                // Voice first, so its transports close on the server while the socket is up.
+                if let Some(voice) = voice {
+                    close_voice_now(voice).await;
+                }
+                session.close().await
+            });
         }
         server.view = None;
         server.events = None;
@@ -481,9 +566,16 @@ impl KoreroApp {
 
     /// Closes every session, for application shutdown.
     pub fn close_all_sessions(&mut self) -> impl std::future::Future<Output = ()> {
-        let sessions: Vec<_> = self.live.as_mut().map(|live| live.servers.iter_mut().filter_map(|s| s.session.take()).collect()).unwrap_or_default();
+        let servers: Vec<_> = self
+            .live
+            .as_mut()
+            .map(|live| live.servers.iter_mut().filter_map(|s| Some((s.session.take()?, s.voice.take()))).collect())
+            .unwrap_or_default();
         run(async move {
-            for session in sessions {
+            for (session, voice) in servers {
+                if let Some(voice) = voice {
+                    close_voice_now(voice).await;
+                }
                 session.close().await;
             }
         })
@@ -517,6 +609,16 @@ impl KoreroApp {
 
         let snapshot = self.focused_snapshot().cloned();
         self.channels = snapshot.as_ref().map(channels_from_snapshot).unwrap_or_default();
+        // The server reports others' speaking; our own comes from the local microphone, as in
+        // the web client, so it shows without a round trip.
+        if let Some(own) = snapshot.as_ref().map(|s| s.connection_id.clone()) {
+            let talking = self.transmitting();
+            for member in self.channels.iter_mut().flat_map(|c| c.members.iter_mut()) {
+                if member.connection_id.as_deref() == Some(own.as_str()) {
+                    member.speaking = talking;
+                }
+            }
+        }
         let find = |id: &Option<String>| id.as_ref().and_then(|id| self_find(&self.channels, id));
         fn self_find(channels: &[crate::data::Channel], id: &str) -> Option<usize> {
             channels.iter().position(|c| c.remote_id.as_deref() == Some(id))
@@ -643,10 +745,21 @@ impl KoreroApp {
         self.modal = None;
     }
 
-    /// Whether the microphone is being sent. Native audio isn't connected yet, so live sessions
-    /// never transmit; the toolbar must not claim otherwise.
+    /// Whether the microphone is being sent and picking up sound.
     pub fn transmitting(&self) -> bool {
-        self.live.is_none()
+        match &self.live {
+            None => true,
+            Some(_) => self.focused_live().and_then(|s| s.voice_status.as_ref()).is_some_and(|s| s.transmitting),
+        }
+    }
+
+    /// The focused server's voice problem, if any, for the channel pane.
+    pub fn voice_error(&self) -> Option<String> {
+        if !super::voice::AVAILABLE {
+            return self.focused_snapshot()?.channel_id.as_ref().map(|_| "This build has no voice support, so channels are silent.".into());
+        }
+        let status = self.focused_live()?.voice_status.as_ref()?;
+        status.error.clone().filter(|_| status.mode == VoiceMode::Error)
     }
 
     /// Display name for the account footer.
@@ -750,5 +863,22 @@ async fn sign_in(
             Ok(SignInOutcome::NeedsAccess(Some(message.into())))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Closes a voice in the background once nothing else holds it.
+fn close_voice(voice: std::sync::Arc<Voice>) {
+    runtime().spawn(close_voice_now(voice));
+}
+
+async fn close_voice_now(voice: std::sync::Arc<Voice>) {
+    // The event pump holds a reference until its session's events end.
+    let mut voice = voice;
+    for _ in 0..50 {
+        match std::sync::Arc::try_unwrap(voice) {
+            Ok(owned) => return owned.close().await,
+            Err(shared) => voice = shared,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
