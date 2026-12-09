@@ -239,7 +239,8 @@ highest rank first. Every other role field is an ID, so resolve labels through t
 catalog and show a neutral label for an ID it does not contain, such as a deleted role
 in an old mention.
 `totalUsers` counts registered accounts, including offline accounts. Each presence entry
-represents one online account, even when that account has multiple connected devices.
+represents one online account, even when that account has multiple connected devices,
+and carries its held `roles` (highest rank first) and `badge`.
 Extended administration adds `motd` and the effective server `targetAudioBitrate`
 in bits per second. Changes to either value trigger `state.invalidated`.
 `serverPermissions` combines the grants of every held role. Callers with `manageRoles`
@@ -781,7 +782,7 @@ in `cameras` or through `media.cameraAvailable`.
 
 | Event | Payload |
 | --- | --- |
-| `presence.changed` | `accountId, displayName, connections` |
+| `presence.changed` | `accountId, displayName, avatarId, roles, badge, connections` |
 | `presence.offline` | `accountId` |
 | `channel.userJoined`, `channel.userChanged` | `channelId` and Member fields |
 | `channel.userLeft` | `channelId, connectionId, accountId` |

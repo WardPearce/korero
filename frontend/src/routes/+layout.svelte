@@ -546,15 +546,22 @@
     if (connectServers) void connectSaved();
   }
 
+  /**
+   * Disconnects every server and returns to the setup screen. A hosted account's session and cached
+   * data are forgotten; a local identity stays saved on this device so "continue locally" restores it.
+   */
   async function signOut() {
     const account = profile.hostedAccount;
-    if (!account || connect.busy || pending || removing) return false;
+    if (!identityReady || connect.busy || pending || removing) return false;
     if (!await runAction("disconnect", disconnectAll)) return false;
     return runAction("sign-out", async () => {
-      await account.signOut();
-      const identity = getIdentity();
-      if (identity) await forgetIdentityArchive(identity.publicKey);
-      await forgetAllPokes().catch(() => {});
+      if (account) {
+        await account.signOut();
+        const identity = getIdentity();
+        if (identity) await forgetIdentityArchive(identity.publicKey);
+        await forgetAllPokes().catch(() => {});
+      }
+      try { localStorage.removeItem(identityModeKey); } catch {}
       setIdentity();
       username = "";
       profile.clear();

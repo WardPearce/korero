@@ -2,11 +2,11 @@ import { EventEmitter } from "node:events";
 import { errorMessage, type Logger } from "../utils/logger.ts";
 import { bold, link, mention, rich, type Content, type Inline } from "../utils/rich.ts";
 import type { AudioPlayer, PlaybackFailure } from "../voice/player.ts";
-import type { YoutubeExtractor } from "../youtube/extractor.ts";
+import type { PlaylistInfo, YoutubeExtractor } from "../youtube/extractor.ts";
 import type { PlayRequest } from "../youtube/input.ts";
 import type { TrackInfo } from "../youtube/types.ts";
 import { TrackQueue, type AdvanceReason } from "./queue.ts";
-import { type LoopMode, type PlayerState, type QueueEntry, type Requester } from "./types.ts";
+import { type LoopMode, type PlayerState, type QueueEntry, type Requester, type StatusUpdate } from "./types.ts";
 
 /** The voice side as the controller needs it. */
 export interface VoiceLink {
@@ -45,6 +45,14 @@ export interface EnqueueResult {
   /** Tracks that did not fit in the queue. */
   overflow: number;
   startsNow: boolean;
+  /** The playlist's name, for playlist requests whose name YouTube gave. */
+  playlistTitle?: string | null;
+}
+
+export interface EnqueueOptions {
+  signal?: AbortSignal;
+  /** When the request starts playback straight away, its first track reports starting (or failing) here. */
+  status?: StatusUpdate;
 }
 
 export function formatDuration(seconds: number | null) {
@@ -115,11 +123,16 @@ export class MusicController extends EventEmitter<ControllerEvents> {
   }
 
   /** Validates, resolves and queues a request. Starts playback when nothing is playing. */
-  async enqueue(request: PlayRequest, requester: Requester, signal?: AbortSignal): Promise<EnqueueResult> {
+  async enqueue(request: PlayRequest, requester: Requester, { signal, status }: EnqueueOptions = {}): Promise<EnqueueResult> {
     if (this.queue.space === 0) throw new PlaybackError(`The queue is full (${this.queue.maxSize} tracks). Remove some or wait.`);
-    const candidates: TrackInfo[] = request.kind === "playlist"
-      ? await this.playlist(request, signal)
-      : [await this.options.extractor.resolve(request, signal)];
+    let playlist: PlaylistInfo | null = null;
+    let candidates: TrackInfo[];
+    if (request.kind === "playlist") {
+      playlist = await this.playlist(request, signal);
+      candidates = playlist.tracks;
+    } else {
+      candidates = [await this.options.extractor.resolve(request, signal)];
+    }
     const skipped: EnqueueResult["skipped"] = [];
     const accepted = candidates.filter((track) => {
       const reason = this.rejection(track);
@@ -135,8 +148,10 @@ export class MusicController extends EventEmitter<ControllerEvents> {
     const result: EnqueueResult = {
       added: added.map(({ entry, position }) => ({ track: entry.track, position: startsNow ? position - 1 : position })),
       skipped, overflow: accepted.length - added.length, startsNow,
+      ...(playlist ? { playlistTitle: playlist.title } : {}),
     };
     if (startsNow) {
+      if (status && added[0]) added[0].entry.status = status;
       this.beginning = this.begin().finally(() => { this.beginning = undefined; });
       await this.beginning;
     }
@@ -146,7 +161,17 @@ export class MusicController extends EventEmitter<ControllerEvents> {
   private async playlist(request: Extract<PlayRequest, { kind: "playlist" }>, signal?: AbortSignal) {
     const limit = Math.min(this.options.maxPlaylistItems, this.queue.space);
     if (limit <= 0) throw new PlaybackError(this.options.maxPlaylistItems === 0 ? "Playlists are disabled on this bot." : "The queue is full.");
-    return this.options.extractor.playlist(request, limit, signal);
+    const playlist = await this.options.extractor.playlist(request, limit, signal);
+    // The link named a video the playlist listing did not reach (or no longer has): play that video first anyway.
+    if (request.startId && playlist.tracks[0]?.id !== request.startId) {
+      try {
+        const first = await this.options.extractor.resolve({ kind: "video", id: request.startId, url: `https://www.youtube.com/watch?v=${request.startId}` }, signal);
+        playlist.tracks = [first, ...playlist.tracks.filter((track) => track.id !== first.id)].slice(0, limit);
+      } catch (error) {
+        this.options.logger.info("The video a playlist link opened at could not be resolved", { id: request.startId, error: errorMessage(error) });
+      }
+    }
+    return playlist;
   }
 
   private rejection(track: TrackInfo) {
@@ -199,9 +224,17 @@ export class MusicController extends EventEmitter<ControllerEvents> {
     const entry = this.announcing;
     this.announcing = null;
     if (entry && entry === this.queue.current) {
-      this.options.announce(rich(["▶️ Now playing: ", ...trackInline(entry.track), " · requested by ", mention(entry.requestedBy)]));
+      this.notify(entry, ["▶️ Now playing: ", ...trackInline(entry.track), " · requested by ", mention(entry.requestedBy)]);
     }
     this.showPlayback();
+  }
+
+  /** News about an entry: into the play command's message the first time, if it asked, otherwise a new notice. */
+  private notify(entry: QueueEntry, line: Inline[]) {
+    const status = entry.status;
+    entry.status = undefined;
+    if (status) status(line);
+    else this.options.announce(rich(line));
   }
 
   /** Once audio is flowing: paused, playing, or buffering while the voice connection cannot carry it yet. */
@@ -226,7 +259,7 @@ export class MusicController extends EventEmitter<ControllerEvents> {
     }
     this.lastError = failure.message;
     this.setState("error");
-    this.options.announce(rich(["⚠️ Couldn't play ", bold(entry.track.title), `: ${failure.message.replace(/\.?$/, ".")} Moving on.`]));
+    this.notify(entry, ["⚠️ Couldn't play ", bold(entry.track.title), `: ${failure.message.replace(/\.?$/, ".")} Moving on.`]);
     this.next("failed");
   }
 

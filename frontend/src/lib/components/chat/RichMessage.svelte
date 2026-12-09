@@ -7,7 +7,7 @@
   import { isCustomEmojiId } from "#lib/chat/custom-emojis";
   import { getWorkspace } from "#lib/workspace";
 
-  let { text, html, edited, onlink, mention, origin }: {
+  let { text, html, edited, onlink, mention, onpickmention, origin }: {
     text: string;
     html?: string;
     origin?: string;
@@ -16,6 +16,8 @@
     onlink?: (url: string) => void;
     /** Resolves a mention pill's current label and whether it refers to the reader. */
     mention?: (kind: MentionKind, target: string) => { label?: string; me: boolean };
+    /** Makes mention pills clickable, as when someone's name is clicked: inserts the mention into the composer. */
+    onpickmention?: (mention: { kind: MentionKind; target: string; label: string }) => void;
   } = $props();
   const formatted = $derived(html ? sanitizeChatMarkup(html) : undefined);
   const timestamps = $derived(hasTimestamps(text));
@@ -104,6 +106,19 @@
       if (resolved?.label) pill.textContent = `@${resolved.label}`;
       pill.classList.add("chat-mention");
       if (resolved?.me) pill.classList.add("mine");
+      const pick = onpickmention;
+      if (parsed && pick) {
+        const label = resolved?.label ?? pill.textContent?.replace(/^@/, "") ?? "";
+        pill.tabIndex = 0;
+        pill.setAttribute("role", "button");
+        pill.setAttribute("aria-label", $_("chat.message.mention", { name: label }));
+        pill.addEventListener("click", () => pick({ ...parsed, label }));
+        pill.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          pick({ ...parsed, label });
+        });
+      }
     }
     // Plain URLs become links in every message, so they share the link colour.
     addTextLinks(fragment);
@@ -155,6 +170,8 @@
   .rich-message :global(pre) { overflow-x: auto; padding: .5em .65em; }
   .rich-message :global(pre code) { padding: 0; }
   .rich-message :global(.chat-mention) { padding: 0 .2em; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); font-weight: 600; }
+  .rich-message :global(.chat-mention[role="button"]) { cursor: pointer; }
+  .rich-message :global(.chat-mention[role="button"]:not(.mine):hover) { background: color-mix(in srgb, var(--primary) 28%, transparent); }
   .rich-message :global(.chat-mention.mine) { background: color-mix(in srgb, var(--primary) 32%, transparent); color: var(--foreground); }
   .rich-message :global(.chat-timestamp) { padding: .05em .3em; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--foreground); cursor: help; white-space: nowrap; }
 </style>

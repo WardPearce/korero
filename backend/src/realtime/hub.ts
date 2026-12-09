@@ -176,8 +176,8 @@ export class Hub {
   presenceAccount(accountId: string, except?: Peer) {
     const members = this.connections.online.get(accountId);
     if (!members?.size) return;
-    const { id, displayName, avatarId } = members.values().next().value!.account!;
-    this.connections.broadcastAll("presence.changed", { accountId: id, displayName, avatarId, connections: members.size }, except);
+    const { id, displayName, avatarId, roles, badge } = members.values().next().value!.account!;
+    this.connections.broadcastAll("presence.changed", { accountId: id, displayName, avatarId, roles, badge, connections: members.size }, except);
   }
 
   /** Reloads an account after its name, roles or badge change, and rechecks what its connections may do. */

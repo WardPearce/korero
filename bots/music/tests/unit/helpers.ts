@@ -31,6 +31,7 @@ export class FakePlayer extends EventEmitter<PlayerEvents> {
 export class FakeExtractor {
   tracks = new Map<string, TrackInfo>();
   playlistTracks: TrackInfo[] = [];
+  playlistTitle: string | null = "Mixtape";
   requests: string[] = [];
   failure?: Error;
 
@@ -43,8 +44,9 @@ export class FakeExtractor {
     return found;
   }
 
-  async playlist(_request: unknown, limit: number) {
-    return this.playlistTracks.slice(0, limit);
+  async playlist(request: Extract<PlayRequest, { kind: "playlist" }>, limit: number) {
+    const start = Math.max(0, this.playlistTracks.findIndex((track) => track.id === request.startId));
+    return { title: this.playlistTitle, tracks: this.playlistTracks.slice(start, start + limit) };
   }
 }
 

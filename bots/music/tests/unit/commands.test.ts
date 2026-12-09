@@ -124,6 +124,27 @@ describe("CommandRouter", () => {
     assert.match((await send("!queue"))!, /^Now: first song[\s\S]*1\. second song[\s\S]*1 queued \(1:05\)$/);
   });
 
+  it("edits one message from looking up to now playing", async () => {
+    const { send, extractor, player, replies, edits } = router();
+    extractor.tracks.set("song", track("song"));
+    await send("!play song");
+    player.emit("started");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(replies, ["▶️ Now playing: song — uploaded by Uploader [3:00] · requested by @Ana"]);
+    assert.deepEqual(edits.map(({ from }) => from), ["🔎 Searching YouTube for song…", "🎶 Found song — uploaded by Uploader [3:00], starting it now · requested by @Ana"]);
+  });
+
+  it("loads a playlist into the same message and says how many more are queued", async () => {
+    const { send, extractor, player, replies } = router();
+    extractor.playlistTracks = [track("a"), track("b"), track("c")];
+    assert.equal(await send("!play https://www.youtube.com/watch?v=bxxxxxxxxxx&list=PLabcdef"),
+      "🎶 Loaded 2 tracks from Mixtape, starting with b — uploaded by Uploader [3:00] · requested by @Ana");
+    player.emit("started");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(replies, ["▶️ Now playing: b — uploaded by Uploader [3:00] · requested by @Ana\n➕ 1 more queued from Mixtape"]);
+    assert.equal(await send("!play https://www.youtube.com/playlist?list=PLabcdef"), "➕ Queued 3 tracks from Mixtape · requested by @Ana");
+  });
+
   it("acknowledges a request before looking it up", async () => {
     const { send, extractor, replies } = router();
     let release!: () => void;

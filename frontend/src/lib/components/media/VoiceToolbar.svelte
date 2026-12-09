@@ -65,7 +65,7 @@
   }
 </script>
 
-<div class="voice-toolbar" role="group" aria-label={$_("voice.controls")}>
+<div class={["voice-toolbar", { talking: audio.talking }]} role="group" aria-label={$_("voice.controls")}>
   <div class="voice-split" role="group" aria-label={$_("audio.devices.microphone")}>
     <IconButton label={cannotTalk && !ownMember?.muted && !ownMember?.deafened ? $_("voice.cannotTalk")
       : ownMember?.muted || ownMember?.deafened ? $_("voice.unmute") : $_("voice.mute")}
@@ -104,7 +104,6 @@
       </div>
     {/if}
   {/if}
-  {#if audio.talking}<span class="voice-transmitting text-xs font-medium text-[var(--success)]" role="status">{$_("voice.transmitting")}</span>{/if}
   <div class="voice-split" role="group" aria-label={$_("audio.devices.playback")}>
     <IconButton label={ownMember?.adminDeafened ? $_("voice.serverDeafened") : ownMember?.deafened ? $_("voice.undeafen") : $_("voice.deafen")}
       disabled={!workspace.canSetVoicePresence("deafened")}

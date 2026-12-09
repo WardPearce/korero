@@ -222,7 +222,7 @@ if they are set, so an old `.env` doesn't silently behave differently.
 
 | Command | Who | Behaviour |
 | --- | --- | --- |
-| `!play <link or search>` (`!p`) | Allowed | Play now if idle, otherwise queue. Accepts YouTube and YouTube Music video, Shorts and youtu.be links, playlist links (bounded), or search words (first result) |
+| `!play <link or search>` (`!p`) | Allowed | Play now if idle, otherwise queue. Accepts YouTube and YouTube Music video, Shorts and youtu.be links, playlist links (bounded), or search words (first result). A video link opened from a playlist (`watch?v=…&list=…`) queues that playlist starting at the video; mixes (`list=RD…`), Liked videos and Watch later stay a single video |
 | `!skip` (`!s`, `!next`) | Allowed | Skip the current track |
 | `!stop` | Allowed | Stop and clear the queue |
 | `!pause` / `!resume` | Allowed | Pause or resume |
@@ -239,8 +239,10 @@ if they are set, so an old `.env` doesn't silently behave differently.
 
 The bot only reads messages in its own channel, ignores its own messages and anything not starting with the
 prefix, and posts compact, formatted replies (bold titles linking to the video). `!play` is acknowledged at once
-with a "Searching…" message that is edited into the result once the track is found. "Now playing" mentions whoever
-requested the track, so they are notified when it starts. Notices are de-duplicated and rate-limited.
+with a "Searching…" message that is edited as the request progresses: into "Found …" (or "Loaded 25 tracks from …"),
+and, when the request started playback, into "Now playing …" once the audio starts, so one request makes one
+message. A track that was queued behind others gets a new "Now playing" notice when its turn comes. "Now playing"
+mentions whoever requested the track, so they are notified when it starts. Notices are de-duplicated and rate-limited.
 
 ## Updating yt-dlp and EJS
 

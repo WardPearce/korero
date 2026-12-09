@@ -599,6 +599,17 @@ try {
   await answer.getByRole("button", { name: /^Replying to Alice SDK: Reply target/ }).waitFor();
   await answer.locator(".chat-mention.mine", { hasText: "@Alice SDK" }).waitFor();
   assert.ok(await answer.evaluate((article) => article.classList.contains("mentioned")));
+  const pill = answer.locator(".chat-mention", { hasText: "@Alice SDK" });
+  await pill.hover();
+  const card = alice.locator('[data-slot="popover-content"]', { hasText: "Alice SDK" });
+  await card.getByText("Roles", { exact: true }).waitFor();
+  await pill.click();
+  await answer.locator(".chat-author").hover();
+  await alice.locator('[data-slot="popover-content"]', { hasText: /Bob/ }).getByText("Roles", { exact: true }).waitFor();
+  const aliceComposer = alice.getByRole("textbox", { name: "Channel message" });
+  await aliceComposer.locator("[data-mention]", { hasText: "@Alice SDK" }).waitFor();
+  await aliceComposer.fill("");
+  console.log("PASS mention hover card shows roles and clicking it inserts the mention");
 
   const targetId = (await target.getAttribute("id"))!.replace("chat-message-", "");
   const reactor = await server.ws(await server.register("Reactor"));
@@ -839,6 +850,23 @@ try {
   await until(() => signals.has("refresh") && signals.has("renew"), Boolean, 25000);
   console.log("PASS access-token refresh and live socket renewal");
   console.log("PASS browser reload and session recovery, profile PATCH, settings PATCH, users and audit GET");
+
+  const carol = await (await browser.newContext()).newPage();
+  await enroll(carol, "Carol SDK", server.origin);
+  await carol.getByRole("link", { name: "Account settings" }).click();
+  await carol.getByRole("heading", { name: "Carol SDK", exact: true }).waitFor();
+  await carol.getByText("Local identity", { exact: true }).waitFor();
+  const carolKey = await carol.locator(".settings-content .key-display code").textContent();
+  assert.ok(carolKey);
+  await exactButton(carol, "Sign out").click();
+  await exactButton(carol, "Continue without an account").waitFor();
+  await carol.reload();
+  await exactButton(carol, "Continue without an account").click();
+  await carol.getByRole("heading", { name: "Lobby", exact: true }).waitFor();
+  await carol.getByRole("link", { name: "Account settings" }).click();
+  assert.equal(await carol.locator(".settings-content .key-display code").textContent(), carolKey);
+  await carol.context().close();
+  console.log("PASS local identity signs out to setup and continues locally with the same identity");
 
   if (process.argv.includes("--desktop")) {
     const desktopConfig = resolve(server.directory, "desktop-config");

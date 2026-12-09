@@ -69,8 +69,8 @@ export function snapshot(hub: Hub, peer: Peer) {
     canUseCamera: canSpeak && allowed("useCamera", joinedChannel),
     channels: visible.sort(compareChannels).map(describeChannel),
     presence: [...connections.online.values()].map((group) => {
-      const { id, displayName, avatarId } = group.values().next().value!.account!;
-      return { accountId: id, displayName, avatarId, connections: group.size };
+      const { id, displayName, avatarId, roles, badge } = group.values().next().value!.account!;
+      return { accountId: id, displayName, avatarId, roles, badge, connections: group.size };
     }),
     members: peer.channelId ? [...(connections.memberships.get(peer.channelId) ?? [])].map((member) => hub.member(member)) : [],
     channelMembers: Object.fromEntries(visible.filter(({ id }) => connections.memberships.has(id)).map(({ id }) =>
