@@ -1,3 +1,5 @@
+import { solveChallenge, type Challenge } from "altcha-lib";
+import { deriveKey } from "altcha-lib/algorithms/web/pbkdf2";
 import { Device } from "mediasoup-client";
 import type { Consumer, Transport } from "mediasoup-client/types";
 import type { Snapshot, Device as Account } from "../server";
@@ -49,6 +51,11 @@ export async function initialize(name: string) {
   const deviceName = "Test browser";
   const operation = "register";
   const origin = location.origin;
+  // Solve the server's registration proof-of-work, when it asks for one, before the short-lived identity challenge.
+  const { challenge } = await api<{ challenge: Challenge | null }>("auth/work", {});
+  const solution = challenge && await solveChallenge({ challenge, deriveKey });
+  if (challenge && !solution) throw new Error("Could not solve the registration proof-of-work challenge");
+  const work = challenge ? { challenge, solution } : undefined;
   const { id, serverId, binding, expiresAt } = await api<{ id: string; serverId: string; binding: string; expiresAt: number }>(
     "auth/identity/challenge", { operation, publicKey, deviceName, origin },
   );
@@ -57,7 +64,7 @@ export async function initialize(name: string) {
   ));
   const signed = new Uint8Array(await crypto.subtle.sign("Ed25519", key.privateKey, transcript));
   const signature = btoa(String.fromCharCode(...signed)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-  auth = await api<Account>("auth/register", { displayName: name, deviceName, identity: { id, signature } });
+  auth = await api<Account>("auth/register", { displayName: name, deviceName, identity: { id, signature }, work });
   const { ticket } = await api<{ ticket: string }>("auth/connection-ticket", {}, auth.accessToken);
   socket = new WebSocket("wss://" + location.host + "/api/v1/ws");
   await new Promise<void>((resolve, reject) => {

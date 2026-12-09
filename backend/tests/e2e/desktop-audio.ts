@@ -29,7 +29,8 @@ async function enroll(page: Page, address: string) {
   await button("Trust and continue").click();
   await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor({ timeout: 20000 });
 }
-const server = await fixture();
+// Small enough to stay fast, but makes the desktop app and the browser peer solve real registration proof-of-work.
+const server = await fixture({ environment: { VOICE_AUTHENTICATION_REGISTRATION_WORK: "50" } });
 try {
   const owner = await server.ws(await server.owner());
   const { channelId: whisperRoom } = await owner.rpc<{ channelId: string }>("channel.create", { name: "Whisper destination" });
