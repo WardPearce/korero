@@ -3316,6 +3316,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "korero-voice"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "korero-client",
+ "korero-media",
+ "log",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

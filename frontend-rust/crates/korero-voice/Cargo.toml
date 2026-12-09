@@ -1,0 +1,17 @@
+[package]
+name = "korero-voice"
+version = "0.1.0"
+edition = "2021"
+description = "Voice channel logic for Korero.chat: drives korero-media from a korero-client session"
+license = "AGPL-3.0-only"
+
+[dependencies]
+futures = "0.3"
+korero-client = { path = "../korero-client" }
+korero-media = { path = "../korero-media" }
+log = "0.4"
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time"] }

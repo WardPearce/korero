@@ -75,6 +75,7 @@ browser doesn't send it), so the engine keeps only mediasoup's encoding fields.
 frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   src/state/              live view model, GPUI glue (no protocol code)
   crates/korero-client/   GPUI-free SDK: TLS trust, identity, HTTP, WebSocket session, protocol types
+  crates/korero-voice/    GPUI-free port of WebVoice: rooms per (socket, channel), send/receive sides
   crates/korero-media/    cxx bridge + C++ engine around libmediasoupclient: one Device, one send
                           and one receive transport, platform or synthetic audio device
 ```
@@ -106,7 +107,7 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | 3 | Auth flows and persistence: connect, trust, login, register, bootstrap, saved servers | done |
 | 4 | GPUI integration: rail, channel tree, members, join/leave, presence, connection states | done (signalling only, no audio) |
 | 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | done (Linux x64) |
-| 6 | Rust voice manager (send/receive, permissions, recovery) | planned |
+| 6 | Rust voice manager (send/receive, permissions, recovery) | done |
 | 7 | Voice in GPUI (toolbar, speaking, device selection) | planned |
 | 8 | Reliability, shutdown, README | planned |
 
@@ -122,6 +123,10 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
   client through a real backend to another and checks the server's transport stats, the
   receiver's inbound RTP and the decoded playback level, then gates the microphone and checks
   for silence. `cargo run -p korero-media --example devices` lists the platform's audio devices.
+- `cargo test -p korero-voice --test backend -- --ignored` runs two voice managers on synthetic
+  audio through a real backend: join, mute and unmute (new producer picked up from the event),
+  deafen and undeafen (sources listed again with `media.producers`), a server restart with
+  automatic recovery, and leaving. Each step checks the reported mode and whether audio is heard.
 - `src/state` has unit tests for turning a snapshot into the channel tree and member rows.
 - The GPUI client was checked by hand against a local backend (X11, driven with `xdotool`): local
   identity creation, connect, certificate approval, owner bootstrap with the setup token, the

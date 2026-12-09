@@ -7,7 +7,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace]
-members = [".", "crates/korero-client", "crates/korero-media"]
+members = [".", "crates/korero-client", "crates/korero-media", "crates/korero-voice"]
 resolver = "2"
 
 [dependencies]
