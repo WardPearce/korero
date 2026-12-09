@@ -109,7 +109,7 @@ frontend-rust/            (Cargo workspace root, binary crate korero-gpui)
 | 5 | libwebrtc + libmediasoupclient build, cxx bridge, standalone mic/playback proof | done (Linux x64) |
 | 6 | Rust voice manager (send/receive, permissions, recovery) | done |
 | 7 | Voice in GPUI (toolbar, speaking, device selection) | done except device selection and the level meter, which still show sample data |
-| 8 | Reliability, shutdown, README | planned |
+| 8 | Reliability, shutdown, README | done: voice closes before exit, README covers the media build |
 
 ## Testing
 

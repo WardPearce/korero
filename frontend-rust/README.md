@@ -3,7 +3,9 @@
 The Korero.chat desktop client in Rust with [GPUI](https://crates.io/crates/gpui), Zed's
 GPU-accelerated UI framework. Its layout, design tokens and copy follow the SvelteKit app in
 `../frontend`. Networking is in [`crates/korero-client`](crates/korero-client), which doesn't
-depend on GPUI. See [`docs/native-client.md`](docs/native-client.md) for the design and status.
+depend on GPUI. Voice uses [`crates/korero-media`](crates/korero-media) (libwebrtc and
+libmediasoupclient through a C++ bridge) and [`crates/korero-voice`](crates/korero-voice), which
+runs a call from session events. See [`docs/native-client.md`](docs/native-client.md) for the design and status.
 
 ## Live and demo mode
 
@@ -14,12 +16,17 @@ depend on GPUI. See [`docs/native-client.md`](docs/native-client.md) for the des
 - owner setup, login and registration (server password, invitation code);
 - saved servers and device sessions that resume on relaunch;
 - the channel tree, members, roles, presence and online counts from the server;
-- joining and leaving voice channels (including password-protected ones), mute, deafen and AFK;
+- voice: joining and leaving channels (including password-protected ones), sending and hearing
+  audio, mute, deafen and AFK, speaking indicators, and recovery after the connection drops;
+- the echo cancellation, noise suppression and automatic gain toggles in Audio settings, which
+  apply to the running call;
 - automatic reconnection that restores your channel and presence.
 
-**Not implemented yet in live mode:** audio (joining a channel takes the seat but sends and plays
-nothing), text chat, direct messages, hosted accounts and device linking, administration,
-screen sharing and the settings pages' effects. These show a notice or keep their static UI.
+**Not implemented yet in live mode:** audio device selection and the microphone level meter
+(Audio settings shows sample devices), push-to-talk and the voice activation threshold (the
+microphone transmits whenever it's unmuted), per-user volume, text chat, direct messages, hosted
+accounts and device linking, administration, screen sharing and the other settings pages'
+effects. These show a notice or keep their static UI.
 
 `cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no network.
 Open a page or dialog directly with `--view` (implies demo mode):
@@ -37,12 +44,36 @@ Views: `chat`, `dm`, `server-settings`, `admin-users`, `admin-roles`, `admin-met
 two clients can run side by side. If no OS credential store is reachable, secrets go to an
 owner-only `secrets.json` in the profile directory and the identity dialog says so.
 
+`KORERO_GPUI_AUDIO=synthetic` replaces the microphone with a 440 Hz test tone and plays nothing,
+for testing voice without audio hardware. The tone is steady, so noise suppression removes most
+of it. Turn noise suppression off to see the speaking indicator on other clients.
+
+### Building with voice
+
+Voice is the `voice` cargo feature, which is on by default. It links a prebuilt libwebrtc that
+bundles Chromium's libc++, so all C++ in the client is compiled with clang against those headers.
+`.cargo/config.toml` sets `CXX` to `tools/clang++`, a wrapper that does this. Before the first
+build:
+
+```sh
+sudo dnf install clang            # any recent clang; KORERO_CLANGXX picks a specific binary
+scripts/fetch-media-deps.sh       # pinned downloads into third_party/media (about 600 MB on disk)
+```
+
+The script supports Linux x64 and has pinned macOS builds that haven't been tested yet.
+`KORERO_MEDIA_DEPS` points the build at the dependencies somewhere else. To build without voice:
+`cargo build --no-default-features`. Joining a channel still takes the seat, but no audio is
+sent or played.
+
 ### Tests
 
 ```sh
 cargo test --workspace
 # Against a real backend; needs `bun` and the repository's backend dependencies installed:
 cargo test -p korero-client --test backend -- --ignored --test-threads 3
+cargo test -p korero-media --test backend -- --ignored   # tone end to end through the server
+cargo test -p korero-voice --test backend -- --ignored   # two voice managers: mute, deafen, restart
+cargo run -p korero-media --example devices              # list the platform's audio devices
 ```
 
 ### Linux build dependencies (Fedora)
