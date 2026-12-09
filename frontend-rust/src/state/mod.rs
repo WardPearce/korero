@@ -187,7 +187,18 @@ pub fn channels_from_snapshot(snapshot: &Snapshot) -> Vec<Channel> {
     fn visit(snapshot: &Snapshot, children: &HashMap<Option<&str>, Vec<&korero_client::Channel>>, parent: Option<&str>, parent_index: Option<usize>, out: &mut Vec<Channel>) {
         for channel in children.get(&parent).into_iter().flatten() {
             let members: Vec<Member> = if snapshot.channel_id.as_deref() == Some(channel.id.as_str()) {
-                snapshot.members.iter().map(|m| member_view(snapshot, m)).collect()
+                // `members` has no speaking flag, only the tree's copy of the channel does, so
+                // whoever was already speaking when we joined or refreshed would show silent.
+                let tree = snapshot.channel_members.as_ref().and_then(|all| all.get(&channel.id));
+                snapshot
+                    .members
+                    .iter()
+                    .map(|m| {
+                        let mut view = member_view(snapshot, m);
+                        view.speaking |= tree.is_some_and(|tree| tree.iter().any(|t| t.connection_id == m.connection_id && t.speaking));
+                        view
+                    })
+                    .collect()
             } else {
                 snapshot
                     .channel_members
@@ -272,5 +283,17 @@ mod tests {
         assert_eq!(mere.afk.as_ref().map(|a| a.as_ref()), Some("dinner"));
         assert_eq!(mere.badge.as_ref().map(|b| b.as_ref()), Some("Bot"));
         assert_eq!(channels[2].members[0].role, None, "hidden roles are not shown");
+    }
+
+    #[test]
+    fn shows_who_is_already_speaking_in_the_joined_channel() {
+        // The server's `members` list has no speaking flag; the channel tree's copy does.
+        let mut snapshot = snapshot();
+        let mut tree = snapshot.members.clone();
+        tree[1].speaking = true;
+        snapshot.channel_members.get_or_insert_with(Default::default).insert("lobby".into(), tree);
+        let channels = channels_from_snapshot(&snapshot);
+        assert!(!channels[0].members[0].speaking);
+        assert!(channels[0].members[1].speaking, "Mere was speaking when we joined");
     }
 }
