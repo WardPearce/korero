@@ -75,6 +75,11 @@ async fn bootstrap_register_login_refresh_and_logout() {
     let sessions = http.sessions(&refreshed.access_token).await.unwrap();
     assert!(sessions.iter().any(|s| s.id == refreshed.session_id && s.current));
 
+    let renamed = http.update_account(&refreshed.access_token, "  Renamed  ").await.unwrap();
+    assert_eq!(renamed.display_name, "Renamed");
+    let invalid = http.update_account(&refreshed.access_token, "").await.unwrap_err();
+    assert!(invalid.is_code(ErrorCode::InvalidRequest), "{invalid:?}");
+
     let ticket = http.connection_ticket(&refreshed.access_token).await.unwrap();
     assert_eq!(ticket.ticket.len(), 43);
 

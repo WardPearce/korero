@@ -213,6 +213,11 @@ pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, acti
         .when(active, |this| this.child(div().flex_none().w(px(1.5)).h(px(16.)).bg(foreground())))
 }
 
+/// A status message after a successful action (`.form-status`).
+pub fn form_status(text: impl Into<SharedString>) -> Div {
+    div().text_size(text_small()).text_color(success()).child(text.into())
+}
+
 /// An error message with a red left edge (`.form-error`).
 pub fn form_error(text: impl Into<SharedString>) -> Div {
     div()

@@ -581,7 +581,7 @@ impl KoreroApp {
         })
     }
 
-    fn focused_live(&self) -> Option<&LiveServer> {
+    pub(crate) fn focused_live(&self) -> Option<&LiveServer> {
         self.live.as_ref().and_then(|live| live.servers.get(self.focused_server))
     }
 

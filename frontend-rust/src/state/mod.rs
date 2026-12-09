@@ -4,6 +4,7 @@
 //! The networking itself lives in the `korero-client` crate and runs on [`runtime`]. This module
 //! holds what the UI needs to know about it and the GPUI glue (`live.rs`).
 
+pub mod account;
 pub mod live;
 pub mod runtime;
 pub mod store;
@@ -113,6 +114,7 @@ pub struct Live {
     pub identity_error: Option<String>,
     /// File name of the identity backup chosen in the local identity dialog.
     pub backup_name: Option<String>,
+    pub account: account::AccountPage,
 }
 
 impl Live {
@@ -124,7 +126,7 @@ impl Live {
             Err(error) => (None, Some(error)),
         };
         let servers = profile.servers.iter().cloned().map(|saved| LiveServer::new(saved, true)).collect();
-        Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error, backup_name: None }
+        Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error, backup_name: None, account: Default::default() }
     }
 
     pub fn index_of(&self, origin: &korero_client::Origin) -> Option<usize> {
