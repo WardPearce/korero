@@ -68,6 +68,7 @@
   import { _, t } from "#lib/i18n";
   import { ActivityController, setActivities } from "#lib/activities/state.svelte";
   import { watchActivityCues } from "#lib/activities/activity-cues.svelte";
+  import { settingsEntryRoute } from "#lib/settings-route.svelte";
 
   let { children } = $props();
   const desktopVoice = new DesktopVoice(updateDesktopVoice);
@@ -158,7 +159,7 @@
   let selectedChannelId = $state<string | null>(null);
   let mobilePane = $state<MobilePane>(typeof window !== "undefined" && mobileApp() ? "servers" : "room");
   const swipePanes = mobilePaneSwipe(() => onWorkspace ? mobilePane : "settings", (pane) => {
-    if (pane === "settings") void goto(resolve("/settings"));
+    if (pane === "settings") void goto(resolve(settingsEntryRoute()));
     else openWorkspace(pane);
   });
   let roomView = $state<RoomView>("chat");

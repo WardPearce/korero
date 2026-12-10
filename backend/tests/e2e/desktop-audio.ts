@@ -178,7 +178,7 @@ try {
         }
       }
 
-      await page.getByRole("link", { name: "Account settings", exact: true }).click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       await page.getByRole("link", { name: "Audio", exact: true }).click();
       const enhancedSuppression = page.getByRole("checkbox", { name: "Enhanced (FastEnhancer)" });
       const waitForSuppression = (enabled: boolean, browserSuppression: boolean) => page.waitForFunction(
@@ -323,7 +323,7 @@ try {
       await shareScreen("Share another screen");
       await until(activeScreens, (count) => count === 2);
 
-      await page.getByRole("link", { name: "Account settings" }).click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       const closeFloating = page.getByRole("button", { name: "Close screen shares" });
       await closeFloating.waitFor();
       await stopWatching.waitFor();

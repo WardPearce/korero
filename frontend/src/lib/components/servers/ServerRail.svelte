@@ -11,6 +11,7 @@
   import ContactsPane from "#lib/components/servers/ContactsPane.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getWorkspace } from "#lib/workspace";
+  import { settingsEntryRoute } from "#lib/settings-route.svelte";
 
   type RailServer = {
     origin: string;
@@ -227,8 +228,8 @@
   </div>
   <div class="rail-bottom">
     <div class="account-line">
-      <Tooltip text={$_("rail.accountSettings")}>{#snippet child({ props })}
-      <a {...props} class="account-profile" href={resolve("/settings")} aria-label={$_("rail.accountSettings")} aria-current={page.route.id === "/settings" ? "page" : undefined}>
+      <Tooltip text={$_("rail.settings")}>{#snippet child({ props })}
+      <a {...props} class="account-profile" href={resolve(settingsEntryRoute())} aria-label={$_("rail.settings")} aria-current={page.route.id?.startsWith("/settings") ? "page" : undefined}>
         <Avatar name={me?.displayName ?? username} accountId={me?.id} />
         <div class="flex-content">
           <strong class="truncate">{me?.displayName ?? (username || $_("rail.guest"))}</strong>

@@ -1214,7 +1214,7 @@
     "selectToConnect": "Select to connect",
     "disconnectFrom": "Disconnect from {{name}}",
     "empty": "No saved servers",
-    "accountSettings": "Account settings",
+    "settings": "Settings",
     "guest": "Guest",
     "connect": "Connect to server"
   },

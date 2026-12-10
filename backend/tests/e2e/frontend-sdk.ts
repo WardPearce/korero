@@ -779,7 +779,8 @@ try {
   await archived.waitFor();
   assert.ok(await archived.evaluate((message) => document.activeElement === message));
   console.log("PASS local direct-message archive survives a reload and its search opens the conversation");
-  await returnedBob.getByRole("link", { name: "Account settings" }).click();
+  await returnedBob.getByRole("link", { name: "Settings", exact: true }).click();
+  await returnedBob.getByRole("link", { name: "Account", exact: true }).click();
   await returnedBob.getByRole("textbox", { name: "Display name" }).fill("Bobby Renamed");
   await exactButton(returnedBob, "Save name").click();
   await returnedBob.getByText("Display name updated.").waitFor();
@@ -856,7 +857,8 @@ try {
 
   const carol = await (await browser.newContext()).newPage();
   await enroll(carol, "Carol SDK", server.origin);
-  await carol.getByRole("link", { name: "Account settings" }).click();
+  await carol.getByRole("link", { name: "Settings", exact: true }).click();
+  await carol.getByRole("link", { name: "Account", exact: true }).click();
   await carol.getByRole("heading", { name: "Carol SDK", exact: true }).waitFor();
   await carol.getByText("Local identity", { exact: true }).waitFor();
   const carolKey = await carol.locator(".settings-content .key-display code").textContent();
@@ -866,7 +868,8 @@ try {
   await carol.reload();
   await exactButton(carol, "Continue without an account").click();
   await carol.getByRole("heading", { name: "Lobby", exact: true }).waitFor();
-  await carol.getByRole("link", { name: "Account settings" }).click();
+  await carol.getByRole("link", { name: "Settings", exact: true }).click();
+  await carol.getByRole("link", { name: "Account", exact: true }).click();
   assert.equal(await carol.locator(".settings-content .key-display code").textContent(), carolKey);
   await carol.context().close();
   console.log("PASS local identity signs out to setup and continues locally with the same identity");
@@ -890,7 +893,8 @@ try {
     await exactButton(page, "Pinned messages").click();
     await page.getByRole("dialog", { name: "Pinned messages" }).getByText("This channel doesn't have any pinned messages… yet.").waitFor();
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "Account settings" }).click();
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("link", { name: "Account", exact: true }).click();
     await page.getByRole("textbox", { name: "Display name" }).fill("Electron Renamed");
     await exactButton(page, "Save name").click();
     await page.getByText("Display name updated.").waitFor();
