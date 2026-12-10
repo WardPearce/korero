@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { FileMusic, Pencil, Play, RotateCcw, Upload, X } from "@lucide/svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import SelectField from "#lib/components/fields/SelectField.svelte";
@@ -25,10 +26,10 @@
 
   /** Labels live at `settings.notifications.soundSource.<source>`. */
   const sourceLabels: Record<SoundSource, string> = {
+    speech: "settings.notifications.soundSource.speech",
     builtIn: "settings.notifications.soundSource.builtIn",
     tone: "settings.notifications.soundSource.tone",
     file: "settings.notifications.soundSource.file",
-    speech: "settings.notifications.soundSource.speech",
   };
 
   const name = $derived($_(`settings.notifications.customSounds.sounds.${sound}`));
@@ -38,11 +39,7 @@
   const defaultSpeechPhrase = $derived($_(`speech.events.${sound}`));
   const customSpeechPhrase = $derived(store.settings.speechPhrases[sound]);
   const speechPhrase = $derived(customSpeechPhrase ?? defaultSpeechPhrase);
-  const options = $derived(soundSources.map((value) => ({
-    value,
-    label: $_(sourceLabels[value]),
-    disabled: value === "speech" && !speech.settings.enabled,
-  })));
+  const options = $derived(soundSources.map((value) => ({ value, label: $_(sourceLabels[value]) })));
 
   let editing = $state(false);
   let busy = $state(false);
@@ -136,23 +133,29 @@
     </div>
   {:else if source === "speech"}
     <div class="detail">
-      <div class="detail-line">
-        <div class="min-w-0 flex-1">
-          <Input aria-label={$_("settings.notifications.soundSource.speechTextLabel", { sound: name })}
-            maxlength={maxSpeechPhraseLength}
-            bind:value={() => speechPhrase, (phrase) => store.setSpeechPhrase(sound, phrase)} />
+      {#if speech.settings.enabled}
+        <div class="detail-line">
+          <div class="min-w-0 flex-1">
+            <Input aria-label={$_("settings.notifications.soundSource.speechTextLabel", { sound: name })}
+              maxlength={maxSpeechPhraseLength}
+              bind:value={() => speechPhrase, (phrase) => store.setSpeechPhrase(sound, phrase)} />
+          </div>
+          {#if customSpeechPhrase !== undefined}
+            <Button variant="ghost" size="sm" onclick={() => store.resetSpeechPhrase(sound)}>
+              <RotateCcw aria-hidden="true" /> {$_("settings.notifications.customSounds.reset")}
+            </Button>
+          {/if}
         </div>
-        {#if customSpeechPhrase !== undefined}
-          <Button variant="ghost" size="sm" onclick={() => store.resetSpeechPhrase(sound)}>
-            <RotateCcw aria-hidden="true" /> {$_("settings.notifications.customSounds.reset")}
-          </Button>
-        {/if}
-      </div>
-      <p class="field-hint">
-        {speech.settings.enabled
-          ? $_("settings.notifications.soundSource.speechTextHint", { max: maxSpeechPhraseLength })
-          : $_("settings.notifications.soundSource.speechOff")}
-      </p>
+        <p class="field-hint">{$_("settings.notifications.soundSource.speechTextHint", { max: maxSpeechPhraseLength })}</p>
+      {:else}
+        <!-- Without Kokoro the recorded line plays, so that is what is shown. -->
+        <Input aria-label={$_("settings.notifications.soundSource.speechTextLabel", { sound: name })} readonly value={defaultSpeechPhrase} />
+        <p class="field-hint">
+          {$_("settings.notifications.soundSource.speechOffBefore")}
+          <a class="underline" href={resolve("/settings/speech")}>{$_("settings.notifications.soundSource.speechOffLink")}</a>
+          {$_("settings.notifications.soundSource.speechOffAfter")}
+        </p>
+      {/if}
     </div>
   {/if}
   {#if previewFailed}<p class="form-error" role="alert">{$_("settings.notifications.soundSource.previewError")}</p>{/if}

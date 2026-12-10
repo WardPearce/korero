@@ -252,7 +252,7 @@ function playBuffer(buffer: AudioBuffer, { tone: Tone, master }: Voices) {
   setTimeout(() => player.dispose(), (seconds + 0.5) * 1000);
 }
 
-/** Says a sound's event aloud; resolves false when speech is off or fails, so the built-in cue plays instead. */
+/** Says a sound's event aloud; resolves false when neither its recorded line nor live speech can play, so the built-in cue plays instead. */
 type SoundSpeaker = (sound: Sound, phrase?: string) => Promise<boolean>;
 let speaker: SoundSpeaker | undefined;
 

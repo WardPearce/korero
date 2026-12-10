@@ -2,12 +2,13 @@ import { sounds, type Sound } from "./custom-sounds";
 
 /**
  * Per-device choices for the app's sounds:
+ * - `speech` says what happened: a pre-recorded line in Kokoro's Heart voice, or, while speech is on and the
+ *   phrase, voice or speed has been changed, that phrase generated on this device.
  * - `builtIn` plays the app's own Tone.js cue.
  * - `tone` plays the user's custom Tone.js cue, or the built-in one until they save a cue.
  * - `file` plays an uploaded audio file, or the built-in cue until they choose one.
- * - `speech` says what happened with Kokoro text-to-speech, or plays the built-in cue while speech is off.
  */
-export const soundSources = ["builtIn", "tone", "file", "speech"] as const;
+export const soundSources = ["speech", "builtIn", "tone", "file"] as const;
 export type SoundSource = typeof soundSources[number];
 
 export interface SoundSettings {
@@ -66,9 +67,38 @@ export function saveSoundSettings(value: SoundSettings, storage: Pick<Storage, "
   }
 }
 
-/** Custom cues saved before sounds had a source choice keep playing. */
+/** Sounds that keep a tone unless the user chooses otherwise: chat traffic is too frequent to announce aloud. */
+export const toneByDefault: readonly Sound[] = ["message", "directMessage"];
+
+/** Custom cues saved before sounds had a source choice keep playing; otherwise sounds are spoken by default. */
 export function sourceFor(settings: SoundSettings, customCues: Partial<Record<Sound, string>>, sound: Sound): SoundSource {
-  return settings.sources[sound] ?? (customCues[sound] ? "tone" : "builtIn");
+  return settings.sources[sound] ?? (customCues[sound] ? "tone" : toneByDefault.includes(sound) ? "builtIn" : "speech");
+}
+
+/**
+ * The device-wide sound style: `spoken` when every sound that is spoken by default is spoken (channel messages and
+ * direct messages may be either), `tones` when nothing is spoken or plays a file, otherwise `mixed`.
+ */
+export type SoundStyle = "spoken" | "tones" | "mixed";
+
+export function soundStyle(settings: SoundSettings, customCues: Partial<Record<Sound, string>>): SoundStyle {
+  const source = (sound: Sound) => sourceFor(settings, customCues, sound);
+  if (sounds.every((sound) => toneByDefault.includes(sound) || source(sound) === "speech")) return "spoken";
+  if (sounds.every((sound) => source(sound) === "builtIn" || source(sound) === "tone")) return "tones";
+  return "mixed";
+}
+
+/**
+ * Sources for switching every sound to `style`. Spoken leaves channel and direct messages as they are; tones keep
+ * each saved custom cue and otherwise use the built-in cue.
+ */
+export function sourcesForStyle(settings: SoundSettings, customCues: Partial<Record<Sound, string>>, style: Exclude<SoundStyle, "mixed">) {
+  const sources: SoundSettings["sources"] = { ...settings.sources };
+  for (const sound of sounds) {
+    if (style === "tones") sources[sound] = customCues[sound] ? "tone" : "builtIn";
+    else if (!toneByDefault.includes(sound)) sources[sound] = "speech";
+  }
+  return sources;
 }
 
 /** Audio files are capped so a stray upload can't fill device storage or play for minutes. */

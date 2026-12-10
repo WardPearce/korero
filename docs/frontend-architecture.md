@@ -76,10 +76,20 @@ and clearing the app's site/device storage clears the cache.
 
 Generation runs locally in a worker using the app's bundled ONNX WebAssembly assets. Message
 text, including decrypted direct messages, is not sent to a speech service. When speech is on,
-a message's context menu offers **Read aloud**. Notification sounds can use a default or
-custom spoken event phrase instead of a cue, and a separate default-off setting reads incoming
-pokes and their messages automatically. Custom phrases are stored on the device and blank
-phrases use the default event text. Spoken notification choices are disabled while speech is off.
+a message's context menu offers **Read aloud**, and a separate default-off setting reads incoming
+pokes and their messages automatically.
+
+Notification sounds are spoken by default, except channel messages and direct messages, which keep a
+tone. Spoken sounds play pre-recorded lines in Kokoro's Heart voice from `src/lib/speech/clips`, so
+they work without downloading the model. **Settings → Notifications → Sound style** switches every
+sound between spoken lines and tones at once. While speech is on, a sound's spoken phrase can be
+changed; a changed phrase, or a voice or speed other than Heart at 1×, is generated live, falling
+back to the recorded line if generation fails. Custom phrases are stored on the device and blank
+phrases use the default event text.
+
+After changing a `speech.events.*` line in `en.json`, run `node scripts/generate-speech-clips.mjs`
+from `frontend/` (needs ffmpeg) to re-record the changed clips; `tests/speech-clips.test.ts` fails
+until the clips match the text.
 
 ## Electron desktop
 

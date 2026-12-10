@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AtSign, Bell, BellRing, MessageCircle, Play, Volume2 } from "@lucide/svelte";
+  import { AtSign, AudioLines, Bell, BellRing, MessageCircle, Music, Play, Volume2 } from "@lucide/svelte";
   import { onMount } from "svelte";
   import Checkbox from "#lib/components/fields/LabeledCheckbox.svelte";
   import SliderField from "#lib/components/fields/SliderField.svelte";
@@ -10,9 +10,9 @@
   import { getNotifications, systemNotificationsSupported } from "#lib/notifications/notifications.svelte";
   import { getPokes } from "#lib/pokes/pokes.svelte";
   import { _ } from "#lib/i18n";
-  import type { Sound } from "#lib/custom-sounds";
+  import { sounds as allSounds, type Sound } from "#lib/custom-sounds";
   import { SoundPreferences } from "#lib/sound-preferences.svelte";
-  import { volumeRange } from "#lib/sound-settings";
+  import { volumeRange, type SoundStyle } from "#lib/sound-settings";
   import { previewSound } from "#lib/ui-sounds";
 
   const notifications = getNotifications();
@@ -40,6 +40,23 @@
   ];
 
   const sounds = new SoundPreferences();
+
+  /** Labels live at `settings.notifications.style.<style>`. A custom mix has no button: neither is selected. */
+  const styles = [
+    { value: "spoken", icon: AudioLines },
+    { value: "tones", icon: Music },
+  ] as const satisfies readonly { value: Exclude<SoundStyle, "mixed">; icon: unknown }[];
+
+  /**
+   * The volume test plays a sound in the chosen style: someone joining your channel when spoken, a channel message
+   * otherwise, or the first sound that matches if those were changed.
+   */
+  const testSound = $derived.by((): Sound => {
+    const spoken = sounds.style === "spoken";
+    const matches = (sound: Sound) => (sounds.source(sound) === "speech") === spoken;
+    const preferred: Sound = spoken ? "memberJoined" : "message";
+    return matches(preferred) ? preferred : allSounds.find(matches) ?? preferred;
+  });
 
   onMount(() => {
     // Permission may have changed in the browser's site settings since the app started.
@@ -117,10 +134,29 @@
         <h2 id="volume-heading" class="flex items-center gap-2"><Volume2 size={17} aria-hidden="true" /> {$_("settings.notifications.volumeHeading")}</h2>
         <p class="field-hint">{$_("settings.notifications.volumeHint")}</p>
       </div>
-      <div class="volume">
-        <SliderField label={$_("settings.notifications.volume")} unit="%" min={volumeRange.min} max={volumeRange.max} step={5}
-          bind:value={() => sounds.settings.volume, (volume) => sounds.setVolume(volume)} />
-        <Button variant="outline" onclick={() => previewSound("message")}><Play size={15} aria-hidden="true" /> {$_("settings.notifications.testVolume")}</Button>
+      <div class="sound-controls">
+        <div class="style">
+          <span id="sound-style-label" class="text-sm font-medium">{$_("settings.notifications.style.label")}</span>
+          <div class="segments" role="radiogroup" aria-labelledby="sound-style-label" aria-describedby="sound-style-hint">
+            {#each styles as { value, icon: Icon } (value)}
+              <label class="segment">
+                <input class="sr-only" type="radio" name="sound-style" {value} checked={sounds.style === value}
+                  onchange={() => sounds.setStyle(value)} />
+                <Icon size={15} aria-hidden="true" /> {$_(`settings.notifications.style.${value}`)}
+              </label>
+            {/each}
+          </div>
+          <p id="sound-style-hint" class="field-hint">
+            {sounds.style === "mixed" ? $_("settings.notifications.style.mixedHint") : $_(`settings.notifications.style.${sounds.style}Hint`)}
+          </p>
+        </div>
+        <div class="volume">
+          <SliderField label={$_("settings.notifications.volume")} unit="%" min={volumeRange.min} max={volumeRange.max} step={5}
+            bind:value={() => sounds.settings.volume, (volume) => sounds.setVolume(volume)} />
+          <Button variant="outline" title={$_(`settings.notifications.customSounds.sounds.${testSound}`)} onclick={() => previewSound(testSound)}>
+            <Play size={15} aria-hidden="true" /> {$_("settings.notifications.testVolume")}
+          </Button>
+        </div>
       </div>
       {#if !sounds.saved}
         <p class="form-error" role="alert">{$_("settings.notifications.soundsSaveError")}</p>
@@ -189,6 +225,21 @@
   .permission { display: grid; justify-items: start; gap: .4rem; }
   .volume { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
   .volume > :global(:first-child) { flex: 1 1 14rem; }
+  .sound-controls { display: grid; gap: 1rem; }
+  .style { display: grid; justify-items: start; gap: .4rem; }
+  .segments {
+    display: inline-grid; grid-template-columns: repeat(2, minmax(7.5rem, 1fr));
+    border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden;
+  }
+  /* Doubled selector outranks the settings form's global label styles; position keeps the hidden radios inside. */
+  .segments .segment {
+    position: relative; display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.25rem; padding: 0 .9rem;
+    color: var(--muted-foreground); font-size: var(--type-small); cursor: pointer; user-select: none;
+  }
+  .segment + .segment { border-inline-start: 1px solid var(--border); }
+  .segment:hover { background: var(--control-hover); color: var(--foreground); }
+  .segment:has(:focus-visible) { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
+  .segment:has(:checked) { background: color-mix(in oklab, var(--primary) 20%, transparent); color: var(--primary); font-weight: 500; }
   .sound-group { display: grid; margin-top: .75rem; }
   .group-title { font-size: var(--type-small); font-weight: 600; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
 </style>
