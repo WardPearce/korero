@@ -3,7 +3,7 @@ import { createContext } from "svelte";
 import { messageFrom, desktopApp } from "../connection/client";
 import type { DesktopVoice } from "./desktop-voice";
 import { defaultAudio, preferences, type AudioPreferences } from "../preferences";
-import { isTypingTalkShortcut, matchesTalkShortcut, releasesTalkShortcut } from "./talk-shortcut";
+import { isTypingTalkShortcut, matchesTalkShortcut, normalizeShortcut, releasesTalkShortcut, type ShortcutEvent } from "./talk-shortcut";
 
 interface AudioDevice { id: string; label: string }
 interface AudioDevices { input: AudioDevice[]; output: AudioDevice[] }
@@ -16,7 +16,7 @@ export class AudioSettings {
   deviceError = $state("");
   applying = $state(false);
   talking = $state(false);
-  /** Set while the talk shortcut is grabbed system-wide, so leaving the window must not release it. */
+  /** Set while the talk shortcut is listened for system-wide, so leaving the window must not release it. */
   globalActive = $state(false);
   #loading?: Promise<void>;
   #enumerating?: Promise<void>;
@@ -29,7 +29,8 @@ export class AudioSettings {
     return this.#loading ??= (async () => {
       try {
         const result = await preferences.local.get("audio");
-        this.profile = { ...defaultAudio, ...(result?.value as Partial<AudioPreferences> | undefined) };
+        const saved = { ...defaultAudio, ...(result?.value as Partial<AudioPreferences> | undefined) };
+        this.profile = { ...saved, talkShortcut: normalizeShortcut(saved.talkShortcut) ?? defaultAudio.talkShortcut };
         if (this.available) {
           await this.voice.configure(this.profile);
         }
@@ -99,16 +100,16 @@ export class AudioSettings {
     if (this.profile.transmitMode === "pushToTalk") this.stopTalking();
   }
 
-  talkKeyDown = (event: KeyboardEvent) => {
+  talkKeyDown = (event: ShortcutEvent) => {
     const { talkShortcut, transmitMode } = this.profile;
-    if (event.defaultPrevented || event.repeat || !this.#talkContext ||
+    if (event.defaultPrevented || ("repeat" in event && event.repeat) || !this.#talkContext ||
         (transmitMode !== "pushToTalk" && transmitMode !== "toggleToTalk") ||
         !matchesTalkShortcut(event, talkShortcut) || isTypingTalkShortcut(event, talkShortcut)) return;
     event.preventDefault();
     this.pressTalk();
   };
 
-  talkKeyUp = (event: KeyboardEvent) => {
+  talkKeyUp = (event: ShortcutEvent) => {
     if (releasesTalkShortcut(event, this.profile.talkShortcut)) this.releaseTalk();
   };
 

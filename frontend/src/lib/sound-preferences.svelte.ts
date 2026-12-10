@@ -1,6 +1,9 @@
 import { readCustomSounds, saveCustomSounds, sounds, type Sound } from "./custom-sounds";
 import { getSoundFile, removeSoundFile, saveSoundFile } from "./preferences";
-import { fileLimits, maxSpeechPhraseLength, readSoundSettings, saveSoundSettings, sourceFor, type SoundSettings, type SoundSource } from "./sound-settings";
+import {
+  fileLimits, maxSpeechPhraseLength, readSoundSettings, saveSoundSettings, soundStyle, sourceFor, sourcesForStyle,
+  type SoundSettings, type SoundSource, type SoundStyle,
+} from "./sound-settings";
 import { decodeSoundFile, forgetSoundFile, setCustomSounds, setSoundSettings } from "./ui-sounds";
 
 /** `key` names a message at `settings.notifications.soundFile.errors.<key>`. */
@@ -22,6 +25,16 @@ export class SoundPreferences {
 
   source(sound: Sound): SoundSource {
     return sourceFor(this.settings, this.customCues, sound);
+  }
+
+  /** Whether this device's sounds are spoken, tones, or a mix of both. */
+  get style(): SoundStyle {
+    return soundStyle(this.settings, this.customCues);
+  }
+
+  /** Switches every sound to spoken lines or tones at once. */
+  setStyle(style: Exclude<SoundStyle, "mixed">) {
+    this.update({ sources: sourcesForStyle(this.settings, this.customCues, style) });
   }
 
   enabled(sound: Sound) {

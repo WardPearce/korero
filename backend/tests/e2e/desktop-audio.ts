@@ -117,7 +117,7 @@ try {
             const local = transaction.objectStore("local");
             local.put({ key: "capture:screen", value: { audioMode: "source" } });
             local.put({ key: "audio", value: {
-              transmitMode: "pushToTalk", talkShortcut: { code: "F8", alt: false, ctrl: false, shift: false, meta: false },
+              transmitMode: "pushToTalk", talkShortcut: { keys: ["F8"] },
             } });
           };
         });
@@ -178,7 +178,7 @@ try {
         }
       }
 
-      await page.getByRole("link", { name: "Account settings", exact: true }).click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       await page.getByRole("link", { name: "Audio", exact: true }).click();
       const enhancedSuppression = page.getByRole("checkbox", { name: "Enhanced (FastEnhancer)" });
       const waitForSuppression = (enabled: boolean, browserSuppression: boolean) => page.waitForFunction(
@@ -323,7 +323,7 @@ try {
       await shareScreen("Share another screen");
       await until(activeScreens, (count) => count === 2);
 
-      await page.getByRole("link", { name: "Account settings" }).click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       const closeFloating = page.getByRole("button", { name: "Close screen shares" });
       await closeFloating.waitFor();
       await stopWatching.waitFor();

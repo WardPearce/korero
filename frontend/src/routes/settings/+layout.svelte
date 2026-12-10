@@ -7,7 +7,9 @@
   import { desktopApp } from "#lib/connection/platform";
   import { getWorkspace } from "#lib/workspace";
   import { _ } from "#lib/i18n";
+  import { rememberSettingsRoute } from "#lib/settings-route.svelte";
   let { children } = $props();
+  $effect(() => rememberSettingsRoute(page.route.id));
   const githubUrl = "https://github.com/WardPearce/korero";
   const workspace = getWorkspace();
   // Stay visible when settings are showing a server other than the joined voice server.

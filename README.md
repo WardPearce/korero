@@ -62,7 +62,7 @@
   - Link previews and rich embeds, including X/Twitter posts
   - Typing indicators, pokes and individually configurable notification sounds
   - Hold-to-record voice memos and inline audio playback in channels and direct messages
-  - Read messages aloud and turn pokes and notifications into speech with on-device Kokoro text-to-speech
+  - Spoken notification sounds out of the box, plus reading messages and pokes aloud with on-device Kokoro text-to-speech
   - Chat in any channel you can read, without joining it
   - End-to-end encrypted direct messages and attachments, with safety codes
   - Offline delivery and optional message persistence with paged history

@@ -1,8 +1,9 @@
 import { formatTimestamp } from "#lib/chat/chat-timestamps";
-import type { Sound } from "#lib/custom-sounds";
+import { readCustomSounds, sounds, type Sound } from "#lib/custom-sounds";
 import { t } from "#lib/i18n";
-import { readSoundSettings } from "#lib/sound-settings";
-import { audioNow, playSpeech, setSoundSpeaker, type SpeechPlayback } from "#lib/ui-sounds";
+import { readSoundSettings, sourceFor } from "#lib/sound-settings";
+import { audioNow, decodeSoundFile, playSpeech, setSoundSpeaker, type SpeechPlayback } from "#lib/ui-sounds";
+import { clipSpeed, clipUrl, clipVoice } from "./speech-clips";
 import type { SpeechBackend, WorkerRequest, WorkerResponse } from "./speech-protocol";
 import { readSpeechSettings, saveSpeechSettings, speakableText, type SpeechSettings } from "./speech-settings";
 
@@ -15,6 +16,8 @@ type Request = {
   key: string;
   voice: SpeechSettings["voice"];
   speed: number;
+  /** A pre-recorded clip to play instead of generating `text`. */
+  clip?: Chunk[];
   resolve: (spoken: boolean) => void;
   cancelled?: boolean;
 };
@@ -56,6 +59,8 @@ class SpeechEngine {
   private generation = 0;
   private nextId = 1;
   private cache = new Map<string, Chunk[]>();
+  /** Decoded pre-recorded clips, loaded on first use. */
+  private clips = new Map<Sound, Promise<Chunk | undefined>>();
   private onReady?: (ok: boolean) => void;
 
   update(changes: Partial<SpeechSettings>) {
@@ -105,9 +110,51 @@ class SpeechEngine {
     return this.speak(body ? t("speech.message", { name, text: body }) : t("speech.emptyMessage", { name }));
   }
 
-  /** Says a sound's custom phrase, or its default event text when the custom phrase is missing or blank. */
-  announce(sound: Sound, phrase?: string) {
-    return this.speak(phrase?.trim() || t(`speech.events.${sound}`));
+  /**
+   * Whether announcing `sound` needs Kokoro on this device: speech is on and the phrase differs from the recorded
+   * line, or the voice or speed differs from the recording's. Otherwise the pre-recorded clip plays.
+   */
+  needsLiveSpeech(sound: Sound, phrase?: string) {
+    const { enabled, voice, speed } = this.settings;
+    if (!enabled) return false;
+    const custom = phrase?.trim();
+    return Boolean(custom && custom !== t(`speech.events.${sound}`)) || voice !== clipVoice || speed !== clipSpeed;
+  }
+
+  /**
+   * Says a sound's event after anything already queued: its custom phrase with Kokoro when `needsLiveSpeech`,
+   * otherwise its pre-recorded line, which is also the fallback when live speech fails.
+   */
+  async announce(sound: Sound, phrase?: string) {
+    if (this.needsLiveSpeech(sound, phrase) && await this.speak(phrase?.trim() || t(`speech.events.${sound}`))) return true;
+    return this.playClip(sound);
+  }
+
+  private async playClip(sound: Sound): Promise<boolean> {
+    if (this.queue.length >= maxQueued) return false;
+    const chunk = await this.clip(sound);
+    if (!chunk) return false;
+    return new Promise<boolean>((resolve) => {
+      this.queue.push({ id: this.nextId++, text: "", key: "", voice: clipVoice as SpeechSettings["voice"], speed: clipSpeed, clip: [chunk], resolve });
+      void this.next();
+    });
+  }
+
+  private clip(sound: Sound) {
+    let clip = this.clips.get(sound);
+    if (!clip) {
+      const url = clipUrl(sound);
+      clip = !url ? Promise.resolve(undefined) : fetch(url)
+        .then((response) => { if (!response.ok) throw new Error(`clip ${response.status}`); return response.arrayBuffer(); })
+        .then(decodeSoundFile)
+        .then((buffer) => ({ samples: buffer.getChannelData(0), sampleRate: buffer.sampleRate }))
+        .catch(() => {
+          this.clips.delete(sound);
+          return undefined;
+        });
+      this.clips.set(sound, clip);
+    }
+    return clip;
   }
 
   /** Stops speaking and drops everything queued. */
@@ -263,7 +310,7 @@ class SpeechEngine {
     if (this.current) return;
     const request = this.queue.shift();
     if (!request) return;
-    const cached = this.cache.get(request.key);
+    const cached = request.clip ?? this.cache.get(request.key);
     if (cached) {
       const generation = this.generation;
       for (const chunk of cached) {
@@ -287,12 +334,17 @@ class SpeechEngine {
 
 export const speech = new SpeechEngine();
 
-setSoundSpeaker((sound, phrase) => speech.settings.enabled ? speech.announce(sound, phrase) : Promise.resolve(false));
+setSoundSpeaker((sound, phrase) => speech.announce(sound, phrase));
 
-/** Whether speech could be needed without the user asking, so the model is worth loading at startup. */
+/** Whether Kokoro could be needed without the user asking, so the model is worth loading at startup. */
 function announcesAutomatically() {
   const { enabled, readPokes } = speech.settings;
-  return enabled && (readPokes || Object.values(readSoundSettings().sources).includes("speech"));
+  if (!enabled) return false;
+  if (readPokes) return true;
+  const settings = readSoundSettings();
+  const customCues = readCustomSounds();
+  return sounds.some((sound) => sourceFor(settings, customCues, sound) === "speech"
+    && !settings.disabled.includes(sound) && speech.needsLiveSpeech(sound, settings.speechPhrases[sound]));
 }
 
 /** Loads the cached model in the background once the app is idle, so the first announcement isn't late. */

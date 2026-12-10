@@ -12,7 +12,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import ShortcutKey from "#lib/components/fields/ShortcutKey.svelte";
   import { getShortcutSettings } from "#lib/media/shortcut-settings.svelte";
-  import { isTypingTalkShortcut, matchesTalkShortcut, releasesTalkShortcut, talkShortcutLabel } from "#lib/media/talk-shortcut";
+  import { eventCode, isTypingTalkShortcut, matchesTalkShortcut, releasesTalkShortcut, talkShortcutLabel, type ShortcutEvent } from "#lib/media/talk-shortcut";
   import { getWorkspace } from "#lib/workspace";
 
   interface Route {
@@ -130,8 +130,9 @@
     } else if (pressed) toggle();
   }));
 
-  function keyDown(event: KeyboardEvent) {
-    if (event.repeat || event.defaultPrevented || !matchesTalkShortcut(event, shortcut) || isTypingTalkShortcut(event, shortcut)) return;
+  function keyDown(event: ShortcutEvent) {
+    if (event instanceof MouseEvent && !eventCode(event)) return;
+    if (("repeat" in event && event.repeat) || event.defaultPrevented || !matchesTalkShortcut(event, shortcut) || isTypingTalkShortcut(event, shortcut)) return;
     if (["pushToTalk", "toggleToTalk"].includes(audio.profile.transmitMode) && matchesTalkShortcut(event, audio.profile.talkShortcut)) {
       error = $_("whisper.shortcutConflict");
       return;
@@ -142,7 +143,7 @@
     else start();
   }
 
-  function keyUp(event: KeyboardEvent) {
+  function keyUp(event: ShortcutEvent) {
     if (mode === "hold" && releasesTalkShortcut(event, shortcut)) stop();
   }
 
@@ -174,7 +175,7 @@
   onDestroy(stop);
 </script>
 
-<svelte:window onkeydown={keyDown} onkeyup={keyUp} onblur={() => { if (!global) stop(); }} />
+<svelte:window onkeydown={keyDown} onkeyup={keyUp} onmousedown={keyDown} onmouseup={keyUp} onblur={() => { if (!global) stop(); }} />
 
 <IconButton label={activeTarget ? $_("whisper.whisperingTo", { name: target?.name ?? $_("whisper.channel") }) : $_("whisper.whisperAnother")}
   active={Boolean(activeTarget)} disabled={!canTalk && !activeTarget} onclick={() => { open = true; }}>

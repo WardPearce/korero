@@ -1,157 +1,213 @@
-import { globalShortcut } from "electron";
-
-const modifiers = new Map([["Shift", 1], ["Control", 4], ["Alt", 8], ["Super", 64]]);
 /**
- * DOM key codes the settings page can record, mapped to the Electron accelerator key, the Windows virtual-key code
- * and the X11 keysym. Keep in sync with supportedCode in src/lib/media/talk-shortcut.ts.
+ * System-wide shortcuts. They only listen: every key still reaches the focused app, so a shortcut never stops
+ * anyone typing. A shortcut is one key, mouse side button or left/right modifier on its own, or up to two of
+ * Control, Alt, Shift and Meta (either side) plus one key, written as DOM codes joined by "+", e.g.
+ * "Control+Shift+KeyL", "KeyV", "ControlRight" or "Mouse4". Keep in sync with src/lib/media/talk-shortcut.ts.
+ */
+
+export const modifierFamilies = new Map([
+  ["Control", ["ControlLeft", "ControlRight"]], ["Alt", ["AltLeft", "AltRight"]],
+  ["Shift", ["ShiftLeft", "ShiftRight"]], ["Meta", ["MetaLeft", "MetaRight"]],
+]);
+const familyOf = new Map([...modifierFamilies].flatMap(([family, codes]) => codes.map((code) => [code, family])));
+
+/**
+ * DOM code -> [Linux evdev code (X11 keycode - 8) or X11 button, Windows virtual-key code]. A virtual-key code of
+ * `scan:N` is resolved from the PS/2 scan code through the current layout, since letters and punctuation move.
  */
 const keys = new Map([
-  ["Space", ["Space", 0x20, 0x20]],
-  ["Minus", ["-", 0xbd, 0x2d]], ["Equal", ["=", 0xbb, 0x3d]], ["BracketLeft", ["[", 0xdb, 0x5b]],
-  ["BracketRight", ["]", 0xdd, 0x5d]], ["Backslash", ["\\", 0xdc, 0x5c]], ["Semicolon", [";", 0xba, 0x3b]],
-  ["Quote", ["'", 0xde, 0x27]], ["Backquote", ["`", 0xc0, 0x60]], ["Comma", [",", 0xbc, 0x2c]],
-  ["Period", [".", 0xbe, 0x2e]], ["Slash", ["/", 0xbf, 0x2f]],
-  ["NumpadDecimal", ["numdec", 0x6e, 0xffae]], ["NumpadAdd", ["numadd", 0x6b, 0xffab]],
-  ["NumpadSubtract", ["numsub", 0x6d, 0xffad]], ["NumpadMultiply", ["nummult", 0x6a, 0xffaa]],
-  ["NumpadDivide", ["numdiv", 0x6f, 0xffaf]],
-  ["Insert", ["Insert", 0x2d, 0xff63]], ["Delete", ["Delete", 0x2e, 0xffff]], ["Home", ["Home", 0x24, 0xff50]],
-  ["End", ["End", 0x23, 0xff57]], ["PageUp", ["PageUp", 0x21, 0xff55]], ["PageDown", ["PageDown", 0x22, 0xff56]],
-  ["ArrowUp", ["Up", 0x26, 0xff52]], ["ArrowDown", ["Down", 0x28, 0xff54]], ["ArrowLeft", ["Left", 0x25, 0xff51]],
-  ["ArrowRight", ["Right", 0x27, 0xff53]],
-  ["CapsLock", ["Capslock", 0x14, 0xffe5]], ["ScrollLock", ["Scrolllock", 0x91, 0xff14]],
+  ["Escape", [1, 0x1b]], ["Minus", [12, "scan:0x0c"]], ["Equal", [13, "scan:0x0d"]], ["Backspace", [14, 0x08]],
+  ["Tab", [15, 0x09]], ["BracketLeft", [26, "scan:0x1a"]], ["BracketRight", [27, "scan:0x1b"]], ["Enter", [28, 0x0d]],
+  ["Semicolon", [39, "scan:0x27"]], ["Quote", [40, "scan:0x28"]], ["Backquote", [41, "scan:0x29"]],
+  ["Backslash", [43, "scan:0x2b"]], ["Comma", [51, "scan:0x33"]], ["Period", [52, "scan:0x34"]],
+  ["Slash", [53, "scan:0x35"]], ["Space", [57, 0x20]], ["CapsLock", [58, 0x14]], ["NumLock", [69, 0x90]],
+  ["ScrollLock", [70, 0x91]], ["IntlBackslash", [86, "scan:0x56"]], ["NumpadMultiply", [55, 0x6a]],
+  ["NumpadSubtract", [74, 0x6d]], ["NumpadAdd", [78, 0x6b]], ["NumpadDecimal", [83, 0x6e]],
+  ["NumpadEnter", [96, 0x0d]], ["NumpadDivide", [98, 0x6f]], ["PrintScreen", [99, 0x2c]], ["Home", [102, 0x24]],
+  ["ArrowUp", [103, 0x26]], ["PageUp", [104, 0x21]], ["ArrowLeft", [105, 0x25]], ["ArrowRight", [106, 0x27]],
+  ["End", [107, 0x23]], ["ArrowDown", [108, 0x28]], ["PageDown", [109, 0x22]], ["Insert", [110, 0x2d]],
+  ["Delete", [111, 0x2e]], ["Pause", [119, 0x13]], ["ContextMenu", [127, 0x5d]],
+  ["ControlLeft", [29, 0xa2]], ["ShiftLeft", [42, 0xa0]], ["ShiftRight", [54, 0xa1]], ["AltLeft", [56, 0xa4]],
+  ["ControlRight", [97, 0xa3]], ["AltRight", [100, 0xa5]], ["MetaLeft", [125, 0x5b]], ["MetaRight", [126, 0x5c]],
 ]);
-for (let index = 0; index < 26; index++) {
-  const letter = String.fromCharCode(0x41 + index);
-  keys.set(`Key${letter}`, [letter, 0x41 + index, 0x61 + index]);
+const letters = "QWERTYUIOP ASDFGHJKL ZXCVBNM".split(" ");
+for (const [row, start] of [[0, 16], [1, 30], [2, 44]]) {
+  for (const [index, letter] of [...letters[row]].entries()) keys.set(`Key${letter}`, [start + index, `scan:${start + index}`]);
 }
-for (let digit = 0; digit < 10; digit++) {
-  keys.set(`Digit${digit}`, [String(digit), 0x30 + digit, 0x30 + digit]);
-  keys.set(`Numpad${digit}`, [`num${digit}`, 0x60 + digit, 0xffb0 + digit]);
+for (let digit = 1; digit <= 10; digit++) keys.set(`Digit${digit % 10}`, [digit + 1, `scan:${digit + 1}`]);
+for (const [digit, evdev] of [[0, 82], [1, 79], [2, 80], [3, 81], [4, 75], [5, 76], [6, 77], [7, 71], [8, 72], [9, 73]]) {
+  keys.set(`Numpad${digit}`, [evdev, 0x60 + digit]);
 }
-for (let number = 1; number <= 24; number++) keys.set(`F${number}`, [`F${number}`, 0x6f + number, 0xffbd + number]);
+for (let number = 1; number <= 24; number++) {
+  const evdev = number <= 10 ? 58 + number : number <= 12 ? 76 + number : 170 + number;
+  keys.set(`F${number}`, [evdev, 0x6f + number]);
+}
+/** Mouse side buttons: X11 button numbers and the XBUTTON virtual keys. */
+const buttons = new Map([["Mouse4", [8, 0x05]], ["Mouse5", [9, 0x06]]]);
 
-/** Keys that neither type text nor move the caret, so grabbing them alone leaves typing intact. */
-const standalone = /^(?:F(?:[1-9]|1[0-9]|2[0-4])|Insert|CapsLock|ScrollLock)$/;
+/** Parses a shortcut into its modifier families and its one key, or throws if it is not allowed. */
+export function parse(shortcut) {
+  const parts = typeof shortcut === "string" ? shortcut.split("+") : [];
+  const key = parts.pop();
+  const known = key && (keys.has(key) || buttons.has(key));
+  const valid = known && parts.length <= 2 && new Set(parts).size === parts.length &&
+    parts.every((part) => modifierFamilies.has(part)) && !(parts.length && familyOf.has(key));
+  if (!valid) throw new Error("Invalid system-wide shortcut.");
+  return { modifiers: parts, key };
+}
 
-let keyState;
-
-// RegisterHotKey grabs the shortcut but only reports presses, so poll the key until it is released.
-async function windowsShortcut(shortcut, parts, key, notify) {
-  if (!keyState) {
-    const { default: koffi } = await import("koffi");
-    keyState = koffi.load("user32.dll").func("short __stdcall GetAsyncKeyState(int vKey)");
+/** Whether a shortcut is pressed now: all of its keys are held and no other modifier is. */
+function pressed({ modifiers, key }, held) {
+  if (!held.has(key)) return false;
+  const own = familyOf.get(key);
+  for (const [family, codes] of modifierFamilies) {
+    const down = own === family ? codes.some((code) => code !== key && held.has(code)) : codes.some((code) => held.has(code));
+    if (down !== modifiers.includes(family)) return false;
   }
-  const [name, code] = keys.get(key);
-  const down = () => (keyState(code) & 0x8000) !== 0;
-  const accelerator = [...parts, name].join("+");
-  let poll;
-  let released = 0;
-  const release = () => {
-    if (!poll) return;
-    clearInterval(poll);
-    poll = undefined;
-    released = performance.now();
-    notify({ shortcut, pressed: false });
-  };
-  const registered = globalShortcut.register(accelerator, () => {
-    if (poll) return;
-    if (!down()) {
-      // A repeat queued before the release is stale; anything else was a tap released before we saw it.
-      if (performance.now() - released < 100) return;
-      notify({ shortcut, pressed: true });
-      notify({ shortcut, pressed: false });
-      return;
+  return true;
+}
+
+/** Whether every key of a pressed shortcut is still held. */
+function held({ modifiers, key }, keysHeld) {
+  return keysHeld.has(key) && modifiers.every((family) => modifierFamilies.get(family).some((code) => keysHeld.has(code)));
+}
+
+/**
+ * Turns changes in the set of held keys into presses and releases of shortcuts. Like a key press in the window, a
+ * shortcut presses only as its key goes down, not when a modifier lifts while the key is already held.
+ */
+export class ShortcutTracker {
+  #shortcuts = new Map();
+  #held = new Set();
+
+  set(shortcuts) {
+    const released = [...this.#shortcuts].filter(([shortcut, { active }]) => active && !shortcuts.has(shortcut))
+      .map(([shortcut]) => ({ shortcut, pressed: false }));
+    this.#shortcuts = new Map([...shortcuts].map(([shortcut, spec]) => [shortcut, this.#shortcuts.get(shortcut) ?? { spec, active: false }]));
+    return released;
+  }
+
+  update(keysHeld) {
+    const changes = [];
+    const before = this.#held;
+    this.#held = keysHeld;
+    for (const [shortcut, state] of this.#shortcuts) {
+      if (!state.active && !before.has(state.spec.key) && pressed(state.spec, keysHeld)) {
+        state.active = true;
+        changes.push({ shortcut, pressed: true });
+      } else if (state.active && !held(state.spec, keysHeld)) {
+        state.active = false;
+        changes.push({ shortcut, pressed: false });
+      }
     }
-    notify({ shortcut, pressed: true });
-    poll = setInterval(() => { if (!down()) release(); }, 15);
-  });
-  if (!registered) throw new Error("Could not register the system-wide shortcut. It may already be in use.");
-  return { shortcut, close: () => { globalShortcut.unregister(accelerator); release(); } };
+    return changes;
+  }
+
+  releaseAll() {
+    this.#held = new Set();
+    return this.set(new Map());
+  }
 }
 
 export function globalShortcutsSupported() {
   return process.platform === "win32" || (process.platform === "linux" && Boolean(process.env.DISPLAY));
 }
 
-async function x11Shortcut(shortcut, parts, key, notify, lost) {
+let user32;
+
+/** Polls the keys Windows reports as down, which sees input without taking it from other apps. */
+async function windowsListener(onChange) {
+  if (!user32) {
+    const { default: koffi } = await import("koffi");
+    const library = koffi.load("user32.dll");
+    user32 = {
+      keyState: library.func("short __stdcall GetAsyncKeyState(int vKey)"),
+      mapKey: library.func("unsigned int __stdcall MapVirtualKeyW(unsigned int uCode, unsigned int uMapType)"),
+    };
+  }
+  let watched = [];
+  const resolve = (code) => {
+    const entry = keys.get(code) ?? buttons.get(code);
+    const virtual = entry?.[1];
+    if (typeof virtual === "number") return virtual;
+    return user32.mapKey(Number(virtual.slice(5)), 1); // MAPVK_VSC_TO_VK
+  };
+  let last = "";
+  const poll = setInterval(() => {
+    const down = new Set(watched.filter(([, virtual]) => (user32.keyState(virtual) & 0x8000) !== 0).map(([code]) => code));
+    const signature = [...down].join();
+    if (signature === last) return;
+    last = signature;
+    onChange(down);
+  }, 15);
+  return {
+    watch(codes) {
+      const next = [];
+      for (const code of new Set([...codes, ...familyOf.keys()])) {
+        const virtual = resolve(code);
+        if (!virtual) throw Object.assign(new Error("The shortcut key is unavailable on the current keyboard."), { code });
+        next.push([code, virtual]);
+      }
+      watched = next;
+    },
+    close: () => clearInterval(poll),
+  };
+}
+
+/** Listens to raw XInput 2 events on the root window, which X11 sends whichever window has focus. */
+async function x11Listener(onChange, lost) {
   const { default: x11 } = await import("x11");
   const display = await new Promise((resolve, reject) => x11.createClient({ disableBigRequests: true },
     (error, connection) => error ? reject(error) : resolve(connection)));
   const client = display.client;
-  const root = display.screen[0].root;
-  const query = (name, ...args) => new Promise((resolve, reject) =>
-    client[name](...args, (error, result) => error ? reject(error) : resolve(result)));
-  let held;
-  let release;
-  let grabError;
-  let active = false;
   let closed = false;
+  let active = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    clearTimeout(release);
-    if (held !== undefined) notify({ shortcut, pressed: false });
-    held = undefined;
     client.terminate();
   };
-  const failed = (error) => {
-    grabError ??= error;
-    if (active) lost();
-  };
+  const failed = () => { if (active && !closed) { close(); lost(); } };
   client.on("error", failed);
-  client.on("end", () => failed(new Error("The X11 connection closed.")));
+  client.on("end", failed);
   try {
-    const first = display.min_keycode;
-    const [layout, mapping] = await Promise.all([
-      query("GetKeyboardMapping", first, display.max_keycode - first + 1), query("GetModifierMapping"),
-    ]);
-    const keysym = keys.get(key)[2];
-    const codes = layout.flatMap((symbols, index) => symbols.includes(keysym) ? [first + index] : []);
-    if (!codes.length) throw new Error("The shortcut key is unavailable on the current keyboard.");
-    const mask = parts.reduce((value, name) => value | modifiers.get(name), 0);
-    const locks = [0xffe5, 0xff7f, 0xff14]; // Caps Lock, Num Lock and Scroll Lock.
-    const masks = new Set([mask]);
-    for (const [index, group] of mapping.entries()) {
-      if (group.some((code) => layout[code - first]?.some((symbol) => locks.includes(symbol)))) {
-        for (const value of [...masks]) masks.add(value | (1 << index));
-      }
-    }
-    for (const code of codes) for (const value of masks) client.GrabKey(root, false, value, code, 1, 1);
-    await client.sync();
-    if (grabError) throw new Error("Could not register the system-wide shortcut. It may already be in use.");
-    client.on("event", ({ name, keycode }) => {
-      if (closed || !codes.includes(keycode)) return;
-      if (name === "KeyPress") {
-        clearTimeout(release);
-        if (held === undefined) notify({ shortcut, pressed: true });
-        held = keycode;
-      } else if (name === "KeyRelease" && keycode === held) {
-        // An X11 repeat is a release followed immediately by another press.
-        clearTimeout(release);
-        release = setTimeout(() => { held = undefined; notify({ shortcut, pressed: false }); }, 25);
-      }
+    const extension = (name) => new Promise((resolve, reject) =>
+      client.require(name, (error, value) => error ? reject(error) : resolve(value)));
+    await extension("ge");
+    const xinput = await extension("xinput");
+    if (!xinput.xi2) throw new Error("The X server does not support XInput 2.");
+    const byKeycode = new Map([...keys].map(([code, [evdev]]) => [evdev + 8, code]));
+    const byButton = new Map([...buttons].map(([code, [button]]) => [button, code]));
+    const down = new Set();
+    client.on("event", (event) => {
+      if (closed) return;
+      const code = event.name?.startsWith("XIRawKey") ? byKeycode.get(event.detail)
+        : event.name?.startsWith("XIRawButton") ? byButton.get(event.detail) : undefined;
+      if (!code) return;
+      const press = event.name.endsWith("Press");
+      if (press === down.has(code)) return;
+      if (press) down.add(code);
+      else down.delete(code);
+      onChange(new Set(down));
     });
+    xinput.XISelectEvents(display.screen[0].root, [{
+      deviceId: xinput.AllMasterDevices,
+      mask: ["RawKeyPress", "RawKeyRelease", "RawButtonPress", "RawButtonRelease"],
+    }]);
+    await client.sync();
     active = true;
-    return { shortcut, close };
+    return { watch() {}, close };
   } catch (error) {
     close();
     throw error;
   }
 }
 
-function parse(shortcut) {
-  const parts = typeof shortcut === "string" ? shortcut.split("+") : [];
-  const key = parts.pop();
-  if (!key || !keys.has(key) || (!parts.length && !standalone.test(key)) ||
-      new Set(parts).size !== parts.length || parts.some((name) => !modifiers.has(name))) {
-    throw new Error("Invalid system-wide shortcut.");
-  }
-  return { parts, key };
-}
-
-/** Keeps a set of system-wide shortcuts grabbed and reports their presses and releases. */
+/** Keeps a set of system-wide shortcuts listened for and reports their presses and releases. */
 export class GlobalShortcuts {
-  #current = new Map();
+  #tracker = new ShortcutTracker();
+  #listener;
+  #notify = () => {};
   #queue = Promise.resolve();
 
   configure(shortcuts, notify) {
@@ -160,40 +216,64 @@ export class GlobalShortcuts {
     return task;
   }
 
+  #emit(changes) {
+    for (const change of changes) this.#notify(change);
+  }
+
   async #configure(shortcuts, notify) {
     const wanted = new Set(Array.isArray(shortcuts) ? shortcuts.filter((shortcut) => typeof shortcut === "string") : []);
     if (wanted.size > 32) throw new Error("Too many system-wide shortcuts.");
-    for (const [shortcut, registration] of this.#current) {
-      if (!wanted.has(shortcut)) {
-        this.#current.delete(shortcut);
-        registration.close();
-      }
-    }
-    if (!wanted.size) return { supported: globalShortcutsSupported(), registered: [], errors: {} };
-    if (!globalShortcutsSupported()) return { supported: false, registered: [], errors: {} };
+    const supported = globalShortcutsSupported();
     const errors = {};
-    for (const shortcut of wanted) {
-      if (this.#current.has(shortcut)) continue;
-      try {
-        const { parts, key } = parse(shortcut);
-        const lost = () => {
-          const registration = this.#current.get(shortcut);
-          this.#current.delete(shortcut);
-          registration?.close();
-        };
-        this.#current.set(shortcut, process.platform === "win32"
-          ? await windowsShortcut(shortcut, parts, key, notify)
-          : await x11Shortcut(shortcut, parts, key, notify, lost));
-      } catch (error) {
-        errors[shortcut] = error instanceof Error ? error.message : String(error);
+    const specs = new Map();
+    if (supported) {
+      for (const shortcut of wanted) {
+        try {
+          specs.set(shortcut, parse(shortcut));
+        } catch (error) {
+          errors[shortcut] = error.message;
+        }
       }
     }
-    return { supported: true, registered: [...this.#current.keys()], errors };
+    if (!specs.size) {
+      this.close();
+      return { supported, registered: [], errors };
+    }
+    this.#notify = notify;
+    try {
+      this.#listener ??= await (process.platform === "win32"
+        ? windowsListener((held) => this.#emit(this.#tracker.update(held)))
+        : x11Listener((held) => this.#emit(this.#tracker.update(held)), () => {
+          this.#listener = undefined;
+          this.#emit(this.#tracker.releaseAll());
+        }));
+    } catch (error) {
+      this.close();
+      return { supported, registered: [], errors, error: error instanceof Error ? error.message : String(error) };
+    }
+    // Drop shortcuts whose keys this keyboard cannot report, then watch the rest.
+    for (;;) {
+      try {
+        this.#listener.watch([...specs.values()].flatMap(({ key }) => [key]));
+        break;
+      } catch (error) {
+        const before = specs.size;
+        for (const [shortcut, { key }] of specs) {
+          if (key === error.code) {
+            errors[shortcut] = error.message;
+            specs.delete(shortcut);
+          }
+        }
+        if (specs.size === before) throw error;
+      }
+    }
+    this.#emit(this.#tracker.set(specs));
+    return { supported, registered: [...specs.keys()], errors };
   }
 
   close() {
-    const current = [...this.#current.values()];
-    this.#current.clear();
-    for (const registration of current) registration.close();
+    this.#emit(this.#tracker.releaseAll());
+    this.#listener?.close();
+    this.#listener = undefined;
   }
 }
