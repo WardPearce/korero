@@ -91,6 +91,7 @@ export function openDatabase(directory: string) {
     db.run(sql`PRAGMA journal_mode = WAL`);
     db.run(sql`PRAGMA busy_timeout = 3000`);
     db.run(sql`PRAGMA secure_delete = ON`);
+    requireMessageSearch(client);
     const embedded = "/$bunfs/root/migrations";
     const config = { migrationsFolder: existsSync(embedded) ? embedded : join(import.meta.dir, "migrations") };
     const expected = readMigrationFiles(config);
@@ -116,6 +117,29 @@ export function openDatabase(directory: string) {
     }, { behavior: "immediate" });
     return db;
   } catch (error) { client.close(); throw error; }
+}
+
+/** Message search needs FTS5's trigram tokenizer and `secure-delete` option (SQLite 3.42+). Fail before migrating without them. */
+function requireMessageSearch(client: Database) {
+  try {
+    client.run("CREATE VIRTUAL TABLE temp.message_search_probe USING fts5(text, tokenize='trigram')");
+    client.run("INSERT INTO temp.message_search_probe (message_search_probe, rank) VALUES ('secure-delete', 1)");
+    client.run("DROP TABLE temp.message_search_probe");
+  } catch (error) {
+    const { version } = client.query<{ version: string }, []>("SELECT sqlite_version() AS version").get()!;
+    throw new Error(`Message search needs SQLite 3.42 or newer with FTS5 and its trigram tokenizer, but this runtime has SQLite ${version} `
+      + `(${error instanceof Error ? error.message : error}). Upgrade Bun; on macOS, Bun uses the system SQLite library.`);
+  }
+}
+
+/** Compares the message search index with the `messages` table. Throws if they differ. */
+export function checkSearchIndex(db: Store) {
+  db.run(sql`INSERT INTO message_search (message_search, rank) VALUES ('integrity-check', 1)`);
+}
+
+/** Rebuilds the message search index from the `messages` table. */
+export function rebuildSearchIndex(db: Store) {
+  db.run(sql`INSERT INTO message_search (message_search) VALUES ('rebuild')`);
 }
 
 export type Store = ReturnType<typeof openDatabase>;

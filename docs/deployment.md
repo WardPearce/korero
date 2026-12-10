@@ -251,6 +251,24 @@ the configured certificate and key paths to the restored copies. Check the displ
 fingerprint against existing clients' pins. Restoration can resurrect devices or
 credentials that were valid at snapshot time. Rotate or revoke them again if necessary.
 
+## Message search index
+
+Channel message search uses an SQLite FTS5 trigram index, which database triggers keep
+in step with stored messages. It needs SQLite 3.42 or newer with FTS5. Bun's bundled SQLite,
+used on Linux, includes it. On macOS, Bun uses the system SQLite, and the server refuses to
+start if that SQLite lacks FTS5 or its trigram tokenizer. The upgrade that adds the index builds it from
+existing messages during startup. This took about 5 seconds per million messages in
+testing. The index takes about three-quarters as much space as the messages table, and
+storing a message takes about 30 µs longer.
+
+With the server stopped, check the index against stored messages, or rebuild it if the
+check fails:
+
+```sh
+voice-server --data-dir ./data search check
+voice-server --data-dir ./data search rebuild
+```
+
 ## Build dependencies and platform support
 
 Compilation uses the matching Linux toolchain, Bun 1.4.5, and patched system OpenSSL

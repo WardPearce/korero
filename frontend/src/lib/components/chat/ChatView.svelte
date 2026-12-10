@@ -182,11 +182,14 @@
     jumpingTo = null;
   }
 
+  /** The server's trigram index needs at least three characters. */
+  const searchable = (query: string) => Array.from(query.trim()).length >= 3;
+
   function queueSearch() {
     clearTimeout(searchTimer);
     searchRequest++;
     searchError = "";
-    if (!searchQuery.trim()) {
+    if (!searchable(searchQuery)) {
       searchPage = null;
       searchedQuery = "";
       searching = false;
@@ -355,10 +358,10 @@
   }
 </script>
 
-<header class="workspace-header">
+<header class="workspace-header chat-header">
   <div class="heading-icon"><MessageCircle size={19} /></div>
   <div class="flex-content">
-    <div class="breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
+    <div class="breadcrumb chat-breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
     <h2 class="truncate">{currentChannel?.name ?? $_("chat.view.chats")}</h2>
     {#if currentChannel?.description?.trim()}
       <Tooltip text={currentChannel.description} side="bottom">{#snippet child({ props })}
@@ -396,9 +399,12 @@
     <IconButton label={$_("channelPane.edit")} disabled={!online || Boolean(pending)} onclick={() => onedit(currentChannel)}><Pencil size={19} aria-hidden="true" /></IconButton>
   {/if}
   {#if currentChannel}
-    <Button variant="outline" onclick={() => isInRoom ? leaveChannel() : onjoin(currentChannel)} disabled={!online || Boolean(pending)}>
-      {#if isInRoom}<PhoneOff size={16} /> {voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel")}
-      {:else}<Headphones size={16} /> {voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}{/if}
+    {@const label = isInRoom ? (voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel"))
+      : voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}
+    <!-- Phones show only the icon, so the label stays as the accessible name. -->
+    <Button variant="outline" class="room-toggle" aria-label={label} onclick={() => isInRoom ? leaveChannel() : onjoin(currentChannel)} disabled={!online || Boolean(pending)}>
+      {#if isInRoom}<PhoneOff size={16} aria-hidden="true" />{:else}<Headphones size={16} aria-hidden="true" />{/if}
+      <span class="room-toggle-label">{label}</span>
     </Button>
   {/if}
 </header>
@@ -498,6 +504,7 @@
       {/if}
     </div>
     {#if currentChannel && canRead}<TypingIndicator target={{ channelId: currentChannel.id }} />{/if}
+    <div class="contents" bind:this={workspace.voiceToolbarTarget}></div>
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer bind:this={composer} channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}
@@ -515,7 +522,7 @@
     <Search size={18} aria-hidden="true" />
     <Input class="search-input" type="search" placeholder={currentChannel ? $_("chat.view.searchNamed", { name: currentChannel.name }) : $_("chat.view.searchThis")} aria-label={$_("chat.view.search")}
       maxlength={100} spellcheck={false} autocomplete="off" bind:value={searchQuery} oninput={queueSearch}
-      onkeydown={(event) => { if (event.key === "Enter" && chatScope && searchQuery.trim()) void runSearch(chatScope, searchQuery.trim()); }} />
+      onkeydown={(event) => { if (event.key === "Enter" && chatScope && searchable(searchQuery)) void runSearch(chatScope, searchQuery.trim()); }} />
   </header>
   <div class="pins-list">
     {#if searchError}<p class="form-error px-1" role="alert">{searchError}</p>{/if}
@@ -556,10 +563,10 @@
     {:else if searchPage}
       <div class="pins-empty" role="status">
         <Search size={32} strokeWidth={1.5} aria-hidden="true" />
-        <p>{searchPage.next ? $_("chat.view.noBatchMatches") : $_("chat.view.noMatches", { query: searchedQuery })}</p>
+        <p>{$_("chat.view.noMatches", { query: searchedQuery })}</p>
       </div>
     {:else}
-      <p class="pins-empty">{$_("chat.view.searchHint")}</p>
+      <p class="pins-empty">{searchQuery.trim() ? $_("chat.view.searchTooShort") : $_("chat.view.searchHint")}</p>
     {/if}
     {#if searchPage?.next && chatScope}
       <Button size="sm" variant="ghost" class="mt-2 w-full" disabled={searching} onclick={() => {
@@ -629,6 +636,12 @@
 {/snippet}
 
 <style>
+  /* Phones keep the channel name on one line beside the header buttons. */
+  @media (max-width: 760px) {
+    .chat-header { gap: 6px; }
+    .chat-breadcrumb, .room-toggle-label { display: none; }
+    .chat-header :global(.room-toggle) { width: var(--control-height); padding: 0; }
+  }
   .channel-description {
     margin: 0;
     overflow: hidden;

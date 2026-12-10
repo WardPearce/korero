@@ -6,6 +6,7 @@ import type { Hub } from "../hub";
 import { withinBudget } from "../response";
 import type { Peer, RequestPayload } from "../types";
 import { StoredMessages } from "./payloads";
+import { minimumSearchLength } from "../../modules/message-search-worker";
 
 /** Reading a channel's stored messages: pages of history, pins, search and the messages around one. */
 export class ChatHistory {
@@ -48,7 +49,8 @@ export class ChatHistory {
   async search(peer: Peer, { channelId, query, before }: RequestPayload<"message.search">) {
     const channel = this.hub.textChannel(peer, channelId);
     const term = query.trim();
-    if (!this.persistence || !term) return { messages: [], next: null };
+    if (Array.from(term).length < minimumSearchLength) fail("INVALID_REQUEST");
+    if (!this.persistence) return { messages: [], next: null };
     const page = await this.hub.messageSearch.run(peer.account!.id, { channelId: channel.id, term, cutoff: this.stored.cutoff(), before });
     this.hub.verify(peer);
     this.hub.textChannel(peer, channelId);

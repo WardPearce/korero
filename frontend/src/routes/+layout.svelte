@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Portal } from "bits-ui";
   import { playUiSound, warmUpUiSounds } from "#lib/ui-sounds";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import TooltipHost from "#lib/components/TooltipHost.svelte";
@@ -162,6 +163,7 @@
   let roomView = $state<RoomView>("chat");
   let screenShareViewerTarget = $state<HTMLElement>();
   let screenShareControlsTarget = $state<HTMLElement>();
+  let voiceToolbarTarget = $state<HTMLElement>();
   let contactKey = $state<string | null>(null);
   let contactFocus = $state<{ id: string; createdAt: number; origin: string } | null>(null);
   /** A member opened for a direct message before any message was exchanged, so no contact route is stored yet. */
@@ -238,6 +240,7 @@
     (["manageRoles", "manageSettings", "manageInvitations", "manageEmojis"].some((permission) => serverPermissions.includes(permission)) ||
       Boolean(serverInfo?.extendedServerAdministration && serverPermissions.includes("viewAdmin"))));
   let onWorkspace = $derived(page.route.id === "/");
+  const voiceInChat = $derived(mobileVoice && viewport <= 760 && onWorkspace && mobilePane === "room" && roomView === "chat" && Boolean(voiceToolbarTarget));
   // Saved servers, plus connections the user chose not to save.
   const railServers = $derived(sortByServerOrder([
     ...[...connections.keys()].filter((origin) => !profile.savedServers.some((entry) => entry.origin === origin))
@@ -326,6 +329,8 @@
     set screenShareViewerTarget(value) { screenShareViewerTarget = value; },
     get screenShareControlsTarget() { return screenShareControlsTarget; },
     set screenShareControlsTarget(value) { screenShareControlsTarget = value; },
+    get voiceToolbarTarget() { return voiceToolbarTarget; },
+    set voiceToolbarTarget(value) { voiceToolbarTarget = value; },
     get channelAudioQuality() { return Boolean(serverInfo?.channelAudioQuality); },
     get mobileVoice() { return mobileVoice; },
     get channelWidth() { return channelWidth; },
@@ -1175,9 +1180,12 @@
   {/if}
 
   {#if mobileVoice}
-    <div class="mobile-voice">
-      <VoiceToolbar onleave={voiceConnection ? leaveVoice : undefined} />
-    </div>
+    <!-- On a phone's chat pane the toolbar sits above the composer instead of below it. -->
+    <Portal to={voiceToolbarTarget ?? "body"} disabled={!voiceInChat}>
+      <div class="mobile-voice" class:in-chat={voiceInChat}>
+        <VoiceToolbar onleave={voiceConnection ? leaveVoice : undefined} />
+      </div>
+    </Portal>
   {/if}
   <MobileNav {onWorkspace} pane={mobilePane} {roomView} onopen={openWorkspace} onchat={showChat} />
 </div>
