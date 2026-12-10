@@ -50,6 +50,8 @@ interface Workspace {
   readonly screenSharing: boolean;
   screenShareViewerTarget: HTMLElement | undefined;
   screenShareControlsTarget: HTMLElement | undefined;
+  /** Above the chat composer; phones dock the voice toolbar here while the chat is open. */
+  voiceToolbarTarget: HTMLElement | undefined;
   readonly channelAudioQuality: boolean;
   /** The voice toolbar is docked at the bottom of the shell, so panes must not render their own. */
   readonly mobileVoice: boolean;

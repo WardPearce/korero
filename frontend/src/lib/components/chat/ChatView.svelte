@@ -358,10 +358,10 @@
   }
 </script>
 
-<header class="workspace-header">
+<header class="workspace-header chat-header">
   <div class="heading-icon"><MessageCircle size={19} /></div>
   <div class="flex-content">
-    <div class="breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
+    <div class="breadcrumb chat-breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
     <h2 class="truncate">{currentChannel?.name ?? $_("chat.view.chats")}</h2>
     {#if currentChannel?.description?.trim()}
       <Tooltip text={currentChannel.description} side="bottom">{#snippet child({ props })}
@@ -399,9 +399,12 @@
     <IconButton label={$_("channelPane.edit")} disabled={!online || Boolean(pending)} onclick={() => onedit(currentChannel)}><Pencil size={19} aria-hidden="true" /></IconButton>
   {/if}
   {#if currentChannel}
-    <Button variant="outline" onclick={() => isInRoom ? leaveChannel() : onjoin(currentChannel)} disabled={!online || Boolean(pending)}>
-      {#if isInRoom}<PhoneOff size={16} /> {voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel")}
-      {:else}<Headphones size={16} /> {voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}{/if}
+    {@const label = isInRoom ? (voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel"))
+      : voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}
+    <!-- Phones show only the icon, so the label stays as the accessible name. -->
+    <Button variant="outline" class="room-toggle" aria-label={label} onclick={() => isInRoom ? leaveChannel() : onjoin(currentChannel)} disabled={!online || Boolean(pending)}>
+      {#if isInRoom}<PhoneOff size={16} aria-hidden="true" />{:else}<Headphones size={16} aria-hidden="true" />{/if}
+      <span class="room-toggle-label">{label}</span>
     </Button>
   {/if}
 </header>
@@ -501,6 +504,7 @@
       {/if}
     </div>
     {#if currentChannel && canRead}<TypingIndicator target={{ channelId: currentChannel.id }} />{/if}
+    <div class="contents" bind:this={workspace.voiceToolbarTarget}></div>
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer bind:this={composer} channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}
@@ -632,6 +636,12 @@
 {/snippet}
 
 <style>
+  /* Phones keep the channel name on one line beside the header buttons. */
+  @media (max-width: 760px) {
+    .chat-header { gap: 6px; }
+    .chat-breadcrumb, .room-toggle-label { display: none; }
+    .chat-header :global(.room-toggle) { width: var(--control-height); padding: 0; }
+  }
   .channel-description {
     margin: 0;
     overflow: hidden;

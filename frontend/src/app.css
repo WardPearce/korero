@@ -915,6 +915,8 @@ a.icon-button:hover, .file-control:has(input:enabled):hover {
   background: var(--muted);
   border-top: 1px solid var(--border);
 }
+/* Docked above the chat composer, it joins the chat pane instead of the shell grid. */
+.mobile-voice.in-chat { padding: 0; border-bottom: 1px solid var(--border); }
 .mobile-voice .voice-toolbar {
   --control-height: 44px;
   gap: 4px;

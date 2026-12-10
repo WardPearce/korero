@@ -13,7 +13,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import ScreenShareViewer from "./ScreenShareViewer.svelte";
   import { desktopApp, messageFrom, type ScreenShare, type Snapshot } from "#lib/connection/client";
-  import { supportsApplicationAudio, supportsScreenSourceAudio } from "#lib/connection/platform";
+  import { mobileApp, supportsApplicationAudio, supportsScreenSourceAudio } from "#lib/connection/platform";
   import { listApplicationAudio, mixApplicationAudio, type ApplicationAudioMix, type ApplicationAudioSetting, type ApplicationAudioSource } from "#lib/media/application-audio";
   import { ShareAudioOutput } from "#lib/media/share-audio";
   import { chooseScreen, ScreenMedia, supportsWebRtc, type ScreenSettings, type ScreenSubscription, type VideoSource } from "#lib/media/screen-media";
@@ -681,9 +681,10 @@
   <ScreenShareViewer entries={screenEntries} own={ownScreens} {inlineTarget} {visible} {error} />
 {/if}
 
-{#if cameraPublication || (visible && canCapture && snapshot.channelId && hasSharePermission)}
+<!-- Phones get no camera button; one already sharing keeps it so the camera can still be turned off. -->
+{#if cameraPublication || (visible && canCapture && snapshot.channelId && hasSharePermission && !(camera && mobileApp()))}
   <Portal to={controlsTarget ?? "body"}>
-    <div class={controlsTarget ? "contents" : "share-controls-fallback"}>
+    <div class={[controlsTarget ? "contents" : "share-controls-fallback", camera && !cameraPublication && "mobile-hidden"]}>
       <Tooltip text={camera ? (cameraPublication ? $_("screen.share.cameraOff") : $_("screen.share.cameraOn")) : $_("screen.share.shareScreen")}>{#snippet child({ props })}
       <Button {...props} variant={cameraPublication ? "secondary" : "outline"} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
         onclick={() => cameraPublication ? stopPublication(cameraPublication) : openSetup()}
@@ -795,6 +796,7 @@
   .camera-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .camera-actions, .camera-sharing p { padding: 8px var(--ui-gap); }
   .share-controls-fallback { position: fixed; z-index: 41; top: 12px; right: 12px; display: flex; gap: 6px; }
+  @media (max-width: 760px) { .mobile-hidden { display: none; } }
   video {
     display: block;
     width: 100%;

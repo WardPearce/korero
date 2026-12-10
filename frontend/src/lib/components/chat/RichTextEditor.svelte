@@ -94,4 +94,19 @@
   .formatting :global(.icon-button) { width: 1.8rem; height: 1.8rem; border-color: transparent; background: transparent; }
   .formatting :global(.icon-button:hover) { background: var(--control-hover); }
   .formatting :global(.icon-button[aria-pressed="true"]) { background: var(--control-selected); color: var(--primary); }
+  /* Phones keep formatting and actions on one row; the formatting buttons scroll sideways, fading out at the edge. */
+  @media (max-width: 760px) {
+    .editor-footer { flex-wrap: nowrap; }
+    .formatting {
+      flex: 1 1 auto;
+      flex-wrap: nowrap;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+      mask-image: linear-gradient(to left, transparent, #000 1.25rem);
+    }
+    .formatting::-webkit-scrollbar { display: none; }
+    .formatting :global(.icon-button) { flex: none; }
+    .editor-actions { flex: none; }
+  }
 </style>
