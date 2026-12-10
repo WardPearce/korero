@@ -5,7 +5,6 @@
   import ShortcutKey from "#lib/components/fields/ShortcutKey.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getShortcutSettings } from "#lib/media/shortcut-settings.svelte";
-  import { globalAccelerator, type TalkShortcut } from "#lib/media/talk-shortcut";
   import { voiceShortcutGroups } from "#lib/media/voice-shortcuts";
   import type { ShortcutId } from "#lib/media/shortcut-settings.svelte";
 
@@ -16,11 +15,9 @@
   const global = $derived(audio.available && shortcuts.globalSupported !== false);
 </script>
 
-{#snippet globalNote(id: ShortcutId, shortcut?: TalkShortcut)}
+{#snippet globalNote(id: ShortcutId)}
   {#if shortcuts.globalErrors[id]}
     <p class="form-error" role="alert">{shortcuts.globalErrors[id]}</p>
-  {:else if global && shortcut && !globalAccelerator(shortcut)}
-    <p class="field-hint">{$_("settings.shortcuts.focusedOnly")}</p>
   {/if}
 {/snippet}
 
@@ -49,13 +46,13 @@
             onchange={(value) => { void shortcuts.setTalk(value); }} />
         </div>
         {#if audio.error}<p class="form-error" role="alert">{audio.error}</p>{/if}
-        {@render globalNote("talk", usesTalkKey ? audio.profile.talkShortcut : undefined)}
+        {#if usesTalkKey}{@render globalNote("talk")}{/if}
         <div class="shortcut-row">
           <span>{$_("shortcuts.whisperShortcut")}</span>
           <ShortcutKey label={$_("shortcuts.whisperShortcut")} shortcut={shortcuts.whisper.shortcut} {disabled}
             onchange={(value) => { void shortcuts.setWhisper({ shortcut: value }); }} />
         </div>
-        {@render globalNote("whisper", shortcuts.whisper.shortcut)}
+        {@render globalNote("whisper")}
       </section>
     {/if}
     <section class="settings-card voice-bindings" aria-labelledby="voice-shortcut-heading">
@@ -78,7 +75,7 @@
                 </Button>
               </div>
             </div>
-            {@render globalNote(id, shortcut)}
+            {@render globalNote(id)}
           {/each}
         </section>
       {/each}

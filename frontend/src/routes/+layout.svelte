@@ -12,6 +12,7 @@
   import { AudioSettings, setAudioSettings } from "#lib/media/audio.svelte";
   import { ShortcutSettings, setShortcutSettings } from "#lib/media/shortcut-settings.svelte";
   import { voiceShortcutActions, type VoicePresence } from "#lib/media/voice-shortcuts";
+  import { eventCode, type ShortcutEvent } from "#lib/media/talk-shortcut";
   import { DesktopVoice } from "#lib/media/desktop-voice";
   import { VoiceCues } from "#lib/media/voice-cues";
   import PaneDivider from "#lib/components/PaneDivider.svelte";
@@ -842,7 +843,7 @@
     await runFor(voiceConnection.origin, "leave", "leave_channel");
   }
 
-  // Grab shortcuts system-wide only while in a voice channel, so they don't take keys from other apps otherwise.
+  // Listen for shortcuts system-wide only while in a voice channel. Keys still reach other apps either way.
   $effect(() => shortcuts.syncGlobal(Boolean(voiceConnection)));
 
   $effect(() => shortcuts.onGlobal((id, pressed) => {
@@ -855,12 +856,23 @@
     if (action && canSetVoicePresence(action.field)) void setVoicePresence(action.field, action.value);
   }));
 
-  function handleShortcut(event: KeyboardEvent) {
+  function handleShortcut(event: ShortcutEvent) {
+    if (event instanceof MouseEvent && !eventCode(event)) return;
     audio.talkKeyDown(event);
     const action = shortcuts.matchVoiceAction(event);
     if (!action || !canSetVoicePresence(action.field)) return;
     event.preventDefault();
     void setVoicePresence(action.field, action.value);
+  }
+
+  /** Keeps a bound mouse side button from also navigating back or forward. */
+  function holdSideButton(event: MouseEvent) {
+    if (eventCode(event) && shortcuts.binds(event)) event.preventDefault();
+  }
+
+  function handleShortcutRelease(event: MouseEvent) {
+    holdSideButton(event);
+    if (eventCode(event)) audio.talkKeyUp(event);
   }
 
   function reorderChannel(channelId: string, targetId: string, placement: ChannelPlacement, parentId?: string | null) {
@@ -1146,6 +1158,7 @@
 </svelte:head>
 
 <svelte:window bind:innerWidth={viewport} onkeydown={handleShortcut} onkeyup={audio.talkKeyUp} onblur={audio.talkWindowBlur}
+  onmousedown={handleShortcut} onmouseup={handleShortcutRelease} onauxclick={holdSideButton}
   onfocus={() => profile.refresh()} />
 
 <Tooltip.Provider delayDuration={400} ignoreNonKeyboardFocus>

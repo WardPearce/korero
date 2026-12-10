@@ -117,7 +117,7 @@ try {
             const local = transaction.objectStore("local");
             local.put({ key: "capture:screen", value: { audioMode: "source" } });
             local.put({ key: "audio", value: {
-              transmitMode: "pushToTalk", talkShortcut: { code: "F8", alt: false, ctrl: false, shift: false, meta: false },
+              transmitMode: "pushToTalk", talkShortcut: { keys: ["F8"] },
             } });
           };
         });
