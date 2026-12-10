@@ -806,7 +806,7 @@ export class KoreroClient {
     return this.rpc<PinnedMessagePage>("message.pins", { channelId, before });
   }
 
-  /** Searches a channel's stored messages, newest first. Pass the page's `next` as `before` to continue. */
+  /** Searches a channel's stored messages, newest first. `query` needs at least 3 characters after trimming. Pass the page's `next` as `before` to continue. */
   searchMessages(channelId: string, query: string, before?: SearchCursor) {
     return this.rpc<MessageSearchPage>("message.search", { channelId, query, before });
   }

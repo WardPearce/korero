@@ -539,7 +539,7 @@ export const payloads = {
   }),
   "message.search": object({
     channelId: id,
-    query: t.String({ minLength: 1, maxLength: 100, pattern: "\\S" }),
+    query: t.String({ minLength: 3, maxLength: 100, pattern: "\\S" }),
     before: optional(
       object({ id, createdAt: int(1, Number.MAX_SAFE_INTEGER) }),
     ),

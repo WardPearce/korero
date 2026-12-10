@@ -6,7 +6,7 @@ import { constants } from "node:crypto";
 import { styleText } from "node:util";
 import { createApp } from "./app";
 import { configToml, defaultToml, endpoint, loadConfig, localAddresses, type Config } from "./config";
-import { lockDirectory, openDatabase, audit, snapshotDatabase, type Store } from "./database";
+import { lockDirectory, openDatabase, audit, snapshotDatabase, checkSearchIndex, rebuildSearchIndex, type Store } from "./database";
 import { accounts, hostedAccounts, metadata, settings } from "./database/schema";
 import { Auth } from "./modules/auth";
 import { HostedAccounts } from "./modules/hosted-accounts";
@@ -30,6 +30,8 @@ const help = `Usage: voice-server [--config PATH] [--data-dir PATH] [COMMAND]
                             Once an Owner exists, it restores Owner access to the
                             identity that redeems it
   backup --output PATH      Write a complete offline backup into a new directory
+  search check              Check the message search index against stored messages
+  search rebuild            Rebuild the message search index from stored messages
   --help                    Print this help
   --version                 Print the server version
 `;
@@ -48,7 +50,8 @@ function parse(args: string[]) {
     else words.push(arg);
   }
   values.command = words.join(" ") || "start";
-  if (!["start", "config validate", "identity fingerprint", "identity export", "identity rotate", "admin setup-token", "backup"].includes(values.command)) {
+  if (!["start", "config validate", "identity fingerprint", "identity export", "identity rotate", "admin setup-token", "backup",
+    "search check", "search rebuild"].includes(values.command)) {
     throw new Error("Unknown command. Run voice-server --help");
   }
   if (values.output && values.command !== "backup") throw new Error("--output is only supported by backup");
@@ -246,6 +249,8 @@ export async function cli(args: string[]) {
         break;
       }
       case "backup": await backup(db, config, options.output ?? ""); break;
+      case "search check": checkSearchIndex(db); console.log("Message search index matches stored messages"); break;
+      case "search rebuild": rebuildSearchIndex(db); console.log("Message search index rebuilt"); break;
     }
   } finally {
     db?.$client.close();

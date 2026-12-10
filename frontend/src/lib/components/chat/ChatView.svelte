@@ -182,11 +182,14 @@
     jumpingTo = null;
   }
 
+  /** The server's trigram index needs at least three characters. */
+  const searchable = (query: string) => Array.from(query.trim()).length >= 3;
+
   function queueSearch() {
     clearTimeout(searchTimer);
     searchRequest++;
     searchError = "";
-    if (!searchQuery.trim()) {
+    if (!searchable(searchQuery)) {
       searchPage = null;
       searchedQuery = "";
       searching = false;
@@ -515,7 +518,7 @@
     <Search size={18} aria-hidden="true" />
     <Input class="search-input" type="search" placeholder={currentChannel ? $_("chat.view.searchNamed", { name: currentChannel.name }) : $_("chat.view.searchThis")} aria-label={$_("chat.view.search")}
       maxlength={100} spellcheck={false} autocomplete="off" bind:value={searchQuery} oninput={queueSearch}
-      onkeydown={(event) => { if (event.key === "Enter" && chatScope && searchQuery.trim()) void runSearch(chatScope, searchQuery.trim()); }} />
+      onkeydown={(event) => { if (event.key === "Enter" && chatScope && searchable(searchQuery)) void runSearch(chatScope, searchQuery.trim()); }} />
   </header>
   <div class="pins-list">
     {#if searchError}<p class="form-error px-1" role="alert">{searchError}</p>{/if}
@@ -556,10 +559,10 @@
     {:else if searchPage}
       <div class="pins-empty" role="status">
         <Search size={32} strokeWidth={1.5} aria-hidden="true" />
-        <p>{searchPage.next ? $_("chat.view.noBatchMatches") : $_("chat.view.noMatches", { query: searchedQuery })}</p>
+        <p>{$_("chat.view.noMatches", { query: searchedQuery })}</p>
       </div>
     {:else}
-      <p class="pins-empty">{$_("chat.view.searchHint")}</p>
+      <p class="pins-empty">{searchQuery.trim() ? $_("chat.view.searchTooShort") : $_("chat.view.searchHint")}</p>
     {/if}
     {#if searchPage?.next && chatScope}
       <Button size="sm" variant="ghost" class="mt-2 w-full" disabled={searching} onclick={() => {

@@ -423,13 +423,16 @@ can list its pins and open the surrounding messages. Pass the returned `next`
 cursor as `before` to continue listing pins. Each preview has `id, senderId, senderName,
 createdAt, pinnedAt, text, attachmentName`. Preview text is capped at 240 characters.
 When `messageSearch` is true on a channel in the snapshot, anyone who can read its chat
-can search its stored messages with `message.search`. The query is 1 to 100 characters
-and matches any part of the message text. `%` and `_` match themselves, and ASCII letters
-match regardless of case. Each result has `id, senderId, createdAt, text, attachmentName`,
+can search its stored messages with `message.search`. The query is 3 to 100 characters
+after trimming surrounding whitespace; shorter queries fail with `INVALID_REQUEST`. It
+matches any part of the message text. Every character matches itself, including `%`,
+`_`, quotes and backslashes. Letters match regardless of case, but accents must match:
+`école` finds `ÉCOLE` but not `ecole`. Each result has `id, senderId, createdAt, text, attachmentName`,
 where `text` is up to 240 characters around the first match, with `…` where it was cut.
-Each search examines a bounded window of history. Pass the returned `next` cursor as
-`before` to continue even when a page contains no matches. `next: null` means the search
-has reached the end. Search has per-account and server-wide rate limits. Use
+Results are newest first in the order the server stored them, so messages with the same
+`createdAt` keep the order they were sent in. Pages hold up to 25 results. Pass the
+returned `next` cursor as `before` for the next page; `next: null` means there are no
+more matches. Search has per-account and server-wide rate limits. Use
 `message.context` to open a result.
 Direct messages are end-to-end encrypted, so clients search them locally.
 Pinning and unpinning require `canPinMessages`, which reflects both chat access and

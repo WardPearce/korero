@@ -2682,7 +2682,7 @@
                   "type": "string"
                 },
                 "query": {
-                  "minLength": 1,
+                  "minLength": 3,
                   "maxLength": 100,
                   "pattern": "\\S",
                   "type": "string"

@@ -73,12 +73,15 @@ test("channel search matches stored text newest first and follows chat access", 
     expect(first.next).not.toBeNull();
     expect(second.next).toBeNull();
     const found = [...first.messages, ...second.messages];
-    expect(found.map(({ id }) => id).sort()).toEqual(sent.toSorted());
-    expect(found).toEqual(found.toSorted((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)));
+    // Newest stored first, so messages sent in the same millisecond keep their send order.
+    expect(found.map(({ id }) => id)).toEqual(sent.toReversed());
     expect((await search("0% l")).messages).toMatchObject([{ text: "100% literal under_score" }]);
     expect((await search("lit_ral")).messages).toEqual([]);
     expect((await search("r_s")).messages).toHaveLength(1);
-    expect((await search("%")).messages).toHaveLength(1);
+    expect((await search("00%")).messages).toHaveLength(1);
+    await expect(search("%")).rejects.toThrow("INVALID_REQUEST");
+    await expect(search(" ab ")).rejects.toThrow("INVALID_REQUEST");
+    await expect(search("🎉🎉")).rejects.toThrow("INVALID_REQUEST");
     const preview = (await search("needle")).messages[0]!;
     expect(preview.id).toBe(long.messageId);
     expect(preview.text).toStartWith("…");
@@ -86,6 +89,9 @@ test("channel search matches stored text newest first and follows chat access", 
     expect(preview.text).toContain(" needle ");
     await expect(search(" ")).rejects.toThrow("INVALID_REQUEST");
 
+    await owner.rpc("message.edit", { messageId: sent[1], text: "Rewritten announcement" });
+    expect((await search("Deploy note 1")).messages.map(({ id }) => id)).not.toContain(sent[1]);
+    expect((await search("rewritten")).messages).toMatchObject([{ id: sent[1], text: "Rewritten announcement" }]);
     await owner.rpc("message.delete", { messageId: sent[0] });
     expect((await search("Deploy note 0")).messages).toEqual([]);
     await owner.rpc("channel.override", { channelId, role: roleIds.Member, permission: "text", allow: false });
@@ -93,7 +99,7 @@ test("channel search matches stored text newest first and follows chat access", 
   } finally { await server.cleanup(); }
 });
 
-test("channel search continues past empty windows and enforces both quotas", async () => {
+test("channel search finds old matches in one request and enforces both quotas", async () => {
   const server = await fixture({ environment: {
     VOICE_LIMITS_MESSAGE_SEARCHES_PER_MINUTE: "3",
     VOICE_LIMITS_MESSAGE_SEARCHES_GLOBAL_PER_MINUTE: "4",
@@ -102,8 +108,7 @@ test("channel search continues past empty windows and enforces both quotas", asy
     const owner = await server.owner();
     const reader = await server.ws(await server.register("First reader"));
     const other = await server.ws(await server.register("Second reader"));
-    const search = (socket: typeof reader, before?: SearchPage["next"]) =>
-      socket.rpc<SearchPage>("message.search", { channelId: LOBBY, query: "needle", before: before ?? undefined });
+    const search = (socket: typeof reader) => socket.rpc<SearchPage>("message.search", { channelId: LOBBY, query: "needle" });
     const db = new Database(join(server.directory, "server.db"));
     try {
       db.run("PRAGMA busy_timeout = 3000");
@@ -111,16 +116,15 @@ test("channel search continues past empty windows and enforces both quotas", asy
       const createdAt = Date.now();
       db.transaction(() => {
         insert.run(crypto.randomUUID(), LOBBY, owner.account.id, "An older needle", createdAt - 1);
-        for (let count = 0; count < 2048; count++) {
+        for (let count = 0; count < 5000; count++) {
           insert.run(crypto.randomUUID(), LOBBY, owner.account.id, "Ordinary message", createdAt);
         }
       })();
     } finally { db.close(); }
 
     const page = await search(reader);
-    expect(page.messages).toEqual([]);
-    expect(page.next).not.toBeNull();
-    expect(await search(reader, page.next)).toMatchObject({ messages: [{ text: "An older needle" }], next: null });
+    expect(page).toMatchObject({ messages: [{ text: "An older needle" }], next: null });
+    expect(await search(reader)).toEqual(page);
     expect(await search(reader)).toEqual(page);
     await expect(search(reader)).rejects.toThrow("RATE_LIMITED");
     expect(await search(other)).toEqual(page);
