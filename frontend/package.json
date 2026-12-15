@@ -21,7 +21,7 @@
     "@capacitor/core": "8.6.3",
     "@capacitor/filesystem": "8.1.5",
     "@capacitor/ios": "8.6.3",
-    "@capacitor/share": "8.0.3",
+    "@capacitor/share": "9.0.2",
     "@friendofsvelte/tipex": "^0.3.1",
     "@hiseb/confetti": "^2.2.0",
     "@huggingface/transformers": "3.8.1",
