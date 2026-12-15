@@ -1590,6 +1590,7 @@
       "stopSharing": "Stop sharing",
       "stopWatchingNamed": "Stop watching {{name}}",
       "showWindow": "Show window",
+      "backgroundPreview": "Stream still running, hiding this to save resources",
       "focusNamed": "Focus {{name}}",
       "spotlight": "Focus in grid",
       "spotlightNamed": "Focus {{name}} in the grid",

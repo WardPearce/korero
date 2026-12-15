@@ -66,6 +66,10 @@
   } = $props();
 
   let fullscreenGrid = $state(false);
+  // Your own share's preview stops drawing while Korero is in the background; the stream itself keeps going.
+  let windowFocused = $state(typeof document === "undefined" || document.hasFocus());
+  // Focus moving into an embedded frame blurs the window, but the document still holds focus.
+  const updateWindowFocus = () => setTimeout(() => { windowFocused = document.hasFocus(); });
   let focusedShare = $state<string>();
   // The stream shown large inside the grid itself, with the rest in a strip beneath it.
   let spotlightShare = $state<string>();
@@ -543,6 +547,10 @@
             <Button size="sm" variant="outline" onclick={popup.focus}>{$_("screen.viewer.showWindow")}</Button>
             <Button size="sm" variant="ghost" onclick={popup.close}><PanelTop aria-hidden="true" /> {$_("screenPopout.returnToApp")}</Button>
           </div>
+        {:else if stream && tile.own && !windowFocused}
+          <div class="tile-video">
+            <div class="preview-skeleton" role="status"><span>{$_("screen.viewer.backgroundPreview")}</span></div>
+          </div>
         {:else if stream}
           <div class="tile-video">
             <video autoplay playsinline aria-label={tile.title}
@@ -804,7 +812,7 @@
   </Portal>
 {/if}
 
-<svelte:window onresize={keepFloatingOnScreen} />
+<svelte:window onresize={keepFloatingOnScreen} onfocus={updateWindowFocus} onblur={updateWindowFocus} />
 
 <style>
   .share-viewer, .share-fullscreen {
@@ -964,6 +972,31 @@
   .focus-preview.leave { cursor: zoom-out; }
   .focus-preview:focus-visible { outline: var(--focus-ring); outline-offset: -4px; }
   video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 32dvh; background: #111; object-fit: contain; }
+  /* Stands in for your own preview while Korero is in the background, at the same size as the video. */
+  .preview-skeleton {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 32dvh;
+    padding: 12px;
+    background: #111;
+    color: rgb(255 255 255 / .72);
+    font-size: var(--type-small);
+    text-align: center;
+  }
+  /* An opacity pulse runs on the compositor without repainting the tile. */
+  .preview-skeleton::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgb(255 255 255 / .06);
+    animation: preview-skeleton 1.8s ease-in-out infinite alternate;
+  }
+  .preview-skeleton span { position: relative; }
+  @keyframes preview-skeleton { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .preview-skeleton::before { animation: none; opacity: .5; } }
   .share-viewer p, .share-fullscreen p { padding: 6px var(--ui-gap); }
   .share-fullscreen {
     /* Keep the frameless window's drag region from swallowing clicks on the viewer. */
@@ -988,7 +1021,8 @@
   }
   .share-fullscreen .share-grid.single { grid-template-columns: minmax(0, 1fr); }
   .share-fullscreen .tile-video { flex: 1; min-height: 0; }
-  .share-fullscreen video { flex: 1; height: 0; min-height: 0; max-height: none; aspect-ratio: auto; }
+  .share-fullscreen video,
+  .share-fullscreen .preview-skeleton { flex: 1; height: 0; min-height: 0; max-height: none; aspect-ratio: auto; }
   @media (max-width: 560px) {
     .share-fullscreen .share-grid { grid-template-columns: 1fr; }
   }
