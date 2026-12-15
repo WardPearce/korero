@@ -305,7 +305,7 @@ const ssrc = int(1, 4294967295);
 const codec = {
   mimeType: t.String({
     pattern:
-      "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[rR][tT][xX]))$",
+      "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[hH]264|[rR][tT][xX]))$",
   }),
   clockRate: t.UnionEnum([48000, 90000]),
   channels: optional(int(1, 2)),
@@ -325,7 +325,8 @@ const rtpCapabilities = object({
       preferredPayloadType: payloadType,
       ...codec,
     }),
-    4,
+    // Opus, VP8, H.264 and an RTX entry for each video codec.
+    6,
     1,
   ),
   headerExtensions: optional(

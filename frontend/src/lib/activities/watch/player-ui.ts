@@ -17,9 +17,9 @@ interface Commands {
 }
 
 type PartySnapshot = Omit<MediaPlaybackState & MediaTimeState & MediaPlaybackRateState,
-  "play" | "pause" | "seek" | "setPlaybackRate" | "autoplay" | "autoplaying">;
+  "play" | "pause" | "seek" | "setPlaybackRate" | "autoplay" | "autoplaying" | "loop" | "setLoop">;
 type PartyFeature = PartySnapshot & Pick<MediaPlaybackState & MediaTimeState & MediaPlaybackRateState,
-  "play" | "pause" | "seek" | "setPlaybackRate" | "autoplay" | "autoplaying"> & {
+  "play" | "pause" | "seek" | "setPlaybackRate" | "autoplay" | "autoplaying" | "loop" | "setLoop"> & {
   updateParty(snapshot: PartySnapshot): void;
 };
 
@@ -29,7 +29,7 @@ const commands = new WeakMap<object, Commands>();
 const partyFeature = definePlayerFeature<PartyFeature>({
   name: "watchParty",
   state: ({ target, set }) => ({
-    paused: true, ended: false, started: false, waiting: false, autoplay: false, autoplaying: false,
+    paused: true, ended: false, started: false, waiting: false, autoplay: false, autoplaying: false, loop: false,
     currentTime: 0, duration: 0, seeking: false,
     playbackRate: 1, playbackRates: [], playbackRateAvailability: "unavailable",
     updateParty: (snapshot) => set(snapshot),
@@ -37,6 +37,8 @@ const partyFeature = definePlayerFeature<PartyFeature>({
     pause() { commands.get(target().media)?.pause(); },
     async seek(time) { return await commands.get(target().media)?.seek(time) ?? 0; },
     setPlaybackRate(rate) { commands.get(target().media)?.rate(rate); },
+    // The party follows one shared timeline, so it never loops on its own.
+    setLoop() {},
   }),
 });
 

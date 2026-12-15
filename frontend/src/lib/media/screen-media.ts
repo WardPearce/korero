@@ -3,6 +3,8 @@ import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Tran
 import { browserSessions } from "../connection/browser-session";
 import { desktopApp, type ScreenShare } from "../connection/client";
 import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
+import { preferredVideoCodec } from "./screen-share-settings";
+import { screenShareSettings } from "./screen-share-settings.svelte";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
 export type VideoSource = "screen" | "camera";
@@ -121,14 +123,15 @@ export class ScreenMedia {
   async share(stream: MediaStream, settings: ScreenSettings) {
     const track = await this.configureVideo(stream, settings);
     const { device, transport } = await this.connect("send");
-    if (!device.canProduce("video")) throw new Error(t("errors.noVp8"));
+    if (!device.canProduce("video")) throw new Error(t("errors.noVideoCodec"));
+    const codec = preferredVideoCodec(device.sendRtpCapabilities.codecs, screenShareSettings.value.codec);
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);
     });
     await this.updateAudio(transport, stream, settings);
     const producer = await transport.produce({
-      track, stopTracks: false, encodings: [{ maxBitrate: settings.videoBitrate }],
+      track, stopTracks: false, encodings: [{ maxBitrate: settings.videoBitrate }], ...(codec && { codec }),
     });
     this.checkOpen();
     this.videoProducer = producer;
@@ -196,6 +199,9 @@ export class ScreenMedia {
       checkOpen();
       const options = await this.request<ConsumerOptions>("media.consumer.create", {
         transportId: transport.id, producerId, rtpCapabilities: device.recvRtpCapabilities,
+      }).catch((error: unknown) => {
+        // The sender uses a codec this browser cannot decode, such as H.264 on some Linux Chromium builds.
+        throw (error as { code?: string }).code === "CODEC_UNSUPPORTED" ? new Error(t("errors.videoCodecUnsupported")) : error;
       });
       consumers.set(options.id, undefined);
       try {
