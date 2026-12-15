@@ -39,19 +39,19 @@ export async function prepareWorker() {
       current?.policy === workerBuildPolicy && current?.sha256 === sha256(binary)) {
     return { path: workerPath, sha256: current.sha256 as string, version };
   }
-  if (version !== "3.32.2") throw new Error("Review the native worker build adjustment before upgrading mediasoup");
+  if (version !== "3.34.1") throw new Error("Review the native worker build adjustment before upgrading mediasoup");
   await command(["pkg-config", "--atleast-version=3.5.9", "openssl"]);
   const build = join(work, "build");
   await mkdir(source, { recursive: true });
   // The npm cache and lockfile remain untouched. Only the isolated build copy is adjusted.
-  for (const name of ["meson.build", "meson_options.txt", "fbs", "include", "src", "subprojects", "scripts", "test", "fuzzer", "mocks"]) {
+  for (const name of ["meson.build", "meson_options.txt", "fbs", "include", "src", "subprojects"]) {
     await cp(join(root, name), join(source, name), { recursive: true });
   }
 
   const meson = join(source, "meson.build");
   let mesonFile = await readFile(meson, "utf8");
   mesonFile = replace(mesonFile, /openssl_proj = subproject\([\s\S]+?\n\)\n/, "openssl_dep = dependency('openssl', version: '>= 3.5.9', method: 'pkg-config')\n");
-  mesonFile = replace(mesonFile, "openssl_proj.get_variable('openssl_dep')", "openssl_dep");
+  mesonFile = replace(mesonFile, /  openssl_proj\.get_variable\('libcrypto_dep'\)\.as_system\(\),\n  openssl_proj\.get_variable\('libssl_dep'\)\.as_system\(\),\n/, "  openssl_dep.as_system(),\n");
   mesonFile = replace(mesonFile, /  openssl_proj\.get_variable\('libcrypto_lib'\),\n  openssl_proj\.get_variable\('libssl_lib'\),\n/, "");
   await writeFile(meson, mesonFile);
   const main = join(source, "src", "main.cpp");
@@ -69,7 +69,9 @@ static_assert(koreroSupportedOpenSsl(OPENSSL_VERSION_MAJOR, OPENSSL_VERSION_MINO
               "OpenSSL must include the September 2026 DTLS fixes");
 
 int main(`);
-  cpp = replace(cpp, /\{\s*(?=const char\* envVersion)/, `{
+  cpp = replace(cpp, /\{\s*MS_TRACE_STD\(\);\s*(?=const char\* const envVersion)/, `{
+  MS_TRACE_STD();
+
   if (!koreroSupportedOpenSsl(OPENSSL_version_major(), OPENSSL_version_minor(), OPENSSL_version_patch()))
   {
     std::fputs("OpenSSL must include the September 2026 DTLS fixes (3.5.9, 3.6.5 or 4.0.3 on those branches)\\n", stderr);
@@ -89,11 +91,11 @@ int main(`);
   const transportSource = join(source, "src", "RTC", "Transport.cpp");
   let transport = await readFile(transportSource, "utf8");
   transport = replace(transport, "// Pass the RTP packet to the corresponding Producer.", `// Limit accepted audio RTP even when the sender ignores congestion feedback.
-		if (producer->GetKind() == RTC::Media::Kind::AUDIO &&
+		if (producer->GetKind() == RTC::RTP::Media::Kind::AUDIO &&
 		    this->maxIncomingBitrate > 0 && this->maxIncomingBitrate != AbsoluteMaxBitrate &&
 		    !this->koreroIncomingRtp.Allow(this->maxIncomingBitrate, receivedAtUs, packet->GetLength() + GetPacketOverhead()))
 		{
-			delete packet;
+			// The caller owns the packet and frees it.
 			return;
 		}
 
