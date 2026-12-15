@@ -3,6 +3,8 @@ import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Tran
 import { browserSessions } from "../connection/browser-session";
 import { desktopApp, type ScreenShare } from "../connection/client";
 import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
+import { preferredVideoCodec } from "./screen-share-settings";
+import { screenShareSettings } from "./screen-share-settings.svelte";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
 export type VideoSource = "screen" | "camera";
@@ -122,9 +124,7 @@ export class ScreenMedia {
     const track = await this.configureVideo(stream, settings);
     const { device, transport } = await this.connect("send");
     if (!device.canProduce("video")) throw new Error(t("errors.noVideoCodec"));
-    // Browsers can encode H.264 on the graphics card, so the share keeps up while a game loads the CPU.
-    // VP8 is usually encoded in software. Older servers offer only VP8, which mediasoup picks by default.
-    const codec = device.sendRtpCapabilities.codecs?.find(({ mimeType }) => mimeType.toLowerCase() === "video/h264");
+    const codec = preferredVideoCodec(device.sendRtpCapabilities.codecs, screenShareSettings.value.codec);
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);

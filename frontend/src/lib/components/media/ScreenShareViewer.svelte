@@ -2,6 +2,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import { _ } from "#lib/i18n";
+  import { screenShareSettings } from "#lib/media/screen-share-settings.svelte";
   import { Portal } from "bits-ui";
   import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Users, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
@@ -547,7 +548,7 @@
             <Button size="sm" variant="outline" onclick={popup.focus}>{$_("screen.viewer.showWindow")}</Button>
             <Button size="sm" variant="ghost" onclick={popup.close}><PanelTop aria-hidden="true" /> {$_("screenPopout.returnToApp")}</Button>
           </div>
-        {:else if stream && tile.own && !windowFocused}
+        {:else if stream && tile.own && !windowFocused && screenShareSettings.value.hidePreviewInBackground}
           <div class="tile-video">
             <div class="preview-skeleton" role="status"><span>{$_("screen.viewer.backgroundPreview")}</span></div>
           </div>

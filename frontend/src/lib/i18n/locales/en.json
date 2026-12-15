@@ -12,6 +12,7 @@
       "update": "Update",
       "notifications": "Notifications",
       "speech": "Speech",
+      "screenSharing": "Screen sharing",
       "github": "GitHub"
     },
     "general": {
@@ -409,6 +410,20 @@
           "saveFailed": "The file could not be saved on this device."
         }
       }
+    },
+    "screenSharing": {
+      "pageTitle": "Screen sharing · Korero.chat",
+      "title": "Screen sharing",
+      "videoHeading": "Video",
+      "videoHint": "Applies to screen and camera shares you start from now on.",
+      "codec": "Video codec",
+      "codecH264": "H.264 (recommended)",
+      "codecVp8": "VP8",
+      "codecHint": "H.264 can be encoded by your graphics card, so it keeps up while you play games. Some Linux browsers can’t play it, so choose VP8 if viewers report they can’t watch. Korero uses the other codec when your browser or server can’t send the one you chose.",
+      "previewHeading": "Your preview",
+      "hidePreview": "Hide my stream while Korero isn’t in focus",
+      "hidePreviewHint": "Your share keeps streaming. Hiding your own preview saves resources while you’re in another app, such as a game.",
+      "saveError": "Your screen sharing settings couldn’t be saved on this device."
     },
     "speech": {
       "pageTitle": "Speech · Korero.chat",
