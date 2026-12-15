@@ -64,7 +64,7 @@
     "@studio-sadola/flexaudio-win32-x64-msvc": "0.8.2"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.3",
+    "@capacitor/cli": "9.2.0",
     "@svelte-put/swipeable": "^1.2.1",
     "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.5.2",
