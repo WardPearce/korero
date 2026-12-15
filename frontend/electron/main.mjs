@@ -31,14 +31,6 @@ const popups = new Map();
 const popupName = /^korero-screen-(?:share|grid)-[\da-f-]{36}$/;
 const applicationAudio = new ApplicationAudio(() => app.getAppMetrics().map(({ pid }) => pid));
 
-// Games draw through DirectX swapchains that the DXGI and GDI capturers often miss, so a shared game only updates on alt-tab.
-// Windows.Graphics.Capture reads the compositor output, so prefer it for screens and windows.
-if (process.platform === "win32") {
-  app.commandLine.appendSwitch("enable-features", "WebRtcAllowWgcScreenCapturer,WebRtcAllowWgcWindowCapturer");
-  // A fullscreen game covers Korero, and occlusion tracking would then treat the window as hidden while it shares.
-  app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
-}
-
 protocol.registerSchemesAsPrivileged([{
   scheme: "korero",
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
