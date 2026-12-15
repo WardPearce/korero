@@ -974,7 +974,8 @@
     "usernameFormat": "Use 4–32 characters. Start with a letter or digit and use only letters, digits, dots, underscores or hyphens.",
     "passwordLength": "Use a password between 12 and 256 characters.",
     "linkCodeLength": "Enter the 16-character link code shown on the other device.",
-    "noVp8": "This browser cannot share VP8 video."
+    "noVideoCodec": "This browser cannot share video in a format the server supports.",
+    "videoCodecUnsupported": "This browser can’t play this video’s format (H.264). Try the Korero desktop app or another browser."
   },
   "screenPopout": {
     "returnToApp": "Return to app",

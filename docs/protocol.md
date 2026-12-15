@@ -752,7 +752,11 @@ and whisper RTP and an aggregate egress ceiling for outgoing RTP.
 
 Servers advertising `screenSharing` support a separate screen transport in each
 direction. Publishing requires `speak` and `shareScreen` in the joined channel,
-reflected by the snapshot's `canShareScreen` field. Screen sharing uses VP8 and can include one Opus source-audio track.
+reflected by the snapshot's `canShareScreen` field. Screen sharing uses VP8 or H.264 (constrained baseline,
+`profile-level-id` `42e01f`) and can include one Opus source-audio track. VP8 is listed first, so a client that
+does not choose a codec sends VP8. Clients should prefer H.264 when they can send it, because browsers can encode
+it in hardware. A viewer whose `rtpCapabilities` cannot decode the sender's codec gets `CODEC_UNSUPPORTED` from
+`media.consumer.create`.
 Publish optional source audio before publishing video. Discover both IDs in the
 snapshot's `screens` array or through `media.screenAvailable`. A repeat event for
 the same video producer updates its audio ID. Screen shares include a
@@ -776,7 +780,7 @@ the source `channelId` and closed `transportId` to the sender.
 
 An array in the snapshot's `cameras` field indicates webcam support. For camera
 send and receive transports use `kind: "video"` with `videoSource: "camera"`.
-Camera transports carry VP8 video at up to 6 Mbit/s. They are separate from
+Camera transports carry VP8 or H.264 video at up to 6 Mbit/s. They are separate from
 screen transports, which continue to use the default video source. A camera
 produces one video track and requires `speak` and `useCamera` in the joined channel,
 reflected by the snapshot's `canUseCamera` field. Self-mute
@@ -839,6 +843,7 @@ every transition or identify silent clients.
 | `FORBIDDEN` | 403 | Authorization or origin check failed |
 | `NOT_FOUND` | 404 | Resource unavailable in the caller's scope |
 | `CONFLICT` | 409 | Request conflicts with current state |
+| `CODEC_UNSUPPORTED` | 415 | The viewer's RTP capabilities cannot decode the producer's codec |
 | `REFRESH_RETRY` | 409 | A newer refresh generation already exists |
 | `LIMIT` | 429 | Resource limit |
 | `RATE_LIMITED` | 429 | Request rate exceeded |

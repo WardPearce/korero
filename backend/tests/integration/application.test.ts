@@ -637,6 +637,35 @@ test("screen shares count active viewers and send their identities only to the b
   } finally { await server.cleanup(); }
 });
 
+test("H.264 screen shares refuse viewers that cannot decode H.264", async () => {
+  const server = await fixture();
+  try {
+    const streamer = await server.ws(await server.owner());
+    const viewer = await server.ws(await server.register("Viewer"));
+    await Promise.all([streamer, viewer].map((socket) => socket.rpc("channel.join", { channelId: LOBBY })));
+    const { codecs } = await viewer.rpc<{ codecs: { mimeType: string; parameters?: Record<string, unknown> }[] }>(
+      "media.capabilities", { kind: "video" });
+    // VP8 stays first, so clients that do not pick a codec keep sending VP8.
+    expect(codecs.filter(({ mimeType }) => mimeType.startsWith("video/") && mimeType !== "video/rtx").map(({ mimeType }) => mimeType))
+      .toEqual(["video/VP8", "video/H264"]);
+
+    const { id: sendId } = await streamer.rpc<{ id: string }>("media.transport.create", { kind: "video", direction: "send" });
+    const { id: producerId } = await streamer.rpc<{ id: string }>("media.producer.create", {
+      transportId: sendId, kind: "video", rtpParameters: {
+        codecs: [{ mimeType: "video/H264", clockRate: 90000, payloadType: 102,
+          parameters: { "packetization-mode": 1, "profile-level-id": "42e01f" } }],
+        encodings: [{ ssrc: 3001 }],
+      },
+    });
+    const { id: receiveId } = await viewer.rpc<{ id: string }>("media.transport.create", { kind: "video", direction: "receive" });
+    const consume = (allowed: typeof codecs) =>
+      viewer.rpc<{ id: string }>("media.consumer.create", { transportId: receiveId, producerId, rtpCapabilities: { codecs: allowed } });
+    const vp8Only = codecs.filter(({ mimeType }) => mimeType !== "video/H264");
+    await expect(consume(vp8Only)).rejects.toThrow("CODEC_UNSUPPORTED");
+    expect((await consume(codecs)).id).toBeString();
+  } finally { await server.cleanup(); }
+});
+
 test("server deafen follows the moderation hierarchy and survives reconnects", async () => {
   const server = await fixture();
   const sockets: Awaited<ReturnType<typeof server.ws>>[] = [];

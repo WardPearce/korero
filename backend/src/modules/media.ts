@@ -101,7 +101,11 @@ export class Media {
       slot, closed: false, producers: new Map(), speaking: new Set(),
       pending: slot.worker.createRouter({ mediaCodecs: [
         { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2, parameters: { useinbandfec: 1 } },
+        // VP8 stays first so clients that do not choose a codec keep using it. Sharers prefer H.264
+        // because browsers can encode it on the graphics card, which keeps up while a game loads the CPU.
         { kind: "video", mimeType: "video/VP8", clockRate: 90000 },
+        { kind: "video", mimeType: "video/H264", clockRate: 90000,
+          parameters: { "packetization-mode": 1, "profile-level-id": "42e01f", "level-asymmetry-allowed": 1 } },
       ] }).then(async (router) => {
         try {
           if (room.closed) fail("CONFLICT");
@@ -432,7 +436,8 @@ export class Media {
           const videoSource = sender.producer.appData.videoSource as VideoSource | undefined;
           const rtpCapabilities: RtpCapabilities = { codecs: codecs.filter((codec) => codec.kind === kind),
             headerExtensions: headerExtensions?.filter((entry) => entry.kind === kind) };
-          if (!router.canConsume({ producerId, rtpCapabilities })) fail("NOT_FOUND");
+          // The producer exists, so a refusal here means the viewer cannot decode the sender's codec.
+          if (!router.canConsume({ producerId, rtpCapabilities })) fail("CODEC_UNSUPPORTED");
           const checkLimit = () => {
             const consumers = [...resources.consumers.values()];
             if (consumers.some((entry) => entry.producerId === producerId)) fail("LIMIT");

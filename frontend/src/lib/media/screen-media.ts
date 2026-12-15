@@ -121,14 +121,17 @@ export class ScreenMedia {
   async share(stream: MediaStream, settings: ScreenSettings) {
     const track = await this.configureVideo(stream, settings);
     const { device, transport } = await this.connect("send");
-    if (!device.canProduce("video")) throw new Error(t("errors.noVp8"));
+    if (!device.canProduce("video")) throw new Error(t("errors.noVideoCodec"));
+    // Browsers can encode H.264 on the graphics card, so the share keeps up while a game loads the CPU.
+    // VP8 is usually encoded in software. Older servers offer only VP8, which mediasoup picks by default.
+    const codec = device.sendRtpCapabilities.codecs?.find(({ mimeType }) => mimeType.toLowerCase() === "video/h264");
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);
     });
     await this.updateAudio(transport, stream, settings);
     const producer = await transport.produce({
-      track, stopTracks: false, encodings: [{ maxBitrate: settings.videoBitrate }],
+      track, stopTracks: false, encodings: [{ maxBitrate: settings.videoBitrate }], ...(codec && { codec }),
     });
     this.checkOpen();
     this.videoProducer = producer;
@@ -196,6 +199,9 @@ export class ScreenMedia {
       checkOpen();
       const options = await this.request<ConsumerOptions>("media.consumer.create", {
         transportId: transport.id, producerId, rtpCapabilities: device.recvRtpCapabilities,
+      }).catch((error: unknown) => {
+        // The sender uses a codec this browser cannot decode, such as H.264 on some Linux Chromium builds.
+        throw (error as { code?: string }).code === "CODEC_UNSUPPORTED" ? new Error(t("errors.videoCodecUnsupported")) : error;
       });
       consumers.set(options.id, undefined);
       try {
