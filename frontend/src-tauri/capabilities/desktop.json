@@ -1,0 +1,33 @@
+{
+  "identifier": "desktop",
+  "description": "Desktop window controls and native screen sharing",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["main"],
+  "permissions": [
+    "allow-window-control",
+    "allow-window-maximized",
+    "allow-set-native-title-bar",
+    "allow-get-open-at-login",
+    "allow-set-open-at-login",
+    "allow-configure-shortcuts",
+    "allow-voice-active",
+    "allow-update-state",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-update-dismiss-prompt",
+    "allow-update-set-automatic",
+    "allow-screen-capabilities",
+    "allow-screen-sources",
+    "allow-screen-capture-open",
+    "allow-screen-capture-close",
+    "allow-screen-capture-preview",
+    "allow-screen-open-room",
+    "allow-screen-close-room",
+    "allow-screen-signal-reply",
+    "allow-screen-publish",
+    "allow-screen-unpublish",
+    "allow-screen-volume",
+    "allow-screen-watch",
+    "allow-screen-frame"
+  ]
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-native-title-bar"
+description = "Enables the set_native_title_bar command without any pre-configured scope."
+commands.allow = ["set_native_title_bar"]
+
+[[permission]]
+identifier = "deny-set-native-title-bar"
+description = "Denies the set_native_title_bar command without any pre-configured scope."
+commands.deny = ["set_native_title_bar"]

@@ -1,6 +1,13 @@
+import { encodeBase64Url } from "korero-chat/source";
+import { invokeHost, tauriApp } from "./connection/tauri";
 import { mobileApp } from "./connection/platform";
 
 export async function downloadFile(name: string, file: Blob) {
+  if (tauriApp()) {
+    const filename = encodeBase64Url(new TextEncoder().encode(name.slice(0, 360)));
+    await invokeHost("save_download", new Uint8Array(await file.arrayBuffer()), { "korero-filename": filename });
+    return;
+  }
   if (mobileApp()) {
     const [{ Directory, Filesystem }, { Share }] = await Promise.all([
       import("@capacitor/filesystem"),

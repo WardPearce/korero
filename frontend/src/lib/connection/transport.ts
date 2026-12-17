@@ -1,9 +1,11 @@
 import { t } from "#lib/i18n";
 import { webTransport, type ServerSocket } from "korero-chat/source";
+import { Channel } from "@tauri-apps/api/core";
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { call, desktopApp, watchDesktop } from "./platform";
+import { invokeHost, tauriApp } from "./tauri";
 
-export interface CertificateContact { origin: string; fingerprint: string; publiclyTrusted: boolean }
+export interface CertificateContact { origin: string; fingerprint: string; publiclyTrusted: boolean; legacyFingerprint?: string }
 
 type SocketEvent = { id: number; type: "open" | "message" | "error" | "close"; data?: string; code?: number; reason?: string };
 type NativeRequest = { url: string; method: string; headers: Record<string, string>; body?: Uint8Array; timeout: number };
@@ -54,6 +56,37 @@ const android: NativeServer = {
 };
 
 let nextDesktopSocket = 0;
+let tauriSocketEvent: ((event: SocketEvent) => void) | undefined;
+
+const tauri: NativeServer = {
+  inspect: (address) => invokeHost("inspect_server", { address }),
+  allow: (origin, fingerprint) => invokeHost("prepare_server", { origin, fingerprint }),
+  async request({ url, method, headers, body, timeout }) {
+    const metadata: Record<string, string> = {
+      "korero-url": url,
+      "korero-method": method,
+      "korero-timeout": String(timeout),
+    };
+    for (const name of ["accept", "authorization", "content-type"]) {
+      if (headers[name]) metadata[`korero-${name}`] = headers[name];
+    }
+    const packet = await invokeHost<ArrayBuffer>("server_request", body ?? new Uint8Array(), metadata);
+    const length = new DataView(packet).getUint32(0, true);
+    if (length > packet.byteLength - 4) throw new Error(t("errors.connectionClosed"));
+    const reply = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 4, length))) as Omit<NativeResponse, "body">;
+    return { ...reply, body: new Uint8Array(packet, 4 + length) };
+  },
+  open: async (url, bind) => {
+    const id = ++nextDesktopSocket;
+    bind(id);
+    const events = new Channel<Omit<SocketEvent, "id">>((event) => tauriSocketEvent?.({ id, ...event }));
+    await invokeHost("socket_open", { id, url, events });
+    return id;
+  },
+  send: (id, data) => invokeHost("socket_send", { id, data }),
+  close: (id) => invokeHost("socket_close", { id }),
+  listen: async (listener) => { tauriSocketEvent = listener; },
+};
 
 /** The Electron main process relays requests through an agent pinned to the approved certificate. */
 const desktop: NativeServer = {
@@ -73,11 +106,11 @@ const desktop: NativeServer = {
 
 /** Whether server traffic goes through the host app rather than the page. */
 export function nativeTransport() {
-  return desktopApp() || Capacitor.getPlatform() === "android";
+  return tauriApp() || desktopApp() || Capacitor.getPlatform() === "android";
 }
 
 function nativeServer() {
-  return desktopApp() ? desktop : android;
+  return tauriApp() ? tauri : desktopApp() ? desktop : android;
 }
 
 /** Reads the certificate a server presents, without sending credentials. */
@@ -114,7 +147,8 @@ class NativeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
-  private id?: Promise<number>;
+  private id: Promise<number>;
+  private sending = Promise.resolve();
 
   constructor(url: string) {
     const native = nativeServer();
@@ -150,14 +184,19 @@ class NativeSocket {
 
   send(data: string) {
     if (this.readyState !== WebSocket.OPEN) throw new Error(t("errors.connectionClosed"));
-    // Frames go out in order because the bridge handles calls in sequence.
-    void this.id!.then((id) => nativeServer().send(id, data)).catch(() => {});
+    this.sending = this.sending.then(async () => {
+      if (this.readyState !== WebSocket.OPEN) return;
+      await nativeServer().send(await this.id, data);
+    }).catch(() => {
+      this.onerror?.();
+      this.close();
+    });
   }
 
   close() {
     if (this.readyState === WebSocket.CLOSED) return;
     this.readyState = WebSocket.CLOSING;
-    void this.id!.then((id) => nativeServer().close(id)).catch(() => {});
+    void this.id.then((id) => nativeServer().close(id)).catch(() => {});
   }
 }
 

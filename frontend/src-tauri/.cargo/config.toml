@@ -1,0 +1,5 @@
+# Sherpa-ONNX's prebuilt static Windows libraries use the static C runtime (/MT). Linking them into a binary built
+# against the DLL runtime fails with mismatched-runtime errors, and a static runtime also means no Visual C++
+# Redistributable is needed on users' machines.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

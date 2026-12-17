@@ -1,3 +1,5 @@
+import suppressionAsset from "../../../electron/vendor/fastenhancer/fastenhancer_b.onnx?url";
+import { tauriDesktopApp } from "../connection/tauri";
 import { t } from "#lib/i18n";
 import { call, desktopApp } from "../connection/platform";
 import type { AudioPreferences } from "../preferences";
@@ -46,7 +48,12 @@ let suppressionModel: Promise<Uint8Array> | undefined;
 const suppressionWorkers = new WeakMap<AudioWorkletNode, Worker>();
 
 export async function enhancedSuppressionProcessor(audio: AudioContext) {
-  suppressionModel ??= call<Uint8Array>("noise_suppression_model").catch((error: unknown) => {
+  suppressionModel ??= (tauriDesktopApp()
+    ? fetch(suppressionAsset).then(async (response) => {
+      if (!response.ok) throw new Error("Could not load the noise suppression model.");
+      return new Uint8Array(await response.arrayBuffer());
+    })
+    : call<Uint8Array>("noise_suppression_model")).catch((error: unknown) => {
     suppressionModel = undefined;
     throw error;
   });

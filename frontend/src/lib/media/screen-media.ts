@@ -2,29 +2,21 @@ import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
 import { desktopApp, type ScreenShare } from "../connection/client";
-import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
-import { preferredVideoCodec } from "./screen-share-settings";
-import { screenShareSettings } from "./screen-share-settings.svelte";
+import { screenAudioNeedsEchoCancellation, supportsBrowserScreenCapture, supportsScreenSourceAudio } from "../connection/platform";
+import { browserVideoCodec } from "./screen-codec";
+import type { ScreenInput, ScreenSettings, ScreenShareEngine, ScreenSubscription, VideoSource } from "./screen-types";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
-export type VideoSource = "screen" | "camera";
 export type MediaRequest = <T>(kind: string, payload: Record<string, unknown>) => Promise<T>;
 export const supportsWebRtc = () => typeof globalThis.RTCPeerConnection === "function";
-export interface ScreenSettings {
-  resolution: number | null;
-  frameRate: number;
-  videoBitrate: number;
-  audio: boolean;
-  audioBitrate: number;
-}
 
-export interface ScreenSubscription {
-  stream: Promise<MediaStream>;
-  setAudioProducer: (producerId?: string) => void;
-  close: () => Promise<void>;
+function publishStream({ capture, audioTrack }: ScreenInput) {
+  if (!(capture instanceof MediaStream)) throw new Error(t("errors.videoEnded"));
+  return new MediaStream([...capture.getVideoTracks(), ...(audioTrack ? [audioTrack] : [])]);
 }
 
 export async function chooseScreen(audio: boolean) {
+  if (!supportsBrowserScreenCapture()) throw new Error(t("errors.screenCaptureUnavailable"));
   const desktop = desktopApp();
   const shareAudio = audio && supportsScreenSourceAudio();
   // Windows 10 loopback cannot exclude Korero's playback, so cancel it against the call audio instead.
@@ -49,7 +41,7 @@ export async function chooseScreen(audio: boolean) {
   return stream;
 }
 
-export class ScreenMedia {
+export class BrowserScreenShareEngine implements ScreenShareEngine {
   private transport?: Transport;
   private opening?: Promise<{ id: string }>;
   private receiving?: Promise<{ device: Device; transport: Transport }>;
@@ -120,11 +112,12 @@ export class ScreenMedia {
     return track;
   }
 
-  async share(stream: MediaStream, settings: ScreenSettings) {
+  async share(input: ScreenInput, settings: ScreenSettings) {
+    const stream = publishStream(input);
     const track = await this.configureVideo(stream, settings);
     const { device, transport } = await this.connect("send");
     if (!device.canProduce("video")) throw new Error(t("errors.noVideoCodec"));
-    const codec = preferredVideoCodec(device.sendRtpCapabilities.codecs, screenShareSettings.value.codec);
+    const codec = browserVideoCodec(device.sendRtpCapabilities.codecs);
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);
@@ -138,7 +131,8 @@ export class ScreenMedia {
     return producer.id;
   }
 
-  async updateShare(stream: MediaStream, settings: ScreenSettings) {
+  async updateShare(input: ScreenInput, settings: ScreenSettings) {
+    const stream = publishStream(input);
     const video = this.videoProducer;
     const transport = this.transport;
     if (!video || !transport) throw new Error(t("errors.screenConnecting"));
@@ -147,6 +141,7 @@ export class ScreenMedia {
     if (video.track !== track) await video.replaceTrack({ track });
     await this.updateAudio(transport, stream, settings);
     this.checkOpen();
+    return video.id;
   }
 
   private async updateAudio(transport: Transport, stream: MediaStream, settings: ScreenSettings) {

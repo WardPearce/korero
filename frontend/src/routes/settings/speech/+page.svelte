@@ -38,11 +38,8 @@
         <p class="field-hint">{$_("settings.speech.hint")}</p>
       </div>
       <div class="controls">
-        <div>
-          <Checkbox label={$_("settings.speech.enable")}
-            bind:checked={() => speech.settings.enabled, (enabled) => speech.update({ enabled })} />
-          <p class="field-hint">{$_("settings.speech.enableHint")}</p>
-        </div>
+        <Checkbox label={$_("settings.speech.enable")}
+          bind:checked={() => speech.settings.enabled, (enabled) => speech.update({ enabled })} />
         <SelectField label={$_("settings.speech.voice")} options={voices} disabled={!speech.settings.enabled}
           bind:value={() => speech.settings.voice, setVoice} />
         <SliderField label={$_("settings.speech.speed")} unit="×" min={speedRange.min} max={speedRange.max} step={0.05}
@@ -87,13 +84,6 @@
       <Checkbox label={$_("settings.speech.readPokes")} disabled={!speech.settings.enabled}
         bind:checked={() => speech.settings.readPokes, (readPokes) => speech.update({ readPokes })} />
       <p class="field-hint">{$_("settings.speech.readPokesHint")}</p>
-    </section>
-
-    <section class="settings-card" aria-labelledby="speech-messages-heading">
-      <div class="settings-heading">
-        <h2 id="speech-messages-heading">{$_("settings.speech.messagesHeading")}</h2>
-        <p class="field-hint">{$_("settings.speech.messagesHint")}</p>
-      </div>
     </section>
   </div>
 </main>

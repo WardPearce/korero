@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-close-room"
+description = "Enables the screen_close_room command without any pre-configured scope."
+commands.allow = ["screen_close_room"]
+
+[[permission]]
+identifier = "deny-screen-close-room"
+description = "Denies the screen_close_room command without any pre-configured scope."
+commands.deny = ["screen_close_room"]

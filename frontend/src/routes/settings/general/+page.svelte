@@ -98,7 +98,6 @@
     <section class="settings-card" aria-labelledby="language-heading">
       <div class="settings-heading">
         <h2 id="language-heading">{$_("settings.general.languageHeading")}</h2>
-        <p class="field-hint">{$_("settings.general.languageHint")}</p>
       </div>
       <SelectField label={$_("settings.general.languageLabel")} options={languageOptions}
         bind:value={() => $localePreference, changeLanguage} />
@@ -107,7 +106,6 @@
     <section class="settings-card" aria-labelledby="time-format-heading">
       <div class="settings-heading">
         <h2 id="time-format-heading">{$_("settings.general.timeFormatHeading")}</h2>
-        <p class="field-hint">{$_("settings.general.timeFormatHint")}</p>
       </div>
       <SelectField label={$_("settings.general.timeFormatLabel")} options={timeFormatOptions}
         bind:value={() => $timeFormat, changeTimeFormat} />
@@ -116,7 +114,6 @@
     <section class="settings-card" aria-labelledby="screen-fullscreen-heading">
       <div class="settings-heading">
         <h2 id="screen-fullscreen-heading">{$_("settings.general.screenFullscreenHeading")}</h2>
-        <p class="field-hint">{$_("settings.general.screenFullscreenHint")}</p>
       </div>
       <SelectField label={$_("settings.general.screenFullscreenLabel")} options={screenFullscreenOptions}
         bind:value={() => screenFullscreen, changeScreenFullscreen} />

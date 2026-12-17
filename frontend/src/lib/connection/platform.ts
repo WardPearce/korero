@@ -1,5 +1,6 @@
 import { t } from "#lib/i18n";
 import { Capacitor } from "@capacitor/core";
+import { invokeHost, subscribeHost, tauriApp, tauriDesktopApp, tauriPlatform } from "./tauri";
 
 type DesktopEvent = "korero:socket" | "korero:shortcut" | "korero:capture-sources" | "korero:capture-previews" | "korero:window-state" | "korero:fullscreen-pointer" | "korero:popup-state" | "korero:update-state";
 
@@ -56,9 +57,54 @@ export interface CapturePreviews {
   sources: CaptureSource[];
 }
 
+const nativeDesktop: DesktopBridge = {
+  get platform() {
+    switch (tauriPlatform()) {
+      case "windows": return "win32";
+      case "macos": return "darwin";
+      default: return "linux";
+    }
+  },
+  invoke: invokeHost,
+  listen: subscribeHost,
+  chooseCapture: (id, sourceId) => chooseNativeCapture(id, sourceId),
+  windowControl: (action) => { void invokeHost("window_control", { action }).catch(() => {}); },
+  isWindowMaximized: () => invokeHost("window_maximized"),
+  setNativeTitleBar: (enabled) => invokeHost("set_native_title_bar", { enabled }),
+  getOpenAtLogin: () => invokeHost("get_open_at_login"),
+  setOpenAtLogin: (enabled) => invokeHost("set_open_at_login", { enabled }),
+};
+
 function desktop() {
-  return typeof window === "undefined" ? undefined
-    : (window as Window & { koreroDesktop?: DesktopBridge }).koreroDesktop;
+  if (typeof window === "undefined") return;
+  if (tauriDesktopApp()) return nativeDesktop;
+  return (window as Window & { koreroDesktop?: DesktopBridge }).koreroDesktop;
+}
+
+const pickerListeners = new Set<(request: CaptureRequest) => void>();
+const captureChoices = new Map<string, (id: string | null) => void>();
+
+export function pickNativeCapture(sources: CaptureSource[], signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!pickerListeners.size) return Promise.reject(new Error(t("errors.desktopRequired")));
+  const id = crypto.randomUUID();
+  return new Promise<string>((resolve, reject) => {
+    const stop = () => { void chooseNativeCapture(id, null); };
+    signal.addEventListener("abort", stop, { once: true });
+    captureChoices.set(id, (source) => {
+      signal.removeEventListener("abort", stop);
+      if (source) resolve(source);
+      else reject(new DOMException("Screen capture cancelled", "NotAllowedError"));
+    });
+    const request = { id, sources, previews: false };
+    for (const listener of pickerListeners) listener(request);
+  });
+}
+
+async function chooseNativeCapture(id: string, sourceId: string | null) {
+  const choose = captureChoices.get(id);
+  captureChoices.delete(id);
+  choose?.(sourceId);
 }
 
 export function desktopApp() {
@@ -70,7 +116,12 @@ export function supportsApplicationAudio() {
 }
 
 export function mobileApp() {
-  return Capacitor.isNativePlatform();
+  return tauriPlatform() === "android" || tauriPlatform() === "ios" || Capacitor.isNativePlatform();
+}
+
+export function supportsBrowserScreenCapture() {
+  return !tauriApp() && Capacitor.getPlatform() !== "android"
+    && typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
 }
 
 export function voiceApp() {
@@ -95,6 +146,11 @@ export function reportVoiceActive(active: boolean) {
 export async function watchDesktop<T>(event: DesktopEvent, callback: (payload: T) => void) {
   const bridge = desktop();
   if (!bridge) throw new Error(t("errors.desktopRequired"));
+  if (bridge === nativeDesktop && event === "korero:capture-sources") {
+    const listener = callback as (request: CaptureRequest) => void;
+    pickerListeners.add(listener);
+    return () => { pickerListeners.delete(listener); };
+  }
   return bridge.listen(event, callback);
 }
 
@@ -125,7 +181,7 @@ export function desktopPlatform() {
 }
 
 export function supportsScreenSourceAudio() {
-  return desktopPlatform() !== "linux";
+  return tauriDesktopApp() || desktopPlatform() !== "linux";
 }
 
 export function screenAudioNeedsEchoCancellation() {

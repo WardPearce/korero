@@ -13,10 +13,13 @@
   import Modal from "#lib/components/Modal.svelte";
   import ScreenShareViewer from "./ScreenShareViewer.svelte";
   import { desktopApp, messageFrom, type ScreenShare, type Snapshot } from "#lib/connection/client";
-  import { mobileApp, supportsApplicationAudio, supportsScreenSourceAudio } from "#lib/connection/platform";
+  import { mobileApp, supportsApplicationAudio, supportsBrowserScreenCapture, supportsScreenSourceAudio } from "#lib/connection/platform";
   import { listApplicationAudio, mixApplicationAudio, type ApplicationAudioMix, type ApplicationAudioSetting, type ApplicationAudioSource } from "#lib/media/application-audio";
   import { ShareAudioOutput } from "#lib/media/share-audio";
-  import { chooseScreen, ScreenMedia, supportsWebRtc, type ScreenSettings, type ScreenSubscription, type VideoSource } from "#lib/media/screen-media";
+  import { chooseScreen, BrowserScreenShareEngine, supportsWebRtc } from "#lib/media/screen-media";
+  import { NativeCapture, NativeScreenPlayback, NativeScreenShareEngine, chooseNativeScreen, nativeScreenCapabilities, type ScreenCapabilities } from "#lib/media/native-screen";
+  import type { ScreenCapture, ScreenSettings, ScreenShareEngine, ScreenSubscription, ScreenVideo, VideoSource } from "#lib/media/screen-types";
+  import { tauriDesktopApp } from "#lib/connection/tauri";
   import {
     defaultCameraCapture, defaultScreenCapture, getCapturePreferences, saveCapturePreferences, type CapturePreferences,
   } from "#lib/preferences";
@@ -28,8 +31,8 @@
   interface Publication {
     id: string;
     title: string;
-    capture: MediaStream;
-    preview: MediaStream;
+    capture: ScreenCapture;
+    preview: ScreenVideo;
     settings: ScreenSettings;
     requestedAudio: boolean;
     applicationAudio?: ApplicationAudioMix;
@@ -37,8 +40,9 @@
     output?: ShareAudioOutput;
     audioVolume: number;
     audioMuted: boolean;
-    session?: ScreenMedia;
+    session?: ScreenShareEngine;
     readonly channel: string;
+    readonly connection: string;
     producerId?: string;
     seen: boolean;
     starting: boolean;
@@ -52,12 +56,15 @@
   let setupForm = $state<HTMLFormElement>();
   let choosing = $state(false);
   let publishing = $state(false);
-  let draft = $state<MediaStream>();
+  let draft = $state.raw<ScreenCapture>();
+  let picking: AbortController | undefined;
+  let nativeCapabilities = $state.raw<ScreenCapabilities>();
   let editing = $state<Publication>();
   let setupVersion = 0;
-  let incoming: ScreenMedia | undefined;
+  let incoming: ScreenShareEngine | undefined;
   let incomingChannel: string | null = null;
-  const watched = new SvelteMap<string, { subscription: ScreenSubscription; stream?: MediaStream }>();
+  let incomingConnection: string | null = null;
+  const watched = new SvelteMap<string, { subscription: ScreenSubscription; stream?: ScreenVideo }>();
   const closing = new SvelteSet<string>();
   let stoppingReceiving = $state(false);
   let switchingCamera = $state(false);
@@ -83,7 +90,8 @@
   let destroyed = false;
 
   const camera = $derived(source === "camera");
-  const canShareSourceAudio = supportsScreenSourceAudio();
+  const native = $derived(!camera && tauriDesktopApp());
+  const canShareSourceAudio = $derived(native ? nativeCapabilities?.systemAudio === true : supportsScreenSourceAudio());
   // Browsers only hand over a tab's audio; the desktop app captures the whole system minus Korero.
   const tabAudioOnly = !desktopApp();
   const sourceAudio = $derived(audioMode === "source");
@@ -98,11 +106,14 @@
   const StopIcon = $derived(camera ? VideoOff : Square);
   const title = $derived(camera ? $_("screen.share.camera") : editing ? $_("admin.editNamed", { name: editing.title.toLocaleLowerCase($locale) }) : $_("screen.share.shareScreen"));
   const cameraResolutions = [360, 480, 720, 1080].map((height) => ({ value: String(height), label: `${height}p` }));
-  const screenResolutions = $derived([{ value: "0", label: $_("screen.share.sourceResolution") }, ...cameraResolutions, { value: "1440", label: "1440p" }]);
+  const screenResolutions = $derived([{ value: "0", label: $_("screen.share.sourceResolution") }, ...cameraResolutions, { value: "1440", label: "1440p" }, ...(native ? [{ value: "2160", label: "2160p (4K)" }] : [])]);
   const frameRates = $derived([5, 15, 30, 60].map((fps) => ({ value: String(fps), label: $_("screen.share.fps", { fps }) })));
   const audioBitrates = [64, 96, 128, 192, 256, 320].map((bitrate) => ({ value: String(bitrate), label: String(bitrate) }));
-  const canCapture = $derived(typeof navigator !== "undefined" &&
-    typeof navigator.mediaDevices?.[camera ? "getUserMedia" : "getDisplayMedia"] === "function");
+  const canCapture = $derived(camera
+    ? typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function"
+    : native
+      ? nativeCapabilities?.capture === true && nativeCapabilities.encode.length > 0
+      : supportsBrowserScreenCapture());
   const availableShares = $derived(camera ? snapshot.cameras : snapshot.screens);
   const cameraPublication = $derived(camera ? publications[0] : undefined);
   const member = $derived(snapshot.members.find(({ connectionId }) => connectionId === snapshot.connectionId));
@@ -130,7 +141,7 @@
       edit: () => openSetup(entry),
       stop: () => stopPublication(entry),
       resume: canShare && entry.failure ? () => { entry.failure = ""; } : undefined,
-      audio: entry.output ? {
+      audio: (entry.output || (entry.capture instanceof NativeCapture && entry.settings.audio && entry.capture.hasAudio)) ? {
         muted: entry.audioMuted,
         volume: entry.audioVolume,
         toggleMute: () => entry.audioMuted ? setShareAudio(entry, entry.audioVolume || 100, false) : setShareAudio(entry, entry.audioVolume, true),
@@ -167,7 +178,7 @@
     const live = availableShares ?? [];
     if (!canShare && !editing && setupOpen && !publishing) setupOpen = false;
     for (const entry of publications) {
-      if (entry.channel !== channel) {
+      if (entry.channel !== channel || entry.connection !== snapshot.connectionId) {
         untrack(() => { void stopPublication(entry); });
         continue;
       }
@@ -177,10 +188,10 @@
       if (!canShare) {
         entry.failure = "";
         if (entry.session) {
-          if (camera) untrack(() => { void stopPublication(entry); });
+          if (camera || entry.capture instanceof NativeCapture) untrack(() => { void stopPublication(entry); });
           else untrack(() => { void closePublication(entry); });
         }
-      } else if (entry.session && ended) {
+      } else if (entry.session && ended && !entry.editing) {
         if (camera) untrack(() => { void stopPublication(entry); });
         else untrack(() => { void closePublication(entry); });
       }
@@ -191,7 +202,7 @@
   });
 
   $effect(() => {
-    if (!canReceive || (incoming && incomingChannel !== snapshot.channelId)) {
+    if (!canReceive || (incoming && (incomingChannel !== snapshot.channelId || incomingConnection !== snapshot.connectionId))) {
       if (incoming) void stopReceiving();
       return;
     }
@@ -203,7 +214,12 @@
   });
 
   onMount(() => {
-    canMixApplications = !camera && supportsApplicationAudio();
+    canMixApplications = !native && !camera && supportsApplicationAudio();
+    if (native) void nativeScreenCapabilities().then((caps) => {
+      if (destroyed) return;
+      nativeCapabilities = caps;
+      if (!setupOpen) audioMode = availableAudioMode(captureDefaults.audioMode);
+    }).catch((failure) => { if (!destroyed) error = messageFrom(failure); });
     void getCapturePreferences(source).then((saved) => {
       if (destroyed) return;
       captureDefaults = saved;
@@ -232,15 +248,29 @@
     void incoming?.close();
   });
 
-  function media(failed: (message: string) => void) {
-    return new ScreenMedia(snapshot.connectionId, snapshot.channelId!, failed, source);
+  function media(failed: (message: string) => void): ScreenShareEngine {
+    const { connectionId, channelId } = snapshot;
+    return native
+      ? new NativeScreenShareEngine({ connectionId, channelId: channelId! }, failed)
+      : new BrowserScreenShareEngine(connectionId, channelId!, failed, source);
   }
 
-  function stopCapture(stream?: MediaStream) {
-    stream?.getTracks().forEach((track) => track.stop());
+  function stopCapture(stream?: ScreenCapture) {
+    if (stream instanceof NativeCapture) stream.stop();
+    else stream?.getTracks().forEach((track) => track.stop());
+  }
+
+  function captureAudio(stream?: ScreenCapture) {
+    return stream instanceof NativeCapture ? undefined : stream?.getAudioTracks().find((track) => track.readyState === "live");
+  }
+
+  function onCaptureEnded(stream: ScreenCapture, handler: () => void) {
+    const target = stream instanceof NativeCapture ? stream : stream.getVideoTracks()[0];
+    target?.addEventListener("ended", handler, { once: true });
   }
 
   function clearDraft() {
+    picking?.abort();
     if (draft && draft !== editing?.capture && !publications.some((entry) => entry.capture === draft)) stopCapture(draft);
     draft = undefined;
     editing = undefined;
@@ -251,8 +281,8 @@
   }
 
   function openSetup(entry?: Publication) {
-    if (setupOpen || publishing || entry?.starting || entry?.closing) return;
-    if (!supportsWebRtc()) {
+    if (!canCapture || setupOpen || publishing || entry?.starting || entry?.closing) return;
+    if (!native && !supportsWebRtc()) {
       error = $_("errors.noWebRtc");
       return;
     }
@@ -271,7 +301,7 @@
     audioKbps = String((entry?.settings.audioBitrate ?? 128000) / 1000);
     audioVolume = entry?.audioVolume ?? captureDefaults.audioVolume ?? 100;
     requestedAudio = entry?.requestedAudio ?? false;
-    sourceHasAudio = Boolean(draft?.getAudioTracks().some((track) => track.readyState === "live"));
+    sourceHasAudio = draft instanceof NativeCapture ? draft.hasAudio : Boolean(captureAudio(draft));
     cameraDevice = (draft && trackDevice(draft)) || captureDefaults.deviceId || "";
     setupOpen = true;
     if (camera) void refreshCameras();
@@ -314,7 +344,7 @@
   // Levels apply to a live share as they change, without saving or restarting it.
   function changeAudioVolume(volume: number) {
     audioVolume = volume;
-    if (editing?.output) setShareAudio(editing, volume, false);
+    if (editing && (editing.output || editing.capture instanceof NativeCapture)) setShareAudio(editing, volume, false);
   }
 
   function changeApplicationVolume(id: string, volume: number) {
@@ -330,6 +360,7 @@
     entry.audioVolume = volume;
     entry.audioMuted = muted;
     entry.output?.set(volume, muted);
+    entry.session?.setVolume?.(muted ? 0 : volume);
     if (editing === entry) audioVolume = volume;
   }
 
@@ -338,8 +369,8 @@
     void saveCapturePreferences(source, captureDefaults).catch(() => {});
   }
 
-  function trackDevice(stream: MediaStream) {
-    return stream.getVideoTracks()[0]?.getSettings().deviceId ?? "";
+  function trackDevice(stream: ScreenCapture) {
+    return stream instanceof NativeCapture ? "" : stream.getVideoTracks()[0]?.getSettings().deviceId ?? "";
   }
 
   async function refreshCameras() {
@@ -365,20 +396,25 @@
   }
 
   async function selectSource() {
-    if (choosing || publishing || (!canShare && !editing)) return;
+    if (!canCapture || choosing || publishing || (!canShare && !editing)) return;
     choosing = true;
     setupError = "";
     // Always ask for audio so switching audio modes later never means choosing the source again.
     const audio = !camera && canShareSourceAudio;
     const version = setupVersion;
+    const selection = picking = new AbortController();
+    const { connectionId, channelId } = snapshot;
     try {
       const device = cameraDevice;
       const stream = camera ? await openCamera(device).catch((failure) => {
         // A remembered camera may have been unplugged; fall back to the default one.
         if (device && failure instanceof DOMException && ["NotFoundError", "OverconstrainedError"].includes(failure.name)) return openCamera("");
         throw failure;
-      }) : await chooseScreen(audio);
-      if (destroyed || !setupOpen || version !== setupVersion || (!canShare && !editing)) {
+      }) : native && nativeCapabilities
+        ? await chooseNativeScreen({ connectionId, channelId: channelId! }, nativeCapabilities, selection.signal)
+        : await chooseScreen(audio);
+      if (destroyed || !setupOpen || version !== setupVersion || snapshot.connectionId !== connectionId
+          || snapshot.channelId !== channelId || (!canShare && !editing)) {
         stopCapture(stream);
         return;
       }
@@ -389,16 +425,19 @@
         cameraDevice = trackDevice(stream) || device;
         void refreshCameras();
       }
-      sourceHasAudio = stream.getAudioTracks().length > 0;
-      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      sourceHasAudio = stream instanceof NativeCapture ? stream.hasAudio : Boolean(captureAudio(stream));
+      onCaptureEnded(stream, () => {
         if (draft === stream && !publications.some((entry) => entry.capture === stream)) {
           stopCapture(stream);
           draft = undefined;
         }
-      }, { once: true });
+      });
     } catch (failure) {
-      if (camera || !(failure instanceof DOMException && failure.name === "NotAllowedError")) setupError = messageFrom(failure);
+      if (!selection.signal.aborted && (camera || !(failure instanceof DOMException && failure.name === "NotAllowedError"))) {
+        setupError = messageFrom(failure);
+      }
     } finally {
+      if (picking === selection) picking = undefined;
       choosing = false;
     }
   }
@@ -433,7 +472,7 @@
         if (mix.track.readyState !== "live") throw new Error($_("screen.share.applicationsGone"));
       }
       const input = !settings.audio ? undefined
-        : mix?.track ?? stream.getAudioTracks().find((track) => track.readyState === "live");
+        : mix?.track ?? captureAudio(stream);
       const muted = Boolean(entryBeingEdited?.audioMuted);
       if (input) output = new ShareAudioOutput(input, volume, muted);
       if (entryBeingEdited) {
@@ -443,7 +482,8 @@
         while (publications.some(({ id }) => id === `local-${number}`)) number++;
         publications.push({
           id: `local-${number}`, title: number === 1 ? $_("screen.share.yourScreen") : $_("screen.share.yourScreenNumbered", { number }),
-          channel, capture: stream, preview: new MediaStream(stream.getVideoTracks()), settings, requestedAudio,
+          channel, connection: snapshot.connectionId, capture: stream,
+          preview: stream instanceof NativeCapture ? stream.preview : new MediaStream(stream.getVideoTracks()), settings, requestedAudio,
           applicationAudio: mix, output, audioVolume: volume, audioMuted: false,
           seen: false, starting: false, closing: false, editing: false, failure: "",
         });
@@ -477,17 +517,24 @@
     }
   }
 
-  function watchCapture(entry: Publication, stream: MediaStream) {
-    stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+  function watchCapture(entry: Publication, stream: ScreenCapture) {
+    onCaptureEnded(stream, () => {
       if (entry.capture === stream && publications.includes(entry)) void stopPublication(entry);
-    }, { once: true });
+    });
   }
 
-  function outgoingCapture(stream: MediaStream, output?: ShareAudioOutput) {
-    return new MediaStream([...stream.getVideoTracks(), ...(output ? [output.track] : [])]);
+  function outgoingCapture(capture: ScreenCapture, output?: ShareAudioOutput, volume = 100, muted = false) {
+    return { capture, audioTrack: output?.track, volume: muted ? 0 : volume };
   }
 
-  async function editPublication(entry: Publication, stream: MediaStream, settings: ScreenSettings,
+  function updateProducer(entry: Publication, id: string | undefined) {
+    if (id && id !== entry.producerId) {
+      entry.producerId = id;
+      entry.seen = false;
+    }
+  }
+
+  async function editPublication(entry: Publication, stream: ScreenCapture, settings: ScreenSettings,
     mix: ApplicationAudioMix | undefined, output: ShareAudioOutput | undefined, volume: number, muted: boolean) {
     const previous = entry.capture;
     const session = entry.session;
@@ -495,11 +542,12 @@
     try {
       if (session && entry.producerId) {
         try {
-          await session.updateShare(outgoingCapture(stream, output), settings);
+          updateProducer(entry, await session.updateShare(outgoingCapture(stream, output, volume, muted), settings));
         } catch (failure) {
           if (entry.session === session) {
             try {
-              await session.updateShare(outgoingCapture(previous, entry.output), entry.settings);
+              updateProducer(entry, await session.updateShare(
+                outgoingCapture(previous, entry.output, entry.audioVolume, entry.audioMuted), entry.settings));
             } catch {
               await closePublication(entry);
             }
@@ -514,8 +562,11 @@
       entry.audioVolume = volume;
       entry.audioMuted = muted;
       if (stream !== previous) {
-        for (const track of entry.preview.getTracks()) entry.preview.removeTrack(track);
-        for (const track of stream.getVideoTracks()) entry.preview.addTrack(track);
+        if (stream instanceof NativeCapture) entry.preview = stream.preview;
+        else if (entry.preview instanceof MediaStream) {
+          for (const track of entry.preview.getTracks()) entry.preview.removeTrack(track);
+          for (const track of stream.getVideoTracks()) entry.preview.addTrack(track);
+        }
         entry.capture = stream;
         watchCapture(entry, stream);
         stopCapture(previous);
@@ -533,7 +584,7 @@
 
   async function publish(entry: Publication) {
     const { channel } = entry;
-    if (channel !== snapshot.channelId || destroyed || !canShare || entry.session || entry.starting || entry.closing) return;
+    if (channel !== snapshot.channelId || entry.connection !== snapshot.connectionId || destroyed || !canShare || entry.session || entry.starting || entry.closing) return;
     entry.starting = true;
     const session = media((message) => {
       if (entry.session !== session) return;
@@ -546,9 +597,10 @@
       }
     });
     entry.session = session;
+    session.producerChanged?.((id) => { if (entry.session === session) updateProducer(entry, id); });
     try {
-      const id = await session.share(outgoingCapture(entry.capture, entry.output), entry.settings);
-      if (entry.session === session && snapshot.channelId === channel) entry.producerId = id;
+      const id = await session.share(outgoingCapture(entry.capture, entry.output, entry.audioVolume, entry.audioMuted), entry.settings);
+      if (entry.session === session && snapshot.channelId === channel) updateProducer(entry, id);
     } catch (failure) {
       if (entry.session !== session) return;
       if (snapshot.channelId === channel && canShare) entry.failure = messageFrom(failure);
@@ -601,6 +653,7 @@
         void stopReceiving();
       });
       incomingChannel = snapshot.channelId;
+      incomingConnection = snapshot.connectionId;
       incoming = session;
     }
     const subscription = incoming.watch(share);
@@ -632,6 +685,7 @@
     const session = incoming;
     incoming = undefined;
     incomingChannel = null;
+    incomingConnection = null;
     stoppingReceiving = true;
     watched.clear();
     try {
@@ -645,7 +699,8 @@
     return snapshot.members.find((member) => member.connectionId === connectionId)?.displayName ?? $_("screen.share.member");
   }
 
-  function showPreview(element: HTMLVideoElement, stream: MediaStream) {
+  function showPreview(element: HTMLVideoElement, stream: ScreenVideo) {
+    if (stream instanceof NativeScreenPlayback) return;
     element.srcObject = stream;
     return () => { element.srcObject = null; };
   }
@@ -668,7 +723,7 @@
         </div>
       {/if}
       {#if cameraWatch?.stream || cameraPublication?.producerId}
-        {@const stream = cameraWatch?.stream ?? cameraPublication!.capture}
+        {@const stream = cameraWatch?.stream ?? cameraPublication!.preview}
         <video autoplay muted playsinline aria-label={cameraWatch?.stream ? $_("screen.share.sharedCamera") : $_("screen.share.cameraPreview")}
           {@attach (element) => showPreview(element, stream)}></video>
       {:else if cameraWatch}
@@ -701,8 +756,12 @@
     : editing ? $_("screen.share.editDescription") : $_("screen.share.description")}
     dismissible={!publishing}>
     <form class="dialog-form" bind:this={setupForm} onsubmit={submitShare}>
-      {#if draft}
-        <video autoplay muted playsinline aria-label={$_("screen.share.sourcePreview")} {@attach (element) => showPreview(element, draft!)}></video>
+      {#if draft instanceof NativeCapture}
+        {@const preview = draft.preview}
+        <canvas aria-label={$_("screen.share.sourcePreview")} {@attach (element) => preview.attach(element)}></canvas>
+      {:else if draft}
+        {@const stream = draft}
+        <video autoplay muted playsinline aria-label={$_("screen.share.sourcePreview")} {@attach (element) => showPreview(element, stream)}></video>
       {/if}
       {#if !camera || !draft}
         <Button type="button" variant="outline" onclick={selectSource} disabled={choosing || publishing}>
@@ -797,7 +856,7 @@
   .camera-actions, .camera-sharing p { padding: 8px var(--ui-gap); }
   .share-controls-fallback { position: fixed; z-index: 41; top: 12px; right: 12px; display: flex; gap: 6px; }
   @media (max-width: 760px) { .mobile-hidden { display: none; } }
-  video {
+  video, canvas {
     display: block;
     width: 100%;
     max-height: 38dvh;

@@ -1,3 +1,4 @@
+import { forgetPasswordsOnServer } from "../preferences";
 import { forgetPassword, getLocalBookmarkPasswords, getSavedPassword, preferences, type SavedServer } from "#lib/preferences";
 import { applyAppearance, readAppearance, saveAppearance, type Appearance } from "#lib/theme";
 import { t } from "#lib/i18n";
@@ -124,7 +125,7 @@ export class AccountProfile {
 
   /** Removes passwords stored on this device for `origin`. A hosted account drops them along with the server. */
   async forgetServerPasswords(origin: string) {
-    if (!this.hostedAccount) await preferences.passwords.where("origin").equals(origin).delete();
+    if (!this.hostedAccount) await forgetPasswordsOnServer(origin);
   }
 
   private apply(data: AccountPreferences) {

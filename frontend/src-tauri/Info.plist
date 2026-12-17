@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Korero.chat uses the microphone when you talk in a voice channel.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Korero.chat uses the camera when you turn on your video in a voice channel.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Korero.chat can connect to your servers on the local network.</string>
+  </dict>
+</plist>

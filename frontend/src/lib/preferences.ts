@@ -1,3 +1,4 @@
+import { invokeHost, tauriApp } from "./connection/tauri";
 import type { DeviceIdentity } from "korero-chat/source";
 import Dexie, { type Table } from "dexie";
 import type { ScreenPlayback } from "./media/screen-popout";
@@ -54,27 +55,63 @@ class Preferences extends Dexie {
 
 export const preferences = new Preferences();
 
-export function getSavedPassword(origin: string, serverId: string, channelId = "") {
-  return preferences.passwords.get([origin, serverId, channelId]).then((record) => record?.password);
+async function passwordCredential(origin: string, serverId: string, channelId: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([origin, serverId, channelId]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return "password:" + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function getSavedPassword(origin: string, serverId: string, channelId = "") {
+  const record = await preferences.passwords.get([origin, serverId, channelId]);
+  if (!tauriApp()) return record?.password;
+  const key = await passwordCredential(origin, serverId, channelId);
+  const password = await invokeHost<string | null>("credential_read", { key });
+  if (password) return password;
+  if (record?.password) {
+    await savePassword(origin, serverId, record.password, channelId);
+    return record.password;
+  }
 }
 
 export async function getLocalBookmarkPasswords(servers: SavedServer[]) {
-  const origins = servers.map(({ origin }) => origin);
-  const records = await preferences.passwords.where("origin").anyOf(origins).and(({ channelId }) => !channelId).toArray();
-  return records.map(({ origin, serverId, password }) => ({ origin, serverId, password }));
+  const records = await preferences.passwords.where("origin").anyOf(servers.map(({ origin }) => origin)).and(({ channelId }) => !channelId).toArray();
+  const passwords = await Promise.all(records.map(async ({ origin, serverId, password }) =>
+    ({ origin, serverId, password: tauriApp() ? await getSavedPassword(origin, serverId) : password })));
+  return passwords.filter((entry): entry is { origin: string; serverId: string; password: string } => Boolean(entry.password));
 }
 
 export async function saveBookmarkPasswords(entries: { origin: string; serverId: string; password: string }[]) {
-  if (entries.length) await preferences.passwords.bulkPut(entries.map((entry) => ({ ...entry, channelId: "" })));
+  if (tauriApp()) {
+    for (const { origin, serverId, password } of entries) await savePassword(origin, serverId, password);
+  } else if (entries.length) {
+    await preferences.passwords.bulkPut(entries.map((entry) => ({ ...entry, channelId: "" })));
+  }
 }
 
-export function savePassword(origin: string, serverId: string, password: string, channelId = "") {
+export async function savePassword(origin: string, serverId: string, password: string, channelId = "") {
+  if (tauriApp()) {
+    await invokeHost("credential_write", { key: await passwordCredential(origin, serverId, channelId), value: password });
+    password = "";
+  }
   return preferences.passwords.put({ origin, serverId, channelId, password });
 }
 
-export function forgetPassword(origin: string, serverId: string, channelId = "", rejectedPassword?: string) {
+export async function forgetPassword(origin: string, serverId: string, channelId = "", rejectedPassword?: string) {
+  if (tauriApp()) {
+    if (rejectedPassword !== undefined && await getSavedPassword(origin, serverId, channelId) !== rejectedPassword) return 0;
+    await invokeHost("credential_delete", { key: await passwordCredential(origin, serverId, channelId) });
+  }
   const records = preferences.passwords.where("[origin+serverId+channelId]").equals([origin, serverId, channelId]);
-  return records.and(({ password }) => rejectedPassword === undefined || rejectedPassword === password).delete();
+  return records.and(({ password }) => tauriApp() || rejectedPassword === undefined || rejectedPassword === password).delete();
+}
+
+export async function forgetPasswordsOnServer(origin: string) {
+  const entries = preferences.passwords.where("origin").equals(origin);
+  if (tauriApp()) {
+    for (const { serverId, channelId } of await entries.toArray()) {
+      await forgetPassword(origin, serverId, channelId);
+    }
+  } else await entries.delete();
 }
 
 export type CaptureAudioMode = "none" | "source" | "applications";
@@ -99,7 +136,7 @@ export async function getCapturePreferences(source: "screen" | "camera"): Promis
   const { value } = await preferences.local.get(`capture:${source}`) ?? {};
   if (!value || typeof value !== "object") return fallback;
   const saved = value as Partial<CapturePreferences>;
-  const resolutions = source === "camera" ? [360, 480, 720, 1080] : [360, 480, 720, 1080, 1440];
+  const resolutions = source === "camera" ? [360, 480, 720, 1080] : [360, 480, 720, 1080, 1440, 2160];
   const resolution = saved.resolution === null ? null
     : resolutions.includes(saved.resolution as number) ? saved.resolution! : fallback.resolution;
   const frameRate = [5, 15, 30, 60].includes(saved.frameRate as number) ? saved.frameRate! : fallback.frameRate;

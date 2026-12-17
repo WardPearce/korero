@@ -43,7 +43,6 @@
       <div class="settings-row">
         <div class="settings-heading">
           <h2 id="display-heading">{$_("settings.chat.displayHeading")}</h2>
-          <p class="field-hint">{$_("settings.chat.displayHint")}</p>
         </div>
         <Button variant="outline" disabled={isDefault && !saveFailed} onclick={() => update({ ...defaultChatDisplay, sendTypingIndicators: display.value.sendTypingIndicators })}>{$_("settings.chat.reset")}</Button>
       </div>

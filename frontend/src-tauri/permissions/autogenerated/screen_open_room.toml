@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-open-room"
+description = "Enables the screen_open_room command without any pre-configured scope."
+commands.allow = ["screen_open_room"]
+
+[[permission]]
+identifier = "deny-screen-open-room"
+description = "Denies the screen_open_room command without any pre-configured scope."
+commands.deny = ["screen_open_room"]

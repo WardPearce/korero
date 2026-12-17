@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-signal-reply"
+description = "Enables the screen_signal_reply command without any pre-configured scope."
+commands.allow = ["screen_signal_reply"]
+
+[[permission]]
+identifier = "deny-screen-signal-reply"
+description = "Denies the screen_signal_reply command without any pre-configured scope."
+commands.deny = ["screen_signal_reply"]

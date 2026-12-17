@@ -14,12 +14,15 @@
   import { openGridPopout, openScreenPopout, type ScreenPlayback } from "#lib/media/screen-popout";
   import { defaultScreenPlayback, getScreenFullscreen, getScreenPlayback, saveScreenPlayback } from "#lib/preferences";
   import { desktopApp, framelessDesktopWindow } from "#lib/connection/platform";
+  import { tauriDesktopApp } from "#lib/connection/tauri";
+  import { NativeScreenPlayback } from "#lib/media/native-screen";
+  import type { ScreenVideo } from "#lib/media/screen-types";
   import { getWorkspace } from "#lib/workspace";
 
   interface Share {
     id: string;
     title: string;
-    stream?: MediaStream;
+    stream?: ScreenVideo;
     loading: boolean;
     disabled: boolean;
     viewerCount?: number;
@@ -30,7 +33,7 @@
   interface OwnShare {
     id: string;
     title: string;
-    stream: MediaStream;
+    stream: ScreenVideo;
     live: boolean;
     viewerCount?: number;
     viewers?: { accountId: string; name: string }[];
@@ -53,7 +56,7 @@
     title: string;
     live: boolean;
     viewerCount?: number;
-    stream?: MediaStream;
+    stream?: ScreenVideo;
     share?: Share;
     own?: OwnShare;
   }
@@ -86,13 +89,13 @@
   // bottom-right corner.
   let floatingPosition = $state<{ x: number; y: number }>();
   let floatingDrag: { id: number; x: number; y: number; left: number; top: number } | undefined;
-  const popouts = new SvelteMap<string, NonNullable<ReturnType<typeof openScreenPopout>> & { stream: MediaStream }>();
+  const popouts = new SvelteMap<string, NonNullable<ReturnType<typeof openScreenPopout>> & { stream: ScreenVideo }>();
   const playback = new SvelteMap<string, ScreenPlayback>();
   const videos = new Map<string, HTMLVideoElement>();
   let defaultPlayback = $state<ScreenPlayback>({ ...defaultScreenPlayback });
   const workspace = getWorkspace();
   // Pop-ups match the main window: frameless with the app's own title bar unless the native one is chosen.
-  const customTitleBar = $derived(desktopApp() && framelessDesktopWindow() && !workspace.appearance.nativeTitleBar);
+  const customTitleBar = $derived(desktopApp() && !tauriDesktopApp() && framelessDesktopWindow() && !workspace.appearance.nativeTitleBar);
   // Your own shares are only shown inline on the channel page. The floating
   // picture-in-picture on other pages shows other members' shares only.
   const tiles: Tile[] = $derived([
@@ -186,12 +189,14 @@
       video.muted = settings.muted;
       video.volume = settings.volume;
     }
+    const stream = tiles.find((tile) => tile.id === id)?.stream;
+    if (stream instanceof NativeScreenPlayback) stream.setVolume?.(settings.muted ? 0 : settings.volume);
     popouts.get(id)?.setPlayback(settings);
   }
 
   function applyDefaultPlayback(settings: ScreenPlayback) {
-    for (const id of videos.keys()) {
-      if (!playback.has(id)) applyPlayback(id, settings);
+    for (const { id, stream } of tiles) {
+      if (stream && !playback.has(id)) applyPlayback(id, settings);
     }
     for (const id of popouts.keys()) {
       if (!playback.has(id)) applyPlayback(id, settings);
@@ -239,6 +244,12 @@
       video.srcObject = null;
       if (videos.get(id) === video) videos.delete(id);
     };
+  }
+
+  function attachCanvas(canvas: HTMLCanvasElement, id: string, stream: NativeScreenPlayback) {
+    const settings = untrack(() => playbackFor(id));
+    stream.setVolume?.(settings.muted ? 0 : settings.volume);
+    return stream.attach(canvas);
   }
 
   function popOut(tile: Tile) {
@@ -554,8 +565,12 @@
           </div>
         {:else if stream}
           <div class="tile-video">
-            <video autoplay playsinline aria-label={tile.title}
-              {@attach (node) => attachStream(node, id, stream)}></video>
+            {#if stream instanceof NativeScreenPlayback}
+              <canvas aria-label={tile.title} {@attach (node) => attachCanvas(node, id, stream)}></canvas>
+            {:else}
+              <video autoplay playsinline aria-label={tile.title}
+                {@attach (node) => attachStream(node, id, stream)}></video>
+            {/if}
             {#if mode === "fullscreen" || (mode === "grid" && !hasGrid)}
               <button type="button" class="focus-preview"
                 aria-label={$_(mode === "fullscreen" ? "screen.viewer.focusNamed" : "screen.viewer.fullscreenNamed", { name: tile.title })}
@@ -872,7 +887,7 @@
     padding: 0 var(--ui-gap) 8px;
     overflow: auto;
   }
-  .share-spotlight video { max-height: 38dvh; }
+  .share-spotlight :is(video, canvas) { max-height: 38dvh; }
   .share-strip {
     display: flex;
     gap: 8px;
@@ -881,7 +896,7 @@
   }
   .share-strip > div { flex: none; width: 11rem; }
   .share-strip .tile-header { min-height: 30px; padding: 2px 6px; }
-  .share-strip video { max-height: 6.5rem; }
+  .share-strip :is(video, canvas) { max-height: 6.5rem; }
   .share-strip .join-share { min-height: 6.5rem; padding: 6px; }
   .share-strip .join-share-hint { display: none; }
   .grid-popout-note {
@@ -972,7 +987,7 @@
   .focus-preview { position: absolute; inset: 0; cursor: zoom-in; }
   .focus-preview.leave { cursor: zoom-out; }
   .focus-preview:focus-visible { outline: var(--focus-ring); outline-offset: -4px; }
-  video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 32dvh; background: #111; object-fit: contain; }
+  :is(video, canvas) { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 32dvh; background: #111; object-fit: contain; }
   /* Stands in for your own preview while Korero is in the background, at the same size as the video. */
   .preview-skeleton {
     position: relative;
@@ -1022,7 +1037,7 @@
   }
   .share-fullscreen .share-grid.single { grid-template-columns: minmax(0, 1fr); }
   .share-fullscreen .tile-video { flex: 1; min-height: 0; }
-  .share-fullscreen video,
+  .share-fullscreen :is(video, canvas),
   .share-fullscreen .preview-skeleton { flex: 1; height: 0; min-height: 0; max-height: none; aspect-ratio: auto; }
   @media (max-width: 560px) {
     .share-fullscreen .share-grid { grid-template-columns: 1fr; }
@@ -1031,7 +1046,7 @@
   .share-fullscreen.focused { background: #000; }
   .share-fullscreen.focused .share-grid { padding: 0; }
   .share-fullscreen.focused .share-tile { border: 0; border-radius: 0; background: transparent; }
-  .share-fullscreen.focused video { background: #000; }
+  .share-fullscreen.focused :is(video, canvas) { background: #000; }
   .share-fullscreen.focused .viewer-header,
   .share-fullscreen.focused .tile-header {
     position: absolute;

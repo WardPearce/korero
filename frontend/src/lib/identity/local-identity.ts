@@ -1,5 +1,6 @@
 import { t } from "#lib/i18n";
-import { invisibleNameCharacters } from "korero-chat/source";
+import { identityFromPrivateKey, invisibleNameCharacters } from "korero-chat/source";
+import { invokeHost, tauriApp } from "../connection/tauri";
 import { preferences, type DeviceIdentity, type SavedServer } from "../preferences";
 import { browserIdentity, importBrowserIdentity } from "./browser-identity";
 
@@ -13,13 +14,20 @@ export function rememberIdentityMode(mode: "local" | "hosted") {
 }
 
 export async function readLocalIdentity(): Promise<LocalProfile | undefined> {
-  const [identity, name, servers] = await Promise.all([
+  const [stored, name, servers] = await Promise.all([
     preferences.identities.get("default"),
     preferences.local.get("username"),
     preferences.servers.toArray(),
   ]);
-  if (!identity || typeof name?.value !== "string" || !name.value) return;
-  return { identity, username: name.value, servers };
+  if (typeof name?.value !== "string" || !name.value) return;
+  let identity: DeviceIdentity | undefined = stored;
+  if (tauriApp()) {
+    const privateKey = await invokeHost<string | null>("credential_read", { key: "identity" });
+    if (privateKey) identity = identityFromPrivateKey(privateKey);
+    else if (stored) await invokeHost("credential_write", { key: "identity", value: stored.privateKey });
+    if (stored && identity) await preferences.identities.delete("default");
+  }
+  if (identity) return { identity, username: name.value, servers };
 }
 
 export async function preparePrivateKey(file?: File, passphrase = "") {
@@ -36,10 +44,19 @@ export async function saveLocalIdentity(name: string, loadIdentity: () => Promis
     throw new Error(t("errors.usernameLength"));
   }
   const candidate = await loadIdentity();
+  const native = tauriApp();
+  if (native) {
+    const current = await invokeHost<string | null>("credential_read", { key: "identity" });
+    const legacy = await preferences.identities.get("default");
+    const existing = current ? identityFromPrivateKey(current) : legacy;
+    if (existing && existing.publicKey !== candidate.publicKey) throw new Error(t("errors.localIdentityExists"));
+    await invokeHost("credential_write", { key: "identity", value: candidate.privateKey });
+  }
   const identity = await preferences.transaction("rw", preferences.identities, preferences.local, preferences.servers, async () => {
     const existing = await preferences.identities.get("default");
     if (existing && existing.publicKey !== candidate.publicKey) throw new Error(t("errors.localIdentityExists"));
-    await preferences.identities.put({ id: "default", ...candidate });
+    if (native) await preferences.identities.delete("default");
+    else await preferences.identities.put({ id: "default", ...candidate });
     await preferences.local.put({ key: "username", value: username });
     if (servers.length) await preferences.servers.bulkPut(servers);
     return candidate;

@@ -1,0 +1,52 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Korero.chat",
+  "version": "0.1.0",
+  "identifier": "app.korero.chat",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "security": {
+      "headers": { "Permissions-Policy": "microphone=(self), camera=(self), display-capture=()" }
+    },
+    "windows": [{
+      "label": "main",
+      "create": false,
+      "backgroundThrottling": "disabled",
+      "title": "Korero.chat",
+      "width": 1330,
+      "height": 860,
+      "minWidth": 375,
+      "minHeight": 550
+    }]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage", "nsis", "dmg"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "linux": {
+      "deb": {
+        "depends": [
+          "libgstreamer1.0-0 (>= 1.22)",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-nice",
+          "gstreamer1.0-pipewire",
+          "gstreamer1.0-pulseaudio",
+          "gstreamer1.0-x",
+          "xdg-desktop-portal"
+        ]
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["korero"] }
+    }
+  }
+}

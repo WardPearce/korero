@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-unpublish"
+description = "Enables the screen_unpublish command without any pre-configured scope."
+commands.allow = ["screen_unpublish"]
+
+[[permission]]
+identifier = "deny-screen-unpublish"
+description = "Denies the screen_unpublish command without any pre-configured scope."
+commands.deny = ["screen_unpublish"]

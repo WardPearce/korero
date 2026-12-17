@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-publish"
+description = "Enables the screen_publish command without any pre-configured scope."
+commands.allow = ["screen_publish"]
+
+[[permission]]
+identifier = "deny-screen-publish"
+description = "Denies the screen_publish command without any pre-configured scope."
+commands.deny = ["screen_publish"]

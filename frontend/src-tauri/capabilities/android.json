@@ -1,0 +1,7 @@
+{
+  "identifier": "android",
+  "description": "Android foreground voice activity and audio routing",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["allow-android-call-audio"]
+}

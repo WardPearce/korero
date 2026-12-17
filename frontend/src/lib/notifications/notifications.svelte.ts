@@ -1,5 +1,6 @@
 import { createContext } from "svelte";
 import { windowControl } from "#lib/connection/platform";
+import { invokeHost, tauriApp } from "#lib/connection/tauri";
 import { speech } from "#lib/speech/speech.svelte";
 import { playUiSound, type Sound } from "#lib/ui-sounds";
 import {
@@ -31,15 +32,19 @@ export function windowActive() {
 }
 
 /** Mobile WebViews have no Notification API. */
-export const systemNotificationsSupported = typeof Notification !== "undefined";
+export const systemNotificationsSupported = tauriApp() || typeof Notification !== "undefined";
 
 export class NotificationCenter {
   preferences = $state.raw<NotificationPreferences>(readNotificationPreferences());
   /** False when the last change could not be stored. */
   saved = $state(true);
-  permission = $state<NotificationPermission>(systemNotificationsSupported ? Notification.permission : "denied");
+  permission = $state<NotificationPermission>(typeof Notification !== "undefined" ? Notification.permission : "default");
 
-  constructor(private readonly desktop: boolean) {}
+  constructor(private readonly desktop: boolean) {
+    if (tauriApp()) void invokeHost<boolean>("notify").then((granted) => {
+      this.permission = granted ? "granted" : "default";
+    }).catch(() => {});
+  }
 
   /** Whether `kind` may interrupt the user at all. */
   allows(kind: NotificationKind) {
@@ -58,6 +63,11 @@ export class NotificationCenter {
 
   async requestPermission() {
     if (!systemNotificationsSupported) return false;
+    if (tauriApp()) {
+      const granted = await invokeHost<boolean>("notify", { request: true }).catch(() => false);
+      this.permission = granted ? "granted" : "denied";
+      return granted;
+    }
     try {
       this.permission = await Notification.requestPermission();
     } catch {
@@ -103,6 +113,10 @@ export class NotificationCenter {
     if (!this.systemAvailable) return;
     const text = this.preferences.previews ? await Promise.resolve(preview).catch(() => undefined) : undefined;
     try {
+      if (tauriApp()) {
+        await invokeHost("notify", { title, body: text || body, tag });
+        return;
+      }
       // The app already played its own sound for this alert.
       const notification = new Notification(title, { body: text || body, tag, silent: true });
       notification.onclick = () => {

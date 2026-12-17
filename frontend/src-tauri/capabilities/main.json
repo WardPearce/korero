@@ -1,0 +1,27 @@
+{
+  "identifier": "main",
+  "description": "Local Kōrero interface",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-inspect-server",
+    "allow-prepare-server",
+    "allow-server-request",
+    "allow-hosted-account-request",
+    "allow-socket-open",
+    "allow-socket-send",
+    "allow-socket-close",
+    "allow-credential-read",
+    "allow-credential-write",
+    "allow-credential-delete",
+    "allow-notify",
+    "allow-save-download",
+    "allow-external-link",
+    "allow-initial-links",
+    "allow-speech-prepare",
+    "allow-speech-speak",
+    "allow-speech-cancel",
+    "allow-speech-release"
+  ]
+}

@@ -820,7 +820,8 @@ export class KoreroClient {
   }
 
   screenRequest<T>(connectionId: string, channelId: string, kind: string, payload: unknown) {
-    if (this.snapshot?.connectionId !== connectionId || this.snapshot?.channelId !== channelId) {
+    if (this.snapshot?.connectionId !== connectionId ||
+        (this.snapshot?.channelId !== channelId && kind !== "media.transport.close")) {
       return Promise.reject(new Error("The active channel changed."));
     }
     return this.rpc<T>(kind, payload);

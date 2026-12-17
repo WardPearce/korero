@@ -1,5 +1,7 @@
 import { t } from "#lib/i18n";
 import { popupControl, watchPopupState } from "#lib/connection/platform";
+import { NativeScreenPlayback } from "./native-screen";
+import type { ScreenVideo } from "./screen-types";
 export interface ScreenPlayback {
   muted: boolean;
   volume: number;
@@ -8,7 +10,7 @@ export interface ScreenPlayback {
 export interface GridPopoutTile extends ScreenPlayback {
   id: string;
   title: string;
-  stream: MediaStream;
+  stream: ScreenVideo;
   viewerCount?: number;
   /** Whether the viewer can stop this stream from the pop-up (remote shares only). */
   stoppable?: boolean;
@@ -145,7 +147,7 @@ const popupBaseStyle = `
   button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   button.icon { width: 32px; padding: 0; }
   button.stop:hover { background: color-mix(in oklab, var(--destructive) 14%, transparent); color: var(--destructive); }
-  video { display: block; width: 100%; background: #000; object-fit: contain; }
+  :is(video, canvas) { display: block; width: 100%; background: #000; object-fit: contain; }
 `;
 
 const popupTitleBarStyle = `
@@ -169,7 +171,7 @@ const popupFullscreenStyle = `
   body.fullscreen.chrome-hidden { cursor: none; }
   body.fullscreen.chrome-hidden > header:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
   .tile:fullscreen { border: 0; border-radius: 0; }
-  .tile:fullscreen video { flex: 1; min-height: 0; aspect-ratio: auto; }
+  .tile:fullscreen :is(video, canvas) { flex: 1; min-height: 0; aspect-ratio: auto; }
 `;
 
 const CHROME_HIDE_DELAY = 2500;
@@ -182,7 +184,7 @@ function addPopupFullscreen(
   doc: Document,
   actions: HTMLElement,
   header: HTMLElement,
-  target: (video: HTMLVideoElement) => Element = () => doc.documentElement,
+  target: (video: HTMLVideoElement | HTMLCanvasElement) => Element = () => doc.documentElement,
 ) {
   const root = doc.documentElement;
   const toggle = (element: Element) => {
@@ -194,8 +196,8 @@ function addPopupFullscreen(
   actions.prepend(button);
   const doubleClicked = (event: MouseEvent) => {
     // The video belongs to the pop-up's realm, so `instanceof HTMLVideoElement` would not match.
-    const video = event.target as HTMLVideoElement;
-    if (video.localName === "video") toggle(target(video));
+    const video = event.target as HTMLVideoElement | HTMLCanvasElement;
+    if (video.localName === "video" || video.localName === "canvas") toggle(target(video));
   };
   doc.addEventListener("dblclick", doubleClicked);
 
@@ -261,6 +263,36 @@ function addPopupTitleBar(doc: Document, header: HTMLElement, name: string, clos
 // in sync by calling `setTiles` whenever a share appears, disappears, or its playback
 // changes; `close` docks it back into the app. Mirrors `openScreenPopout`, but renders
 // a responsive grid of tiles instead of a single video.
+function createPlayback(doc: Document, stream: ScreenVideo, title: string, playback: ScreenPlayback) {
+  if (stream instanceof NativeScreenPlayback) {
+    const canvas = doc.createElement("canvas");
+    canvas.setAttribute("aria-label", title);
+    canvas.setAttribute("role", "img");
+    const stop = stream.attach(canvas);
+    const setPlayback = ({ muted, volume }: ScreenPlayback) => stream.setVolume?.(muted ? 0 : volume);
+    setPlayback(playback);
+    return { element: canvas, stop: () => stop?.(), setPlayback };
+  }
+  const video = doc.createElement("video");
+  video.setAttribute("aria-label", title);
+  video.autoplay = true;
+  video.playsInline = true;
+  video.defaultMuted = playback.muted;
+  const setPlayback = ({ muted, volume }: ScreenPlayback) => {
+    video.muted = muted;
+    video.volume = volume;
+  };
+  setPlayback(playback);
+  video.srcObject = stream;
+  if (!playback.muted) {
+    void video.play().catch(() => {
+      video.muted = true;
+      void video.play().catch(() => {});
+    });
+  }
+  return { element: video, stop: () => { video.srcObject = null; }, setPlayback };
+}
+
 export function openGridPopout(
   title: string,
   onClose: () => void,
@@ -285,7 +317,7 @@ export function openGridPopout(
       .tile header { min-height: 39px; padding: 3px 4px 3px 10px; }
       .tile .title strong { font-weight: 600; }
       .tile button { height: 28px; padding: 0 8px; }
-      .tile video { aspect-ratio: 16 / 9; }
+      .tile :is(video, canvas) { aspect-ratio: 16 / 9; }
       .empty { grid-column: 1 / -1; display: grid; place-items: center; min-height: 8rem; color: var(--muted-foreground); }
       ${popupFullscreenStyle}
       ${customTitleBar ? popupTitleBarStyle : ""}
@@ -312,7 +344,8 @@ export function openGridPopout(
 
     interface TileEntry {
       card: HTMLElement;
-      video: HTMLVideoElement;
+      media: ReturnType<typeof createPlayback>;
+      stream: ScreenVideo;
       name: HTMLElement;
       setViewerCount: (count?: number) => void;
     }
@@ -338,18 +371,15 @@ export function openGridPopout(
         stop.onclick = () => onStopTile(tile.id);
         tileHeader.append(stop);
       }
-      const video = doc.createElement("video");
-      video.setAttribute("aria-label", tile.title);
-      video.autoplay = true;
-      video.playsInline = true;
-      card.append(tileHeader, video);
-      return { card, video, name, setViewerCount: viewerCount.update };
+      const media = createPlayback(doc, tile.stream, tile.title, tile);
+      card.append(tileHeader, media.element);
+      return { card, media, stream: tile.stream, name, setViewerCount: viewerCount.update };
     };
 
     const setTiles = (next: GridPopoutTile[]) => {
       for (const [id, entry] of tiles) {
         if (!next.some((tile) => tile.id === id)) {
-          entry.video.srcObject = null;
+          entry.media.stop();
           entry.card.remove();
           tiles.delete(id);
         }
@@ -364,9 +394,14 @@ export function openGridPopout(
         }
         if (entry.name.textContent !== tile.title) entry.name.textContent = tile.title;
         entry.setViewerCount(tile.viewerCount);
-        if (entry.video.srcObject !== tile.stream) entry.video.srcObject = tile.stream;
-        entry.video.muted = tile.muted;
-        entry.video.volume = tile.volume;
+        if (entry.stream !== tile.stream) {
+          entry.media.stop();
+          const next = createPlayback(doc, tile.stream, tile.title, tile);
+          entry.media.element.replaceWith(next.element);
+          entry.stream = tile.stream;
+          entry.media = next;
+        }
+        entry.media.setPlayback(tile);
         const nextSibling: Element | null = previous ? previous.nextElementSibling : grid.firstElementChild;
         if (entry.card !== nextSibling) {
           grid.insertBefore(entry.card, nextSibling);
@@ -391,7 +426,7 @@ export function openGridPopout(
       window.clearInterval(checkClosed);
       window.removeEventListener("pagehide", close);
       popup.removeEventListener("pagehide", finish);
-      for (const entry of tiles.values()) entry.video.srcObject = null;
+      for (const entry of tiles.values()) entry.media.stop();
       onClose();
     };
     const close = () => {
@@ -410,7 +445,7 @@ export function openGridPopout(
 }
 
 export function openScreenPopout(
-  stream: MediaStream,
+  stream: ScreenVideo,
   title: string,
   playback: ScreenPlayback,
   onClose: () => void,
@@ -431,7 +466,7 @@ export function openScreenPopout(
     style.textContent = `
       ${popupBaseStyle}
       body { background: #000; }
-      video { height: 100%; }
+      :is(video, canvas) { height: 100%; }
       ${popupFullscreenStyle}
       ${customTitleBar ? popupTitleBarStyle : ""}
     `;
@@ -450,23 +485,9 @@ export function openScreenPopout(
     actions.append(dock);
     header.append(heading, viewerCount.element, actions);
 
-    const video = doc.createElement("video");
-    video.setAttribute("aria-label", title);
-    video.autoplay = true;
-    video.playsInline = true;
-    video.defaultMuted = playback.muted;
-    video.muted = playback.muted;
-    video.volume = playback.volume;
-    video.srcObject = stream;
-    doc.body.replaceChildren(header, video);
+    const media = createPlayback(doc, stream, title, playback);
+    doc.body.replaceChildren(header, media.element);
     const stopFullscreen = addPopupFullscreen(doc, actions, header);
-    if (!playback.muted) {
-      void video.play().catch(() => {
-        // Browsers can block audible autoplay; fall back to silent playback of the share.
-        video.muted = true;
-        void video.play().catch(() => {});
-      });
-    }
 
     let finished = false;
     const finish = () => {
@@ -478,7 +499,7 @@ export function openScreenPopout(
       window.clearInterval(checkClosed);
       window.removeEventListener("pagehide", close);
       popup.removeEventListener("pagehide", finish);
-      video.srcObject = null;
+      media.stop();
       onClose();
     };
     const close = () => {
@@ -506,8 +527,7 @@ export function openScreenPopout(
       setViewerCount: viewerCount.update,
       setPlayback: (next: ScreenPlayback) => {
         if (finished || popup.closed) return;
-        video.muted = next.muted;
-        video.volume = next.volume;
+        media.setPlayback(next);
       },
     };
   } catch {

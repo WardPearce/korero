@@ -138,7 +138,9 @@ export class ConnectFlow {
       const contact = await inspectServer(address);
       if (this.focusLive(contact.origin)) return;
       const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
-      if (previous === contact.fingerprint) await this.loadServer(contact, previous);
+      if (previous && (previous === contact.fingerprint || previous === contact.legacyFingerprint)) {
+        await this.loadServer(contact, previous, previous !== contact.fingerprint);
+      }
       else if (!previous && contact.publiclyTrusted) await this.loadServer(contact, null);
       else {
         this.trustPrompt = { ...contact, previous };

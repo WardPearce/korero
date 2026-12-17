@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-capabilities"
+description = "Enables the screen_capabilities command without any pre-configured scope."
+commands.allow = ["screen_capabilities"]
+
+[[permission]]
+identifier = "deny-screen-capabilities"
+description = "Denies the screen_capabilities command without any pre-configured scope."
+commands.deny = ["screen_capabilities"]

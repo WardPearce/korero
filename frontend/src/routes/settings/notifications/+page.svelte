@@ -99,7 +99,6 @@
     <section class="settings-card" aria-labelledby="notifications-heading">
       <div class="settings-heading">
         <h2 id="notifications-heading">{$_("settings.notifications.deviceHeading")}</h2>
-        <p class="field-hint">{$_("settings.notifications.deviceHint")}</p>
       </div>
       <div class="controls">
         <div>

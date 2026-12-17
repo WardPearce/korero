@@ -38,6 +38,7 @@
     type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { runBrowserCommand } from "#lib/connection/browser-commands";
+  import { invokeHost, subscribeHost, tauriApp } from "#lib/connection/tauri";
   import { ConnectFlow, deviceName, fetchServerInfo } from "#lib/connection/connect-flow.svelte";
   import { framelessDesktopWindow, mobileApp, reportVoiceActive, setNativeTitleBar, voiceApp } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
@@ -139,6 +140,7 @@
   let appearanceRestored = $state(false);
   let username = $state("");
   let identityReady = $derived(Boolean(username));
+  let pendingLink = $state<string>();
   let setup = $state<IdentitySetupStep | null>(null);
   const connect = new ConnectFlow({
     profile,
@@ -430,6 +432,21 @@
     if (desktopApp()) void setNativeTitleBar(profile.appearance.nativeTitleBar === true, appearanceRestored).catch(() => {});
   });
 
+  function receiveLinks(links: string[]) {
+    for (const value of links) {
+      const url = URL.parse(value);
+      if (!url || url.protocol !== "korero:" || url.hostname !== "connect") continue;
+      const server = url.searchParams.get("server")?.trim();
+      if (server && server.length <= 2048) pendingLink = server;
+    }
+  }
+
+  $effect(() => {
+    if (!pendingLink || !identityReady || connect.busy || setup) return;
+    connect.show(pendingLink);
+    pendingLink = undefined;
+  });
+
   onMount(() => {
     applyAppearance(profile.appearance);
     void audio.load();
@@ -443,7 +460,10 @@
         if (Array.isArray(order?.value)) serverOrder ??= order.value.filter((origin): origin is string => typeof origin === "string");
       }).catch((error) => { actionError = messageFrom(error); });
     const stop = watchBrowserSessions();
+    const stopLinks = tauriApp() ? subscribeHost<string[]>("korero:links", receiveLinks) : undefined;
+    if (stopLinks) void invokeHost<string[]>("initial_links").then(receiveLinks).catch(() => {});
     return () => {
+      stopLinks?.();
       stop();
       shortcuts.dispose();
       audio.dispose();
@@ -704,7 +724,8 @@
       if (certificateApproval()) {
         const contact = await inspectServer(origin);
         const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
-        if (contact.origin !== origin || !(previous === contact.fingerprint || (!previous && contact.publiclyTrusted))) {
+        if (contact.origin !== origin || !(previous === contact.fingerprint
+          || (previous && previous === contact.legacyFingerprint) || (!previous && contact.publiclyTrusted))) {
           throw new Error(t("app.checkCertificate"));
         }
         if (!connections.has(origin)) return;

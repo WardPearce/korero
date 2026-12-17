@@ -1,5 +1,6 @@
 import { t } from "#lib/i18n";
 import { call, desktopApp } from "../connection/platform";
+import { invokeHost, tauriApp } from "../connection/tauri";
 import { nativeTransport, serverFetch } from "../connection/transport";
 import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { preferences, type SavedServer } from "../preferences";
@@ -155,8 +156,9 @@ async function providerRequest(origin: string, action: ProviderAction, data: Rec
   // There is no shipped web or iOS client, so a plain browser fetch is only used for the dev proxy.
   const response = await (async () => {
     if (local) return fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
-    if (desktopApp()) {
-      const result = await call<{ status: number; body: string }>("hosted_account_request", { origin, action, body });
+    if (desktopApp() || tauriApp()) {
+      const host = tauriApp() ? invokeHost : call;
+      const result = await host<{ status: number; body: string }>("hosted_account_request", { origin, action, body });
       return new Response([204, 205, 304].includes(result.status) ? null : result.body, { status: result.status });
     }
     if (nativeTransport()) return serverFetch(url, { ...init, timeout: 10000 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inspect-server"
+description = "Enables the inspect_server command without any pre-configured scope."
+commands.allow = ["inspect_server"]
+
+[[permission]]
+identifier = "deny-inspect-server"
+description = "Denies the inspect_server command without any pre-configured scope."
+commands.deny = ["inspect_server"]

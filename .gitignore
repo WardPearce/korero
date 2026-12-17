@@ -59,3 +59,5 @@ package-lock.json
 
 /backend/server.toml
 /frontend/desktop-dist/
+/frontend/src-tauri/target/
+/frontend/src-tauri/gen/schemas/

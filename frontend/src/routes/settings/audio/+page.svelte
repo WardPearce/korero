@@ -234,8 +234,6 @@
             <p class="field-hint">{$_("settings.audio.previewHint")}</p>
           {/if}
         </div>
-      {:else if audio.profile.transmitMode === "automatic"}
-        <p class="field-hint">{$_("settings.audio.automaticHint")}</p>
       {/if}
       {#if audio.profile.transmitMode === "activity" || audio.profile.transmitMode === "automatic"}
         <div class="audio-option">
