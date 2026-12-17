@@ -288,13 +288,14 @@ export interface SpeechPlayback { end: number; stop(): void }
 
 /**
  * Plays generated speech through the master volume, starting at `at` on Tone's clock or as soon as possible,
- * so consecutive sentences can be queued back to back.
+ * so consecutive sentences can be queued back to back. `gain` scales it before the master volume.
  */
-export async function playSpeech(samples: Float32Array, sampleRate: number, at = 0): Promise<SpeechPlayback> {
+export async function playSpeech(samples: Float32Array, sampleRate: number, at = 0, gain = 1): Promise<SpeechPlayback> {
   const { tone: Tone, master } = await loadVoices();
   const buffer = Tone.getContext().createBuffer(1, samples.length, sampleRate);
   buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
   const player = new Tone.Player(buffer).connect(master);
+  player.volume.value = Tone.gainToDb(Math.max(0, gain));
   const start = Math.max(Tone.now() + 0.02, at);
   player.start(start);
   const end = start + buffer.duration;

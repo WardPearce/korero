@@ -33,7 +33,6 @@ pub fn plugins(builder: Builder<Wry>) -> Builder<Wry> {
     };
     builder.manage(Desktop::default())
         .plugin(tauri_plugin_autostart::Builder::new().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
 }
 
 fn show(window: &WebviewWindow) -> tauri::Result<()> {
@@ -64,7 +63,11 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
         Ok(_) => app.state::<Desktop>().tray.store(true, Ordering::Relaxed),
         Err(error) => log::warn!("System tray unavailable: {error}"),
     }
-    app.manage(Updates::new(app.handle()));
+    let updates = Updates::new(app.handle());
+    if updates.current.lock().unwrap().view.supported {
+        app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+    }
+    app.manage(updates);
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
         let updates = handle.state::<Updates>();

@@ -91,7 +91,7 @@ export class NotificationCenter {
 
   /** Only pokes can be read aloud, and only once the user turns that on. */
   private readsAloud(kind: NotificationKind) {
-    return kind === "pokes" && speech.settings.enabled && speech.settings.readPokes;
+    return kind === "pokes" && speech.on && speech.settings.readPokes;
   }
 
   isMuted(serverId: string, accountId: string) {

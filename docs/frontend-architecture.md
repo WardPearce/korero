@@ -67,16 +67,30 @@ never archived. A message deleted while this device was offline stays in its arc
 
 ## On-device speech
 
-**Settings → Speech** enables Kokoro text-to-speech. Enabling it immediately downloads the
-Kokoro 82M model and tokenizer from Hugging Face into persistent Cache Storage. Devices with
-WebGPU use the recommended FP32 model for faster generation; other devices use the smaller
-quantized WASM model. Later app launches use the local copy instead of downloading it again. Each selected
-voice is also cached on first use. Disabling speech unloads its worker but keeps those files,
-and clearing the app's site/device storage clears the cache.
+**Settings → Speech** enables Kokoro text-to-speech in the Tauri app, run natively by
+[Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) (`frontend/src-tauri/src/speech/`). Enabling it
+downloads the Kokoro 82M v1.0 model from Sherpa-ONNX's GitHub release into the app's local data folder
+(the cache folder on iOS), checks it against the SHA-256 pinned in `catalog.rs`, and unpacks only the
+files the engine reads. An interrupted download resumes. Later launches load the local copy. Desktop
+uses the FP32 model (350 MB download, about 540 MB of memory while loaded), which generates about twice
+as fast as the int8 model per CPU core; Android and iOS use the int8 model (132 MB, about 340 MB).
 
-Generation runs locally in a worker using the app's bundled ONNX WebAssembly assets. Message
-text, including decrypted direct messages, is not sent to a speech service. When speech is on,
-a message's context menu offers **Read aloud**, and a separate default-off setting reads incoming
+Text is phonemized with espeak-ng (`piper-phonemize-sys`, using the model's own `espeak-ng-data`) so
+names and slang outside Kokoro's lexicon are still spoken; iOS, which has no espeak-ng build, reads with
+the lexicon. Generation runs on a dedicated native thread with at most two inference threads, streams
+each sentence to the interface as raw PCM over a Tauri channel as soon as it is ready, and stops between
+sentences when cancelled. The interface plays it through the same Tone.js output as the app's other
+sounds, under the master volume and the speech volume setting. The model unloads after five idle minutes
+and when speech is turned off; the download stays. Message text, including decrypted direct messages, is
+not sent to a speech service. Electron and Capacitor builds cannot generate speech and play only the
+pre-recorded announcements below.
+
+Sherpa-ONNX's native libraries are downloaded by its build script: linked statically on desktop
+(Windows builds use the static C runtime, see `src-tauri/.cargo/config.toml`), and copied into the
+Android `jniLibs` and the iOS xcframework when those projects exist. A new model is a `catalog.rs`
+entry, plus a branch in `engine.rs` for a new model family.
+
+When speech is on, a message's context menu offers **Read aloud**, and a separate default-off setting reads incoming
 pokes and their messages automatically.
 
 Notification sounds are spoken by default, except channel messages and direct messages, which keep a
@@ -88,7 +102,7 @@ back to the recorded line if generation fails. Custom phrases are stored on the 
 phrases use the default event text.
 
 After changing a `speech.events.*` line in `en.json`, run `node scripts/generate-speech-clips.mjs`
-from `frontend/` (needs ffmpeg) to re-record the changed clips; `tests/speech-clips.test.ts` fails
+from `frontend/` (needs ffmpeg and Rust) to re-record the changed clips with the native engine; `tests/speech-clips.test.ts` fails
 until the clips match the text.
 
 ## Electron desktop

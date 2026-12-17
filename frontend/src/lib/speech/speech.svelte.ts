@@ -3,8 +3,8 @@ import { readCustomSounds, sounds, type Sound } from "#lib/custom-sounds";
 import { t } from "#lib/i18n";
 import { readSoundSettings, sourceFor } from "#lib/sound-settings";
 import { audioNow, decodeSoundFile, playSpeech, setSoundSpeaker, type SpeechPlayback } from "#lib/ui-sounds";
+import { cancelSpeech, nativeSpeechAvailable, prepareSpeech, releaseSpeech, speakNative } from "./native-speech";
 import { clipSpeed, clipUrl, clipVoice } from "./speech-clips";
-import type { SpeechBackend, WorkerRequest, WorkerResponse } from "./speech-protocol";
 import { readSpeechSettings, saveSpeechSettings, speakableText, type SpeechSettings } from "./speech-settings";
 
 export type SpeechStatus = "idle" | "loading" | "ready" | "error";
@@ -28,26 +28,30 @@ const cacheSize = 40;
 /** Announcements waiting beyond this are dropped; stale "user connected" lines help no one. */
 const maxQueued = 6;
 
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 /**
- * Speaks text on this device with Kokoro. Turning speech on loads the model into its worker and downloads it
- * into persistent cache on first use; subsequent loads use the on-device copy. Requests play one after another.
+ * Speaks text on this device with Kokoro, run by the native app's Sherpa-ONNX worker. Turning speech on downloads
+ * the model into the app's data folder once; later launches load it from there. Requests play one after another.
  */
 class SpeechEngine {
+  /** Whether this build can generate speech. Pre-recorded announcements play everywhere. */
+  readonly available = nativeSpeechAvailable();
   settings = $state.raw<SpeechSettings>(readSpeechSettings());
   /** False when the last settings change could not be stored. */
   saved = $state(true);
   status = $state<SpeechStatus>("idle");
-  /** Download progress from 0 to 1 while the model loads for the first time. */
+  /** Download progress from 0 to 1 while the model is fetched for the first time. */
   progress = $state(0);
   error = $state("");
-  backend = $state<SpeechBackend>();
-  /** True while waiting for Kokoro's first generated audio chunk. */
+  /** True while waiting for the first generated sentence. */
   processing = $state(false);
   speaking = $state(false);
 
-  private worker?: Worker;
   private loading?: Promise<boolean>;
-  private files = new Map<string, { loaded: number; total: number }>();
+  /** The voice the loaded model was prepared for; another voice may need another model. */
+  private preparedVoice?: string;
+  private sampleRate = 24000;
   private queue: Request[] = [];
   private current?: Request;
   private chunks: Chunk[] = [];
@@ -55,13 +59,17 @@ class SpeechEngine {
   private playhead = 0;
   /** Chunks play strictly in order, even while the audio graph is still starting. */
   private playChain = Promise.resolve();
-  /** Bumped by `stop`, so chunks queued before it never play. */
+  /** Bumped by `stop` and `shutdown`, so chunks and loads from before them are ignored. */
   private generation = 0;
   private nextId = 1;
   private cache = new Map<string, Chunk[]>();
   /** Decoded pre-recorded clips, loaded on first use. */
   private clips = new Map<Sound, Promise<Chunk | undefined>>();
-  private onReady?: (ok: boolean) => void;
+
+  /** Speech is turned on and this build can generate it. */
+  get on() {
+    return this.available && this.settings.enabled;
+  }
 
   update(changes: Partial<SpeechSettings>) {
     this.settings = { ...this.settings, ...changes };
@@ -71,29 +79,43 @@ class SpeechEngine {
     else if (changes.enabled === true) void this.load();
   }
 
-  /** Starts the worker and loads the model, downloading it on first use. Resolves false if it can't. */
+  /** Downloads the model on first use and loads it. Resolves false if speech is off or can't start. */
   load(): Promise<boolean> {
-    if (!this.settings.enabled) return Promise.resolve(false);
-    if (this.status === "ready") return Promise.resolve(true);
-    this.loading ??= new Promise<boolean>((resolve) => {
-      this.status = "loading";
-      this.error = "";
-      this.progress = 0;
-      this.files.clear();
-      this.onReady = resolve;
-      try {
-        this.post({ type: "load" });
-      } catch (error) {
-        this.fail(error instanceof Error ? error.message : String(error));
-      }
-    }).finally(() => { this.loading = undefined; });
+    if (!this.on) return Promise.resolve(false);
+    const { voice } = this.settings;
+    if (this.status === "ready" && this.preparedVoice === voice) return Promise.resolve(true);
+    if (!this.loading) {
+      const loading = this.prepare(voice).finally(() => { if (this.loading === loading) this.loading = undefined; });
+      this.loading = loading;
+    }
     return this.loading;
+  }
+
+  private async prepare(voice: string) {
+    const generation = this.generation;
+    this.status = "loading";
+    this.error = "";
+    this.progress = 0;
+    try {
+      const { sampleRate } = await prepareSpeech(voice, (loaded, total) => {
+        if (generation === this.generation) this.progress = total ? loaded / total : 0;
+      });
+      if (generation !== this.generation || !this.on) return false;
+      this.sampleRate = sampleRate;
+      this.preparedVoice = voice;
+      this.status = "ready";
+      this.progress = 1;
+      return true;
+    } catch (error) {
+      if (generation === this.generation) this.fail(message(error));
+      return false;
+    }
   }
 
   /** Reads `text` aloud after anything already queued. Resolves true once it has all been generated. */
   async speak(text: string): Promise<boolean> {
     const spoken = text.trim();
-    if (!this.settings.enabled || !spoken) return false;
+    if (!this.on || !spoken) return false;
     if (this.queue.length >= maxQueued) return false;
     if (!await this.load()) return false;
     const { voice, speed } = this.settings;
@@ -115,8 +137,8 @@ class SpeechEngine {
    * line, or the voice or speed differs from the recording's. Otherwise the pre-recorded clip plays.
    */
   needsLiveSpeech(sound: Sound, phrase?: string) {
-    const { enabled, voice, speed } = this.settings;
-    if (!enabled) return false;
+    const { voice, speed } = this.settings;
+    if (!this.on) return false;
     const custom = phrase?.trim();
     return Boolean(custom && custom !== t(`speech.events.${sound}`)) || voice !== clipVoice || speed !== clipSpeed;
   }
@@ -163,11 +185,7 @@ class SpeechEngine {
     this.queue = [];
     if (this.current && !this.current.cancelled) {
       this.current.cancelled = true;
-      try {
-        this.post({ type: "cancel", id: this.current.id });
-      } catch (error) {
-        this.fail(error instanceof Error ? error.message : String(error));
-      }
+      if (!this.current.clip) void cancelSpeech(this.current.id).catch(() => {});
     }
     this.generation++;
     for (const playback of this.playing) playback.stop();
@@ -181,80 +199,24 @@ class SpeechEngine {
     this.stop();
     this.current?.resolve(false);
     this.current = undefined;
-    this.worker?.terminate();
-    this.worker = undefined;
-    this.onReady?.(false);
-    this.onReady = undefined;
+    this.chunks = [];
+    this.loading = undefined;
     this.status = "idle";
     this.progress = 0;
     this.error = "";
-    this.backend = undefined;
+    this.preparedVoice = undefined;
     this.cache.clear();
+    if (this.available) void releaseSpeech().catch(() => {});
   }
 
-  private post(message: WorkerRequest) {
-    if (!this.worker) {
-      this.worker = new Worker(new URL("./kokoro.worker.ts", import.meta.url), { type: "module" });
-      this.worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => this.receive(data);
-      this.worker.onerror = (event) => this.fail(event.message || "worker");
-    }
-    this.worker.postMessage(message);
-  }
-
-  private fail(message: string) {
+  private fail(reason: string) {
     this.stop();
-    this.error = message;
+    this.error = reason;
     this.status = "error";
-    this.onReady?.(false);
-    this.onReady = undefined;
+    this.preparedVoice = undefined;
     this.current?.resolve(false);
     this.current = undefined;
     this.chunks = [];
-    for (const request of this.queue) request.resolve(false);
-    this.queue = [];
-    this.worker?.terminate();
-    this.worker = undefined;
-  }
-
-  private receive(message: WorkerResponse) {
-    switch (message.type) {
-      case "progress": {
-        this.files.set(message.file, { loaded: message.loaded, total: message.total });
-        let loaded = 0;
-        let total = 0;
-        for (const file of this.files.values()) {
-          loaded += file.loaded;
-          total += file.total;
-        }
-        this.progress = total ? loaded / total : 0;
-        break;
-      }
-      case "ready":
-        this.status = "ready";
-        this.backend = message.backend;
-        this.progress = 1;
-        this.onReady?.(true);
-        this.onReady = undefined;
-        break;
-      case "chunk":
-        if (message.id !== this.current?.id || this.current.cancelled) return;
-        this.processing = false;
-        this.chunks.push({ samples: message.samples, sampleRate: message.sampleRate });
-        void this.play(message);
-        break;
-      case "done":
-        if (message.id !== this.current?.id) return;
-        this.finish(!this.current.cancelled);
-        break;
-      case "error":
-        if (message.id === undefined) this.fail(message.message);
-        else if (message.id === this.current?.id) {
-          this.error = message.message;
-          this.stop();
-          this.finish(false);
-        }
-        break;
-    }
   }
 
   private finish(ok: boolean) {
@@ -272,16 +234,16 @@ class SpeechEngine {
     void this.next();
   }
 
-  private play(chunk: Chunk) {
+  private play(chunk: Chunk, gain: number) {
     this.speaking = true;
     const generation = this.generation;
     this.playChain = this.playChain.then(async () => {
       if (generation !== this.generation) return;
       try {
-        await this.schedule(chunk, generation);
+        await this.schedule(chunk, gain, generation);
       } catch (error) {
         if (generation !== this.generation) return;
-        this.error = error instanceof Error ? error.message : String(error);
+        this.error = message(error);
         this.stop();
         this.current?.resolve(false);
         this.current = undefined;
@@ -291,8 +253,8 @@ class SpeechEngine {
     return this.playChain;
   }
 
-  private async schedule({ samples, sampleRate }: Chunk, generation: number) {
-    const playback = await playSpeech(samples, sampleRate, this.playhead);
+  private async schedule({ samples, sampleRate }: Chunk, gain: number, generation: number) {
+    const playback = await playSpeech(samples, sampleRate, this.playhead, gain);
     // Audio initialization can finish after Stop; do not resurrect a player from the old request.
     if (generation !== this.generation) {
       playback.stop();
@@ -306,16 +268,22 @@ class SpeechEngine {
     }, Math.max(0, (playback.end - audioNow()) * 1000) + 50);
   }
 
+  /** Generated speech follows the speech volume; recorded announcements keep the sound volume they share with cues. */
+  private gainFor(request: Request) {
+    return request.clip ? 1 : this.settings.volume / 100;
+  }
+
   private async next() {
     if (this.current) return;
     const request = this.queue.shift();
     if (!request) return;
+    const gain = this.gainFor(request);
     const cached = request.clip ?? this.cache.get(request.key);
     if (cached) {
       const generation = this.generation;
       for (const chunk of cached) {
         if (generation !== this.generation) break;
-        await this.play(chunk);
+        await this.play(chunk, gain);
       }
       request.resolve(generation === this.generation);
       void this.next();
@@ -324,10 +292,21 @@ class SpeechEngine {
     this.current = request;
     this.chunks = [];
     this.processing = true;
+    const sampleRate = this.sampleRate;
     try {
-      this.post({ type: "speak", id: request.id, text: request.text, voice: request.voice, speed: request.speed });
+      const complete = await speakNative(request.id, request.text, request.voice, request.speed, (samples) => {
+        if (this.current !== request || request.cancelled) return;
+        this.processing = false;
+        const chunk = { samples, sampleRate };
+        this.chunks.push(chunk);
+        void this.play(chunk, gain);
+      });
+      if (this.current === request) this.finish(complete && !request.cancelled);
     } catch (error) {
-      this.fail(error instanceof Error ? error.message : String(error));
+      if (this.current !== request) return;
+      this.error = message(error);
+      this.stop();
+      this.finish(false);
     }
   }
 }
@@ -338,9 +317,8 @@ setSoundSpeaker((sound, phrase) => speech.announce(sound, phrase));
 
 /** Whether Kokoro could be needed without the user asking, so the model is worth loading at startup. */
 function announcesAutomatically() {
-  const { enabled, readPokes } = speech.settings;
-  if (!enabled) return false;
-  if (readPokes) return true;
+  if (!speech.on) return false;
+  if (speech.settings.readPokes) return true;
   const settings = readSoundSettings();
   const customCues = readCustomSounds();
   return sounds.some((sound) => sourceFor(settings, customCues, sound) === "speech"

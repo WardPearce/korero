@@ -7,8 +7,10 @@
   import { Progress } from "#lib/components/ui/progress/index.js";
   import { _ } from "#lib/i18n";
   import { speech } from "#lib/speech/speech.svelte";
-  import { speechVoices, speedRange, type SpeechVoice } from "#lib/speech/speech-settings";
+  import { speechVoices, speedRange, volumeRange, type SpeechVoice } from "#lib/speech/speech-settings";
 
+  const off = $derived(!speech.on);
+  const percent = $derived(Math.round(speech.progress * 100));
   const voices = $derived(speechVoices.map(({ id, name, accent }) => ({
     value: id,
     label: `${name} · ${$_(`settings.speech.accents.${accent}`)}`,
@@ -38,15 +40,21 @@
         <p class="field-hint">{$_("settings.speech.hint")}</p>
       </div>
       <div class="controls">
-        <Checkbox label={$_("settings.speech.enable")}
+        {#if !speech.available}
+          <p class="field-hint" role="status">{$_("settings.speech.unavailable")}</p>
+        {/if}
+        <Checkbox label={$_("settings.speech.enable")} disabled={!speech.available}
           bind:checked={() => speech.settings.enabled, (enabled) => speech.update({ enabled })} />
-        <SelectField label={$_("settings.speech.voice")} options={voices} disabled={!speech.settings.enabled}
+        <SelectField label={$_("settings.speech.voice")} options={voices} disabled={off}
           bind:value={() => speech.settings.voice, setVoice} />
         <SliderField label={$_("settings.speech.speed")} unit="×" min={speedRange.min} max={speedRange.max} step={0.05}
-          disabled={!speech.settings.enabled}
+          disabled={off}
           bind:value={() => speech.settings.speed, (speed) => speech.update({ speed })} />
+        <SliderField label={$_("settings.speech.volume")} unit="%" min={volumeRange.min} max={volumeRange.max}
+          disabled={off}
+          bind:value={() => speech.settings.volume, (volume) => speech.update({ volume })} />
         <div class="speech-actions">
-          <Button variant="outline" disabled={!speech.settings.enabled} onclick={preview}>
+          <Button variant="outline" disabled={off} onclick={preview}>
             <Play size={15} aria-hidden="true" /> {$_("settings.speech.preview")}
           </Button>
           {#if speech.speaking || speech.processing}
@@ -55,15 +63,15 @@
             </Button>
           {/if}
         </div>
-        {#if speech.status === "loading"}
+        {#if speech.status === "loading" && speech.progress > 0 && speech.progress < 1}
           <div class="model-status" role="status">
-            <p class="field-hint">{$_("settings.speech.loading", { percent: Math.round(speech.progress * 100) })}</p>
-            <Progress value={speech.progress * 100} aria-label={$_("settings.speech.loading", { percent: Math.round(speech.progress * 100) })} />
+            <p class="field-hint">{$_("settings.speech.downloading", { percent })}</p>
+            <Progress value={percent} aria-label={$_("settings.speech.downloading", { percent })} />
           </div>
+        {:else if speech.status === "loading"}
+          <p class="field-hint" role="status">{$_("settings.speech.loading")}</p>
         {:else if speech.status === "ready"}
-          <p class="field-hint" role="status">
-            {$_(speech.backend === "webgpu" ? "settings.speech.readyWebgpu" : "settings.speech.readyWasm")}
-          </p>
+          <p class="field-hint" role="status">{$_("settings.speech.ready")}</p>
         {/if}
         {#if speech.processing}
           <p class="field-hint" role="status">{$_("settings.speech.processing")}</p>
@@ -81,7 +89,7 @@
       <div class="settings-heading">
         <h2 id="speech-pokes-heading">{$_("settings.speech.pokesHeading")}</h2>
       </div>
-      <Checkbox label={$_("settings.speech.readPokes")} disabled={!speech.settings.enabled}
+      <Checkbox label={$_("settings.speech.readPokes")} disabled={off}
         bind:checked={() => speech.settings.readPokes, (readPokes) => speech.update({ readPokes })} />
       <p class="field-hint">{$_("settings.speech.readPokesHint")}</p>
     </section>

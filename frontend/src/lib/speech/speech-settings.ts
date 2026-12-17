@@ -1,9 +1,12 @@
 /**
  * Per-device text-to-speech choices. Speech runs Kokoro on this device; turning it on downloads the model
- * from Hugging Face into persistent local cache, so `enabled` doubles as consent to that download.
+ * into the app's data folder once, so `enabled` doubles as consent to that download.
  */
 
-/** Kokoro's English voices; ids match kokoro-js. `accent` names a label at `settings.speech.accents.<accent>`. */
+/**
+ * Kokoro's English voices. Ids match the native speech catalog (`src-tauri/src/speech/catalog.rs`).
+ * `accent` names a label at `settings.speech.accents.<accent>`.
+ */
 export const speechVoices = [
   { id: "af_heart", name: "Heart", accent: "us" },
   { id: "af_bella", name: "Bella", accent: "us" },
@@ -22,6 +25,8 @@ export const speechVoices = [
 export type SpeechVoice = typeof speechVoices[number]["id"];
 
 export const speedRange = { min: 0.5, max: 2, default: 1 } as const;
+/** Generated speech's loudness in percent, before the master volume. */
+export const volumeRange = { min: 0, max: 100, default: 100 } as const;
 
 export interface SpeechSettings {
   /** Speech is on and its model may be downloaded and used. Off by default. */
@@ -29,12 +34,14 @@ export interface SpeechSettings {
   voice: SpeechVoice;
   /** Speaking rate; 1 is Kokoro's normal pace. */
   speed: number;
+  /** Loudness of generated speech in percent. */
+  volume: number;
   /** Speak who poked you and their message when a poke arrives. Off by default. */
   readPokes: boolean;
 }
 
 export function defaultSpeechSettings(): SpeechSettings {
-  return { enabled: false, voice: "af_heart", speed: speedRange.default, readPokes: false };
+  return { enabled: false, voice: "af_heart", speed: speedRange.default, volume: volumeRange.default, readPokes: false };
 }
 
 const storageKey = "korero:speech-settings";
@@ -49,10 +56,14 @@ export function readSpeechSettings(storage: Pick<Storage, "getItem"> = localStor
     const speed = typeof saved.speed === "number" && Number.isFinite(saved.speed)
       ? Math.min(speedRange.max, Math.max(speedRange.min, Math.round(saved.speed * 20) / 20))
       : defaults.speed;
+    const volume = typeof saved.volume === "number" && Number.isFinite(saved.volume)
+      ? Math.min(volumeRange.max, Math.max(volumeRange.min, Math.round(saved.volume)))
+      : defaults.volume;
     return {
       enabled: saved.enabled === true,
       voice: isVoice(saved.voice) ? saved.voice : defaults.voice,
       speed,
+      volume,
       readPokes: saved.readPokes === true,
     };
   } catch {

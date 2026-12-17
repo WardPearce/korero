@@ -6,14 +6,14 @@
  *   node scripts/generate-speech-clips.mjs            # only lines whose text changed or whose clip is missing
  *   node scripts/generate-speech-clips.mjs --all      # every line
  *
- * Needs ffmpeg on PATH. The first run downloads the Kokoro model from Hugging Face into the local cache.
+ * Needs ffmpeg and a Rust toolchain on PATH. Lines are spoken by the app's own speech engine
+ * (`src-tauri/examples/speech_clip.rs`); its first run downloads the Kokoro model into `src-tauri/target/speech-models`.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KokoroTTS } from "kokoro-js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const clipsDir = join(root, "src/lib/speech/clips");
@@ -22,7 +22,7 @@ const events = JSON.parse(readFileSync(join(root, "src/lib/i18n/locales/en.json"
 
 const voice = "af_heart";
 const speed = 1;
-const model = "onnx-community/Kokoro-82M-v1.0-ONNX";
+const model = "kokoro-multi-lang-v1_0";
 const dtype = "fp32";
 /**
  * Repairs the odd one-sample click Kokoro's vocoder leaves in a word, keeps a little of the lead-in so words starting
@@ -61,13 +61,14 @@ const pending = Object.entries(events)
 if (!pending.length) {
   console.log("Every clip is up to date.");
 } else {
-  const tts = await KokoroTTS.from_pretrained(model, { dtype, device: "cpu" });
+  const tauri = join(root, "src-tauri");
+  execFileSync("cargo", ["build", "--release", "--quiet", "--example", "speech_clip"], { cwd: tauri, stdio: "inherit" });
+  const speak = join(tauri, "target/release/examples", process.platform === "win32" ? "speech_clip.exe" : "speech_clip");
   const scratch = mkdtempSync(join(tmpdir(), "korero-speech-"));
   try {
     for (const [sound, text] of pending) {
       const wav = join(scratch, `${sound}.wav`);
-      const audio = await tts.generate(spokenText(sound, text), { voice, speed });
-      writeFileSync(wav, Buffer.from(audio.toWav()));
+      execFileSync(speak, [voice, String(speed), wav, spokenText(sound, text)], { stdio: ["ignore", "ignore", "inherit"] });
       // Mono MP3 decodes everywhere the app runs.
       execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wav, "-af", filters, ...encoding, join(clipsDir, `${sound}.mp3`)]);
       console.log(`${sound}: ${text}`);

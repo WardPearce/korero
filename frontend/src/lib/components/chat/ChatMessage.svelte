@@ -68,7 +68,7 @@
   /** Text highlighted in the message when its menu opened. */
   let selectedText = $state("");
   const canCopy = $derived(Boolean(speechText));
-  const canReadAloud = $derived(speech.settings.enabled && speechText !== undefined);
+  const canReadAloud = $derived(speech.on && speechText !== undefined);
   const hasActions = $derived(Boolean(onedit) || Boolean(ondelete) || Boolean(onpin) || Boolean(onreply) || Boolean(onreact) || canCopy || canReadAloud);
   const missingReply = $derived(replyTo !== undefined && "missing" in replyTo);
   const reply = $derived(replyTo && !("missing" in replyTo) ? replyTo : undefined);

@@ -133,7 +133,7 @@
     </div>
   {:else if source === "speech"}
     <div class="detail">
-      {#if speech.settings.enabled}
+      {#if speech.on}
         <div class="detail-line">
           <div class="min-w-0 flex-1">
             <Input aria-label={$_("settings.notifications.soundSource.speechTextLabel", { sound: name })}
