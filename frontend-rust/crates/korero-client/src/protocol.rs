@@ -31,12 +31,29 @@ pub struct ServerInfo {
     #[serde(default)]
     pub talk_power: bool,
     #[serde(default)]
-    pub banner_image_url: Option<String>,
+    pub channel_backgrounds: bool,
+    #[serde(default)]
+    pub channel_icons: bool,
+    #[serde(default)]
+    pub channel_audio_quality: bool,
+    #[serde(default)]
+    pub server_administration: bool,
+    #[serde(default)]
+    pub extended_server_administration: bool,
+    /// An explicit null means this server supports banners but has none set.
+    #[serde(default, deserialize_with = "present")]
+    pub banner_image_url: Option<Option<String>>,
+    #[serde(default)]
+    pub custom_emoji_limits: Option<crate::administration::EmojiLimits>,
     #[serde(default)]
     pub max_web_socket_bytes: Option<u64>,
     /// Optional metadata; it cannot establish trust on its own.
     #[serde(default)]
     pub fingerprint: Option<String>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 impl ServerInfo {
@@ -187,13 +204,35 @@ pub struct Channel {
     #[serde(default)]
     pub can_bypass_password: Option<bool>,
     #[serde(default)]
+    pub background_image_url: Option<String>,
+    #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
     pub can_edit: Option<bool>,
     #[serde(default)]
     pub can_delete: Option<bool>,
     #[serde(default)]
+    pub can_set_password: Option<bool>,
+    #[serde(default)]
+    pub can_reparent: Option<bool>,
+    #[serde(default)]
+    pub can_set_audio_bitrate: Option<bool>,
+    #[serde(default)]
+    pub can_manage_permissions: Option<bool>,
+    #[serde(default)]
     pub can_chat: Option<bool>,
+    #[serde(default)]
+    pub can_attach_files: Option<bool>,
+    #[serde(default)]
+    pub can_delete_messages: bool,
+    #[serde(default)]
+    pub can_pin_messages: bool,
+    #[serde(default)]
+    pub message_pins: bool,
+    #[serde(default)]
+    pub message_reactions: bool,
+    #[serde(default)]
+    pub message_search: bool,
     #[serde(default)]
     pub can_mute: Option<bool>,
     #[serde(default)]
@@ -288,6 +327,14 @@ pub struct Presence {
 pub struct ScreenShare {
     pub producer_id: String,
     pub connection_id: String,
+    #[serde(default)]
+    pub audio_producer_id: Option<String>,
+    #[serde(default)]
+    pub screen_number: Option<u32>,
+    #[serde(default)]
+    pub viewer_count: u32,
+    #[serde(default)]
+    pub viewer_account_ids: Vec<String>,
 }
 
 /// The authoritative state returned by `connection.authenticate`, `state.get`, `channel.join`
@@ -318,11 +365,25 @@ pub struct Snapshot {
     #[serde(default)]
     pub motd: Option<String>,
     #[serde(default)]
+    pub can_send_text: Option<bool>,
+    #[serde(default)]
+    pub can_attach_files: bool,
+    #[serde(default)]
+    pub max_attachment_bytes: Option<u64>,
+    #[serde(default)]
+    pub message_history_cursor: bool,
+    #[serde(default)]
     pub target_audio_bitrate: Option<u32>,
     #[serde(default)]
     pub can_reorder_channels: Option<bool>,
     #[serde(default)]
+    pub accounts_revision: Option<u64>,
+    #[serde(default)]
     pub screens: Option<Vec<ScreenShare>>,
+    /// Whether this connection may publish a screen share in its current channel (`speak` and
+    /// `shareScreen` there).
+    #[serde(default)]
+    pub can_share_screen: bool,
 }
 
 impl Snapshot {
@@ -399,6 +460,7 @@ pub struct Event {
 /// Events after which the TypeScript SDK refetches the snapshot with `state.get` rather than
 /// patching it. The native client does the same, so its view never drifts from the server's.
 pub const SNAPSHOT_EVENTS: &[&str] = &[
+    "channel.viewEnded",
     "state.invalidated",
     "presence.changed",
     "presence.offline",
@@ -408,6 +470,10 @@ pub const SNAPSHOT_EVENTS: &[&str] = &[
     "channel.userChanged",
     "channel.changed",
     "server.changed",
+    "media.screenAvailable",
+    "media.screenClosed",
+    "media.screenViewersChanged",
+    "media.reset",
 ];
 
 #[cfg(test)]

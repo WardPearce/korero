@@ -1,6 +1,6 @@
 # Korero.chat native client (GPUI)
 
-The Korero.chat desktop client in Rust with [GPUI](https://crates.io/crates/gpui), Zed's
+The Korero.chat desktop client in Rust with [GPUI](https://crates.io/crates/gpui) 0.3.0, Zed's
 GPU-accelerated UI framework. Its layout, design tokens and copy follow the SvelteKit app in
 `../frontend`. Networking is in [`crates/korero-client`](crates/korero-client), which doesn't
 depend on GPUI. Voice uses [`crates/korero-media`](crates/korero-media) (libwebrtc and
@@ -16,8 +16,14 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 - owner setup, login and registration (server password, invitation code);
 - saved servers and device sessions that resume on relaunch;
 - the channel tree, members, roles, presence and online counts from the server;
+- channel chat with live messages, older history, replies, edits, deletion, reactions, pins,
+  search and typing indicators;
+- chat files via the picker, drag and drop or clipboard, with inline PNG, JPEG, WebP and GIF
+  previews, a larger image viewer, audio and video playback, and downloads;
 - voice: joining and leaving channels (including password-protected ones), sending and hearing
   audio, mute, deafen and AFK, speaking indicators, and recovery after the connection drops;
+- screen sharing with a local preview, selectable quality and system audio, plus an in-channel
+  viewer that can watch multiple shares at once;
 - Audio settings: microphone and playback devices, input and output levels, a microphone
   preview with a level meter, the input modes (automatic voice activation, open microphone,
   voice activity with a threshold, push-to-talk and toggle-to-talk), the noise gate, and the
@@ -26,16 +32,21 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 - the talk shortcut (Shortcuts page). GPUI has no global hotkeys, so it works only while the
   Korero.chat window is focused, and push-to-talk releases when the window loses focus;
 - per-person volume (right-click a member in your voice channel), saved per server;
+- Notifications settings with spoken or tone presets, per-event sounds, a volume control, custom
+  phrases and cues, MP3 files, and background system alerts for pokes, mentions and direct messages;
 - Account settings: display name and signed-in sessions, with revoke;
+- Channel creation, editing, deletion and per-role permissions.
+- Server preferences, banners, users and roles, metrics, the audit log, invitations, and custom
+  emojis and stickers.
 - select all, copy and cut in text fields;
 - automatic reconnection that restores your channel and presence.
 
-**Not implemented yet in live mode:** text chat, direct messages, hosted accounts and device
-linking, administration, screen sharing, the voice control shortcuts (mute, deafen, AFK, leave)
+**Not implemented yet in live mode:** direct messages, hosted accounts and device
+linking, the voice control shortcuts (mute, deafen, AFK, leave)
 and whisper shortcut, game audio, the Identity page (still sample data) and the other settings
 pages' effects. These show a notice or keep their static UI.
 
-`cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no network.
+`cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no server connection.
 Open a page or dialog directly with `--view` (implies demo mode):
 
 ```sh
@@ -55,6 +66,73 @@ owner-only `secrets.json` in the profile directory and the identity dialog says 
 for testing voice without audio hardware. The tone is steady, so noise suppression removes most
 of it. Turn noise suppression off to see the speaking indicator on other clients.
 
+### Notification audio and speech
+
+The first build downloads the matching Sherpa-ONNX shared libraries. Set `SHERPA_ONNX_LIB_DIR`
+to use an existing installation, or `SHERPA_ONNX_ARCHIVE_DIR` to use a downloaded release archive.
+Notification audio also works in builds without the `voice` feature.
+
+Spoken events can play the frontend’s recorded phrases immediately. Enabling text-to-speech in
+Speech settings downloads the 126 MiB Kokoro model into `speech-models` in the Korero configuration
+directory. Sherpa-ONNX then generates announcements on-device using the chosen voice and speed.
+FunDSP plays the built-in tones and custom cue JSON using bell, pluck, pad and knock instruments.
+Builds without screen sharing can still preview the viewer cues in Settings.
+
+### Chat attachment playback
+
+The default `video` Cargo feature uses GStreamer. File playback begins when you open an audio
+or video attachment. Korero downloads the file through the signed-in server connection, then
+plays it in its own viewer. Available formats depend on installed GStreamer plug-ins.
+
+On Fedora, install the development libraries and plug-ins for formats such as MP4 and WebM:
+
+```sh
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \\
+  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugin-libav
+```
+
+`cargo run --no-default-features --features video` enables chat playback without voice or screen sharing.
+`cargo run --no-default-features` still supports chat, file downloads and image previews.
+See [the playback research](docs/video-playback.md) for architecture and SDKs for other platforms.
+
+### Screen sharing
+
+Join a voice channel and select **Screenshare**, then **Choose source**. Preview the selected
+display or window, set the resolution, frame rate and bitrate, and select **Start sharing**.
+System audio is opt-in, with its own bitrate and volume. **Screen shares** shows the current
+channel’s streams and provides Watch, mute, fullscreen and stop controls. Capture choices are
+saved on the device.
+
+The default `screen-share` feature uses GStreamer 1.22 or later. The client reuses Korero’s signed-in
+signaling session and sends media through the existing mediasoup server over DTLS-SRTP.
+It tries available hardware encoders for the selected codec, then software encoding. The
+**Screen sharing** settings page controls codec preference and background previews.
+
+| Platform | Capture and audio |
+| --- | --- |
+| Wayland | PipeWire and the desktop’s XDG ScreenCast portal. Install the portal backend for your compositor. |
+| X11 | X11 displays and windows via `ximagesrc`. |
+| Windows | DXGI display capture and Windows Graphics Capture for windows. System audio uses WASAPI process loopback and requires Windows build 20348 or later. |
+| macOS | ScreenCaptureKit on macOS 12.3 or later. System audio requires macOS 13 or later. Enable Screen Recording when macOS prompts. |
+
+Linux system audio uses the default output’s PulseAudio-compatible monitor and includes Korero’s
+playback. Windows and macOS exclude Korero’s own audio. On Fedora, install the SDK and plugins:
+
+```sh
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-bad-free-devel gstreamer1-plugins-good \
+  libnice-gstreamer1 pipewire-gstreamer libX11-devel
+```
+
+An H.264 encoder and decoder such as OpenH264 or a supported hardware plugin add H.264 support.
+Windows and macOS use the [official GStreamer runtime and development SDK](https://gstreamer.freedesktop.org/download/).
+Build with `--no-default-features --features screen-share` to enable screen sharing by itself.
+
+The pipelines and platform adapters live in [`korero-screen`](crates/korero-screen).
+GPUI uploads decoded frames through its GPU image renderer. On macOS, the local preview can pass
+ScreenCaptureKit’s IOSurface directly to GPUI. Incoming frames use a bounded BGRA upload because
+the pinned GPUI release exposes native texture import through CoreVideo surfaces only.
+
 ### Building with voice
 
 Voice is the `voice` cargo feature, which is on by default. It links a prebuilt libwebrtc that
@@ -69,8 +147,7 @@ scripts/fetch-media-deps.sh       # pinned downloads into third_party/media (abo
 
 The script supports Linux x64 and has pinned macOS builds that haven't been tested yet.
 `KORERO_MEDIA_DEPS` points the build at the dependencies somewhere else. To build without voice:
-`cargo build --no-default-features`. Joining a channel still takes the seat, but no audio is
-sent or played.
+`cargo build --no-default-features`. The client can still join channels and play notification sounds.
 
 ### Tests
 
@@ -78,16 +155,19 @@ sent or played.
 cargo test --workspace
 # Against a real backend; needs `bun` and the repository's backend dependencies installed:
 cargo test -p korero-client --test backend -- --ignored --test-threads 3
+cargo test -p korero-client --test chat_backend -- --ignored
 cargo test -p korero-media --test backend -- --ignored   # tone end to end through the server
 cargo test -p korero-voice --test backend -- --ignored   # two voice managers: mute, deafen, restart
 cargo run -p korero-media --example devices              # list the platform's audio devices
+# Uses a private X11 display to test H.264 and VP8 through mediasoup.
+xvfb-run -a env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE cargo test -p korero-screen --test backend -- --ignored
 ```
 
 ### Linux build dependencies (Fedora)
 
 ```sh
 sudo dnf install libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxcb-devel \
-  fontconfig-devel vulkan-loader-devel openssl-devel
+  fontconfig-devel vulkan-loader-devel openssl-devel alsa-lib-devel
 ```
 
 If `libxkbcommon-x11-devel` is missing, `build.rs` links against the runtime library
@@ -104,13 +184,15 @@ The UI uses Inter when it’s installed and otherwise falls back to a system san
 | `routes/+layout.svelte` (shell, pane dividers) | `src/app.rs` |
 | `ServerRail.svelte`, `ContactsPane.svelte` | `src/workspace/rail.rs` |
 | `ChannelPane.svelte`, `ChannelMember.svelte`, `VoiceToolbar.svelte` | `src/workspace/channels.rs` |
-| `ChatView.svelte`, `ChatMessage.svelte`, `ChatComposer.svelte`, `ContactConversation.svelte` | `src/workspace/chat.rs` |
-| `ServerAdministration.svelte` (all 7 tabs), `ChannelForm.svelte` | `src/workspace/admin.rs` |
+| `ChatView.svelte`, `ChatMessage.svelte`, `ChatComposer.svelte`, attachment viewer | `src/workspace/chat/`, `src/state/chat/` |
+| `CapturePicker.svelte`, `ScreenSharing.svelte`, `ScreenShareViewer.svelte` | `src/screen/` |
+| `ServerAdministration.svelte` (all 7 tabs) | `src/workspace/server_settings/` |
+| `ChannelForm.svelte`, `ChannelPermissions.svelte` | `src/workspace/channel_settings.rs` |
 | `routes/settings/*` (all 10 pages and the nav) | `src/settings.rs` |
 | `Modal.svelte`, `ConnectServerModal`, `AccountSetup`, password, delete, AFK and safety-code dialogs | `src/modals.rs` |
 
-Not recreated: activities and games, screen-share and camera viewers, the whiteboard, emoji and
-sticker pickers, context menus, tooltips, popovers (search and pins), and the mobile layout.
+Not recreated: activities and games, camera viewers, the whiteboard, the
+rich-text composer, emoji and sticker pickers, embedded web link previews, and the mobile layout.
 
 ## Known differences
 
@@ -119,14 +201,6 @@ sticker pickers, context menus, tooltips, popovers (search and pins), and the mo
   emoji used in `data.rs` have SVGs. To add one, export its glyph as `assets/emoji/<hex codepoint>.svg`.
 - GPUI borders share one colour, so the "inset 3px primary" accents on selected rows and the red
   left edge of `.form-error` are drawn as separate bars.
-- Only the dialogs that live mode needs have working text inputs (typing, backspace, paste).
-  The rest are static boxes.
+- The server settings message of the day is edited as plain text.
 - Icons in `assets/icons/` are Lucide SVGs, generated from `@lucide/svelte` in the frontend's
   `node_modules`.
-
-## Vendored `xattr`
-
-gpui 0.2.2 depends on `xattr` 0.2.3 (through `zed-async-tar`). That version doesn't compile
-against current `libc`, which dropped `ENOATTR` on Linux. `vendor/xattr` is a copy with one line
-changed to use `ENODATA`, which has the same value. `Cargo.toml` patches it in. Remove the patch
-once gpui stops depending on this version.

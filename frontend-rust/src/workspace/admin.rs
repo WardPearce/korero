@@ -7,7 +7,7 @@ use crate::data::{ACCOUNTS, ROLES};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
 
-const ADMIN_TABS: &[(AdminTab, &str)] = &[
+pub(super) const ADMIN_TABS: &[(AdminTab, &str)] = &[
     (AdminTab::Overview, "Overview"),
     (AdminTab::Users, "Users"),
     (AdminTab::Roles, "Roles"),
@@ -18,7 +18,7 @@ const ADMIN_TABS: &[(AdminTab, &str)] = &[
 ];
 
 /// `.admin-panel`: a bordered section with a heading and hint.
-fn panel(title: &str, hint: &str) -> Div {
+pub(super) fn panel(title: &str, hint: &str) -> Div {
     ui::card()
         .gap(px(12.))
         .child(
@@ -31,7 +31,7 @@ fn panel(title: &str, hint: &str) -> Div {
         )
 }
 
-fn scroll_workspace(id: &'static str) -> gpui::Stateful<Div> {
+pub(super) fn scroll_workspace(id: &'static str) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -44,7 +44,7 @@ fn scroll_workspace(id: &'static str) -> gpui::Stateful<Div> {
 }
 
 impl KoreroApp {
-    pub fn server_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn demo_server_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let header = ui::workspace_header()
             .child(ui::heading_icon("settings-2"))
             .child(ui::header_title(Some(&self.server_name()), "Server settings"))
@@ -190,7 +190,7 @@ impl KoreroApp {
             )
     }
 
-    pub fn channel_settings(&mut self, id: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn demo_channel_settings(&mut self, id: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.channel(id).clone();
         let parent = channel.parent.map(|p| self.channel(p).name.clone()).unwrap_or("Top level".into());
 

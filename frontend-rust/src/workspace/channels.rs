@@ -3,6 +3,7 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, SharedString};
 
 use crate::app::{KoreroApp, Modal, RoomView, CHANNEL_WIDTH};
+use crate::components::{ContextMenu, Menu, MenuItem};
 use crate::data::Member;
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
@@ -23,6 +24,7 @@ impl KoreroApp {
         };
 
         let top = div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -31,8 +33,14 @@ impl KoreroApp {
             .p(ui_gap())
             .border_b_1()
             .border_color(border())
+            .overflow_hidden()
+            .when_some(snapshot.and_then(|snapshot| snapshot.banner_image_url.clone()), |top, url| {
+                top.child(super::artwork::artwork(url).absolute().inset_0().size_full())
+                    .child(div().absolute().inset_0().bg(muted().opacity(0.72)))
+            })
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .truncate()
@@ -40,13 +48,14 @@ impl KoreroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.server_name()),
             )
-            .child(
+            .when(self.can_administer_server(self.focused_server), |top| top.child(
                 ui::button("server-settings", Variant::Outline, Size::Icon)
+                    .relative()
                     .border_color(border())
                     .bg(theme::card())
                     .child(ui::icon("settings-2", 18., muted_foreground()))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::ServerSettings, cx))),
-            );
+                    .on_click(cx.listener(|this, _, _, cx| this.open_server_settings(cx))),
+            ));
 
         let counts = div()
             .flex()
@@ -116,12 +125,13 @@ impl KoreroApp {
             .py(px(8.))
             .border_t_1()
             .border_color(border())
-            .child(
+            .when(self.can_create_channel(), |footer| footer.child(
                 ui::button_with("new-channel", Variant::Outline, Some("plus"), "Channel")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::CreateChannel, cx))),
-            )
-            .child(ui::button_with("activities", Variant::Outline, Some("gamepad-2"), "Activities"))
-            .child(ui::button_with("share-screen", Variant::Outline, Some("monitor-up"), "Share screen"));
+                    .on_click(cx.listener(|this, _, _, cx| this.open_create_channel(cx))),
+            ))
+            .child(ui::button_with("activities", Variant::Outline, Some("gamepad-2"), "Activities"));
+        #[cfg(feature = "screen-share")]
+        let footer = footer.child(self.screen_share_button(cx));
 
         div()
             .flex()
@@ -164,7 +174,7 @@ impl KoreroApp {
             .hover(|s| s.bg(control_hover()).border_color(theme::mix(border(), 0.45, primary())))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.selected_channel = id;
-                this.room_view = RoomView::Chat;
+                this.show_room(RoomView::Chat, cx);
                 // Double-click joins voice, like the Svelte tree.
                 if event.click_count() >= 2 && this.voice_channel != Some(id) {
                     this.join_voice(id, None, cx);
@@ -232,7 +242,15 @@ impl KoreroApp {
 
         row = row.child(expander).child(target);
 
-        let mut item = div().flex().flex_col().pt(px(10.)).child(row);
+        let mut menu = Menu::new();
+        if self.can_edit_channel(id) {
+            menu = menu.item(MenuItem::new("Edit channel", cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))).icon("pencil"));
+        }
+        if self.can_delete_channel(id) {
+            menu = menu.item(MenuItem::new("Delete channel", cx.listener(move |this, _, _, cx| this.open_delete_channel(id, cx))).icon("trash-2").destructive());
+        }
+        let menu_id = channel.remote_id.as_ref().map_or_else(|| format!("channel-actions-{id}"), |id| format!("channel-actions-{id}"));
+        let mut item = div().flex().flex_col().pt(px(10.)).child(ContextMenu::new(menu_id).child(row).menu(menu));
 
         if !collapsed && !channel.members.is_empty() {
             item = item.child(

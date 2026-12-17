@@ -179,7 +179,7 @@ impl KoreroApp {
             cx.listener(move |this, _, window, cx| {
                 this.active_field = Some(field);
                 this.selected_all = None;
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -192,11 +192,11 @@ impl KoreroApp {
         let (value, shown) = self.slider_value(kind);
         let id = SharedString::from(format!("{kind:?}-slider"));
         let bounds = self.slider_bounds(kind);
+        let enabled = kind != SliderKind::SpeechSpeed || self.notifications.preferences.speech.enabled;
         let track = div()
             .id(id)
             .relative()
             .w_full()
-            .cursor_pointer()
             .child(if kind == SliderKind::ActivityThreshold {
                 // The live level is 0..1 on the same scale as the threshold percentage.
                 let level = self.audio_ui.preview.as_ref().map(|p| p.state.level);
@@ -205,13 +205,13 @@ impl KoreroApp {
                 ui::slider((value - min) / (max - min))
             })
             .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.dragging = Some(kind);
-                    this.drag_slider(kind, event.position.x, cx);
-                }),
-            );
+            .when(enabled, |track| track.cursor_pointer().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.dragging = Some(kind);
+                        this.drag_slider(kind, event.position.x, cx);
+                    }),
+            ));
         div()
             .flex()
             .flex_col()
@@ -266,7 +266,7 @@ impl KoreroApp {
         }
         cards.push(self.built_in_gallery(cx).into_any_element());
 
-        crate::settings::settings_pane("palette", "Appearance", Some(actions), cards)
+        crate::components::Page::new("palette", "Appearance").id("appearance-content").action(actions).children(cards)
     }
 
     fn current_theme_card(&mut self, cx: &mut Context<Self>) -> Div {
@@ -390,7 +390,7 @@ impl KoreroApp {
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
                                     this.active_field = Some(field);
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                     cx.stop_propagation();
                                     cx.notify();
                                 }),

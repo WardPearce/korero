@@ -13,7 +13,7 @@ use crate::protocol::{Account, AccountSession, Capabilities, ConnectionTicket, C
 use crate::trust::{client_config, Trust};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
-/// Attachments travel as base64 JSON, up to 32 MiB decoded.
+/// Attachments travel as base64 JSON and may need longer than other requests.
 pub const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// HTTP access to one server. Cloning shares the connection pool.
@@ -55,6 +55,14 @@ impl ServerHttp {
 
     /// Sends a request to an `/api/v1/` path. `token` is an access token, never logged.
     pub async fn request<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&impl Serialize>, token: Option<&str>) -> Result<T> {
+        self.request_json(method, path, body, token, None).await
+    }
+
+    pub(crate) async fn get_bounded<T: DeserializeOwned>(&self, path: &str, token: &str, max_bytes: u64) -> Result<T> {
+        self.request_json(Method::GET, path, None::<&()>, Some(token), Some(max_bytes)).await
+    }
+
+    async fn request_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&impl Serialize>, token: Option<&str>, limit: Option<u64>) -> Result<T> {
         if !path.starts_with("/api/v1/") {
             return Err(Error::Protocol("Invalid API path for this server.".into()));
         }
@@ -68,9 +76,27 @@ impl ServerHttp {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await?;
+        let mut response = request.send().await?;
         let status = response.status();
-        let bytes = response.bytes().await?;
+        let bytes = if let Some(limit) = limit {
+            let too_large = || Error::Protocol("The attachment response exceeded its declared size.".into());
+            if response.content_length().is_some_and(|length| length > limit) {
+                return Err(too_large());
+            }
+            let mut data = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                if data.len() as u64 + chunk.len() as u64 > limit {
+                    return Err(too_large());
+                }
+                data.extend_from_slice(&chunk);
+            }
+            data.into()
+        } else {
+            response.bytes().await?
+        };
+        if limit.is_some() && status.is_success() && !bytes.is_empty() {
+            return serde_json::from_slice(&bytes).map_err(|e| Error::Protocol(format!("Unexpected response from {path}: {e}")));
+        }
         let value: Value = if bytes.is_empty() {
             Value::Null
         } else {
@@ -88,6 +114,14 @@ impl ServerHttp {
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize, token: Option<&str>) -> Result<T> {
         self.request(Method::POST, path, Some(body), token).await
+    }
+
+    pub async fn patch<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize, token: Option<&str>) -> Result<T> {
+        self.request(Method::PATCH, path, Some(body), token).await
+    }
+
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str, body: Option<&impl Serialize>, token: Option<&str>) -> Result<T> {
+        self.request(Method::DELETE, path, body, token).await
     }
 
     pub async fn server_info(&self) -> Result<ServerInfo> {
@@ -118,6 +152,30 @@ impl ServerHttp {
         self.request(Method::PATCH, "/api/v1/account", Some(&body), Some(token)).await
     }
 
+    /// Replaces the account's profile picture with a PNG (at most 192 pixels per side and
+    /// 192 KiB), or removes it with `None`. Returns the new picture revision.
+    pub async fn update_picture(&self, token: &str, png: Option<&[u8]>) -> Result<Option<String>> {
+        use base64::Engine;
+        let data = png.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+        let body = serde_json::json!({ "data": data });
+        let reply: PictureReply = self.request(Method::PATCH, "/api/v1/account/picture", Some(&body), Some(token)).await?;
+        Ok(reply.avatar_id)
+    }
+
+    /// An account's profile picture as PNG bytes, if it has one.
+    pub async fn picture(&self, token: &str, account_id: &str) -> Result<Option<Vec<u8>>> {
+        use base64::Engine;
+        let path = format!("/api/v1/account/picture/{}", url::form_urlencoded::byte_serialize(account_id.as_bytes()).collect::<String>());
+        let reply: PictureReply = self.get(&path, Some(token)).await?;
+        match reply.data {
+            Some(data) => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .map(Some)
+                .map_err(|_| Error::Protocol("The server sent an unreadable profile picture.".into())),
+            None => Ok(None),
+        }
+    }
+
     pub async fn sessions(&self, token: &str) -> Result<Vec<AccountSession>> {
         self.get("/api/v1/account/sessions", Some(token)).await
     }
@@ -133,4 +191,13 @@ impl ServerHttp {
         let response = self.client.get(format!("{}/ready", self.origin)).send().await?;
         Ok(response.status() == StatusCode::OK)
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PictureReply {
+    #[serde(default)]
+    avatar_id: Option<String>,
+    #[serde(default)]
+    data: Option<String>,
 }

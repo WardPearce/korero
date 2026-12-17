@@ -23,17 +23,8 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// An emoji, drawn from `assets/emoji/<codepoint>.svg` (glyphs taken from Noto Emoji).
-///
-/// GPUI 0.2.2 on Linux sends emoji to the colour emoji font, and the COLRv1 version Fedora ships
-/// renders blank, so emoji text can't be relied on. Only the emoji in `data.rs` have SVGs.
-pub fn emoji(text: &str, size: f32) -> Svg {
-    let codepoint = text.chars().next().map(|c| c as u32).unwrap_or(0);
-    svg()
-        .path(SharedString::from(format!("emoji/{codepoint:x}.svg")))
-        .size(px(size))
-        .flex_none()
-        .text_color(foreground())
+pub fn emoji(text: &str, size: f32) -> gpui::AnyElement {
+    crate::emoji::image(text, size)
 }
 
 /// The Kōrero wordmark: a monochrome wordmark with the primary-coloured macron on top.

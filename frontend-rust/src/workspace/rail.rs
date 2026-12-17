@@ -2,59 +2,102 @@
 
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
-use crate::app::{KoreroApp, Route, RoomView, SettingsPage, RAIL_WIDTH};
+use crate::app::{KoreroApp, Modal, Route, RoomView, RAIL_WIDTH};
+use crate::components::{icon, logo, Avatar, Button, ContextMenu, CountBadge, Menu, MenuItem, SectionLabel, StatusDot};
 use crate::data::CONTACTS;
 use crate::theme::{self, *};
-use crate::ui::{self, Variant};
 
 impl KoreroApp {
+    /// `ServerContextMenu`: connection info, server settings, auto-connect and removal.
+    fn server_menu(&self, index: usize, connected: bool, cx: &mut Context<Self>) -> Menu {
+        let live = self.live.as_ref();
+        let auto_connect = live.and_then(|live| live.servers.get(index)).map(|server| server.saved.auto_connect);
+        let admin = self.can_administer_server(index);
+        Menu::new()
+            .when(live.is_some(), |menu| {
+                menu.item(MenuItem::new("Connection info", cx.listener(move |this, _, _, cx| this.open_modal(Modal::ConnectionInfo(index), cx))).icon("cable"))
+            })
+            .when(admin && connected, |menu| {
+                menu.item(
+                    MenuItem::new(
+                        "Server settings",
+                        cx.listener(move |this, _, _, cx| {
+                            if this.live.is_some() && this.focused_server != index {
+                                this.focus_server(index, cx);
+                            }
+                            this.focused_server = index;
+                            this.open_server_settings(cx);
+                        }),
+                    )
+                    .icon("settings"),
+                )
+            })
+            .when_some(auto_connect, |menu, enabled| {
+                menu.item(
+                    MenuItem::new(
+                        if enabled { "Disable auto-connect" } else { "Enable auto-connect" },
+                        cx.listener(move |this, _, _, cx| this.set_auto_connect(index, !enabled, cx)),
+                    )
+                    .icon("power"),
+                )
+            })
+            .when(connected, |menu| {
+                menu.item(MenuItem::new("Disconnect", cx.listener(move |this, _, _, cx| this.disconnect_server(index, cx))).icon("arrow-down-left"))
+            })
+            .separator()
+            .when(live.is_some(), |menu| {
+                menu.item(MenuItem::new("Remove server", cx.listener(move |this, _, _, cx| this.open_modal(Modal::RemoveServer(index), cx))).icon("trash-2").destructive())
+            })
+    }
+
     pub fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.server_rows();
-        let servers = rows.into_iter().enumerate().map(|(index, server)| {
-            let focused = index == self.focused_server;
-            let body = div()
-                .id(("rail-server", index))
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(px(8.))
-                .min_h(px(44.))
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(radius_md())
-                .text_size(text_small())
-                .cursor_pointer()
-                .hover(|s| s.bg(control_hover()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.live.is_some() {
-                        this.focus_server(index, cx);
-                    } else {
-                        this.focused_server = index;
-                        this.show_room(RoomView::Chat, cx);
-                    }
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().truncate().font_weight(FontWeight::BOLD).child(server.name.clone()))
-                        .when_some(server.subtitle, |this, sub| {
-                            this.child(div().truncate().text_size(text_caption()).text_color(muted_foreground()).child(sub))
-                        }),
-                );
+        let servers: Vec<_> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, server)| {
+                let focused = index == self.focused_server;
+                let body = div()
+                    .id(("rail-server", index))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(space::MD)
+                    .min_h(sizes::ROW_HEIGHT)
+                    .px(space::MD)
+                    .py(space::SM)
+                    .rounded(radius_md())
+                    .text_size(text_small())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(control_hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.live.is_some() {
+                            this.focus_server(index, cx);
+                        } else {
+                            this.focused_server = index;
+                            this.show_room(RoomView::Chat, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(FontWeight::BOLD).child(server.name.clone()))
+                            .when_some(server.subtitle, |this, sub| this.child(div().truncate().text_size(text_caption()).text_color(muted_foreground()).child(sub))),
+                    );
 
-            if server.connected {
-                // `.active-server`: the server button plus a disconnect button.
-                div()
+                let row = ContextMenu::new(("rail-server-menu", index))
+                    .menu(self.server_menu(index, server.connected, cx))
                     .flex()
                     .rounded(radius_md())
                     .border_1()
-                    .border_color(if focused { foreground() } else { input() })
                     .bg(field())
-                    .child(body)
-                    .child(
+                    .child(body);
+                if server.connected {
+                    // `.active-server`: the server button plus a disconnect button.
+                    row.border_color(if focused { foreground() } else { input() }).child(
                         div()
                             .id(("rail-disconnect", index))
                             .flex()
@@ -68,18 +111,13 @@ impl KoreroApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(control_hover()))
                             .on_click(cx.listener(move |this, _, _, cx| this.disconnect_server(index, cx)))
-                            .child(ui::icon("x", 16., foreground())),
+                            .child(icon("x", 16., foreground())),
                     )
-            } else {
-                div()
-                    .flex()
-                    .rounded(radius_md())
-                    .border_1()
-                    .border_color(border())
-                    .bg(field())
-                    .child(body)
-            }
-        });
+                } else {
+                    row.border_color(border())
+                }
+            })
+            .collect();
 
         let top = div()
             .id("rail-top")
@@ -88,95 +126,103 @@ impl KoreroApp {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(12.))
-            .py(px(16.))
-            .child(div().mb(px(20.)).py(px(2.)).child(ui::logo(112.)))
+            .px(space::LG)
+            .py(space::XL)
+            .child(div().mb(space::XXL).py(space::XXS).child(logo(112.)))
             .child(
-                ui::button("rail-connect", Variant::Outline, ui::Size::Default)
+                Button::new("rail-connect")
+                    .icon("plus")
+                    .label("Connect to server")
                     .w_full()
                     .justify_start()
-                    .px(px(8.))
-                    .child(ui::icon("plus", 18., foreground()))
-                    .child("Connect to server")
+                    .px(space::MD)
                     .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .mt(px(20.))
-                    .child(ui::section_label("Servers"))
-                    .children(servers),
-            )
+            .child(div().flex().flex_col().gap(space::XS).mt(space::XXL).child(SectionLabel::new("Servers")).children(servers))
             .child(self.render_contacts(cx));
 
-        let settings_active = matches!(self.route, Route::Settings(_));
+        div().flex().flex_col().flex_none().w(px(RAIL_WIDTH)).h_full().bg(muted()).child(top).child(self.account_button(cx))
+    }
+
+    /// The account footer: one button with your avatar, name and connection state that opens
+    /// settings at the page you last used this run (General at first), or closes them.
+    fn account_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let account = self.account_name();
         let online = self.account_online();
-        let bottom = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(border())
-            .text_size(text_small())
-            .child(
-                div()
-                    .id("account-profile")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(8.))
-                    .p(px(2.))
-                    .rounded(radius_md())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(control_hover()))
-                    .on_click(cx.listener(|this, _, _, cx| this.go(Route::Settings(SettingsPage::Account), cx)))
-                    .child(ui::avatar(&account, 32., false, false))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(div().truncate().font_weight(FontWeight::BOLD).child(account.clone()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .text_size(text_caption())
-                                    .text_color(muted_foreground())
-                                    .child(ui::status_dot(online))
-                                    .child(if online { "Online" } else { "Offline" }),
-                            ),
-                    ),
-            )
-            .child(
-                ui::icon_button_pressed("rail-settings", "settings-2", settings_active)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let route = if matches!(this.route, Route::Settings(_)) {
-                            Route::Workspace
-                        } else {
-                            Route::Settings(SettingsPage::Account)
-                        };
-                        this.go(route, cx)
-                    })),
-            );
+        let in_settings = matches!(self.route, Route::Settings(_));
+        div().flex_none().p(space::MD).border_t_1().border_color(border()).child(
+            div()
+                .id("account-button")
+                .flex()
+                .items_center()
+                .gap(space::MD)
+                .w_full()
+                .p(space::SM)
+                .rounded(radius_lg())
+                .border_1()
+                .border_color(if in_settings { primary() } else { gpui::transparent_black() })
+                .when(in_settings, |this| this.bg(control_selected()))
+                .text_size(text_small())
+                .cursor_pointer()
+                .hover(|s| s.bg(control_hover()).border_color(border()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let route = if matches!(this.route, Route::Settings(_)) { Route::Workspace } else { Route::Settings(this.last_settings) };
+                    this.go(route, cx)
+                }))
+                .child(Avatar::new(account.clone()).size(32.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_weight(FontWeight::BOLD).child(account))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_size(text_caption())
+                                .text_color(muted_foreground())
+                                .child(StatusDot::new(online))
+                                .child(if online { "Online" } else { "Offline" }),
+                        ),
+                )
+                .child(icon("sliders-horizontal", 18., muted_foreground())),
+        )
+    }
 
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(RAIL_WIDTH))
-            .h_full()
-            .bg(muted())
-            .child(top)
-            .child(bottom)
+    /// `ContactActions`: direct message, close and block.
+    fn contact_menu(&self, index: usize, blocked: bool, cx: &mut Context<Self>) -> Menu {
+        Menu::new()
+            .item(MenuItem::new("Direct message", cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx))).icon("message-circle"))
+            .item(
+                MenuItem::new(
+                    "Close",
+                    cx.listener(move |this, _, _, cx| {
+                        this.closed_contacts.insert(index);
+                        if this.room_view == RoomView::Contact(index) {
+                            this.show_room(RoomView::Chat, cx);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .icon("x"),
+            )
+            .separator()
+            .item({
+                let item = MenuItem::new(
+                    if blocked { "Unblock" } else { "Block" },
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.toggled_blocks.remove(&index) {
+                            this.toggled_blocks.insert(index);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .icon("ban");
+                if blocked { item } else { item.destructive() }
+            })
     }
 
     fn render_contacts(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -185,10 +231,10 @@ impl KoreroApp {
             .id("contacts-summary")
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(space::MD)
             .min_h(px(40.))
-            .px(px(10.))
-            .py(px(8.))
+            .px(space::CONTROL_X)
+            .py(space::MD)
             .rounded(radius_md())
             .text_size(text_small())
             .font_weight(FontWeight::SEMIBOLD)
@@ -198,9 +244,9 @@ impl KoreroApp {
                 this.contacts_open = !this.contacts_open;
                 cx.notify();
             }))
-            .child(ui::icon("user-round", 16., muted_foreground()))
+            .child(icon("user-round", 16., muted_foreground()))
             .child(div().flex_1().truncate().child("Contacts"))
-            .child(ui::icon(if open { "chevron-down" } else { "chevron-right" }, 14., muted_foreground()));
+            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., muted_foreground()));
 
         let selected = match self.room_view {
             RoomView::Contact(index) if self.route == Route::Workspace => Some(index),
@@ -209,49 +255,35 @@ impl KoreroApp {
         // Direct messages aren't implemented natively yet, so live mode lists no sample contacts.
         let contacts: &[_] = if self.live.is_some() { &[] } else { CONTACTS };
         let live = self.live.is_some();
-        let rows = contacts.iter().enumerate().map(|(index, contact)| {
-            let current = selected == Some(index);
-            div()
-                .id(("contact", index))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .min_h(px(36.))
-                .p(px(6.))
-                .rounded(radius_sm())
-                .text_size(text_small())
-                .cursor_pointer()
-                .when(current, |this| this.bg(theme::mix(primary(), 0.14, background())))
-                .hover(|s| s.bg(control_hover()))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx)))
-                .child(
-                    div()
-                        .flex_none()
-                        .mx(px(4.))
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(if contact.online { success() } else { muted_foreground() }),
-                )
-                .child(div().flex_1().min_w_0().truncate().child(contact.name))
-                .when(contact.blocked, |this| this.child(ui::icon("ban", 13., muted_foreground())))
-                .when(contact.unread > 0, |this| {
-                    this.child(
-                        div()
-                            .flex_none()
-                            .min_w(px(18.))
-                            .px(px(4.))
-                            .rounded_full()
-                            .bg(primary())
-                            .text_color(primary_foreground())
-                            .text_size(text_caption())
-                            .text_center()
-                            .child(contact.unread.to_string()),
-                    )
-                })
-        });
+        let rows: Vec<_> = contacts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.closed_contacts.contains(index))
+            .map(|(index, contact)| {
+                let current = selected == Some(index);
+                let blocked = contact.blocked != self.toggled_blocks.contains(&index);
+                ContextMenu::new(("contact", index))
+                    .menu(self.contact_menu(index, blocked, cx))
+                    .flex()
+                    .items_center()
+                    .gap(space::MD)
+                    .min_h(px(36.))
+                    .p(space::SM)
+                    .rounded(radius_sm())
+                    .text_size(text_small())
+                    .cursor_pointer()
+                    .when(current, |this| this.bg(theme::mix(primary(), 0.14, background())))
+                    .hover(|s| s.bg(control_hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx)))
+                    .child(div().mx(space::XS).child(StatusDot::new(contact.online).size(8.)))
+                    .child(div().flex_1().min_w_0().truncate().child(contact.name))
+                    .when(blocked, |this| this.child(icon("ban", 13., muted_foreground())))
+                    .when(contact.unread > 0, |this| this.child(CountBadge(contact.unread as usize)))
+            })
+            .collect();
 
         div()
-            .mt(px(16.))
+            .mt(space::XL)
             .rounded(radius_md())
             .border_1()
             .border_color(border())
@@ -259,15 +291,15 @@ impl KoreroApp {
             .child(summary)
             .when(open, |this| {
                 this.child(
-                    div().p(px(6.)).border_t_1().border_color(border()).child(
+                    div().p(space::SM).border_t_1().border_color(border()).child(
                         div()
                             .id("contact-search")
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(space::MD)
                             .min_h(px(32.))
-                            .px(px(8.))
-                            .py(px(4.))
+                            .px(space::MD)
+                            .py(space::XS)
                             .rounded(radius_sm())
                             .border_1()
                             .border_color(input())
@@ -276,28 +308,14 @@ impl KoreroApp {
                             .text_size(text_small())
                             .cursor_text()
                             .hover(|s| s.bg(control_hover()))
-                            .child(ui::icon("search", 14., muted_foreground()))
+                            .child(icon("search", 14., muted_foreground()))
                             .child("Search DMs"),
                     ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .p(px(4.))
-                        .border_t_1()
-                        .border_color(border())
-                        .children(rows)
-                        .when(live, |this| {
-                            this.child(
-                                div()
-                                    .p(px(6.))
-                                    .text_size(text_small())
-                                    .text_color(muted_foreground())
-                                    .child("Direct messages aren’t available in the native client yet."),
-                            )
-                        }),
+                    div().flex().flex_col().gap(space::XXS).p(space::XS).border_t_1().border_color(border()).children(rows).when(live, |this| {
+                        this.child(div().p(space::SM).text_size(text_small()).text_color(muted_foreground()).child("Direct messages aren’t available in the native client yet."))
+                    }),
                 )
             })
     }

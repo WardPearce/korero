@@ -27,6 +27,12 @@ pub struct AccountPage {
     pub revoking: bool,
     pub revoke_error: Option<String>,
     pub revoked: bool,
+    /// The profile picture shown, and the revision it was loaded for (`None` for no picture).
+    pub picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    pub picture_loaded: Option<Option<String>>,
+    pub picture_busy: bool,
+    pub picture_status: Option<String>,
+    pub picture_error: Option<String>,
 }
 
 /// `dateStyle: "medium", timeStyle: "medium"` in the local time zone.
@@ -58,11 +64,108 @@ impl KoreroApp {
             self.form.insert(TextField::ProfileName, name);
             if key.is_some() {
                 self.load_sessions(cx);
+                self.load_picture(cx);
             }
         } else if page.shown_name != name && !editing {
             page.shown_name = name.clone();
             self.form.insert(TextField::ProfileName, name);
         }
+        // A new picture revision, from here or another device.
+        let avatar = self.focused_snapshot().map(|s| s.account.avatar_id.clone());
+        let page = &self.live.as_ref().unwrap().account;
+        if page.key.is_some() && !page.picture_busy && avatar.is_some() && page.picture_loaded != avatar {
+            self.load_picture(cx);
+        }
+    }
+
+    /// Fetches the account's profile picture on the focused server.
+    pub fn load_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.focused_snapshot() else { return };
+        let revision = snapshot.account.avatar_id.clone();
+        let account = snapshot.account.id.clone();
+        let Some(session) = self.focused_live().and_then(|s| s.session.clone()) else { return };
+        let Some(page) = self.account_page_mut() else { return };
+        page.picture_loaded = Some(revision.clone());
+        if revision.is_none() {
+            page.picture = None;
+            return;
+        }
+        let key = page.key.clone();
+        cx.spawn(async move |this, cx| {
+            let result = run(async move {
+                let token = session.tokens().access_token().await?;
+                session.http().picture(&token, &account).await
+            })
+            .await;
+            let image = result.ok().flatten().and_then(|png| crate::state::picture::decode(&png).ok());
+            let _ = this.update(cx, |app, cx| {
+                let Some(page) = app.account_page_mut().filter(|page| page.key == key) else { return };
+                page.picture = image;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Replace": picks an image, crops it to a centred square, scales it to the server's limit
+    /// and uploads it as PNG.
+    pub fn replace_picture(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose picture".into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |app, cx| {
+                let prepared = crate::state::picture::prepare(&path);
+                match prepared {
+                    Ok(png) => app.upload_picture(Some(png), cx),
+                    Err(error) => {
+                        if let Some(page) = app.account_page_mut() {
+                            page.picture_error = Some(error);
+                            page.picture_status = None;
+                        }
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Uploads a prepared PNG, or removes the picture with `None`.
+    pub fn upload_picture(&mut self, png: Option<Vec<u8>>, cx: &mut Context<Self>) {
+        let Some(session) = self.focused_live().and_then(|s| s.session.clone()) else { return };
+        let Some(page) = self.account_page_mut() else { return };
+        if page.picture_busy {
+            return;
+        }
+        page.picture_busy = true;
+        page.picture_status = None;
+        page.picture_error = None;
+        let key = page.key.clone();
+        let removing = png.is_none();
+        let preview = png.as_deref().and_then(|png| crate::state::picture::decode(png).ok());
+        cx.spawn(async move |this, cx| {
+            let result = run(async move {
+                let token = session.tokens().access_token().await?;
+                session.http().update_picture(&token, png.as_deref()).await
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                let Some(page) = app.account_page_mut().filter(|page| page.key == key) else { return };
+                page.picture_busy = false;
+                match result {
+                    Ok(revision) => {
+                        page.picture = preview;
+                        page.picture_loaded = Some(revision);
+                        page.picture_status = Some(if removing { "Profile picture removed." } else { "Profile picture updated." }.into());
+                    }
+                    Err(error) => page.picture_error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Lists the account's sessions on the focused server, current first, then most recent.

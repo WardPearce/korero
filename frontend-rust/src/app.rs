@@ -16,8 +16,10 @@ use gpui::{
 
 use crate::appearance::Appearance;
 use crate::data::{self, Channel, Message};
+use crate::state::notifications::{preferences::{Sound, MAX_SPEED, MAX_SPOKEN_PHRASE, MAX_VOLUME, MIN_SPEED}, tone::MAX_CUE_LENGTH, Notifications};
 use crate::theme::{self, *};
 use crate::ui;
+use crate::workspace::{ChannelEditor, ChannelField, ServerEditor, ServerField, SettingsAction};
 
 pub const RAIL_WIDTH: f32 = 230.;
 pub const CHANNEL_WIDTH: f32 = 366.;
@@ -34,9 +36,9 @@ pub enum SettingsPage {
     Appearance,
     Chat,
     Audio,
+    ScreenSharing,
     Shortcuts,
     Account,
-    Identity,
     Notifications,
     Speech,
     Update,
@@ -70,6 +72,8 @@ pub enum ChannelTab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     Connect,
+    #[cfg(feature = "screen-share")]
+    ScreenShare,
     CreateChannel,
     JoinPassword(usize),
     DeleteChannel(usize),
@@ -83,6 +87,14 @@ pub enum Modal {
     RevokeSession,
     /// Someone's playback volume (`MemberMenu`'s volume slider).
     MemberVolume,
+    /// Confirms signing out of this device.
+    SignOut,
+    /// Confirms removing a server from the list.
+    RemoveServer(usize),
+    /// A server's address, certificate and connection state.
+    ConnectionInfo(usize),
+    ChatMedia,
+    DeleteMessage,
 }
 
 /// Which built-in themes the gallery shows.
@@ -97,6 +109,8 @@ pub enum ThemeFilter {
 /// A text field that can take keyboard input.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TextField {
+    #[cfg(feature = "screen-share")]
+    ScreenBitrate,
     ThemeName,
     ThemeColor(usize),
     ServerAddress,
@@ -110,9 +124,18 @@ pub enum TextField {
     IdentityBackup,
     IdentityPassphrase,
     ChannelPassword,
+    Channel(ChannelField),
+    Server(ServerField),
     AfkMessage,
     /// The display name on the Account page.
     ProfileName,
+    /// The Account page's encrypted backup passphrase.
+    ExportPassphrase,
+    SoundPhrase(Sound),
+    SoundCue(Sound),
+    ChatSearch,
+    /// The emoji picker's filter.
+    EmojiSearch,
 }
 
 impl TextField {
@@ -123,7 +146,11 @@ impl TextField {
 
     /// Shown as dots.
     pub fn is_secret(self) -> bool {
-        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::AccountPassword | TextField::IdentityPassphrase | TextField::ChannelPassword)
+        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::AccountPassword | TextField::IdentityPassphrase | TextField::ChannelPassword | TextField::ExportPassphrase | TextField::Channel(ChannelField::Password))
+    }
+
+    fn multiline(self) -> bool {
+        matches!(self, Self::Channel(ChannelField::Description) | Self::Server(ServerField::Motd))
     }
 
     pub fn max_len(self) -> usize {
@@ -136,6 +163,12 @@ impl TextField {
             TextField::AccountPassword => 256,
             TextField::AfkMessage => 120,
             TextField::ProfileName => 80,
+            TextField::SoundPhrase(_) => MAX_SPOKEN_PHRASE,
+            TextField::SoundCue(_) => MAX_CUE_LENGTH,
+            TextField::Channel(field) => field.max_len(),
+            TextField::Server(field) => field.max_len(),
+            TextField::ChatSearch => 100,
+            TextField::EmojiSearch => 40,
             _ => 128,
         }
     }
@@ -144,6 +177,8 @@ impl TextField {
 /// A slider that can be dragged.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SliderKind {
+    #[cfg(feature = "screen-share")]
+    ScreenVolume,
     GlassIntensity,
     ThemeRadius,
     ThemeTextSize,
@@ -155,12 +190,16 @@ pub enum SliderKind {
     GateAttenuation,
     GateHold,
     MemberVolume,
+    NotificationVolume,
+    SpeechSpeed,
 }
 
 impl SliderKind {
     /// `(min, max, step)`
     pub fn range(self) -> (f32, f32, f32) {
         match self {
+            #[cfg(feature = "screen-share")]
+            SliderKind::ScreenVolume => (0., 100., 1.),
             SliderKind::GlassIntensity => (GLASS_MIN as f32, GLASS_MAX as f32, 5.),
             SliderKind::ThemeRadius => (0., 24., 1.),
             SliderKind::ThemeTextSize => (90., 130., 1.),
@@ -170,12 +209,18 @@ impl SliderKind {
             SliderKind::GateThreshold => (-80., -5., 1.),
             SliderKind::GateAttenuation => (0., 60., 1.),
             SliderKind::MemberVolume => (0., crate::state::audio_prefs::MAX_MEMBER_VOLUME as f32, 1.),
+            SliderKind::NotificationVolume => (0., MAX_VOLUME as f32, 5.),
+            SliderKind::SpeechSpeed => (MIN_SPEED, MAX_SPEED, 0.05),
         }
     }
 
     /// Audio sliders change voice while dragging and save when released.
     pub fn is_audio(self) -> bool {
-        !matches!(self, SliderKind::GlassIntensity | SliderKind::ThemeRadius | SliderKind::ThemeTextSize | SliderKind::MemberVolume)
+        #[cfg(feature = "screen-share")]
+        if self == SliderKind::ScreenVolume {
+            return false;
+        }
+        !matches!(self, SliderKind::GlassIntensity | SliderKind::ThemeRadius | SliderKind::ThemeTextSize | SliderKind::MemberVolume | SliderKind::NotificationVolume | SliderKind::SpeechSpeed)
     }
 }
 
@@ -205,6 +250,9 @@ pub struct KoreroApp {
     pub room_view: RoomView,
     pub admin_tab: AdminTab,
     pub channel_tab: ChannelTab,
+    pub(crate) channel_editor: Option<ChannelEditor>,
+    pub(crate) server_editor: Option<ServerEditor>,
+    pub(crate) channel_delete: SettingsAction,
     pub modal: Option<Modal>,
 
     pub focused_server: usize,
@@ -232,6 +280,9 @@ pub struct KoreroApp {
     pub active_field: Option<TextField>,
     /// The field whose whole text is selected (Ctrl+A). Typing or Backspace replaces it.
     pub selected_all: Option<TextField>,
+    /// Whether the chat composer has keyboard focus, as of the last key press. It takes text
+    /// through its own input handler rather than `active_field`.
+    pub composer_focused: bool,
     pub dragging: Option<SliderKind>,
     pub slider_bounds: HashMap<SliderKind, Rc<Cell<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
@@ -239,6 +290,7 @@ pub struct KoreroApp {
     pub channels: Vec<Channel>,
     pub messages: Vec<Message>,
     pub direct_messages: Vec<Message>,
+    pub chat: crate::state::chat::ChatUi,
 
     /// Live servers and sessions. `None` in demo mode, where nothing connects.
     pub live: Option<crate::state::Live>,
@@ -250,6 +302,22 @@ pub struct KoreroApp {
     /// The Audio page's saved preferences.
     pub audio: crate::state::audio_prefs::AudioPreferences,
     pub audio_ui: crate::state::audio::AudioUi,
+    pub notifications: Notifications,
+    /// Shortcuts besides talk, and recording and listening for all of them.
+    pub shortcuts: crate::state::shortcuts::Shortcuts,
+    pub keys: crate::state::keys::KeysUi,
+    /// General, Chat and Screen sharing settings.
+    pub prefs: crate::state::prefs::Preferences,
+    #[cfg(feature = "screen-share")]
+    pub(crate) screen: crate::screen::ScreenUi,
+    /// The settings page last opened this run, which the rail's account button returns to.
+    pub last_settings: SettingsPage,
+    pub identity_ui: crate::state::identity::IdentityUi,
+    /// Choices in dropdowns that aren't saved yet, by dropdown ID.
+    pub choices: HashMap<SharedString, usize>,
+    /// Demo contacts closed from their menu, and those whose blocked state was flipped there.
+    pub closed_contacts: HashSet<usize>,
+    pub toggled_blocks: HashSet<usize>,
     /// The dropdown whose options are showing.
     pub open_select: Option<&'static str>,
     pub select_bounds: HashMap<&'static str, Rc<Cell<Bounds<Pixels>>>>,
@@ -263,15 +331,7 @@ impl KoreroApp {
             "chat.group",
             "chat.preview",
             "chat.typing",
-            "notify.allow",
-            "notify.pokes",
-            "notify.mentions",
-            "notify.dms",
-            "notify.pokes.sound",
-            "notify.mentions.sound",
-            "notify.dms.sound",
             "update.auto",
-            "speech.enable",
             "connect.remember",
             "admin.mentionable",
         ];
@@ -280,6 +340,9 @@ impl KoreroApp {
             room_view: RoomView::Chat,
             admin_tab: AdminTab::Overview,
             channel_tab: ChannelTab::Overview,
+            channel_editor: None,
+            server_editor: None,
+            channel_delete: SettingsAction::default(),
             modal: None,
             focused_server: 0,
             selected_channel: 0,
@@ -300,6 +363,7 @@ impl KoreroApp {
             focus: cx.focus_handle(),
             active_field: None,
             selected_all: None,
+            composer_focused: false,
             dragging: None,
             slider_bounds: HashMap::new(),
             // Re-render when the system switches between light and dark, for "Match device".
@@ -310,35 +374,61 @@ impl KoreroApp {
             channels: if demo { data::channels() } else { Vec::new() },
             messages: data::messages(),
             direct_messages: data::direct_messages(),
+            chat: Default::default(),
             live: None,
             // `defaultAccountProvider` in the web client.
             form: HashMap::from([(TextField::AccountProvider, "account.korero.chat".to_owned())]),
             revealed: HashSet::new(),
             audio: Default::default(),
             audio_ui: Default::default(),
+            notifications: Notifications::new(window),
+            shortcuts: Default::default(),
+            keys: Default::default(),
+            prefs: Default::default(),
+            #[cfg(feature = "screen-share")]
+            screen: Default::default(),
+            last_settings: SettingsPage::General,
+            identity_ui: Default::default(),
+            choices: HashMap::new(),
+            closed_contacts: HashSet::new(),
+            toggled_blocks: HashSet::new(),
             open_select: None,
             select_bounds: HashMap::new(),
         };
         if !demo {
             let live = crate::state::Live::load();
             app.audio = live.profile.audio.clone();
+            app.notifications.load_preferences(live.profile.notifications.clone());
+            app.shortcuts = live.profile.shortcuts.clone();
+            app.prefs = live.profile.preferences.clone();
             if live.identity.is_none() {
                 app.modal = Some(Modal::SignIn);
             }
             app.live = Some(live);
+            app.load_speech(cx);
             // Say goodbye to each server on quit so it frees the voice seat immediately instead
             // of waiting for the idle timeout. GPUI gives quit handlers 100ms.
-            app._subscriptions.push(cx.on_app_quit(|this, _| this.close_all_sessions()));
+            app._subscriptions.push(cx.on_app_quit(|this, _cx| {
+                #[cfg(feature = "screen-share")]
+                this.clear_screens(_cx);
+                this.close_all_sessions()
+            }));
             app._subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+                #[cfg(feature = "screen-share")]
+                {
+                    this.update_screen_preview(window.is_window_active());
+                    cx.notify();
+                }
                 if !window.is_window_active() {
                     this.window_deactivated(cx);
                 }
             }));
-            // Reconnect the first saved server, as the web client does on launch.
-            if app.live.as_ref().is_some_and(|live| !live.servers.is_empty()) {
-                app.focus_server(0, cx);
+            // Reconnect the first saved server that auto-connects, as the web client does on launch.
+            if let Some(index) = app.live.as_ref().and_then(|live| live.servers.iter().position(|server| server.saved.auto_connect)) {
+                app.focus_server(index, cx);
             }
         }
+        app.refresh_shortcuts(cx);
         app
     }
 
@@ -368,7 +458,8 @@ impl KoreroApp {
             "audio" => self.route = settings(SettingsPage::Audio),
             "shortcuts" => self.route = settings(SettingsPage::Shortcuts),
             "account" => self.route = settings(SettingsPage::Account),
-            "identity" => self.route = settings(SettingsPage::Identity),
+            "identity" => self.route = settings(SettingsPage::Account),
+            "screen-sharing" => self.route = settings(SettingsPage::ScreenSharing),
             "notifications" => self.route = settings(SettingsPage::Notifications),
             "speech" => self.route = settings(SettingsPage::Speech),
             "update" => self.route = settings(SettingsPage::Update),
@@ -438,6 +529,8 @@ impl KoreroApp {
         let fraction = ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.);
         let value = ((min + (max - min) * fraction) / step).round() * step;
         match kind {
+            #[cfg(feature = "screen-share")]
+            SliderKind::ScreenVolume => self.set_screen_volume(value as u32),
             SliderKind::GlassIntensity => self.appearance.glass_intensity = value as u8,
             SliderKind::ThemeRadius => {
                 if let Some(editor) = &mut self.theme_editor {
@@ -454,6 +547,8 @@ impl KoreroApp {
                     self.set_member_volume(&account, value as u32, false, cx);
                 }
             }
+            SliderKind::NotificationVolume => self.set_notification_volume(value as u32),
+            SliderKind::SpeechSpeed => self.notifications.preferences.speech.speed = value,
             kind => self.update_audio(false, |audio| match kind {
                 SliderKind::InputLevel => audio.input_level = value as u32,
                 SliderKind::OutputLevel => audio.output_level = value as u32,
@@ -474,6 +569,8 @@ impl KoreroApp {
         let audio = &self.audio;
         let percent = |value: u32| (value as f32, format!("{value}%"));
         match kind {
+            #[cfg(feature = "screen-share")]
+            SliderKind::ScreenVolume => percent(self.screen_volume()),
             SliderKind::GlassIntensity => percent(self.appearance.glass_intensity as u32),
             SliderKind::ThemeRadius => {
                 let value = draft.map_or(0, |draft| draft.radius);
@@ -488,6 +585,11 @@ impl KoreroApp {
             SliderKind::GateAttenuation => (audio.gate_attenuation_db as f32, format!("{} dB", audio.gate_attenuation_db)),
             SliderKind::GateHold => (audio.gate_hold_ms as f32, format!("{} ms", audio.gate_hold_ms)),
             SliderKind::MemberVolume => percent(self.audio_ui.member_volume.as_ref().map_or(100, |(account, _)| self.member_volume(account))),
+            SliderKind::NotificationVolume => percent(self.notifications.preferences.volume),
+            SliderKind::SpeechSpeed => {
+                let speed = self.notifications.preferences.speech.speed;
+                (speed, format!("{speed:.2}×"))
+            }
         }
     }
 
@@ -501,6 +603,7 @@ impl KoreroApp {
                     self.set_member_volume(&account, volume, true, cx);
                 }
             }
+            SliderKind::NotificationVolume | SliderKind::SpeechSpeed => self.save_notifications(),
             kind if kind.is_audio() => self.save_audio(),
             _ => {}
         }
@@ -577,6 +680,9 @@ impl KoreroApp {
 
     /// The text of a field that takes keyboard input.
     fn field_text_mut(&mut self, field: TextField) -> Option<&mut String> {
+        if let TextField::SoundPhrase(sound) = field {
+            return Some(&mut self.notifications.preferences.sounds.entry(sound).or_default().phrase);
+        }
         if field.is_form() {
             return Some(self.form.entry(field).or_default());
         }
@@ -595,9 +701,28 @@ impl KoreroApp {
 
     /// Typing into the active text field: plain characters, Backspace, Enter, Escape, Tab,
     /// paste, and select all with copy and cut. Enter submits the dialog the field belongs to.
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.active_field else { return };
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        #[cfg(feature = "screen-share")]
+        if keystroke.key == "escape" {
+            if self.modal == Some(Modal::ScreenShare) {
+                self.close_modal(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if self.exit_screen_fullscreen(_window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if keystroke.key == "escape" && matches!(self.modal, Some(Modal::ChatMedia | Modal::DeleteMessage)) {
+            if !self.chat.room.as_ref().is_some_and(|room| self.modal == Some(Modal::DeleteMessage) && room.acting) {
+                self.close_modal(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let Some(field) = self.active_field else { return };
         let command = keystroke.modifiers.control || keystroke.modifiers.platform;
         if command && matches!(keystroke.key.as_str(), "a" | "c" | "x") {
             let selected = self.is_selected_all(field);
@@ -617,14 +742,15 @@ impl KoreroApp {
             cx.notify();
             return;
         }
-        let paste = keystroke.key == "v" && command;
-        let pasted = if paste {
-            cx.read_from_clipboard().and_then(|item| item.text()).map(|text| text.chars().filter(|c| !c.is_control()).collect::<String>())
-        } else {
-            None
-        };
+        let clipboard = (keystroke.key == "v" && command).then(|| cx.read_from_clipboard()).flatten();
+        let pasted = clipboard.and_then(|item| item.text()).map(|text| {
+            text.chars().filter(|&c| !c.is_control() || (field.multiline() && c == '\n')).collect::<String>()
+        });
         if self.is_selected_all(field) {
-            let replaces = keystroke.key == "backspace" || pasted.is_some() || (keystroke.key_char.is_some() && !command);
+            let replaces = keystroke.key == "backspace"
+                || (keystroke.key == "enter" && field.multiline())
+                || pasted.is_some()
+                || (keystroke.key_char.is_some() && !command);
             if replaces {
                 self.replace_selection(field);
                 if keystroke.key == "backspace" {
@@ -637,12 +763,17 @@ impl KoreroApp {
             }
         }
         if field.is_form() {
-            let text = self.form.entry(field).or_default();
+            let text = self.field_text_mut(field).expect("form field");
             match keystroke.key.as_str() {
                 "backspace" => {
                     text.pop();
                 }
                 "escape" | "tab" => self.active_field = None,
+                "enter" if field.multiline() => {
+                    if text.chars().count() < field.max_len() {
+                        text.push('\n');
+                    }
+                }
                 "enter" => {
                     self.active_field = None;
                     self.submit_field(field, cx);
@@ -657,6 +788,12 @@ impl KoreroApp {
                         _ => return,
                     }
                 }
+            }
+            if matches!(field, TextField::SoundPhrase(_)) && !matches!(keystroke.key.as_str(), "escape" | "enter" | "tab") {
+                self.save_notifications();
+            }
+            if field == TextField::EmojiSearch {
+                self.chat.emoji_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
             }
             cx.stop_propagation();
             cx.notify();
@@ -707,11 +844,16 @@ impl KoreroApp {
         if let Some(text) = self.field_text_mut(field) {
             text.clear();
         }
+        if matches!(field, TextField::SoundPhrase(_)) {
+            self.save_notifications();
+        }
     }
 
     /// Enter in a form field submits its dialog.
     fn submit_field(&mut self, field: TextField, cx: &mut Context<Self>) {
         match field {
+            #[cfg(feature = "screen-share")]
+            TextField::ScreenBitrate => self.start_screen_share(cx),
             TextField::ServerAddress => self.connect_submit_address(cx),
             TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode => self.connect_sign_in(cx),
             TextField::ChannelPassword => {
@@ -724,20 +866,28 @@ impl KoreroApp {
             TextField::DisplayName | TextField::IdentityBackup | TextField::IdentityPassphrase => self.submit_local_identity(cx),
             TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword => self.hosted_unavailable(cx),
             TextField::ProfileName => self.save_display_name(cx),
+            TextField::SoundCue(sound) => self.save_notification_tone(sound, cx),
+            TextField::Channel(_) => self.save_channel_settings(cx),
+            TextField::Server(field) => self.submit_server_field(field, cx),
+            TextField::ExportPassphrase => self.export_identity(cx),
+            TextField::ChatSearch => self.load_chat_panel(false, cx),
             _ => {}
         }
     }
 
     /// A text input bound to a form field: click to type, dots for secrets.
-    pub fn form_input(&self, field: TextField, id: impl Into<gpui::ElementId>, placeholder: &str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let value = self.form.get(&field).map(String::as_str).unwrap_or("");
+    pub fn form_input(&self, field: TextField, id: impl Into<gpui::ElementId>, placeholder: &str, cx: &Context<Self>) -> Stateful<Div> {
+        let value = match field {
+            TextField::SoundPhrase(sound) => self.notifications.preferences.sounds.get(&sound).map(|prefs| prefs.phrase.as_str()),
+            _ => self.form.get(&field).map(String::as_str),
+        }.unwrap_or("");
         let shown = if field.is_secret() && !self.revealed.contains(&field) { "•".repeat(value.chars().count()) } else { value.to_owned() };
         ui::text_input(id, &shown, placeholder, self.active_field == Some(field), self.is_selected_all(field)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
                 this.active_field = Some(field);
                 this.selected_all = None;
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -767,27 +917,52 @@ impl KoreroApp {
     }
 
     /// A checkbox whose ticked state lives in `self.checks`.
-    pub fn check(&self, key: &'static str, label: impl Into<SharedString>, cx: &mut Context<Self>) -> Stateful<Div> {
-        ui::checkbox(ElementId::Name(key.into()), label, self.checks.contains(key)).on_click(cx.listener(move |this, _, _, cx| {
-            if !this.checks.remove(key) {
+    pub fn check(&self, key: &'static str, label: impl Into<SharedString>, cx: &mut Context<Self>) -> crate::components::Checkbox {
+        crate::components::Checkbox::new(ElementId::Name(key.into()), label, self.checks.contains(key)).on_toggle(cx.listener(move |this, checked: &bool, _, cx| {
+            if *checked {
                 this.checks.insert(key);
+            } else {
+                this.checks.remove(key);
             }
             cx.notify();
         }))
     }
 
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
+        #[cfg(feature = "screen-share")]
+        if modal != Modal::ScreenShare && self.modal == Some(Modal::ScreenShare) {
+            self.close_screen_setup();
+        }
+        if modal != Modal::ChatMedia && self.modal == Some(Modal::ChatMedia) {
+            self.close_chat_viewer(cx);
+        }
         self.modal = Some(modal);
         cx.notify();
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "screen-share")]
+        if self.modal == Some(Modal::ScreenShare) && self.close_screen_picker(cx) {
+            return;
+        }
         if self.modal == Some(Modal::RevokeSession) {
             if let Some(live) = self.live.as_mut() {
                 live.account.revoke = None;
             }
         }
-        self.modal = None;
+        match self.modal.take() {
+            #[cfg(feature = "screen-share")]
+            Some(Modal::ScreenShare) => self.close_screen_setup(),
+            Some(Modal::CreateChannel) => self.clear_channel_editor(),
+            Some(Modal::DeleteChannel(_)) => self.channel_delete = SettingsAction::default(),
+            Some(Modal::ChatMedia) => self.close_chat_viewer(cx),
+            Some(Modal::DeleteMessage) => {
+                if let Some(room) = &mut self.chat.room {
+                    room.delete = None;
+                }
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -796,14 +971,27 @@ impl KoreroApp {
         if route != Route::Settings(SettingsPage::Audio) {
             self.stop_preview(cx);
         }
-        self.audio_ui.capturing_shortcut = false;
+        self.keys.capturing = None;
+        if let Route::Settings(page) = route {
+            self.last_settings = page;
+        }
         self.route = route;
+        self.sync_chat(cx);
         cx.notify();
     }
 
     pub fn show_room(&mut self, view: RoomView, cx: &mut Context<Self>) {
+        if self.room_view != view {
+            if matches!(self.room_view, RoomView::ChannelSettings(_)) {
+                self.clear_channel_editor();
+            }
+            if self.room_view == RoomView::ServerSettings {
+                self.clear_server_editor();
+            }
+        }
         self.route = Route::Workspace;
         self.room_view = view;
+        self.sync_chat(cx);
         cx.notify();
     }
 }
@@ -843,6 +1031,8 @@ pub fn pane_divider() -> Div {
 impl Render for KoreroApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::apply(self.shown_theme(), self.appearance.glass());
+        #[cfg(feature = "screen-share")]
+        self.update_screen_preview(_window.is_window_active());
 
         let contact_open = matches!(self.room_view, RoomView::Contact(_)) && self.route == Route::Workspace;
 
@@ -874,15 +1064,18 @@ impl Render for KoreroApp {
             .bg(background())
             .text_color(foreground())
             .track_focus(&self.focus)
-            // The talk key comes first, before text fields see it.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if this.talk_key_down(event, cx) {
+            // Shortcuts come first, before text fields see the key.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.composer_focused = this.chat.room.as_ref().is_some_and(|room| room.composer.read(cx).is_focused(window));
+                if this.shortcut_key_down(event, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| this.talk_key_up(event, cx)))
-            .on_modifiers_changed(cx.listener(|this, event: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers_changed(event, cx)))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| this.shortcut_key_up(event, cx)))
+            .on_modifiers_changed(cx.listener(|this, event: &gpui::ModifiersChangedEvent, _, cx| this.shortcut_modifiers_changed(event, cx)))
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| this.shortcut_mouse(event.button, true, cx)))
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| this.shortcut_mouse(event.button, false, cx)))
             // Clicking anywhere ends text editing and closes dropdowns; their own click handlers
             // start them again.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -892,9 +1085,12 @@ impl Render for KoreroApp {
                     cx.notify();
                 }
             }));
-        self.track_slider_drag(root, cx)
+        let root = self.track_slider_drag(root, cx)
             .when(theme::glass_enabled(), |this| this.child(glass_backdrop()))
-            .child(shell)
-            .when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))
+            .children(self.poke_banner(cx))
+            .child(shell);
+        #[cfg(feature = "screen-share")]
+        let root = root.children(self.floating_screen_viewer(cx)).children(self.screen_fullscreen(_window, cx));
+        root.when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))
     }
 }

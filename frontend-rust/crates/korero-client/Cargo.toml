@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 aes-gcm = "0.10"
+# ALTCHA v2 proof-of-work, solved before registering (`POST /api/v1/auth/work`).
+altcha = "1.1"
 base64 = "0.22"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 futures = "0.3"

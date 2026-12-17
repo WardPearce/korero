@@ -14,11 +14,18 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 pub struct Backend {
@@ -48,7 +55,10 @@ impl Backend {
             media_port,
             setup_token: String::new(),
             fingerprint: Fingerprint([0; 32]),
-            environment: environment.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            environment: environment
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             child: None,
         };
         backend.launch().await;
@@ -84,9 +94,14 @@ impl Backend {
                 let candidate = if previous.contains("ADMIN SETUP TOKEN") {
                     Some(clean.trim().to_owned())
                 } else {
-                    clean.split_once("First-owner setup token").and_then(|(_, rest)| rest.rsplit(": ").next()).map(|t| t.trim().to_owned())
+                    clean
+                        .split_once("First-owner setup token")
+                        .and_then(|(_, rest)| rest.rsplit(": ").next())
+                        .map(|t| t.trim().to_owned())
                 };
-                if let Some(token) = candidate.filter(|t| t.len() == 43 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                if let Some(token) = candidate
+                    .filter(|t| t.len() == 43 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                {
                     let _ = token_tx.send(token);
                 }
                 previous = clean;
@@ -98,7 +113,13 @@ impl Backend {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let contact = loop {
             if let Ok(contact) = probe(&self.origin).await {
-                let http = ServerHttp::new(self.origin.clone(), Trust::Pinned { fingerprint: contact.fingerprint }).unwrap();
+                let http = ServerHttp::new(
+                    self.origin.clone(),
+                    Trust::Pinned {
+                        fingerprint: contact.fingerprint,
+                    },
+                )
+                .unwrap();
                 if http.ready().await.unwrap_or(false) {
                     break contact;
                 }
@@ -108,7 +129,11 @@ impl Backend {
         };
         self.fingerprint = contact.fingerprint;
         if self.setup_token.is_empty() {
-            self.setup_token = tokio::time::timeout(Duration::from_secs(5), token_rx.recv()).await.ok().flatten().unwrap_or_default();
+            self.setup_token = tokio::time::timeout(Duration::from_secs(5), token_rx.recv())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default();
         }
     }
 
@@ -126,7 +151,13 @@ impl Backend {
     }
 
     pub fn http(&self) -> ServerHttp {
-        ServerHttp::new(self.origin.clone(), Trust::Pinned { fingerprint: self.fingerprint }).unwrap()
+        ServerHttp::new(
+            self.origin.clone(),
+            Trust::Pinned {
+                fingerprint: self.fingerprint,
+            },
+        )
+        .unwrap()
     }
 
     pub async fn server_id(&self) -> String {
@@ -134,13 +165,25 @@ impl Backend {
     }
 
     pub async fn owner(&self, identity: &Identity) -> SignedIn {
-        let action = IdentityAction::Bootstrap { display_name: "Owner".into(), token: self.setup_token.clone(), password: None };
-        authenticate(&self.http(), &self.server_id().await, identity, "Test", &action).await.expect("bootstrap")
+        let action = IdentityAction::Bootstrap {
+            display_name: "Owner".into(),
+            token: self.setup_token.clone(),
+            password: None,
+        };
+        authenticate(&self.http(), &self.server_id().await, identity, "Test", &action)
+            .await
+            .expect("bootstrap")
     }
 
     pub async fn register(&self, identity: &Identity, name: &str) -> SignedIn {
-        let action = IdentityAction::Register { display_name: name.into(), invitation: None, password: None };
-        authenticate(&self.http(), &self.server_id().await, identity, "Test", &action).await.expect("register")
+        let action = IdentityAction::Register {
+            display_name: name.into(),
+            invitation: None,
+            password: None,
+        };
+        authenticate(&self.http(), &self.server_id().await, identity, "Test", &action)
+            .await
+            .expect("register")
     }
 }
 
@@ -154,7 +197,14 @@ impl Drop for Backend {
 }
 
 fn rand_suffix() -> String {
-    format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+    format!(
+        "{:x}{:x}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
 }
 
 fn strip_ansi(text: &str) -> String {
@@ -184,12 +234,23 @@ pub struct Events {
 
 impl Events {
     pub fn new(receiver: fmpsc::UnboundedReceiver<SessionEvent>) -> Self {
-        Events { receiver, view: None, credentials: Vec::new(), events: Vec::new() }
+        Events {
+            receiver,
+            view: None,
+            credentials: Vec::new(),
+            events: Vec::new(),
+        }
     }
 
     /// Waits until `check` holds for the latest view.
-    pub async fn until(&mut self, what: &str, seconds: u64, mut check: impl FnMut(&SessionView) -> bool) -> SessionView {
-        self.until_state(what, seconds, |events| events.view.as_ref().is_some_and(&mut check)).await;
+    pub async fn until(
+        &mut self,
+        what: &str,
+        seconds: u64,
+        mut check: impl FnMut(&SessionView) -> bool,
+    ) -> SessionView {
+        self.until_state(what, seconds, |events| events.view.as_ref().is_some_and(&mut check))
+            .await;
         self.view.clone().unwrap()
     }
 
@@ -208,7 +269,8 @@ impl Events {
     }
 
     pub async fn online(&mut self) -> SessionView {
-        self.until("online", 20, |v| v.phase == Phase::Online && v.snapshot.is_some()).await
+        self.until("online", 20, |v| v.phase == Phase::Online && v.snapshot.is_some())
+            .await
     }
 }
 

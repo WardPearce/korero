@@ -76,7 +76,13 @@ pub enum SessionEvent {
 }
 
 enum Command {
-    Request { kind: String, payload: Value, generation: Option<u64>, reply: oneshot::Sender<Result<Value>> },
+    Request {
+        kind: String,
+        payload: Value,
+        generation: Option<u64>,
+        channel: Option<String>,
+        reply: oneshot::Sender<Result<Value>>,
+    },
     Join { channel_id: String, password: Option<String>, reply: oneshot::Sender<Result<Arc<Snapshot>>> },
     Leave { reply: oneshot::Sender<Result<Arc<Snapshot>>> },
     Presence { update: PresenceUpdate, reply: oneshot::Sender<Result<()>> },
@@ -159,14 +165,20 @@ impl SessionHandle {
     /// Sends any request on the current socket.
     pub async fn request(&self, kind: &str, payload: Value) -> Result<Value> {
         let kind = kind.to_owned();
-        self.call(|reply| Command::Request { kind, payload, generation: None, reply }).await
+        self.call(|reply| Command::Request { kind, payload, generation: None, channel: None, reply }).await
     }
 
     /// Sends a request only if the socket is still the given generation. Media signalling uses
     /// this so a request meant for an old connection never reaches a new one.
     pub async fn request_on(&self, generation: u64, kind: &str, payload: Value) -> Result<Value> {
         let kind = kind.to_owned();
-        self.call(|reply| Command::Request { kind, payload, generation: Some(generation), reply }).await
+        self.call(|reply| Command::Request { kind, payload, generation: Some(generation), channel: None, reply }).await
+    }
+
+    /// Sends media signalling only while the connection is still in the expected channel.
+    pub async fn request_in_channel(&self, generation: u64, channel: &str, kind: &str, payload: Value) -> Result<Value> {
+        let (kind, channel) = (kind.to_owned(), Some(channel.to_owned()));
+        self.call(|reply| Command::Request { kind, payload, generation: Some(generation), channel, reply }).await
     }
 
     pub async fn join(&self, channel_id: &str, password: Option<String>) -> Result<Arc<Snapshot>> {
@@ -495,9 +507,15 @@ impl Actor {
         let wire = wire.clone();
         let internal = self.internal.clone();
         match command {
-            Command::Request { kind, payload, generation: expected, reply } => {
+            Command::Request { kind, payload, generation: expected, channel, reply } => {
                 if expected.is_some_and(|expected| expected != generation) {
                     let _ = reply.send(Err(Error::Stale("The server connection changed.")));
+                    return;
+                }
+                if channel.as_deref().is_some_and(|expected| {
+                    self.view.snapshot.as_ref().and_then(|view| view.channel_id.as_deref()) != Some(expected)
+                }) {
+                    let _ = reply.send(Err(Error::Stale("The voice channel changed.")));
                     return;
                 }
                 tokio::spawn(async move {

@@ -495,15 +495,57 @@ pub fn text_heading() -> Pixels { scaled(20.) }
 pub fn line_height() -> Pixels { scaled(22.) }
 
 pub const FONT_FAMILY: &str = "Inter";
+pub const MONO_FAMILY: &str = "monospace";
+
+/// The spacing scale (px). Layout gaps and padding use these instead of ad hoc numbers; the
+/// density-dependent `ui_gap` is for page and card padding.
+pub mod space {
+    use gpui::{px, Pixels};
+    /// 2px: hairline gaps, such as between stacked labels.
+    pub const XXS: Pixels = px(2.);
+    /// 4px: icon-to-icon gaps, field label to control.
+    pub const XS: Pixels = px(4.);
+    /// 6px: compact rows and toolbar gaps.
+    pub const SM: Pixels = px(6.);
+    /// 8px: the default gap inside controls and rows.
+    pub const MD: Pixels = px(8.);
+    /// 10px: horizontal control padding.
+    pub const CONTROL_X: Pixels = px(10.);
+    /// 12px: gaps between form fields and around pane content.
+    pub const LG: Pixels = px(12.);
+    /// 16px: dialog padding and section spacing.
+    pub const XL: Pixels = px(16.);
+    /// 20px: gaps between rail sections.
+    pub const XXL: Pixels = px(20.);
+}
+
+/// Fixed control sizes (px).
+pub mod sizes {
+    use gpui::{px, Pixels};
+    /// Small buttons.
+    pub const CONTROL_SMALL: Pixels = px(28.);
+    /// Checkbox square.
+    pub const CHECKBOX: Pixels = px(18.);
+    /// `.heading-icon` tile.
+    pub const HEADING_ICON: Pixels = px(34.);
+    /// `.workspace-header` minimum height.
+    pub const HEADER_HEIGHT: Pixels = px(70.);
+    /// Rows in the rail, channel tree and settings navigation.
+    pub const ROW_HEIGHT: Pixels = px(44.);
+    /// Dialog width.
+    pub const DIALOG_WIDTH: Pixels = px(512.);
+    /// Menu and dropdown maximum height.
+    pub const MENU_MAX_HEIGHT: Pixels = px(320.);
+}
 
 /// `--shadow-raised: 0 1px 2px rgb(0 0 0 / 6%)`
 pub fn shadow_raised() -> Vec<BoxShadow> {
-    vec![BoxShadow { color: black(0.06), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.) }]
+    vec![BoxShadow { color: black(0.06), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]
 }
 
 /// `--shadow-floating: 0 10px 20px rgb(0 0 0 / 15%)`
 pub fn shadow_floating() -> Vec<BoxShadow> {
-    vec![BoxShadow { color: black(0.35), offset: point(px(0.), px(10.)), blur_radius: px(20.), spread_radius: px(0.) }]
+    vec![BoxShadow { color: black(0.35), offset: point(px(0.), px(10.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }]
 }
 
 /// `inset 3px 0 var(--primary)` can't be expressed as a GPUI shadow, so selected rows draw a

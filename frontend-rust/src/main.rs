@@ -5,10 +5,16 @@
 //! to browse the screens with sample data and no network.
 
 mod app;
+mod components;
 mod appearance;
 mod appearance_page;
 mod data;
+mod emoji;
+mod global_keys;
 mod modals;
+mod rich_text;
+#[cfg(feature = "screen-share")]
+mod screen;
 mod settings;
 mod state;
 mod theme;
@@ -19,11 +25,11 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use gpui::{px, size, App, AppContext, Application, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{px, size, App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions};
 
 use crate::app::KoreroApp;
 
-/// Loads icons and the logo from `assets/` next to `Cargo.toml`.
+/// Loads icons and the logo from `assets/` next to `Cargo.toml`. Emoji are built in (`emoji.rs`).
 struct Assets {
     base: PathBuf,
 }
@@ -41,8 +47,19 @@ impl AssetSource for Assets {
 }
 
 fn main() {
+    #[cfg(feature = "screen-share")]
+    korero_screen::initialize_capture();
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    Application::new().with_assets(Assets { base }).run(|cx: &mut App| {
+    gpui_platform::application().with_assets(Assets { base }).run(|cx: &mut App| {
+        cx.set_app_identity("chat.korero.gpui", "Korero.chat");
+        rich_text::editor::bind_keys(cx);
+        cx.on_system_notification_response(|response, cx| {
+            cx.activate(true);
+            if let Some(window) = cx.windows().into_iter().next() {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
+            cx.dismiss_system_notification(&response.tag).detach();
+        });
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -51,7 +68,7 @@ fn main() {
             app_id: Some("chat.korero.gpui".into()),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, |window, cx| {
             cx.new(|cx| {
                 let args: Vec<String> = std::env::args().collect();
                 let demo = args.iter().any(|a| a == "--demo" || a == "--view");
@@ -63,12 +80,18 @@ fn main() {
                 }
                 app
             })
+        });
+        cx.spawn(async move |_| {
+            if let Err(error) = opened.await {
+                eprintln!("korero: failed to open the Korero window: {error:#}");
+                std::process::exit(1);
+            }
         })
-        .expect("failed to open the Korero window");
+        .detach();
         // Closing the window ends the app on every platform, so sessions close cleanly. Linux
         // already stops when the last window closes; elsewhere quit on the next tick, since
         // quitting from inside the platform's close callback re-enters it.
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.spawn(async |cx| {
                     let _ = cx.update(|cx| cx.quit());

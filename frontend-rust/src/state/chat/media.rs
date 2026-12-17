@@ -1,0 +1,483 @@
+//! File drafts, authenticated attachment downloads and the media viewer's lifetime.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[cfg(feature = "video")]
+use futures::StreamExt;
+use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, RenderImage, Task};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use korero_client::chat::{Attachment, ChatConnection, UploadFile, MAX_FILES};
+
+use crate::app::{KoreroApp, Modal};
+use crate::state::{picture, runtime::run};
+
+#[cfg(feature = "video")]
+use super::video::{self, Player, VideoState};
+
+const MAX_PREVIEWS: usize = 40;
+const PREVIEWS_IN_FLIGHT: usize = 3;
+const INLINE_FILE_LIMIT: u64 = 24 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct DraftFile {
+    pub name: String,
+    pub size: u64,
+    source: DraftSource,
+}
+
+#[derive(Clone)]
+enum DraftSource {
+    Picked(PathBuf),
+    Clipboard(Arc<Vec<u8>>),
+}
+
+impl DraftFile {
+    fn picked(path: PathBuf, limit: u64) -> Result<Self, String> {
+        let name = path.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| "This file doesn’t have a readable name.".to_owned())?;
+        let name = safe_filename(name);
+        let info = path.metadata().map_err(|_| format!("Couldn’t read {name}."))?;
+        if !info.is_file() {
+            return Err(format!("{name} isn’t a regular file."));
+        }
+        validate_size(&name, info.len(), limit)?;
+        Ok(Self { name, size: info.len(), source: DraftSource::Picked(path) })
+    }
+
+    pub(super) fn read(&self, limit: u64) -> Result<UploadFile, String> {
+        let failed = || format!("Couldn’t read {}.", self.name);
+        let bytes = match &self.source {
+            DraftSource::Picked(path) => {
+                let file = std::fs::File::open(path).map_err(|_| failed())?;
+                let info = file.metadata().map_err(|_| failed())?;
+                if !info.is_file() {
+                    return Err(failed());
+                }
+                validate_size(&self.name, info.len(), limit)?;
+                let mut bytes = Vec::new();
+                file.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|_| failed())?;
+                bytes
+            }
+            DraftSource::Clipboard(bytes) => bytes.as_ref().clone(),
+        };
+        validate_size(&self.name, bytes.len() as u64, limit)?;
+        Ok(UploadFile { name: self.name.clone(), bytes })
+    }
+}
+
+fn validate_size(name: &str, size: u64, limit: u64) -> Result<(), String> {
+    if size == 0 {
+        return Err(format!("{name} is empty."));
+    }
+    if size > limit {
+        return Err(format!("{name} exceeds the server’s {:.1} MiB limit.", limit as f64 / 1_048_576.));
+    }
+    Ok(())
+}
+
+fn safe_filename(name: &str) -> String {
+    let name: String = name.chars().map(|c| {
+        if c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') { '_' } else { c }
+    }).take(255).collect();
+    let name = name.trim_matches([' ', '.']);
+    if name.is_empty() { "attachment".into() } else { name.into() }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct AttachmentId {
+    pub message_id: String,
+    pub index: usize,
+}
+
+#[derive(Clone)]
+pub struct AttachmentRef {
+    pub id: AttachmentId,
+    pub info: Attachment,
+}
+
+impl AttachmentRef {
+    pub fn new(message_id: String, index: usize, info: Attachment) -> Self {
+        Self { id: AttachmentId { message_id, index }, info }
+    }
+
+    pub fn kind(&self) -> MediaKind {
+        Path::new(&self.info.name).extension().and_then(|extension| extension.to_str()).map_or(MediaKind::File, |extension| {
+            match extension.to_ascii_lowercase().as_str() {
+                "png" | "jpg" | "jpeg" | "gif" | "webp" => MediaKind::Image,
+                "mp4" | "m4v" | "webm" | "mov" | "ogv" | "mkv" => MediaKind::Video,
+                "weba" | "ogg" | "oga" | "opus" | "m4a" | "mp3" | "wav" | "flac" => MediaKind::Audio,
+                _ => MediaKind::File,
+            }
+        })
+    }
+
+    pub fn auto_preview(&self) -> bool {
+        self.kind() == MediaKind::Image && self.info.size <= INLINE_FILE_LIMIT
+    }
+
+    async fn download(&self, connection: &ChatConnection) -> Result<Vec<u8>, String> {
+        connection.download(&self.id.message_id, self.id.index, self.info.size).await.map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind { Image, Video, Audio, File }
+
+#[derive(Clone)]
+pub enum PreviewImage {
+    Loading,
+    Ready(Arc<RenderImage>),
+    Failed,
+}
+
+#[derive(Default)]
+pub(super) struct MediaCache {
+    images: HashMap<AttachmentId, PreviewImage>,
+    recent: VecDeque<AttachmentId>,
+}
+
+impl MediaCache {
+    fn touch(&mut self, id: &AttachmentId) {
+        self.recent.retain(|entry| entry != id);
+        self.recent.push_back(id.clone());
+    }
+
+    fn remove(&mut self, id: &AttachmentId, cx: &mut Context<KoreroApp>) {
+        if let Some(PreviewImage::Ready(image)) = self.images.remove(id) {
+            cx.drop_image(image, None);
+        }
+        self.recent.retain(|entry| entry != id);
+    }
+
+    pub(super) fn remove_message(&mut self, id: &str, cx: &mut Context<KoreroApp>) {
+        let keys: Vec<_> = self.recent.iter().filter(|key| key.message_id == id).cloned().collect();
+        for key in keys {
+            self.remove(&key, cx);
+        }
+    }
+
+    pub(super) fn clear(&mut self, cx: &mut Context<KoreroApp>) {
+        for (_, entry) in self.images.drain() {
+            if let PreviewImage::Ready(image) = entry {
+                cx.drop_image(image, None);
+            }
+        }
+        self.recent.clear();
+    }
+}
+
+fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Arc<RenderImage>, String> {
+    let mut image = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|error| error.to_string())?;
+    if !matches!(image.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) {
+        return Err("This file isn’t a supported image format.".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    image.limits(limits);
+    let mut decoder = image.into_decoder().map_err(|error| error.to_string())?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > 32_000_000 {
+        return Err("This image is too large to preview.".into());
+    }
+    let orientation = decoder.orientation().ok();
+    let mut decoded = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    if let Some(orientation) = orientation {
+        decoded.apply_orientation(orientation);
+    }
+    let scaled = if decoded.width() > max_width || decoded.height() > max_height {
+        decoded.thumbnail(max_width, max_height)
+    } else {
+        decoded
+    };
+    Ok(picture::render_rgba(scaled.into_rgba8()))
+}
+
+pub struct Viewer {
+    pub file: AttachmentRef,
+    pub image: Option<Arc<RenderImage>>,
+    pub error: Option<String>,
+    pub save_error: Option<String>,
+    pub loading: bool,
+    #[cfg(feature = "video")]
+    pub video: VideoState,
+    #[cfg(feature = "video")]
+    pub player: Option<Player>,
+    _task: Task<()>,
+}
+
+enum Opened {
+    Image(Arc<RenderImage>),
+    #[cfg(feature = "video")]
+    Playback(tempfile::TempPath),
+}
+
+impl Viewer {
+    fn new(file: AttachmentRef, connection: ChatConnection, cx: &mut Context<Self>) -> Self {
+        let download = file.clone();
+        let kind = file.kind();
+        let prepared = run(async move {
+            if kind != MediaKind::Image && !cfg!(feature = "video") {
+                return Err("This build has no media player. Download the file to open it.".into());
+            }
+            let bytes = download.download(&connection).await?;
+            tokio::task::spawn_blocking(move || match kind {
+                MediaKind::Image => decode_image(&bytes, 1920, 1440).map(Opened::Image),
+                #[cfg(feature = "video")]
+                MediaKind::Video | MediaKind::Audio => video::stage(&bytes).map(Opened::Playback).map_err(|error| error.to_string()),
+                _ => Err("This file has no preview.".into()),
+            }).await.map_err(|error| error.to_string())?
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = prepared.await;
+            let _ = this.update(cx, |viewer, cx| viewer.opened(result, cx));
+        });
+        Self {
+            file, image: None, error: None, save_error: None, loading: true,
+            #[cfg(feature = "video")]
+            video: VideoState::default(),
+            #[cfg(feature = "video")]
+            player: None,
+            _task: task,
+        }
+    }
+
+    fn opened(&mut self, result: Result<Opened, String>, cx: &mut Context<Self>) {
+        self.loading = false;
+        match result {
+            Ok(Opened::Image(image)) => self.image = Some(image),
+            Err(error) => self.error = Some(error),
+            #[cfg(feature = "video")]
+            Ok(Opened::Playback(path)) => match Player::open(path) {
+                Ok((player, mut updates)) => {
+                    self.video = player.state();
+                    self.player = Some(player);
+                    let updates_task = cx.spawn(async move |this, cx| {
+                        while updates.next().await.is_some() {
+                            if this.update(cx, |viewer, cx| {
+                                let Some(player) = &viewer.player else { return };
+                                let next = player.state();
+                                if let Some(frame) = &viewer.video.frame {
+                                    if !next.frame.as_ref().is_some_and(|next| Arc::ptr_eq(frame, next)) {
+                                        cx.drop_image(frame.clone(), None);
+                                    }
+                                }
+                                viewer.video = next;
+                                cx.notify();
+                            }).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    self._task = updates_task;
+                }
+                Err(error) => self.error = Some(error.to_string()),
+            },
+        }
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self._task = Task::ready(());
+        if let Some(image) = self.image.take() {
+            cx.drop_image(image, None);
+        }
+        #[cfg(feature = "video")]
+        {
+            self.player = None;
+            if let Some(frame) = self.video.frame.take() {
+                cx.drop_image(frame, None);
+            }
+        }
+    }
+}
+
+impl KoreroApp {
+    pub(crate) fn choose_chat_files(&mut self, cx: &mut Context<Self>) {
+        let Some(serial) = self.chat_attachment_target() else { return };
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true, directories: false, multiple: true, prompt: Some("Attach files".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else { return };
+            let _ = this.update(cx, |app, cx| {
+                if app.chat_attachment_target() == Some(serial) {
+                    app.add_chat_paths(paths, cx);
+                }
+            });
+        }).detach();
+    }
+
+    fn chat_attachment_target(&self) -> Option<u64> {
+        self.chat.room.as_ref().filter(|room| !room.sending && room.draft.edit.is_none() && self.chat_can_attach())
+            .map(|room| room.serial)
+    }
+
+    pub(crate) fn add_chat_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(serial) = self.chat_attachment_target() else { return };
+        let limit = self.chat_file_limit();
+        let truncated = paths.len() > MAX_FILES;
+        let candidates = cx.background_executor().spawn(async move {
+            paths.into_iter().take(MAX_FILES).map(|path| DraftFile::picked(path, limit)).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let files = candidates.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.chat_attachment_target() == Some(serial) {
+                    app.add_draft_files(files, truncated, cx);
+                }
+            });
+        }).detach();
+    }
+
+    pub(crate) fn paste_chat_files(&mut self, clipboard: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        let mut found = false;
+        let limit = self.chat_file_limit();
+        let mut files = Vec::new();
+        for entry in clipboard.entries() {
+            match entry {
+                ClipboardEntry::ExternalPaths(paths) => {
+                    found = true;
+                    self.add_chat_paths(paths.paths().to_vec(), cx);
+                }
+                ClipboardEntry::Image(image) => {
+                    found = true;
+                    let name = format!("image.{}", image.format.extension());
+                    let bytes = &image.bytes;
+                    let size = bytes.len() as u64;
+                    files.push(validate_size(&name, size, limit).map(|()| DraftFile {
+                        name, size, source: DraftSource::Clipboard(Arc::new(bytes.clone())),
+                    }));
+                    if files.len() > MAX_FILES {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if found {
+            if self.chat_attachment_target().is_none() {
+                if let Some(room) = &mut self.chat.room {
+                    room.error = Some("File attachments are unavailable right now.".into());
+                    cx.notify();
+                }
+            } else if !files.is_empty() {
+                self.add_draft_files(files, false, cx);
+            }
+        }
+        found
+    }
+
+    fn add_draft_files(&mut self, files: Vec<Result<DraftFile, String>>, truncated: bool, cx: &mut Context<Self>) {
+        let Some(room) = &mut self.chat.room else { return };
+        room.error = truncated.then(|| format!("Attach up to {MAX_FILES} files per message."));
+        for file in files {
+            match file {
+                Ok(file) if room.draft.files.len() < MAX_FILES => room.draft.files.push(file),
+                Ok(_) => room.error = Some(format!("Attach up to {MAX_FILES} files per message.")),
+                Err(error) => room.error = Some(error),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn attachment_preview(&mut self, attachment: &AttachmentRef, cx: &mut Context<Self>) -> Option<PreviewImage> {
+        if !attachment.auto_preview() {
+            return None;
+        }
+        let room = self.chat.room.as_mut()?;
+        let cache = &mut room.media;
+        if let Some(preview) = cache.images.get(&attachment.id).cloned() {
+            cache.touch(&attachment.id);
+            return Some(preview);
+        }
+        if cache.images.values().filter(|entry| matches!(entry, PreviewImage::Loading)).count() >= PREVIEWS_IN_FLIGHT {
+            return Some(PreviewImage::Loading);
+        }
+        if cache.images.len() >= MAX_PREVIEWS {
+            if let Some(oldest) = cache.recent.iter().find(|id| !matches!(cache.images.get(*id), Some(PreviewImage::Loading))).cloned() {
+                cache.remove(&oldest, cx);
+            }
+        }
+        cache.images.insert(attachment.id.clone(), PreviewImage::Loading);
+        cache.touch(&attachment.id);
+        let (serial, connection, attachment) = (room.serial, room.connection.clone(), attachment.clone());
+        let id = attachment.id.clone();
+        let preview = run(async move {
+            let bytes = attachment.download(&connection).await.ok()?;
+            tokio::task::spawn_blocking(move || decode_image(&bytes, 560, 360).ok()).await.ok().flatten()
+        });
+        cx.spawn(async move |this, cx| {
+            let result = preview.await;
+            let _ = this.update(cx, |app, cx| {
+                let Some(room) = app.chat.room.as_mut().filter(|room| room.serial == serial) else { return };
+                if let Some(entry) = room.media.images.get_mut(&id) {
+                    *entry = result.map_or(PreviewImage::Failed, PreviewImage::Ready);
+                }
+                cx.notify();
+            });
+        }).detach();
+        Some(PreviewImage::Loading)
+    }
+
+    pub(crate) fn open_chat_viewer(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
+        let Some(room) = &self.chat.room else { return };
+        let connection = room.connection.clone();
+        self.close_chat_viewer(cx);
+        self.active_field = None;
+        self.chat.viewer = Some(cx.new(|cx| Viewer::new(file, connection, cx)));
+        self.open_modal(Modal::ChatMedia, cx);
+    }
+
+    pub(crate) fn close_chat_viewer(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.chat.viewer.take() {
+            viewer.update(cx, Viewer::close);
+        }
+        if self.modal == Some(Modal::ChatMedia) {
+            self.modal = None;
+        }
+    }
+
+    pub(crate) fn save_chat_attachment(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
+        let Some(room) = &self.chat.room else { return };
+        let serial = room.serial;
+        let connection = room.connection.clone();
+        let directory = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+        let picker = cx.prompt_for_new_path(&directory, Some(&safe_filename(&file.info.name)));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = picker.await else { return };
+            let id = file.id.clone();
+            let result = run(async move {
+                let bytes = file.download(&connection).await?;
+                tokio::task::spawn_blocking(move || save_file(&path, &bytes)).await.map_err(|error| error.to_string())?
+                    .map_err(|error| format!("Couldn’t save the attachment. {error}"))
+            }).await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |app, cx| {
+                    let Some(room) = app.chat.room.as_mut().filter(|room| room.serial == serial) else { return };
+                    if let Some(viewer) = app.chat.viewer.as_ref().filter(|viewer| viewer.read(cx).file.id == id) {
+                        viewer.update(cx, |viewer, cx| {
+                            viewer.save_error = Some(error);
+                            cx.notify();
+                        });
+                    } else {
+                        room.error = Some(error);
+                        cx.notify();
+                    }
+                });
+            }
+        }).detach();
+    }
+}
+
+fn save_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let directory = path.parent().filter(|directory| !directory.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(bytes)?;
+    file.persist(path)?;
+    Ok(())
+}

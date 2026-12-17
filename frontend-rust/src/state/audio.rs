@@ -2,15 +2,15 @@
 //! `audio.svelte.ts`): saved preferences applied to every session's voice, the device lists,
 //! "Listen to microphone", per-person volume, and push-to-talk or toggle-to-talk.
 //!
-//! The talk shortcut only works while this window is focused; GPUI has no global hotkeys.
+//! Talk shortcut presses arrive through `keys.rs`.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Task};
+use gpui::{Context, Task};
 use korero_client::PresenceUpdate;
 
-use super::audio_prefs::{AudioPreferences, TalkShortcut};
+use super::audio_prefs::AudioPreferences;
 use super::runtime::{run, runtime};
 use super::voice::{self, MicrophonePreview, PreviewState};
 use crate::app::{KoreroApp, Modal};
@@ -35,8 +35,6 @@ pub struct AudioUi {
     pub preview_error: Option<String>,
     /// The talk key is held (push-to-talk) or toggled on (toggle-to-talk).
     pub talking: bool,
-    /// The Shortcuts page is waiting for a new talk shortcut.
-    pub capturing_shortcut: bool,
     /// Whose volume the member volume dialog is setting: account ID and display name.
     pub member_volume: Option<(String, String)>,
 }
@@ -57,6 +55,7 @@ impl KoreroApp {
         if save {
             self.save_audio();
         }
+        self.refresh_shortcuts(cx);
         cx.notify();
     }
 
@@ -184,72 +183,9 @@ impl KoreroApp {
         cx.notify();
     }
 
-    /// The Shortcuts page's talk shortcut button: the next supported key becomes the shortcut.
-    pub fn capture_talk_shortcut(&mut self, cx: &mut Context<Self>) {
-        self.audio_ui.capturing_shortcut = !self.audio_ui.capturing_shortcut;
-        self.active_field = None;
-        cx.notify();
-    }
-
-    /// Handles the talk shortcut, or a key for the shortcut being set. Returns whether the key
-    /// was used.
-    pub fn talk_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let keystroke = &event.keystroke;
-        if self.audio_ui.capturing_shortcut {
-            if keystroke.key == "escape" {
-                self.audio_ui.capturing_shortcut = false;
-            } else if let Some(shortcut) = TalkShortcut::from_keystroke(keystroke) {
-                self.audio_ui.capturing_shortcut = false;
-                self.update_audio(true, |audio| audio.talk_shortcut = shortcut, cx);
-            } else {
-                // A lone modifier or an unsupported key: keep waiting.
-                return true;
-            }
-            cx.notify();
-            return true;
-        }
-        let mode = self.audio.transmit_mode;
-        let shortcut = &self.audio.talk_shortcut;
-        if !mode.uses_talk_key() || !shortcut.matches(keystroke) {
-            return false;
-        }
-        // A plain letter talks only when it wouldn't type into a field (`isTypingTalkShortcut`).
-        if shortcut.types_text() && self.active_field.is_some() {
-            return false;
-        }
-        match mode {
-            super::audio_prefs::InputMode::PushToTalk => self.set_talking(true, cx),
-            _ if !event.is_held => self.set_talking(!self.audio_ui.talking, cx),
-            _ => {}
-        }
-        true
-    }
-
-    /// Releasing the key, or one of its modifiers, ends push-to-talk
-    /// (`releasesTalkShortcut`).
-    pub fn talk_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
-        if self.audio.transmit_mode == super::audio_prefs::InputMode::PushToTalk && self.audio_ui.talking && event.keystroke.key == self.audio.talk_shortcut.key {
-            self.set_talking(false, cx);
-        }
-    }
-
-    pub fn talk_modifiers_changed(&mut self, event: &ModifiersChangedEvent, cx: &mut Context<Self>) {
-        if self.audio.transmit_mode != super::audio_prefs::InputMode::PushToTalk || !self.audio_ui.talking {
-            return;
-        }
-        let shortcut = &self.audio.talk_shortcut;
-        let modifiers = &event.modifiers;
-        let released = (shortcut.alt && !modifiers.alt) || (shortcut.ctrl && !modifiers.control) || (shortcut.shift && !modifiers.shift) || (shortcut.platform && !modifiers.platform);
-        if released {
-            self.set_talking(false, cx);
-        }
-    }
-
     /// Losing focus releases push-to-talk: the key-up would go to another window.
     pub fn window_deactivated(&mut self, cx: &mut Context<Self>) {
-        if self.audio.transmit_mode == super::audio_prefs::InputMode::PushToTalk {
-            self.set_talking(false, cx);
-        }
+        self.shortcuts_window_deactivated(cx);
     }
 
     // ---------------------------------------------------------------------------------------

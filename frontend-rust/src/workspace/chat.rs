@@ -1,6 +1,10 @@
 //! The room pane: `ChatView.svelte`, `ChatMessage.svelte`, `ChatComposer.svelte` and
 //! `ContactConversation.svelte`.
 
+mod emoji_picker;
+mod live;
+mod media;
+
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
 
 use crate::app::{KoreroApp, Modal, RoomView};
@@ -12,8 +16,10 @@ impl KoreroApp {
     pub fn render_room(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match self.room_view {
             RoomView::Chat => self.chat_view(cx).into_any_element(),
-            RoomView::ServerSettings => self.server_settings(cx).into_any_element(),
-            RoomView::ChannelSettings(id) if id < self.channels.len() => self.channel_settings(id, cx).into_any_element(),
+            RoomView::ServerSettings if self.live.is_some() => self.live_server_settings(cx).into_any_element(),
+            RoomView::ServerSettings => self.demo_server_settings(cx).into_any_element(),
+            RoomView::ChannelSettings(_) if self.live.is_some() => self.live_channel_settings(cx).into_any_element(),
+            RoomView::ChannelSettings(id) if id < self.channels.len() => self.demo_channel_settings(id, cx).into_any_element(),
             RoomView::ChannelSettings(_) => self.empty_room().into_any_element(),
             RoomView::Contact(index) => self.contact_conversation(index, cx).into_any_element(),
         };
@@ -41,13 +47,19 @@ impl KoreroApp {
                     div().truncate().text_size(text_small()).text_color(muted_foreground()).child(channel.description.clone()),
                 ),
             )
-            .child(ui::icon_button("chat-search", "search"))
-            .child(ui::icon_button("chat-pins", "pin"))
-            .child(ui::icon_button("chat-edit", "pencil").on_click(cx.listener(move |this, _, _, cx| {
-                this.show_room(RoomView::ChannelSettings(id), cx)
-            })))
+            .when(live, |header| header.child(self.chat_header_actions(cx)))
+            .when(!live, |header| header.child(ui::icon_button("chat-search", "search")).child(ui::icon_button("chat-pins", "pin")))
+            .when(self.can_edit_channel(id), |header| header.child(
+                crate::components::IconButton::new("chat-edit", "pencil").tooltip("Edit channel")
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))),
+            ))
             .child(join);
 
+        let motd_text = if live {
+            self.focused_snapshot().and_then(|snapshot| snapshot.motd.as_ref()).cloned().unwrap_or_default()
+        } else {
+            "Welcome to Kōrero Dev! Be kind, keep voice channels on-topic, and check #Staff for moderation questions.".into()
+        };
         let motd = div()
             .flex()
             .flex_col()
@@ -69,32 +81,32 @@ impl KoreroApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui::icon("megaphone", 15., accent()))
                     .child(div().flex_1().child("Message of the day"))
-                    .child(ui::icon("chevron-down", 16., muted_foreground())),
+                    .when(!live, |row| row.child(ui::icon("chevron-down", 16., muted_foreground()))),
             )
             .child(
                 div()
                     .px(px(12.))
                     .pb(px(10.))
                     .text_size(text_small())
-                    .child("Welcome to Kōrero Dev! Be kind, keep voice channels on-topic, and check #Staff for moderation questions."),
+                    .child(crate::emoji::rich_text(&motd_text, 16.)),
             );
 
         if live {
-            // Text chat isn't connected yet: say so instead of showing sample messages.
-            return div()
-                .flex()
-                .flex_col()
-                .size_full()
+            let background_url = self.remote_channel(id).and_then(|channel| channel.background_image_url.clone());
+            let content = div().relative().flex().flex_col().size_full()
                 .child(header)
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .p(ui_gap())
-                        .child(ui::hint_text("Text chat isn’t available in the native client yet. Voice channels and members are live.").text_center()),
-                )
+                .when(!motd_text.is_empty(), |room| room.child(motd));
+            #[cfg(feature = "screen-share")]
+            let content = content.when(in_room, |room| room.children(self.screen_viewer(cx)));
+            return div()
+                .relative()
+                .overflow_hidden()
+                .size_full()
+                .when_some(background_url, |room, url| {
+                    room.child(super::artwork::artwork(url).absolute().inset_0().size_full())
+                        .child(div().absolute().inset_0().bg(background().opacity(0.82)))
+                })
+                .child(content.child(self.live_chat(&channel, cx)))
                 .into_any_element();
         }
 

@@ -1,7 +1,7 @@
 //! Voice for live sessions, or a stand-in that reports voice as unavailable when the client is
 //! built without the `voice` feature. Either way the UI sees the same names.
 
-pub const AVAILABLE: bool = cfg!(feature = "voice");
+pub const AVAILABLE: bool = cfg!(all(feature = "voice", any(target_os = "linux", target_os = "macos")));
 
 /// What the microphone preview reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -14,7 +14,7 @@ pub struct PreviewState {
     pub level: f32,
 }
 
-#[cfg(feature = "voice")]
+#[cfg(all(feature = "voice", any(target_os = "linux", target_os = "macos")))]
 mod available {
     use std::collections::HashMap;
 
@@ -113,10 +113,10 @@ mod available {
     }
 }
 
-#[cfg(feature = "voice")]
+#[cfg(all(feature = "voice", any(target_os = "linux", target_os = "macos")))]
 pub use available::*;
 
-#[cfg(not(feature = "voice"))]
+#[cfg(not(all(feature = "voice", any(target_os = "linux", target_os = "macos"))))]
 mod unavailable {
     use std::collections::HashMap;
 
@@ -182,7 +182,7 @@ mod unavailable {
     }
 }
 
-#[cfg(not(feature = "voice"))]
+#[cfg(not(all(feature = "voice", any(target_os = "linux", target_os = "macos"))))]
 pub use unavailable::*;
 
 /// A volume percentage as a gain, for `Voice::set_volume`.

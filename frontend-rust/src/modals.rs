@@ -1,23 +1,52 @@
 //! `Modal.svelte` and the dialogs built on it: connect, sign in, create/join/delete channel,
 //! AFK message and safety-code verification.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, MouseButton};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, IntoElement, SharedString};
 
 use crate::app::{KoreroApp, Modal, TextField};
+use crate::components::{Button, Dialog, DialogActions, Field, FormError, Hint, KeyDisplay, Select, TextArea, TextInput};
 use crate::state::ConnectStep;
 use crate::theme::{self, *};
-use crate::ui::{self, Size, Variant};
 
 /// `.dialog-actions`: right-aligned buttons.
 fn actions() -> Div {
-    div().flex().flex_wrap().justify_end().gap(px(8.))
+    DialogActions::new()
+}
+
+fn column() -> Div {
+    div().flex().flex_col().gap(space::LG)
+}
+
+/// A labelled detail in the connection info dialog.
+fn detail(label: &'static str, value: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(space::XS).child(div().text_size(text_small()).text_color(muted_foreground()).child(label)).child(value)
 }
 
 impl KoreroApp {
     pub fn render_modal(&mut self, modal: Modal, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, title, description, body): (Option<&str>, String, Option<String>, AnyElement) = match modal {
+            #[cfg(feature = "screen-share")]
+            Modal::ScreenShare if self.screen_picker_open() => (
+                None,
+                "Choose what to share".into(),
+                Some("Select an entire screen or a single window.".into()),
+                self.screen_source_picker(cx),
+            ),
+            #[cfg(feature = "screen-share")]
+            Modal::ScreenShare => (
+                None,
+                "Share screen".into(),
+                Some("Choose a window or entire display to share with your current voice channel.".into()),
+                self.screen_share_setup(cx),
+            ),
             Modal::Connect => self.connect_dialog(cx),
             Modal::SignIn => self.sign_in_dialog(cx),
+            Modal::CreateChannel if self.live.is_some() => (
+                None,
+                "Create a channel".into(),
+                Some("Add a voice channel to this server.".into()),
+                self.live_channel_form(true, cx).into_any_element(),
+            ),
             Modal::CreateChannel => (
                 None,
                 "Create a channel".into(),
@@ -26,11 +55,11 @@ impl KoreroApp {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(ui::field("Channel name", ui::input("", "")))
-                    .child(ui::field("Description", ui::textarea("", "Optional", 2)))
-                    .child(ui::select_field("new-parent", "Parent channel", "Top level"))
-                    .child(ui::field("Channel password", ui::input("", "Optional")))
-                    .child(ui::button("create-channel", Variant::Default, Size::Default).w_full().child("Create channel"))
+                    .child(Field::new("Channel name", TextInput::new("new-channel-name")))
+                    .child(Field::new("Description", TextArea::new("", "Optional", 2)))
+                    .child(Field::new("Parent channel", self.parent_select(cx)))
+                    .child(Field::new("Channel password", TextInput::new("new-channel-password").placeholder("Optional")))
+                    .child(Button::new("create-channel").primary().label("Create channel").w_full())
                     .into_any_element(),
             ),
             Modal::JoinPassword(id) => (
@@ -41,12 +70,12 @@ impl KoreroApp {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(ui::field("Channel password", self.form_input(TextField::ChannelPassword, "join-password", "", cx)))
-                    .when_some(self.live.as_ref().and_then(|live| live.notice.clone()), |this, notice| this.child(ui::form_error(notice)))
+                    .child(Field::new("Channel password", self.form_input(TextField::ChannelPassword, "join-password", "", cx)))
+                    .when_some(self.live.as_ref().and_then(|live| live.notice.clone()), |this, notice| this.child(FormError::new(notice)))
                     .child(
-                        ui::button("join-submit", Variant::Default, Size::Default)
+                        Button::new("join-submit").primary()
                             .w_full()
-                            .child("Join voice")
+                            .label("Join voice")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let password = this.field_text(TextField::ChannelPassword);
                                 this.join_voice(id, Some(password), cx);
@@ -58,9 +87,14 @@ impl KoreroApp {
                 None,
                 "Delete channel?".into(),
                 Some(format!("This permanently deletes {} and its messages.", self.channel(id).name)),
-                actions()
-                    .child(ui::button("delete-cancel", Variant::Outline, Size::Default).child("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
-                    .child(ui::button("delete-confirm", Variant::Destructive, Size::Default).child("Delete channel"))
+                column()
+                    .children(self.channel_delete.feedback())
+                    .child(actions()
+                        .child(Button::new("delete-cancel").label("Cancel").disabled(self.channel_delete.busy())
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                        .child(Button::new("delete-confirm").destructive().label("Delete channel")
+                            .disabled(self.live.is_some() && (!self.can_delete_channel(id) || self.channel_delete.busy()))
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_channel(cx)))))
                     .into_any_element(),
             ),
             Modal::DeleteTheme => (
@@ -71,10 +105,10 @@ impl KoreroApp {
                     theme::default_theme().name
                 )),
                 actions()
-                    .child(ui::button("theme-delete-cancel", Variant::Outline, Size::Default).child("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(Button::new("theme-delete-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
                     .child(
-                        ui::button("theme-delete-confirm", Variant::Destructive, Size::Default)
-                            .child("Delete theme")
+                        Button::new("theme-delete-confirm").destructive()
+                            .label("Delete theme")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.delete_edited_theme(cx);
                                 this.close_modal(cx);
@@ -90,11 +124,11 @@ impl KoreroApp {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(ui::field("Message", self.form_input(TextField::AfkMessage, "afk-message", "Optional", cx)))
+                    .child(Field::new("Message", self.form_input(TextField::AfkMessage, "afk-message", "Optional", cx)))
                     .child(
-                        ui::button("afk-submit", Variant::Default, Size::Default)
+                        Button::new("afk-submit").primary()
                             .w_full()
-                            .child(if self.afk { "Save message" } else { "Go AFK" })
+                            .label(if self.afk { "Save message" } else { "Go AFK" })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save_afk_message(cx);
                                 cx.notify();
@@ -105,6 +139,11 @@ impl KoreroApp {
             Modal::LocalIdentity => self.local_identity_dialog(cx),
             Modal::RevokeSession => self.revoke_session_dialog(cx),
             Modal::MemberVolume => self.member_volume_dialog(cx),
+            Modal::SignOut => self.sign_out_dialog(cx),
+            Modal::RemoveServer(index) => self.remove_server_dialog(index, cx),
+            Modal::ConnectionInfo(index) => self.connection_info_dialog(index, cx),
+            Modal::ChatMedia => self.chat_media_dialog(cx),
+            Modal::DeleteMessage => self.delete_message_dialog(cx),
             Modal::SafetyCode => (
                 Some("shield-check"),
                 "Compare safety codes".into(),
@@ -119,68 +158,31 @@ impl KoreroApp {
                             .flex_col()
                             .gap(px(4.))
                             .child(div().text_size(text_small()).text_color(muted_foreground()).child("Your safety code"))
-                            .child(ui::key_display("4821 0937 5512 8840 1265").text_size(px(18.)).text_center()),
+                            .child(KeyDisplay::new("4821 0937 5512 8840 1265").text_size(px(18.)).text_center()),
                     )
-                    .child(ui::field("Safety code from your contact", ui::input("", "0000 0000 0000 0000 0000")))
+                    .child(Field::new("Safety code from your contact", TextInput::new("safety-code").placeholder("0000 0000 0000 0000 0000")))
                     .child(
                         actions()
-                            .child(ui::button("safety-cancel", Variant::Outline, Size::Default).child("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
-                            .child(ui::button("safety-verify", Variant::Default, Size::Default).child("Verify safety code")),
+                            .child(Button::new("safety-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                            .child(Button::new("safety-verify").primary().label("Verify safety code")),
                     )
                     .into_any_element(),
             ),
         };
 
-        let heading = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .when_some(icon, |this, name| this.child(ui::heading_icon(name)))
-            .child(div().flex_1().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(title))
-            .when(self.modal_dismissible(modal), |this| {
-                this.child(ui::icon_button("dialog-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
-            });
-
-        let dialog = div()
-            .id("dialog")
-            .flex()
-            .flex_col()
-            .w(px(512.))
-            .max_h(gpui::relative(0.9))
-            .overflow_y_scroll()
-            .p(px(16.))
-            .rounded(radius_xl())
-            .border_1()
-            .border_color(border())
-            .bg(popover())
-            .shadow(shadow_floating())
-            // Clicks inside the dialog shouldn't reach the backdrop.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(heading)
-            .when_some(description, |this, text| {
-                this.child(div().mt(px(8.)).mb(px(16.)).text_color(muted_foreground()).child(text))
-            })
+        let dismissible = self.modal_dismissible(modal);
+        let close = cx.listener(|this, _: &(), _, cx| this.close_modal(cx));
+        let dialog = Dialog::new(title)
+            .when(modal == Modal::ChatMedia, |dialog| dialog.width(px(960.)))
+            .icon(icon)
+            .description(description)
+            .when(dismissible, |this| this.on_dismiss(move |window, cx| close(&(), window, cx)))
             .child(body);
-
-        let backdrop = div()
-            .id("backdrop")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme::black(0.55))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.modal.is_some_and(|modal| this.modal_dismissible(modal)) {
-                        this.close_modal(cx);
-                    }
-                }),
-            )
-            .child(dialog);
-        self.track_slider_drag(backdrop, cx)
+        #[cfg(feature = "screen-share")]
+        let dialog = dialog.when(modal == Modal::ScreenShare, |dialog| {
+            dialog.width(px(if self.screen_picker_open() { 896. } else { 568. }))
+        });
+        self.track_slider_drag(dialog, cx)
     }
 }
 
@@ -194,8 +196,124 @@ impl KoreroApp {
             Modal::SignIn | Modal::LocalIdentity => false,
             Modal::Connect => !self.live.as_ref().is_some_and(|live| live.connect.busy),
             Modal::RevokeSession => !self.live.as_ref().is_some_and(|live| live.account.revoking),
+            Modal::CreateChannel => !self.channel_editor.as_ref().is_some_and(|editor| editor.busy()),
+            Modal::DeleteChannel(_) => !self.channel_delete.busy(),
+            Modal::DeleteMessage => !self.chat.room.as_ref().is_some_and(|room| room.acting),
+            Modal::SignOut => !self.identity_ui.signing_out,
             _ => true,
         }
+    }
+
+    fn chat_media_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let Some(viewer) = self.chat.viewer.as_ref() else {
+            return (None, "Attachment".into(), None, div().into_any_element());
+        };
+        let file = viewer.read(cx).file.clone();
+        let title = file.info.name.clone();
+        let body = column().child(viewer.clone()).child(actions().child(
+            Button::new("save-viewer-file").icon("download").label("Download")
+                .on_click(cx.listener(move |app, _, _, cx| app.save_chat_attachment(file.clone(), cx))),
+        ));
+        (None, title, None, body.into_any_element())
+    }
+
+    fn delete_message_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let room = self.chat.room.as_ref();
+        let id = room.and_then(|room| room.delete.clone());
+        let busy = room.is_some_and(|room| room.acting);
+        let body = column()
+            .when_some(room.and_then(|room| room.error.clone()), |body, error| body.child(FormError::new(error)))
+            .child(actions()
+                .child(Button::new("cancel-delete-message").label("Cancel").disabled(busy)
+                    .on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
+                .child(Button::new("confirm-delete-message").destructive().label("Delete message").disabled(busy || id.is_none())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(id) = &id {
+                            app.chat_action("message.delete", serde_json::json!({ "messageId": id }), cx);
+                        }
+                    }))));
+        (None, "Delete message?".into(), Some("This removes the message and its attachments from the channel.".into()), body.into_any_element())
+    }
+
+    /// The Create channel dialog's parent picker: top level, or any channel.
+    fn parent_select(&self, cx: &mut Context<Self>) -> Select {
+        let options: Vec<SharedString> = std::iter::once(SharedString::from("Top level")).chain(self.channels.iter().map(|channel| channel.name.clone())).collect();
+        let selected = self.choices.get("new-parent").copied().unwrap_or(0).min(options.len() - 1);
+        Select::new("new-parent", options).selected(Some(selected)).on_select(cx.listener(|this, index: &usize, _, cx| {
+            this.choices.insert("new-parent".into(), *index);
+            cx.notify();
+        }))
+    }
+
+    /// Confirms signing out of this device.
+    fn sign_out_dialog(&self, cx: &mut Context<Self>) -> DialogParts {
+        let busy = self.identity_ui.signing_out;
+        (
+            Some("log-out"),
+            "Sign out of this device?".into(),
+            Some("This disconnects every server and removes your identity from this device. Export an encrypted backup first, or you won’t be able to use this identity again.".into()),
+            actions()
+                .child(Button::new("sign-out-cancel").label("Cancel").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                .child(
+                    Button::new("sign-out-confirm")
+                        .destructive()
+                        .label(if busy { "Signing out…" } else { "Sign out" })
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// `ServerContextMenu`'s "Remove server?" confirmation.
+    fn remove_server_dialog(&self, index: usize, cx: &mut Context<Self>) -> DialogParts {
+        let name = self.server_rows().get(index).map(|server| server.name.to_string()).unwrap_or_default();
+        (
+            None,
+            "Remove server?".into(),
+            Some(name),
+            column()
+                .child(Hint::new("Removes the server from this list and forgets its saved sign-in on this device. You can connect to it again later."))
+                .child(
+                    actions()
+                        .child(Button::new("remove-server-cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                        .child(
+                            Button::new("remove-server-confirm")
+                                .destructive()
+                                .label("Remove server")
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_server(index, cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// `ConnectionInfo.svelte`: where a server is and how its connection is going.
+    fn connection_info_dialog(&self, index: usize, cx: &mut Context<Self>) -> DialogParts {
+        let server = self.live.as_ref().and_then(|live| live.servers.get(index));
+        let Some(server) = server else {
+            return (Some("cable"), "Connection info".into(), None, Hint::new("This server is no longer in the list.").into_any_element());
+        };
+        let certificate = match &server.saved.trust {
+            korero_client::Trust::Public => "Trusted by this computer’s certificate store".to_owned(),
+            korero_client::Trust::Pinned { fingerprint } => format!("Pinned certificate {}", fingerprint.display()),
+        };
+        let status: SharedString = server.status().unwrap_or_else(|| "Connected".into());
+        let snapshot = server.snapshot();
+        let channel = snapshot.and_then(|s| Some(s.channel(s.channel_id.as_deref()?)?.name.clone()));
+        (
+            Some("cable"),
+            server.saved.name.clone(),
+            Some(server.saved.origin.to_string()),
+            column()
+                .child(detail("Status", div().child(status)))
+                .when_some(channel, |this, channel| this.child(detail("Voice channel", div().child(channel))))
+                .when_some(snapshot.and_then(|s| s.total_users), |this, total| this.child(detail("People on the server", div().child(total.to_string()))))
+                .child(detail("Server ID", KeyDisplay::new(server.saved.server_id.clone())))
+                .child(detail("Certificate", div().text_size(text_small()).child(certificate)))
+                .child(actions().child(Button::new("connection-info-done").primary().label("Done").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))))
+                .into_any_element(),
+        )
     }
 
     /// `MemberMenu`'s volume slider, as a dialog: how loud someone plays on this device.
@@ -212,12 +330,12 @@ impl KoreroApp {
                 .child(self.slider_control(crate::app::SliderKind::MemberVolume, "Volume", cx))
                 .child(
                     actions()
-                        .child(ui::button("volume-reset", Variant::Outline, Size::Default).child("Reset to 100%").on_click(cx.listener(|this, _, _, cx| {
+                        .child(Button::new("volume-reset").label("Reset to 100%").on_click(cx.listener(|this, _, _, cx| {
                             if let Some((account, _)) = this.audio_ui.member_volume.clone() {
                                 this.set_member_volume(&account, 100, true, cx);
                             }
                         })))
-                        .child(ui::button("volume-done", Variant::Default, Size::Default).child("Done").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                        .child(Button::new("volume-done").primary().label("Done").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
                 )
                 .into_any_element(),
         )
@@ -246,13 +364,13 @@ impl KoreroApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .when_some(page.and_then(|page| page.revoke_error.clone()), |this, error| this.child(ui::form_error(error)))
+                .when_some(page.and_then(|page| page.revoke_error.clone()), |this, error| this.child(FormError::new(error)))
                 .child(
                     actions()
                         .child(
-                            ui::button("revoke-cancel", Variant::Outline, Size::Default)
+                            Button::new("revoke-cancel")
                                 .when(revoking, |this| this.opacity(0.5))
-                                .child("Cancel")
+                                .label("Cancel")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if !revoking {
                                         this.choose_revoke(None, cx);
@@ -260,9 +378,9 @@ impl KoreroApp {
                                 })),
                         )
                         .child(
-                            ui::button("revoke-confirm", Variant::Destructive, Size::Default)
+                            Button::new("revoke-confirm").destructive()
                                 .when(revoking, |this| this.opacity(0.5))
-                                .child(if revoking { "Revoking…" } else { "Revoke" })
+                                .label(if revoking { "Revoking…" } else { "Revoke" })
                                 .on_click(cx.listener(|this, _, _, cx| this.revoke_session(cx))),
                         ),
                 )
@@ -282,17 +400,17 @@ impl KoreroApp {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(ui::field("Server address or invitation link", ui::input("", "example.com:8443")))
+                    .child(Field::new("Server address or invitation link", TextInput::new("demo-address").placeholder("example.com:8443")))
                     .child(self.check("connect.remember", "Save this server address", cx))
-                    .child(ui::button("connect-submit", Variant::Default, Size::Default).w_full().child("Connect").child(ui::icon("arrow-right", 16., primary_foreground())))
+                    .child(Button::new("connect-submit").primary().w_full().label("Connect").trailing_icon("arrow-right"))
                     .into_any_element(),
             );
         };
         let connect = &live.connect;
         let busy = connect.busy;
         let error = connect.error.clone();
-        let submit_label = if busy { "Connecting…" } else { "Connect" };
-        let form = || div().flex().flex_col().gap(px(12.)).when_some(error.clone(), |this, error| this.child(ui::form_error(error)));
+        let submit_label = if busy { connect.busy_label() } else { "Connect" };
+        let form = || div().flex().flex_col().gap(px(12.)).when_some(error.clone(), |this, error| this.child(FormError::new(error)));
         match &connect.step {
             ConnectStep::Trust { contact, previous } => {
                 let title = if previous.is_some() { "Server certificate changed" } else { "Trust this server?" };
@@ -302,7 +420,7 @@ impl KoreroApp {
                         .flex_col()
                         .gap(px(4.))
                         .child(div().text_size(text_small()).text_color(muted_foreground()).child(label))
-                        .child(ui::key_display(value))
+                        .child(KeyDisplay::new(value))
                 };
                 (
                     Some("shield-alert"),
@@ -314,10 +432,10 @@ impl KoreroApp {
                         .child(fingerprint("Presented SHA-256", contact.fingerprint.display()))
                         .child(
                             actions()
-                                .child(ui::button("trust-back", Variant::Outline, Size::Default).child("Back").on_click(cx.listener(|this, _, _, cx| this.connect_back(cx))))
+                                .child(Button::new("trust-back").label("Back").on_click(cx.listener(|this, _, _, cx| this.connect_back(cx))))
                                 .child(
-                                    ui::button("trust-approve", Variant::Default, Size::Default)
-                                        .child("Trust and continue")
+                                    Button::new("trust-approve").primary()
+                                        .label("Trust and continue")
                                         .on_click(cx.listener(|this, _, _, cx| this.connect_approve_trust(cx))),
                                 ),
                         )
@@ -337,18 +455,18 @@ impl KoreroApp {
                     Some(discovery.http.origin().to_string()),
                     form()
                         .when(token_field, |this| {
-                            this.child(ui::field("Server setup token", self.form_input(TextField::SetupToken, "setup-token", "", cx)))
-                                .child(ui::hint_text("Enter the token to claim ownership, or leave it blank to connect as a member."))
+                            this.child(Field::new("Server setup token", self.form_input(TextField::SetupToken, "setup-token", "", cx)))
+                                .child(Hint::new("Enter the token to claim ownership, or leave it blank to connect as a member."))
                         })
-                        .when(password_field, |this| this.child(ui::field("Server password", self.form_input(TextField::ServerPassword, "server-password", "", cx))))
-                        .when(invitation_field, |this| this.child(ui::field("Invitation code", self.form_input(TextField::InvitationCode, "invitation-code", "", cx))))
+                        .when(password_field, |this| this.child(Field::new("Server password", self.form_input(TextField::ServerPassword, "server-password", "", cx))))
+                        .when(invitation_field, |this| this.child(Field::new("Invitation code", self.form_input(TextField::InvitationCode, "invitation-code", "", cx))))
                         .child(
                             actions()
-                                .child(ui::button("access-back", Variant::Outline, Size::Default).child("Back").on_click(cx.listener(|this, _, _, cx| this.connect_back(cx))))
+                                .child(Button::new("access-back").label("Back").on_click(cx.listener(|this, _, _, cx| this.connect_back(cx))))
                                 .child(
-                                    ui::button("access-submit", Variant::Default, Size::Default)
-                                        .child(if busy { "Connecting…" } else if claiming { "Set up server" } else { "Connect" })
-                                        .child(ui::icon("arrow-right", 16., primary_foreground()))
+                                    Button::new("access-submit").primary()
+                                        .label(if busy { connect.busy_label() } else if claiming { "Set up server" } else { "Connect" })
+                                        .trailing_icon("arrow-right")
                                         .on_click(cx.listener(|this, _, _, cx| this.connect_sign_in(cx))),
                                 ),
                         )
@@ -374,19 +492,19 @@ impl KoreroApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .when_some(live.connect.error.clone(), |this, error| this.child(ui::form_error(error)))
-                .child(ui::field("Server address or invitation link", self.form_input(TextField::ServerAddress, "server-address", "example.com:8443", cx)))
-                .child(ui::checkbox("connect-remember", "Save this server address", remember).on_click(cx.listener(|this, _, _, cx| {
+                .when_some(live.connect.error.clone(), |this, error| this.child(FormError::new(error)))
+                .child(Field::new("Server address or invitation link", self.form_input(TextField::ServerAddress, "server-address", "example.com:8443", cx)))
+                .child(crate::components::Checkbox::new("connect-remember", "Save this server address", remember).on_toggle(cx.listener(|this, _: &bool, _, cx| {
                     if let Some(live) = this.live.as_mut() {
                         live.connect.remember = !live.connect.remember;
                     }
                     cx.notify();
                 })))
                 .child(
-                    ui::button("connect-submit", Variant::Default, Size::Default)
+                    Button::new("connect-submit").primary()
                         .w_full()
-                        .child(if busy { "Connecting…" } else { "Connect" })
-                        .child(ui::icon("arrow-right", 16., primary_foreground()))
+                        .label(if busy { live.connect.busy_label() } else { "Connect" })
+                        .trailing_icon("arrow-right")
                         .on_click(cx.listener(|this, _, _, cx| this.connect_submit_address(cx))),
                 )
                 .into_any_element(),
@@ -405,28 +523,28 @@ impl KoreroApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .when_some(error, |this, error| this.child(ui::form_error(error)))
-                .child(ui::field("Account provider", self.form_input(TextField::AccountProvider, "account-provider", "account.korero.chat", cx)))
-                .child(ui::field("Username", self.form_input(TextField::AccountUsername, "account-username", "", cx)))
-                .child(ui::field("Password", self.form_password(TextField::AccountPassword, "account-password", cx)))
+                .when_some(error, |this, error| this.child(FormError::new(error)))
+                .child(Field::new("Account provider", self.form_input(TextField::AccountProvider, "account-provider", "account.korero.chat", cx)))
+                .child(Field::new("Username", self.form_input(TextField::AccountUsername, "account-username", "", cx)))
+                .child(Field::new("Password", self.form_password(TextField::AccountPassword, "account-password", cx)))
                 .child(
                     div().flex().child(
-                        ui::button("forgot", Variant::Link, Size::Default)
+                        Button::new("forgot").link()
                             .px_0()
-                            .child("Forgot password?")
+                            .label("Forgot password?")
                             .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
                     ),
                 )
                 .child(
                     actions()
                         .child(
-                            ui::button("create-account", Variant::Outline, Size::Default)
-                                .child("Create account")
+                            Button::new("create-account")
+                                .label("Create account")
                                 .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
                         )
                         .child(
-                            ui::button("sign-in", Variant::Default, Size::Default)
-                                .child("Sign in")
+                            Button::new("sign-in").primary()
+                                .label("Sign in")
                                 .on_click(cx.listener(|this, _, _, cx| this.hosted_unavailable(cx))),
                         ),
                 )
@@ -440,13 +558,13 @@ impl KoreroApp {
                         .border_t_1()
                         .border_color(border())
                         .child(
-                            ui::button("continue-local", Variant::Outline, Size::Default)
+                            Button::new("continue-local")
                                 .w_full()
-                                .child("Continue without an account")
+                                .label("Continue without an account")
                                 .on_click(cx.listener(|this, _, _, cx| this.continue_without_account(cx))),
                         )
-                        .child(ui::hint_text("Your private key is stored on this device.").text_center())
-                        .child(ui::button("link-device", Variant::Outline, Size::Default).w_full().child("Link from another device").on_click(cx.listener(
+                        .child(Hint::new("Your private key is stored on this device.").text_center())
+                        .child(Button::new("link-device").w_full().label("Link from another device").on_click(cx.listener(
                             move |this, _, _, cx| {
                                 if live {
                                     this.device_link_unavailable(cx);
@@ -473,19 +591,19 @@ impl KoreroApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .when_some(error, |this, error| this.child(ui::form_error(error)))
-                .child(ui::field("Username", self.form_input(TextField::DisplayName, "local-username", "", cx)))
+                .when_some(error, |this, error| this.child(FormError::new(error)))
+                .child(Field::new("Username", self.form_input(TextField::DisplayName, "local-username", "", cx)))
                 .child(self.check("identity.useBackup", "Use an identity backup", cx))
                 .when(importing, |this| {
-                    this.child(ui::field(
+                    this.child(Field::new(
                         "Identity backup",
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                ui::button("identity-backup", Variant::Outline, Size::Small)
-                                    .child("Choose file…")
+                                Button::new("identity-backup").small()
+                                    .label("Choose file…")
                                     .on_click(cx.listener(|this, _, _, cx| this.choose_identity_backup(cx))),
                             )
                             .child(
@@ -497,13 +615,13 @@ impl KoreroApp {
                                     .child(backup.unwrap_or_else(|| "No file chosen".into())),
                             ),
                     ))
-                    .child(ui::field("Backup passphrase", self.form_input(TextField::IdentityPassphrase, "identity-passphrase", "", cx)))
+                    .child(Field::new("Backup passphrase", self.form_input(TextField::IdentityPassphrase, "identity-passphrase", "", cx)))
                 })
                 .child(
                     actions()
                         .child(
-                            ui::button("identity-back", Variant::Outline, Size::Default)
-                                .child("Back")
+                            Button::new("identity-back")
+                                .label("Back")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(live) = this.live.as_mut() {
                                         live.identity_error = None;
@@ -512,8 +630,8 @@ impl KoreroApp {
                                 })),
                         )
                         .child(
-                            ui::button("identity-continue", Variant::Default, Size::Default)
-                                .child(if busy { "Saving…" } else { "Continue" })
+                            Button::new("identity-continue").primary()
+                                .label(if busy { "Saving…" } else { "Continue" })
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_local_identity(cx))),
                         ),
                 )

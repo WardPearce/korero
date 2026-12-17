@@ -10,8 +10,123 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+use korero_client::administration::{
+    channel_permissions_path, invitation_path, AccountPage, AuditPage, ChannelPermissions, ChannelSaved, CreatedInvitation, EmojiCatalog,
+    EmojiKind, Invitation, Invitations, RoleDefinition, ServerBanner, ServerMetrics, ServerPreferences,
+};
 use korero_client::*;
 use serde_json::json;
+
+#[tokio::test]
+#[ignore = "starts the Bun backend"]
+async fn channel_settings_save_and_publish_updates() {
+    let backend = Backend::start(&[]).await;
+    let owner = backend.owner(&Identity::generate()).await;
+    let (session, mut events) = start_session(&backend, &owner);
+    let online = events.online().await;
+    let info = session.http().server_info().await.unwrap();
+    assert!(info.channel_audio_quality && info.channel_backgrounds && info.channel_icons);
+    let parent = &online.snapshot.as_ref().unwrap().channels[0];
+
+    let created: ChannelSaved = serde_json::from_value(session.request_on(online.generation, "channel.create", json!({
+        "name": "Settings test", "description": "An editable channel", "parentId": parent.id,
+        "capacity": 12, "password": "test-password", "icon": "🎧", "audioBitrate": 64000,
+        "neededTalkPower": 5, "backgroundImageUrl": "https://example.com/channel.png"
+    })).await.unwrap()).unwrap();
+    let id = &created.channel_id;
+    let channel = created.state.channel(id).unwrap();
+    assert_eq!(channel.parent_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(channel.capacity, Some(12));
+    assert_eq!(channel.audio_bitrate, Some(64_000));
+    assert_eq!(channel.can_set_password, Some(true));
+    assert_eq!(channel.can_manage_permissions, Some(true));
+    assert!(channel.password_required);
+
+    let path = channel_permissions_path(id);
+    let table: ChannelPermissions = session.get_json(&path).await.unwrap();
+    let role = table.roles.iter().find(|role| role.name == "Member").unwrap();
+    let overrides = |allow| json!({ "changes": [{ "role": role.id, "permission": "speak", "allow": allow }] });
+    let denied: ChannelPermissions = session.patch_json(&path, &overrides(Some(false))).await.unwrap();
+    assert_eq!(denied.roles.iter().find(|item| item.id == role.id).unwrap().permissions["speak"].allow, Some(false));
+    let reset: ChannelPermissions = session.patch_json(&path, &overrides(None)).await.unwrap();
+    assert_eq!(reset.roles.iter().find(|item| item.id == role.id).unwrap().permissions["speak"].allow, None);
+
+    session.request_on(online.generation, "channel.edit", json!({
+        "channelId": id, "name": "Renamed", "parentId": null, "capacity": null, "password": null, "audioBitrate": null,
+    })).await.unwrap();
+    let updated = events.until("channel metadata invalidation", 5, |view| {
+        view.snapshot.as_ref().and_then(|state| state.channel(id)).is_some_and(|channel| channel.name == "Renamed")
+    }).await;
+    let channel = updated.snapshot.as_ref().unwrap().channel(id).unwrap();
+    assert!(channel.parent_id.is_none() && channel.capacity.is_none() && channel.audio_bitrate.is_none() && !channel.password_required);
+    assert_eq!(channel.icon.as_deref(), Some("🎧"), "omitting the icon preserves it");
+    assert_eq!(channel.background_image_url.as_deref(), Some("https://example.com/channel.png"));
+
+    session.request_on(online.generation, "channel.delete", json!({ "channelId": id })).await.unwrap();
+    events.until("channel deletion invalidation", 5, |view| view.snapshot.as_ref().is_some_and(|state| state.channel(id).is_none())).await;
+    session.close().await;
+}
+
+#[tokio::test]
+#[ignore = "starts the Bun backend"]
+async fn server_settings_use_authenticated_routes_and_refresh_snapshots() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let backend = Backend::start(&[]).await;
+    let owner = backend.owner(&Identity::generate()).await;
+    let member = backend.register(&Identity::generate(), "Settings Member").await;
+    let (session, mut events) = start_session(&backend, &owner);
+    let online = events.online().await;
+    let info = session.http().server_info().await.unwrap();
+    assert!(info.extended_server_administration && info.server_administration);
+    assert_eq!(info.banner_image_url, Some(None));
+
+    let preferences: ServerPreferences = session.get_json("/api/v1/admin/preferences").await.unwrap();
+    assert!(preferences.max_attachment_mi_b.is_some());
+    let preferences: ServerPreferences = session.patch_json("/api/v1/admin/preferences", &json!({
+        "motd": "Welcome to the test", "defaultAudioBitrate": 64000, "afkTimeoutMinutes": 11,
+    })).await.unwrap();
+    assert_eq!(preferences.afk_timeout_minutes, Some(11));
+    assert_eq!(preferences.default_audio_bitrate, Some(64_000));
+    let banner: ServerBanner = session.patch_json("/api/v1/admin/banner", &json!({ "bannerImageUrl": "https://example.com/banner.png" })).await.unwrap();
+    events.until("server preferences invalidation", 5, |view| view.snapshot.as_ref().is_some_and(|state| {
+        state.motd.as_deref() == Some("Welcome to the test") && state.banner_image_url == banner.banner_image_url
+    })).await;
+
+    let page: AccountPage = session.get_json("/api/v1/admin/accounts?search=Settings+Member").await.unwrap();
+    assert!(page.can_define_roles);
+    assert_eq!(page.accounts[0].id, member.account.id);
+    let role: RoleDefinition = session.post_json("/api/v1/admin/roles", &json!({ "name": "Test listener", "permissions": ["join"], "talkPower": 10 })).await.unwrap();
+    let grant = json!({ "accountId": member.account.id, "role": role.id });
+    let assigned: administration::AccountRoles = session.post_json("/api/v1/admin/accounts/roles", &grant).await.unwrap();
+    assert!(assigned.roles.contains(&role.id));
+    let removed: administration::AccountRoles = session.delete_json("/api/v1/admin/accounts/roles", Some(&grant)).await.unwrap();
+    assert!(!removed.roles.contains(&role.id));
+    let _: serde_json::Value = session.delete_json("/api/v1/admin/roles/definition", Some(&json!({ "id": role.id }))).await.unwrap();
+
+    let created: CreatedInvitation = session.post_json("/api/v1/admin/invitations", &json!({ "uses": 3 })).await.unwrap();
+    let invitation: Invitation = session.patch_json(&invitation_path(&created.id), &json!({ "usesLeft": null })).await.unwrap();
+    assert_eq!(invitation.uses_left, None);
+    let list: Invitations = session.get_json("/api/v1/admin/invitations").await.unwrap();
+    assert!(list.invitations.iter().any(|item| item.id == created.id));
+    let _: serde_json::Value = session.delete_json(&invitation_path(&created.id), None).await.unwrap();
+
+    let pixel = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=").unwrap();
+    let emoji = session.upload_custom_emoji(EmojiKind::Emoji, "test_pixel", &pixel).await.unwrap();
+    let catalog: EmojiCatalog = session.get_json("/api/v1/emojis").await.unwrap();
+    assert!(catalog.custom_emojis.iter().any(|entry| entry.id == emoji.id));
+    assert_eq!(session.custom_emoji_image(&emoji.id, emoji.size).await.unwrap(), pixel);
+    session.request_on(online.generation, "emoji.rename", json!({ "id": emoji.id, "name": "new_pixel" })).await.unwrap();
+    session.request_on(online.generation, "emoji.delete", json!({ "id": emoji.id })).await.unwrap();
+
+    let metrics: ServerMetrics = session.get_json("/api/v1/admin/metrics").await.unwrap();
+    assert!(metrics.connections.users >= 1);
+    let audit: AuditPage = session.get_json("/api/v1/admin/audit?prefix=server").await.unwrap();
+    assert!(audit.events.iter().any(|event| event.action == "server.motd_changed"));
+    let forbidden = backend.http().get::<serde_json::Value>("/api/v1/admin/preferences", Some(&member.credentials.access_token)).await.unwrap_err();
+    assert!(forbidden.is_code(ErrorCode::Forbidden));
+    session.close().await;
+}
 
 #[tokio::test]
 #[ignore = "starts the Bun backend"]

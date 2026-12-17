@@ -5,7 +5,9 @@
 //! - [`http`] and [`socket`]: HTTPS requests and the WebSocket envelope (`docs/protocol.md`)
 //! - [`session`]: the reconnecting signalling session the application runs per server
 
+pub mod administration;
 pub mod auth;
+pub mod chat;
 pub mod error;
 pub mod http;
 pub mod identity;
@@ -15,7 +17,7 @@ pub mod session;
 pub mod socket;
 pub mod trust;
 
-pub use auth::{authenticate, IdentityAction};
+pub use auth::{authenticate, authenticate_with_progress, IdentityAction, WorkState};
 pub use error::{Error, ErrorCode, Result};
 pub use http::ServerHttp;
 pub use identity::Identity;

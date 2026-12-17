@@ -23,6 +23,13 @@ pub struct SavedServer {
     pub trust: Trust,
     #[serde(default)]
     pub password_required: bool,
+    /// Connect when the client starts.
+    #[serde(default = "auto_connect_default")]
+    pub auto_connect: bool,
+}
+
+fn auto_connect_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -36,10 +43,19 @@ pub struct Profile {
     /// The Audio settings page.
     #[serde(default)]
     pub audio: super::audio_prefs::AudioPreferences,
+    /// Notification sounds and speech preferences for this device profile.
+    #[serde(default)]
+    pub notifications: super::notifications::preferences::Preferences,
     /// Per-person playback volume (percent) by server ID, then account ID. Only changed volumes
     /// are kept.
     #[serde(default)]
     pub member_volumes: std::collections::HashMap<String, std::collections::HashMap<String, u32>>,
+    /// The Shortcuts page, besides the talk shortcut (which is in `audio`).
+    #[serde(default)]
+    pub shortcuts: super::shortcuts::Shortcuts,
+    /// General, Chat and Screen sharing settings.
+    #[serde(default)]
+    pub preferences: super::prefs::Preferences,
 }
 
 /// Device credentials for one server, bound to the server ID they were issued by.
@@ -90,7 +106,7 @@ impl Store {
         Store { dir, service, backend }
     }
 
-    fn path(&self, name: &str) -> Option<PathBuf> {
+    pub(super) fn path(&self, name: &str) -> Option<PathBuf> {
         self.dir.as_ref().map(|dir| dir.join(name))
     }
 
@@ -159,6 +175,10 @@ impl Store {
 
     pub fn save_identity(&self, identity: &Identity) -> Result<(), String> {
         self.write_secret(IDENTITY_KEY, Some(&identity.private_key()))
+    }
+
+    pub fn forget_identity(&self) {
+        let _ = self.write_secret(IDENTITY_KEY, None);
     }
 
     pub fn session(&self, origin: &Origin) -> Option<StoredSession> {

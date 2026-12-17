@@ -7,8 +7,15 @@
 pub mod account;
 pub mod audio;
 pub mod audio_prefs;
+pub mod chat;
+pub mod keys;
+pub mod identity;
 pub mod live;
+pub mod notifications;
+pub mod picture;
+pub mod prefs;
 pub mod runtime;
+pub mod shortcuts;
 pub mod store;
 pub mod voice;
 
@@ -31,6 +38,7 @@ pub struct LiveServer {
     pub remembered: bool,
     pub session: Option<SessionHandle>,
     pub view: Option<SessionView>,
+    pub info: Option<ServerInfo>,
     /// Why the last attempt to start a session failed, before a session existed.
     pub error: Option<String>,
     /// Polls the session's events; dropping it stops updates.
@@ -42,7 +50,7 @@ pub struct LiveServer {
 
 impl LiveServer {
     pub fn new(saved: SavedServer, remembered: bool) -> Self {
-        LiveServer { saved, remembered, session: None, view: None, error: None, events: None, voice: None, voice_status: None }
+        LiveServer { saved, remembered, session: None, view: None, info: None, error: None, events: None, voice: None, voice_status: None }
     }
 
     pub fn snapshot(&self) -> Option<&Snapshot> {
@@ -91,15 +99,25 @@ pub struct Discovery {
 pub struct ConnectFlow {
     pub step: ConnectStep,
     pub busy: bool,
+    /// Registration is solving the server's proof-of-work (ALTCHA) challenge.
+    pub verifying: bool,
     pub error: Option<String>,
     pub discovery: Option<Discovery>,
     pub invitation_required: bool,
     pub remember: bool,
 }
 
+impl ConnectFlow {
+    /// The submit button's label while busy, as the web client's `connect.connecting` /
+    /// `connect.verifying`.
+    pub fn busy_label(&self) -> &'static str {
+        if self.verifying { "Running security check…" } else { "Connecting…" }
+    }
+}
+
 impl Default for ConnectFlow {
     fn default() -> Self {
-        ConnectFlow { step: ConnectStep::Address, busy: false, error: None, discovery: None, invitation_required: false, remember: true }
+        ConnectFlow { step: ConnectStep::Address, busy: false, verifying: false, error: None, discovery: None, invitation_required: false, remember: true }
     }
 }
 
