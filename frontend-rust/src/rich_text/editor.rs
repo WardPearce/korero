@@ -31,9 +31,16 @@ actions!(
 
 const CONTEXT: &str = "RichEditor";
 
+/// Cmd on macOS and Ctrl elsewhere: GPUI's `secondary-`, which `KeyBinding::new` can't resolve.
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
-    cx.bind_keys([
+    let bindings = [
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("shift-backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
@@ -59,20 +66,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-end", SelectEnd, context),
         KeyBinding::new("ctrl-home", DocumentStart, context),
         KeyBinding::new("ctrl-end", DocumentEnd, context),
-        KeyBinding::new("secondary-a", SelectAll, context),
-        KeyBinding::new("secondary-v", Paste, context),
+        KeyBinding::new(secondary!("a"), SelectAll, context),
+        KeyBinding::new(secondary!("v"), Paste, context),
         KeyBinding::new("shift-insert", Paste, context),
-        KeyBinding::new("secondary-x", Cut, context),
-        KeyBinding::new("secondary-c", Copy, context),
+        KeyBinding::new(secondary!("x"), Cut, context),
+        KeyBinding::new(secondary!("c"), Copy, context),
         KeyBinding::new("enter", Submit, context),
         KeyBinding::new("shift-enter", Newline, context),
         KeyBinding::new("escape", Cancel, context),
-        KeyBinding::new("secondary-b", ToggleBold, context),
-        KeyBinding::new("secondary-i", ToggleItalic, context),
-        KeyBinding::new("secondary-u", ToggleUnderline, context),
-        KeyBinding::new("secondary-shift-x", ToggleStrike, context),
-        KeyBinding::new("secondary-e", ToggleCode, context),
-    ]);
+        KeyBinding::new(secondary!("b"), ToggleBold, context),
+        KeyBinding::new(secondary!("i"), ToggleItalic, context),
+        KeyBinding::new(secondary!("u"), ToggleUnderline, context),
+        KeyBinding::new(secondary!("shift-x"), ToggleStrike, context),
+        KeyBinding::new(secondary!("e"), ToggleCode, context),
+    ];
+    cx.bind_keys(bindings);
 }
 
 pub enum EditorEvent {
@@ -155,29 +163,12 @@ impl RichEditor {
         cx.notify();
     }
 
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.set_doc(RichDoc::default(), cx);
-    }
-
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
         self.placeholder = placeholder.into();
     }
 
-    /// The height past which the editor scrolls.
-    pub fn set_max_height(&mut self, height: Pixels) {
-        self.max_height = height;
-    }
-
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
-    }
-
-    pub fn is_disabled(&self) -> bool {
-        self.disabled
-    }
-
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus_handle, cx);
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
