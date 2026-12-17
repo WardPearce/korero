@@ -174,11 +174,14 @@ fn input_border() -> Hsla {
 /// while `active`, and highlights the text while it's all `selected`. The caller wires the click
 /// that activates it.
 pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, active: bool, selected: bool) -> Stateful<Div> {
-    let (text, color) = if value.is_empty() && !active {
+    // As in a browser, the placeholder stays until something is typed, after the caret.
+    let (text, color) = if value.is_empty() {
         (placeholder.to_string(), muted_foreground())
     } else {
         (value.to_string(), foreground())
     };
+    let caret = || div().flex_none().w(px(1.5)).h(px(16.)).bg(foreground());
+    let caret_first = active && value.is_empty();
     div()
         .id(id)
         .flex()
@@ -194,6 +197,7 @@ pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, acti
         .text_size(text_small())
         .text_color(color)
         .cursor_text()
+        .when(caret_first, |this| this.child(caret()))
         .child(
             div()
                 .min_w_0()
@@ -201,7 +205,7 @@ pub fn text_input(id: impl Into<ElementId>, value: &str, placeholder: &str, acti
                 .when(selected && !value.is_empty(), |this| this.rounded(px(2.)).bg(primary().opacity(0.35)))
                 .child(text),
         )
-        .when(active, |this| this.child(div().flex_none().w(px(1.5)).h(px(16.)).bg(foreground())))
+        .when(active && !caret_first, |this| this.child(caret()))
 }
 
 /// A status message after a successful action (`.form-status`).

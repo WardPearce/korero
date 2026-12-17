@@ -71,7 +71,7 @@ impl RenderOnce for Popover {
             .relative()
             .flex_none()
             .child(self.trigger)
-            .child(canvas(move |area, _, _| measured.set(area), |_, _, _, _| {}).absolute().size_full());
+            .child(canvas(move |area, _, _| measured.set(area), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
         let Some(content) = self.content else { return wrapper };
         let area = bounds.get();
         let bounds = bounds.clone();

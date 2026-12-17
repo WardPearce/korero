@@ -23,6 +23,7 @@ fn selected<T: PartialEq>(values: &[T], value: &T) -> Option<usize> {
 
 impl KoreroApp {
     pub(crate) fn screen_share_button(&self, cx: &mut Context<Self>) -> Button {
+        let blocker = self.live.as_ref().and(self.screen_share_blocker());
         Button::new("share-screen")
             .icon("monitor-up")
             .label(if self.screen.publishing.is_empty() {
@@ -30,8 +31,8 @@ impl KoreroApp {
             } else {
                 "Share another screen"
             })
-            .tooltip("Share screen")
-            .disabled(self.live.is_some() && !self.may_share_screen())
+            .tooltip(blocker.unwrap_or("Share screen"))
+            .disabled(blocker.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.open_screen_setup(cx)))
     }
 

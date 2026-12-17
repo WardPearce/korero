@@ -62,12 +62,41 @@ impl Drop for Portal {
 }
 
 pub(super) fn initialize_capture() {
+    use std::ffi::{c_int, c_void};
+
+    #[repr(C)]
+    struct XErrorEvent {
+        kind: c_int,
+        display: *mut c_void,
+        resource: std::ffi::c_ulong,
+        serial: std::ffi::c_ulong,
+        error_code: u8,
+        request_code: u8,
+        minor_code: u8,
+    }
+    type Handler = unsafe extern "C" fn(*mut c_void, *mut XErrorEvent) -> c_int;
     #[link(name = "X11")]
     extern "C" {
-        fn XInitThreads() -> std::ffi::c_int;
+        fn XInitThreads() -> c_int;
+        fn XSetErrorHandler(handler: Option<Handler>) -> Option<Handler>;
+    }
+    // Xlib's default handler exits the process. ximagesrc gets BadMatch whenever a shared
+    // window is partly off-screen or unmapped, which must not close Korero.
+    unsafe extern "C" fn log_error(_: *mut c_void, event: *mut XErrorEvent) -> c_int {
+        let event = unsafe { &*event };
+        log::debug!(
+            "Ignored X error {} for request {}.{}",
+            event.error_code,
+            event.request_code,
+            event.minor_code
+        );
+        0
     }
     // Xlib must see this before the first Xlib call. ximagesrc runs on streaming threads.
-    unsafe { XInitThreads() };
+    unsafe {
+        XInitThreads();
+        XSetErrorHandler(Some(log_error));
+    }
 }
 
 pub(super) async fn list() -> Result<Vec<Source>> {
@@ -236,7 +265,7 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
             }
         }));
         return Ok(Input {
-            element: source,
+            element: square_pixels(source)?,
             fixed_rate: false,
             _portal: Some(lease),
         });
@@ -265,6 +294,21 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
         fixed_rate: true,
         _portal: None,
     })
+}
+
+/// Some portals (COSMIC) omit the pixel aspect ratio. pipewiresrc then fixates it to the
+/// extreme 1/2147483647 from downstream's range, and scaling the preview overflows.
+fn square_pixels(source: gst::Element) -> Result<gst::Element> {
+    let bin = gst::Bin::new();
+    let filter = crate::pipeline::filter(
+        &gst::Caps::builder("video/x-raw")
+            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+            .build(),
+    )?;
+    crate::pipeline::chain(&bin, &[&source, &filter])?;
+    let output = filter.static_pad("src").context("Missing capture output")?;
+    bin.add_pad(&gst::GhostPad::with_target(&output)?)?;
+    Ok(bin.upcast())
 }
 
 pub(crate) async fn audio(_: &SourceId) -> Result<Input> {

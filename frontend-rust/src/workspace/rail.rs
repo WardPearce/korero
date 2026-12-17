@@ -139,7 +139,9 @@ impl KoreroApp {
                     .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             )
             .child(div().flex().flex_col().gap(space::XS).mt(space::XXL).child(SectionLabel::new("Servers")).children(servers))
-            .child(self.render_contacts(cx));
+            // `ServerRail` lists contacts only once there are DM sessions, which the native client
+            // doesn't have yet; the demo keeps its sample contacts.
+            .when(self.live.is_none(), |top| top.child(self.render_contacts(cx)));
 
         div().flex().flex_col().flex_none().w(px(RAIL_WIDTH)).h_full().bg(muted()).child(top).child(self.account_button(cx))
     }
@@ -252,10 +254,7 @@ impl KoreroApp {
             RoomView::Contact(index) if self.route == Route::Workspace => Some(index),
             _ => None,
         };
-        // Direct messages aren't implemented natively yet, so live mode lists no sample contacts.
-        let contacts: &[_] = if self.live.is_some() { &[] } else { CONTACTS };
-        let live = self.live.is_some();
-        let rows: Vec<_> = contacts
+        let rows: Vec<_> = CONTACTS
             .iter()
             .enumerate()
             .filter(|(index, _)| !self.closed_contacts.contains(index))
@@ -313,9 +312,7 @@ impl KoreroApp {
                     ),
                 )
                 .child(
-                    div().flex().flex_col().gap(space::XXS).p(space::XS).border_t_1().border_color(border()).children(rows).when(live, |this| {
-                        this.child(div().p(space::SM).text_size(text_small()).text_color(muted_foreground()).child("Direct messages aren’t available in the native client yet."))
-                    }),
+                    div().flex().flex_col().gap(space::XXS).p(space::XS).border_t_1().border_color(border()).children(rows),
                 )
             })
     }

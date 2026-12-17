@@ -215,6 +215,7 @@ impl KoreroApp {
                     Popover::new(SharedString::from(format!("react-{}", message.id)),
                         IconButton::new("message-react", "smile-plus").ghost().tooltip("Add reaction").selected(reacting)
                             .on_click(cx.listener(move |app, _, _, cx| app.toggle_emoji_picker(EmojiTarget::Reaction(id.clone()), cx))))
+                        .side(Side::AboveEnd)
                         .width(px(super::emoji_picker::WIDTH))
                         .content(reacting.then(|| self.emoji_picker_panel(cx)))
                         .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); }),
@@ -489,7 +490,7 @@ fn sender_name(snapshot: &korero_client::Snapshot, id: &str, stored: Option<&str
 
 fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) -> String {
     if !text.is_empty() {
-        text.chars().take(120).collect()
+        text.chars().take(120).map(|ch| if ch == '\n' { ' ' } else { ch }).collect()
     } else if sticker {
         "Sticker".into()
     } else {

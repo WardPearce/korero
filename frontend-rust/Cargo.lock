@@ -3933,6 +3933,7 @@ dependencies = [
  "gstreamer-video",
  "gstreamer-webrtc",
  "korero-client",
+ "log",
  "objc2 0.6.5",
  "objc2-core-audio-types",
  "objc2-core-foundation",

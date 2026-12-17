@@ -105,16 +105,22 @@ pub async fn open_source(source: Source, preview: FrameHandler) -> Result<Arc<Ca
     let latest = sink(move |sample| {
         frames.send_replace(Some(sample));
     });
+    // The shared frames feed videoconvert and software encoders. Without this, the app sink
+    // accepts PipeWire DMA-BUF or D3D11 textures, which neither can read.
+    let memory = filter(&gst::Caps::new_empty_simple("video/x-raw"))?;
     let tee = element("tee")?;
     let queue = queue()?;
     let rate = input.fixed_rate.then(|| filter(&fps_caps(initial.fps))).transpose()?;
     if let Some(rate) = &rate {
         chain(
             pipeline.gst(),
-            &[&input.element, rate, &tee, &queue, latest.upcast_ref()],
+            &[&input.element, &memory, rate, &tee, &queue, latest.upcast_ref()],
         )?;
     } else {
-        chain(pipeline.gst(), &[&input.element, &tee, &queue, latest.upcast_ref()])?;
+        chain(
+            pipeline.gst(),
+            &[&input.element, &memory, &tee, &queue, latest.upcast_ref()],
+        )?;
     }
     #[cfg(not(target_os = "macos"))]
     let valve = crate::video::branch(pipeline.gst(), &tee, true, preview)?;

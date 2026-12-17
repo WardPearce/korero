@@ -62,6 +62,12 @@ impl LiveServer {
         self.session.is_some() && !matches!(self.view.as_ref().map(|v| v.phase), Some(Phase::Failed | Phase::Closed))
     }
 
+    /// True when the server has never connected this run, or was disconnected without an
+    /// error: nothing worth showing under its name.
+    pub fn idle(&self) -> bool {
+        self.error.is_none() && (self.session.is_none() || self.view.as_ref().is_some_and(|v| v.phase == Phase::Closed))
+    }
+
     pub fn status(&self) -> Option<SharedString> {
         if let Some(error) = &self.error {
             return Some(error.clone().into());

@@ -27,6 +27,9 @@ impl KoreroApp {
     }
 
     fn chat_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.server_connected() {
+            return self.no_server_room(cx).into_any_element();
+        }
         let id = self.selected_channel;
         let Some(channel) = self.channels.get(id).cloned() else {
             return self.empty_room().into_any_element();
@@ -140,6 +143,44 @@ impl KoreroApp {
             } else {
                 "Select a channel."
             }))
+    }
+
+    /// `ChatView.svelte` while offline: the chat header, a prompt to connect and a disabled composer.
+    fn no_server_room(&self, cx: &mut Context<Self>) -> Div {
+        let header = ui::workspace_header()
+            .child(ui::heading_icon("message-circle"))
+            .child(ui::header_title(Some("Channel chat"), "Chats"));
+        let empty = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .p(ui_gap())
+            .text_center()
+            .child(ui::icon("message-circle", 23., primary()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().font_weight(FontWeight::BOLD).child("No server connected"))
+                    .child(div().text_color(muted_foreground()).child("Connect to a server to see its channels and messages.")),
+            )
+            .child(
+                ui::button("room-connect", Variant::Outline, Size::Default)
+                    .child("Connect to a server")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(empty)
+            .child(composer("Join a channel to send a message", false))
     }
 
     fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -380,32 +421,25 @@ fn chat_message(message: &Message, grouped: bool) -> Div {
     row.child(div().flex().items_start().gap(px(10.)).child(avatar_column).child(content))
 }
 
-/// The message composer: an input plus attach / emoji / sticker / timestamp / voice memo / send.
+/// The demo composer: the live composer's card (`RichTextEditor.svelte`), without an editor.
 pub fn composer(placeholder: &str, enabled: bool) -> impl IntoElement {
+    let format = |icon: &'static str| div().flex().items_center().justify_center().size(px(28.)).rounded(radius_md())
+        .child(ui::icon(icon, 15., muted_foreground()));
     let action = |id: &'static str, name: &'static str| ui::icon_button(id, name).when(!enabled, |this| this.opacity(0.5));
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .px(ui_gap())
-        .pb(ui_gap())
-        .pt(px(4.))
-        .child(ui::input("", placeholder).bg(theme::card()).h(px(40.)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(action("compose-attach", "paperclip"))
-                .child(action("compose-emoji", "smile"))
-                .child(action("compose-sticker", "sticker"))
-                .child(action("compose-time", "clock"))
-                .child(action("compose-memo", "mic"))
-                .child(
-                    ui::button("compose-send", Variant::Default, Size::Icon)
-                        .opacity(0.5)
-                        .child(ui::icon("send", 17., primary_foreground())),
-                ),
-        )
+    div().flex_none().px(ui_gap()).pb(ui_gap()).pt(px(4.)).child(
+        div().flex().flex_col().rounded(radius_lg()).border_1().border_color(theme::input()).bg(theme::field())
+            .when(!enabled, |card| card.opacity(0.75))
+            .child(div().px(px(10.)).py(px(8.)).min_h(control_height()).text_color(muted_foreground()).child(placeholder.to_owned()))
+            .child(
+                div().flex().items_center().justify_between().p(px(4.)).border_t_1().border_color(border())
+                    .child(div().flex().gap(px(2.)).children(
+                        ["bold", "italic", "underline", "strikethrough", "code", "square-code", "quote", "list", "list-ordered"].map(format),
+                    ))
+                    .child(div().flex().items_center().gap(px(4.))
+                        .child(action("compose-attach", "paperclip"))
+                        .child(action("compose-emoji", "smile"))
+                        .child(ui::button("compose-send", Variant::Default, Size::Icon).opacity(0.5)
+                            .child(ui::icon("send", 17., primary_foreground())))),
+            ),
+    )
 }

@@ -207,3 +207,12 @@ fn parse_of_empty_markup_is_one_empty_line() {
     assert_eq!(parsed.doc.text(), "");
     assert_eq!(parsed.doc.lines().count(), 1);
 }
+
+#[test]
+fn typing_after_inline_code_leaves_it() {
+    let mut doc = doc("run cargo");
+    doc.toggle_mark(4..9, Marks::CODE);
+    assert_eq!(doc.marks_at(9), Marks::NONE);
+    assert_eq!(doc.marks_at(6), Marks::CODE);
+    assert_eq!(doc.common_marks(4..9), Marks::CODE);
+}

@@ -40,7 +40,7 @@ impl Style {
         let text = window.text_style();
         let font = text.font();
         let mut mono = font.clone();
-        mono.family = theme::MONO_FAMILY.into();
+        mono.family = mono_family(window);
         Self {
             font,
             mono,
@@ -50,9 +50,21 @@ impl Style {
             muted: theme::muted_foreground(),
             link: theme::primary(),
             code_background: theme::mix(theme::foreground(), 0.10, theme::field()),
-            quote_bar: theme::border(),
+            quote_bar: theme::muted_foreground().opacity(0.5),
         }
     }
+}
+
+/// The first installed monospace family. GPUI doesn't resolve fontconfig's `monospace` alias.
+fn mono_family(window: &Window) -> SharedString {
+    static FAMILY: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    FAMILY.get_or_init(|| {
+        const CANDIDATES: [&str; 9] = ["JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", "Adwaita Mono",
+            "SF Mono", "Menlo", "Consolas", "Courier New"];
+        let installed = window.text_system().all_font_names();
+        CANDIDATES.iter().find(|family| installed.iter().any(|name| name == *family))
+            .map_or_else(|| SharedString::from(theme::MONO_FAMILY), |family| SharedString::from(*family))
+    }).clone()
 }
 
 pub struct LaidLine {

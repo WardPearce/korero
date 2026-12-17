@@ -135,7 +135,7 @@ async fn shares_and_watches_two_screens() {
         })
         .await;
     first_frames.borrow_and_update();
-    receiver.set_sources(vec![first_watch, second_watch]);
+    receiver.set_sources(vec![first_watch, second_watch.clone()]);
     wait_for_frame(&mut first_frames, &mut receiver.status, 480).await;
     viewing
         .until("both shares announced", 10, |view| {
@@ -154,6 +154,15 @@ async fn shares_and_watches_two_screens() {
                 .is_some_and(|screens| screens.iter().all(|entry| entry.producer_id != first))
         })
         .await;
+    // The client drops ended shares from its watch list, as the snapshot no longer lists them.
+    receiver.set_sources(vec![second_watch]);
+    timeout(
+        Duration::from_secs(10),
+        receiver.status.wait_for(|status| status.stream_errors.is_empty()),
+    )
+    .await
+    .expect("ended share still reported")
+    .unwrap();
     second_frames.borrow_and_update();
     wait_for_frame(&mut second_frames, &mut receiver.status, 360).await;
     drop(receiver);

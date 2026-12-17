@@ -196,11 +196,14 @@ impl RichDoc {
     }
 
     /// The marks a character typed at `offset` takes: those of the character before it on the
-    /// same line, or else the one after it.
+    /// same line, or else the one after it. Inline code doesn't extend past its end, so typing
+    /// after it leaves the code.
     pub fn marks_at(&self, offset: usize) -> Marks {
         let line = self.line_range(self.line_index(offset));
         if offset > line.start {
-            self.marks[offset - 1]
+            let before = self.marks[offset - 1];
+            let after = if offset < line.end { self.marks[offset] } else { Marks::NONE };
+            if before.contains(Marks::CODE) && !after.contains(Marks::CODE) { Marks::NONE } else { before }
         } else if offset < line.end {
             self.marks[offset]
         } else {

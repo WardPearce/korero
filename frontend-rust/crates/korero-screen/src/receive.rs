@@ -372,8 +372,17 @@ async fn close_consumer(transport: &Transport, id: &str) {
         .await;
 }
 
+/// Routes webrtcbin's receive pads to the branch watching each m-line.
 #[derive(Clone, Default)]
-struct PadLinks(Arc<Mutex<HashMap<u32, gst::Pad>>>);
+struct PadLinks(Arc<Mutex<Links>>);
+
+#[derive(Default)]
+struct Links {
+    sinks: HashMap<u32, gst::Pad>,
+    /// Pads that drop their buffers. Branches are registered before each renegotiation,
+    /// so a pad without one belongs to a stale stream.
+    idle: Vec<gst::Pad>,
+}
 
 impl PadLinks {
     fn connect(&self, peer: &Peer) {
@@ -386,28 +395,49 @@ impl PadLinks {
             return;
         }
         let transceiver = pad.property::<WebRTCRTPTransceiver>("transceiver");
-        let sink = self.0.lock().unwrap().get(&transceiver.mlineindex()).cloned();
-        if let Some(sink) = sink {
-            let _ = pad.link(&sink);
+        let mut links = self.0.lock().unwrap();
+        // A drained pad carries an SSRC from an ended subscription. Its m-line may now
+        // belong to a new consumer, which arrives on a pad of its own.
+        if links.idle.contains(pad) {
+            return;
+        }
+        let sink = links.sinks.get(&transceiver.mlineindex()).cloned();
+        if !sink.is_some_and(|sink| pad.link(&sink).is_ok()) {
+            links.drain(pad);
         }
     }
 
     fn insert(&self, index: u32, sink: gst::Pad, peer: &Peer) {
-        self.0.lock().unwrap().insert(index, sink);
+        self.0.lock().unwrap().sinks.insert(index, sink);
         for pad in peer.gst.src_pads() {
             self.link(&pad);
         }
     }
 
     fn contains(&self, index: u32) -> bool {
-        self.0.lock().unwrap().contains_key(&index)
+        self.0.lock().unwrap().sinks.contains_key(&index)
     }
 
     fn remove(&self, index: u32, sink: &gst::Pad) {
-        self.0.lock().unwrap().remove(&index);
-        if let Some(peer) = sink.peer() {
-            let _ = peer.unlink(sink);
+        let mut links = self.0.lock().unwrap();
+        links.sinks.remove(&index);
+        let Some(peer) = sink.peer() else { return };
+        links.drain(&peer);
+        let _ = peer.unlink(sink);
+    }
+}
+
+impl Links {
+    /// Unlinked pads return NOT_LINKED, which stops the shared ICE source for every stream.
+    fn drain(&mut self, pad: &gst::Pad) {
+        if self.idle.contains(pad) {
+            return;
         }
+        pad.add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+            |_, _| gst::PadProbeReturn::Drop,
+        );
+        self.idle.push(pad.clone());
     }
 }
 

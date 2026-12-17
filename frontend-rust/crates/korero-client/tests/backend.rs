@@ -309,3 +309,36 @@ async fn revoked_device_stops_reconnecting() {
     assert_eq!(failed.failure, Some(Failure::SignInRequired));
     session.close().await;
 }
+
+#[tokio::test]
+#[ignore = "starts the Bun backend"]
+async fn chat_messages_keep_their_formatting() {
+    use korero_client::chat::ChatConnection;
+
+    let backend = Backend::start(&[]).await;
+    let owner = backend.owner(&Identity::generate()).await;
+    let (session, mut events) = start_session(&backend, &owner);
+    let online = events.online().await;
+    let snapshot = online.snapshot.as_ref().unwrap();
+    let channel = snapshot.channel_id.clone().unwrap_or_else(|| snapshot.channels[0].id.clone());
+    let chat = ChatConnection::new(session.clone(), online.generation, snapshot.connection_id.clone(), channel);
+    chat.follow(true).await.unwrap();
+
+    // The composer's `RichDoc::to_html` output: TipTap's shape, visible text matching `text`.
+    let html = "<p>Hello <strong>bold</strong></p><ul><li><p>one</p></li></ul><pre><code>let x;\nlet y;</code></pre>";
+    let id = chat.send("Hello bold\none\nlet x;\nlet y;", Some(html), None, Vec::new()).await.unwrap();
+    let history = chat.history(None, true).await.unwrap();
+    let message = history.iter().find(|message| message.id == id).unwrap();
+    assert_eq!(message.html.as_deref(), Some(html), "the server keeps markup whose text matches");
+
+    chat.edit(&id, "Hello italic", Some("<p>Hello <em>italic</em></p>")).await.unwrap();
+    let history = chat.history(None, true).await.unwrap();
+    let message = history.iter().find(|message| message.id == id).unwrap();
+    assert_eq!(message.text, "Hello italic");
+    assert_eq!(message.html.as_deref(), Some("<p>Hello <em>italic</em></p>"));
+
+    let plain = chat.send("no formatting", None, None, Vec::new()).await.unwrap();
+    let history = chat.history(None, true).await.unwrap();
+    assert!(history.iter().find(|message| message.id == plain).unwrap().html.is_none());
+    session.close().await;
+}

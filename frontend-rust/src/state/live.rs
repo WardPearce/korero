@@ -933,7 +933,7 @@ impl KoreroApp {
                 .map(|server| crate::data::Server {
                     name: server.saved.name.clone().into(),
                     connected: server.active(),
-                    subtitle: server.status(),
+                    subtitle: server.status().filter(|_| !server.idle()),
                 })
                 .collect(),
         }
@@ -944,6 +944,12 @@ impl KoreroApp {
             None => SharedString::new_static(crate::data::SERVERS.get(self.focused_server).map_or("", |s| s.0)),
             Some(live) => live.servers.get(self.focused_server).map_or_else(|| "No server".into(), |s| s.saved.name.clone().into()),
         }
+    }
+
+    /// False in live mode while the focused server has no running session: the workspace shows
+    /// the "No server connected" states.
+    pub fn server_connected(&self) -> bool {
+        self.live.is_none() || self.focused_live().is_some_and(LiveServer::active)
     }
 
     /// The focused session's phase, for the channel pane's empty states.

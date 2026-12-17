@@ -123,14 +123,29 @@ impl KoreroApp {
     }
 
     fn may_share_screen(&self) -> bool {
-        self.screen_room().is_some_and(|(_, snapshot, scope)| {
-            self.focused_live()
-                .is_some_and(|server| server.saved.origin == scope.origin)
-                && snapshot.can_share_screen
-                && snapshot
-                    .me()
-                    .is_some_and(|member| member.can_receive() && !member.admin_muted)
-        })
+        self.screen_share_blocker().is_none()
+    }
+
+    /// Why sharing is unavailable, shown on the disabled Screenshare button.
+    pub(crate) fn screen_share_blocker(&self) -> Option<&'static str> {
+        let Some((_, snapshot, scope)) = self.screen_room() else {
+            return Some("Join a voice channel to share your screen");
+        };
+        if !self
+            .focused_live()
+            .is_some_and(|server| server.saved.origin == scope.origin)
+        {
+            return Some("Switch to the server you're in voice on to share your screen");
+        }
+        if !snapshot.can_share_screen {
+            return Some("You don't have permission to share your screen here");
+        }
+        match snapshot.me() {
+            Some(member) if member.admin_muted => Some("You can't share while server-muted"),
+            Some(member) if !member.can_receive() => Some("Undeafen and leave AFK to share your screen"),
+            Some(_) => None,
+            None => Some("Join a voice channel to share your screen"),
+        }
     }
 
     fn screen_snapshot(&self) -> Option<&Snapshot> {
