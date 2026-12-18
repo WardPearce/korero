@@ -216,3 +216,51 @@ fn typing_after_inline_code_leaves_it() {
     assert_eq!(doc.marks_at(6), Marks::CODE);
     assert_eq!(doc.common_marks(4..9), Marks::CODE);
 }
+
+const EMOJI_ID: &str = "0f8e2b3c-1a2b-4c3d-8e9f-0a1b2c3d4e5f";
+
+#[test]
+fn mentions_and_emojis_round_trip_through_html() {
+    use super::doc::{Atom, MentionKind};
+    let html = format!("<p>hi <span data-mention=\"account:a1\">@Ann Lee</span> <strong><span data-emoji=\"{EMOJI_ID}\">:wave:</span></strong>!</p>");
+    let parsed = parse(&html).doc;
+    assert_eq!(parsed.plain_text(), "hi @Ann Lee :wave:!");
+    assert_eq!(parsed.atoms().len(), 2);
+    assert!(matches!(&parsed.atoms()[0].1, Atom::Mention { kind: MentionKind::Account, target, label } if target == "a1" && label == "Ann Lee"));
+    assert!(matches!(&parsed.atoms()[1].1, Atom::Emoji { id, name } if id == EMOJI_ID && name == "wave"));
+    let again = parsed.to_html();
+    assert_eq!(again, html);
+    assert_eq!(visible(&again), stripped(&parsed.plain_text()));
+    assert_eq!(parsed.mentions(), (vec!["a1".to_owned()], Vec::new()));
+}
+
+#[test]
+fn edits_inside_an_atom_remove_it_and_later_atoms_move() {
+    use super::doc::{Atom, MentionKind};
+    let mut doc = doc("x ");
+    doc.insert_atom(2..2, "@Ann", Marks::NONE, Atom::Mention { kind: MentionKind::Account, target: "a1".into(), label: "Ann".into() });
+    doc.insert_atom(6..6, super::doc::EMOJI_PLACEHOLDER, Marks::NONE, Atom::Emoji { id: EMOJI_ID.into(), name: "wave".into() });
+    assert_eq!(doc.expand_to_atoms(3..4), 2..6);
+    doc.replace(0..0, "ab", Marks::NONE);
+    assert_eq!(doc.atoms()[0].0, 4..8);
+    doc.replace(5..6, "", Marks::NONE);
+    assert_eq!(doc.atoms().len(), 1);
+    assert_eq!(doc.plain_text(), "abx @nn:wave:");
+}
+
+#[test]
+fn unknown_spans_and_bad_emoji_ids_stay_text() {
+    let parsed = parse("<p><span data-emoji=\"nope\">:x:</span> <span class=\"y\">z</span></p>").doc;
+    assert!(parsed.atoms().is_empty());
+    assert_eq!(parsed.text(), ":x: z");
+}
+
+#[test]
+fn timestamps_render_outside_code() {
+    let mut doc = parse("<p>at &lt;t:0:d&gt; and <code>&lt;t:0&gt;</code></p>").doc;
+    let mut links = vec![(doc.text().len() - 1..doc.text().len(), "https://x.test".to_owned())];
+    super::timestamps::render(&mut doc, &mut links, 0, true);
+    assert_eq!(doc.atoms().len(), 1);
+    assert!(!doc.text().contains("<t:0:d>") && doc.text().ends_with("<t:0>"));
+    assert_eq!(links[0].0.end, doc.text().len());
+}

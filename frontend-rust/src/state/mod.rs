@@ -9,6 +9,8 @@ pub mod audio;
 pub mod audio_prefs;
 pub mod avatars;
 pub mod chat;
+pub mod direct;
+pub mod custom_emoji;
 pub mod keys;
 pub mod identity;
 pub mod live;
@@ -47,11 +49,12 @@ pub struct LiveServer {
     /// Audio for this session's voice channel.
     pub voice: Option<std::sync::Arc<voice::Voice>>,
     pub voice_status: Option<voice::VoiceStatus>,
+    pub emojis: custom_emoji::EmojiCatalogState,
 }
 
 impl LiveServer {
     pub fn new(saved: SavedServer, remembered: bool) -> Self {
-        LiveServer { saved, remembered, session: None, view: None, info: None, error: None, events: None, voice: None, voice_status: None }
+        LiveServer { saved, remembered, session: None, view: None, info: None, error: None, events: None, voice: None, voice_status: None, emojis: Default::default() }
     }
 
     pub fn snapshot(&self) -> Option<&Snapshot> {

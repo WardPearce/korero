@@ -55,7 +55,7 @@ fn nav_link(id: impl Into<gpui::ElementId>, icon_name: &str, label: &str, curren
 }
 
 impl KoreroApp {
-    pub fn render_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_settings(&mut self, page: SettingsPage, custom_title_bar: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let nav = div()
             .id("settings-nav")
             .flex()
@@ -79,7 +79,7 @@ impl KoreroApp {
 
         let pane: AnyElement = match page {
             SettingsPage::General => self.general_page(cx).into_any_element(),
-            SettingsPage::Appearance => self.appearance_page(cx).into_any_element(),
+            SettingsPage::Appearance => self.appearance_page(custom_title_bar, cx).into_any_element(),
             SettingsPage::Chat => self.chat_page(cx).into_any_element(),
             SettingsPage::Audio => self.audio_page(cx).into_any_element(),
             SettingsPage::ScreenSharing => self.screen_sharing_page(cx).into_any_element(),

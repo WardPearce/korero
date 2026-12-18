@@ -167,9 +167,9 @@ commits for libmediasoupclient and libsdptransform as the Unix script. The Windo
 the Microsoft C++ standard library and static release CRT. Use a separate `KORERO_MEDIA_DEPS`
 directory if you build both native Windows and WSL clients.
 
-Download and extract `korero-gpui-windows-x64-voice-preview` from a successful **Windows voice
-preview** Actions run. Launch `korero-gpui.exe` from the extracted folder alongside its `assets`
-and DLLs. This preview uses the core desktop app with the `voice` feature.
+Download `native-desktop-windows-x64` from a successful **Native desktop client** Actions run.
+Run the `.exe` installer, or extract the portable zip and launch `korero-gpui.exe` alongside
+its `assets` and DLLs. Windows builds use the core desktop app with the `voice` feature.
 
 To verify the preview on Windows 11, join a channel on a Linux-hosted Kōrero server with an
 Electron peer. Confirm both users can hear each other. In **Settings → Audio**, test the default
@@ -180,6 +180,21 @@ reconnect. Unplug a saved device and rejoin to check the default fallback. Disab
 apps access your microphone** in Windows Microphone settings and rejoin to check that Korero shows
 the microphone error while the peer stays audible. Restore microphone access, then verify that
 leaving the call or quitting stops capture.
+
+### Packages
+
+The **Native desktop client** workflow builds packages for pull requests that touch the client,
+on manual runs and when another workflow calls it. Release tags set the package version; other
+runs use the Cargo version with a `-dev.<run number>` suffix.
+
+| Platform | Artifact | Contents |
+| --- | --- | --- |
+| Linux x64 | `native-desktop-linux-x64` | deb and rpm, which install to `/opt/korero-gpui` and depend on the system GStreamer, and an AppImage that bundles GStreamer and its plug-ins |
+| Windows x64 | `native-desktop-windows-x64` | Per-user NSIS installer and portable zip |
+
+To package locally after a release build, install `patchelf` and [nfpm](https://nfpm.goreleaser.com)
+and run `scripts/package-linux.sh <version>`, or `./scripts/package-windows.ps1 -Version <version>`
+with NSIS on PATH. Packages go in `dist/`. The packaging files are in `packaging/`.
 
 ### Tests
 

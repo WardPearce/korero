@@ -163,6 +163,7 @@ impl KoreroApp {
                         app.form.remove(&TextField::IdentityBackup);
                         app.form.remove(&TextField::IdentityPassphrase);
                         app.modal = None;
+                        app.open_direct_archive();
                     }
                     Err(error) => live.identity_error = Some(error),
                 }
@@ -416,6 +417,21 @@ impl KoreroApp {
     // Sessions
     // ---------------------------------------------------------------------------------------
 
+    pub(crate) fn restore_saved_servers(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_ref().filter(|live| live.identity_ready()) else { return };
+        let sessions: Vec<_> = live.servers.iter().enumerate().filter_map(|(index, server)| {
+            if !server.saved.auto_connect { return None }
+            let stored = live.store.session(&server.saved.origin).filter(|stored| stored.server_id == server.saved.server_id)?;
+            Some((index, stored))
+        }).collect();
+        if let Some((first, _)) = sessions.first() {
+            self.focused_server = *first;
+        }
+        for (index, stored) in sessions {
+            self.start_session(index, stored, cx);
+        }
+    }
+
     fn start_session(&mut self, index: usize, stored: StoredSession, cx: &mut Context<Self>) {
         let live = self.live_mut();
         let server = &mut live.servers[index];
@@ -548,6 +564,8 @@ impl KoreroApp {
                 for sound in cues {
                     self.announce_sound(sound);
                 }
+                self.sync_direct(origin, cx);
+                self.sync_custom_emojis(index, cx);
                 if index == self.focused_server {
                     self.sync_channels();
                     self.sync_chat(cx);
@@ -573,15 +591,20 @@ impl KoreroApp {
                     return;
                 }
                 let Some(snapshot) = server.snapshot().filter(|snapshot| snapshot.connection_id == connection_id) else { return };
-                if let Some(notification) = events::from_push(snapshot, &event) {
+                let saved = server.saved.clone();
+                if let Some(notification) = events::from_push(snapshot, &event).filter(|_| {
+                    event.kind != "direct.created"
+                        && (event.kind != "direct.poked" || !event.payload["senderId"].as_str().is_some_and(|id| self.blocks_direct_peer(origin, id)))
+                }) {
                     // The active generation check also excludes late pushes from a closed session.
-                    let saved = server.saved.clone();
                     self.receive_notification(notification, &saved, cx);
                 }
                 if index == self.focused_server {
                     self.sync_server_emojis(&event, cx);
                 }
+                self.custom_emoji_event(origin, &event, cx);
                 self.chat_event(origin, generation, &connection_id, &event, cx);
+                self.direct_event(origin, &event, cx);
                 #[cfg(feature = "screen-share")]
                 self.screen_event(origin, generation, &event, cx);
             }
@@ -639,6 +662,7 @@ impl KoreroApp {
         }
         let Some(live) = self.live.as_mut() else { return };
         let Some(server) = live.servers.get_mut(index) else { return };
+        let origin = server.saved.origin.clone();
         let was_online = server.snapshot().is_some();
         let voice = server.voice.take();
         server.voice_status = None;
@@ -662,6 +686,7 @@ impl KoreroApp {
             self.focused_server = self.focused_server.min(live.servers.len().saturating_sub(1));
         }
         self.sync_channels();
+        self.direct_disconnected(&origin);
         self.sync_chat(cx);
         #[cfg(feature = "screen-share")]
         self.sync_screens(cx);
@@ -687,6 +712,7 @@ impl KoreroApp {
         // Not remembered any more, so disconnecting drops it from the list.
         self.disconnect_server(index, cx);
         self.forget_server_chat(&origin);
+        self.forget_server_direct(&origin);
         self.forget_pokes(&origin);
         let live = self.live.as_mut().unwrap();
         if let Err(error) = live.save_profile() {
@@ -909,9 +935,15 @@ impl KoreroApp {
     }
 
     pub fn save_afk_message(&mut self, cx: &mut Context<Self>) {
-        let message: String = self.field_text(TextField::AfkMessage).trim().chars().take(120).collect();
-        self.send_presence(PresenceUpdate { afk: Some(true), afk_message: Some(message), ..Default::default() }, cx);
+        let message = self.field_text(TextField::AfkMessage);
+        self.go_afk_with(&message, cx);
         self.modal = None;
+    }
+
+    /// Goes AFK (or stays AFK) showing `message`; empty clears it.
+    pub fn go_afk_with(&mut self, message: &str, cx: &mut Context<Self>) {
+        let message: String = message.trim().chars().take(120).collect();
+        self.send_presence(PresenceUpdate { afk: Some(true), afk_message: Some(message), ..Default::default() }, cx);
     }
 
     /// Whether the microphone is being sent and picking up sound.

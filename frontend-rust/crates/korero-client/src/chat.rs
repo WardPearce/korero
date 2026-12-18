@@ -51,7 +51,7 @@ pub struct Reply {
     pub missing: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Mentions {
     #[serde(default)]
     pub accounts: Vec<String>,
@@ -159,13 +159,16 @@ impl ChatConnection {
         self.request("message.search", payload).await
     }
 
-    pub async fn send(&self, text: &str, html: Option<&str>, reply_to: Option<&str>, files: Vec<UploadFile>) -> Result<String> {
+    pub async fn send(&self, text: &str, html: Option<&str>, reply_to: Option<&str>, mentions: Option<&Mentions>, files: Vec<UploadFile>) -> Result<String> {
         let mut payload = json!({ "channelId": self.channel_id, "text": text });
         if let Some(html) = html {
             payload["html"] = json!(html);
         }
         if let Some(reply_to) = reply_to {
             payload["replyTo"] = json!(reply_to);
+        }
+        if let Some(mentions) = mentions.filter(|mentions| !mentions.accounts.is_empty() || !mentions.roles.is_empty()) {
+            payload["mentions"] = json!(mentions);
         }
         let reply: SendReply = if files.is_empty() {
             self.request("message.send", payload).await?
@@ -180,9 +183,48 @@ impl ChatConnection {
         Ok(reply.message_id)
     }
 
-    /// Replaces a message's text and markup. An empty mention set clears the old mentions.
-    pub async fn edit(&self, id: &str, text: &str, html: Option<&str>) -> Result<()> {
-        let mut payload = json!({ "messageId": id, "text": text, "mentions": { "accounts": [], "roles": [] } });
+    /// Sends a sticker on its own.
+    pub async fn send_sticker(&self, sticker_id: &str, reply_to: Option<&str>) -> Result<String> {
+        let mut payload = json!({ "channelId": self.channel_id, "text": "", "stickerId": sticker_id });
+        if let Some(reply_to) = reply_to {
+            payload["replyTo"] = json!(reply_to);
+        }
+        let reply: SendReply = self.request("message.send", payload).await?;
+        Ok(reply.message_id)
+    }
+
+    /// A link's card, fetched by the server. `None` when there is nothing to show; an error with
+    /// status 404 means the server has link previews turned off.
+    pub async fn link_preview(&self, url: &str) -> Result<Option<LinkPreview>> {
+        #[derive(Deserialize)]
+        struct Reply {
+            preview: Option<LinkPreview>,
+        }
+        let token = self.session.tokens().access_token().await?;
+        let path = crate::administration::query_path("/api/v1/chat/link-preview", &[("url", Some(url))]);
+        let reply: Reply = self.session.http().get(&path, Some(&token)).await?;
+        Ok(reply.preview)
+    }
+
+    /// A link preview's image, fetched by the server so its host never sees this client.
+    pub async fn link_preview_image(&self, url: &str) -> Result<Vec<u8>> {
+        #[derive(Deserialize)]
+        struct Image {
+            mime: String,
+            data: String,
+        }
+        let token = self.session.tokens().access_token().await?;
+        let path = crate::administration::query_path("/api/v1/chat/link-preview/image", &[("url", Some(url))]);
+        let image: Image = self.session.http().get_bounded(&path, &token, 12 * 1024 * 1024).await?;
+        if !matches!(image.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif") {
+            return Err(Error::Protocol("The preview image has an unsupported format.".into()));
+        }
+        STANDARD.decode(image.data).map_err(|_| Error::Protocol("The server sent an unreadable preview image.".into()))
+    }
+
+    /// Replaces a message's text, markup and mentions. An empty mention set clears the old ones.
+    pub async fn edit(&self, id: &str, text: &str, html: Option<&str>, mentions: &Mentions) -> Result<()> {
+        let mut payload = json!({ "messageId": id, "text": text, "mentions": mentions });
         if let Some(html) = html {
             payload["html"] = json!(html);
         }
@@ -213,6 +255,58 @@ impl ChatConnection {
         let value = self.session.request_on(self.generation, kind, payload).await?;
         serde_json::from_value(value).map_err(|e| Error::Protocol(format!("Unexpected response to {kind}: {e}")))
     }
+}
+
+/// `LinkPreview` in the SDK's `types.ts`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreview {
+    pub url: String,
+    pub kind: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_name: Option<String>,
+    pub image: Option<String>,
+    pub theme_color: Option<String>,
+    #[serde(default)]
+    pub large_image: bool,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub video: Option<String>,
+    #[serde(default)]
+    pub post: Option<LinkPreviewPost>,
+}
+
+/// An X post (`LinkPreviewPost`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreviewPost {
+    pub url: String,
+    pub author_name: String,
+    pub author_handle: String,
+    pub author_avatar: Option<String>,
+    pub text: String,
+    pub published_at: Option<String>,
+    pub replies: Option<u64>,
+    pub reposts: Option<u64>,
+    pub likes: Option<u64>,
+    #[serde(default)]
+    pub media: Vec<LinkPreviewMedia>,
+    #[serde(default)]
+    pub quote: Option<Box<LinkPreviewPost>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct LinkPreviewMedia {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub url: String,
+    pub thumbnail: Option<String>,
 }
 
 #[derive(Deserialize)]

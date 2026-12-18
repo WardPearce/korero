@@ -16,7 +16,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::doc::{BlockKind, Marks, RichDoc};
+use super::doc::{Atom, BlockKind, Marks, RichDoc};
 use super::layout::{Decorations, Layout, Style as TextStyle};
 use crate::components::{ContextMenu, Menu, MenuItem};
 use crate::theme;
@@ -27,6 +27,7 @@ actions!(
         Backspace, Delete, DeleteWordLeft, Left, Right, Up, Down, WordLeft, WordRight, SelectLeft, SelectRight, SelectUp,
         SelectDown, SelectWordLeft, SelectWordRight, SelectAll, Home, End, SelectHome, SelectEnd, DocumentStart, DocumentEnd,
         Paste, Cut, Copy, Submit, Newline, Cancel, ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrike, ToggleCode,
+        Complete,
     ]
 );
 
@@ -75,6 +76,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Submit, context),
         KeyBinding::new("shift-enter", Newline, context),
         KeyBinding::new("escape", Cancel, context),
+        KeyBinding::new("tab", Complete, context),
         KeyBinding::new(secondary!("b"), ToggleBold, context),
         KeyBinding::new(secondary!("i"), ToggleItalic, context),
         KeyBinding::new(secondary!("u"), ToggleUnderline, context),
@@ -97,6 +99,14 @@ pub enum EditorEvent {
     Focus,
 }
 
+/// Keys for a suggestion list, sent while [`RichEditor::capture_navigation`] is on.
+pub enum SuggestionKey {
+    /// Up (`-1`) or Down (`1`).
+    Navigate(i32),
+    /// Tab.
+    Complete,
+}
+
 pub struct RichEditor {
     focus_handle: FocusHandle,
     doc: RichDoc,
@@ -115,10 +125,13 @@ pub struct RichEditor {
     max_height: Pixels,
     reveal_caret: bool,
     focused: bool,
+    /// Up, Down and Tab go to the owner, as for a suggestion list under the caret.
+    capture_navigation: bool,
     layout: Option<(Rc<Layout>, Bounds<Pixels>)>,
 }
 
 impl EventEmitter<EditorEvent> for RichEditor {}
+impl EventEmitter<SuggestionKey> for RichEditor {}
 
 impl Focusable for RichEditor {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -144,6 +157,7 @@ impl RichEditor {
             max_height: px(150.),
             reveal_caret: false,
             focused: false,
+            capture_navigation: false,
             layout: None,
         }
     }
@@ -168,6 +182,11 @@ impl RichEditor {
         self.placeholder = placeholder.into();
     }
 
+    /// Sends Up, Down and Tab to the owner as [`EditorEvent`]s instead of moving the caret.
+    pub fn capture_navigation(&mut self, capture: bool) {
+        self.capture_navigation = capture;
+    }
+
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
     }
@@ -185,6 +204,53 @@ impl RichEditor {
     pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let range = self.selected.clone();
         self.replace(range, text, cx);
+    }
+
+    /// Inserts `atom`, whose text is `text`, in place of `range` (the selection when `None`),
+    /// followed by `after`. Inside code it goes in as its plain text instead.
+    pub fn insert_atom(&mut self, range: Option<Range<usize>>, text: &str, atom: Atom, after: &str, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        let range = self.doc.expand_to_atoms(range.unwrap_or_else(|| self.selected.clone()));
+        let marks = self.pending.take().unwrap_or_else(|| self.doc.marks_at(range.start));
+        let code = self.doc.kind(self.doc.line_index(range.start)) == BlockKind::CodeBlock || marks.contains(Marks::CODE);
+        if code {
+            let plain = match &atom {
+                Atom::Emoji { name, .. } => format!(":{name}:"),
+                _ => text.to_owned(),
+            };
+            self.replace(range, &format!("{plain}{after}"), cx);
+            return;
+        }
+        let room = self.max_len.saturating_sub(self.doc.text().chars().count() - self.doc.text()[range.clone()].chars().count());
+        if text.chars().count() + after.chars().count() > room {
+            return;
+        }
+        self.doc.insert_atom(range.clone(), text, marks, atom);
+        let mut caret = range.start + text.len();
+        if !after.is_empty() {
+            self.doc.replace(caret..caret, after, marks);
+            caret += after.len();
+        }
+        self.selected = caret..caret;
+        self.reversed = false;
+        self.goal_x = None;
+        self.reveal_caret = true;
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
+    }
+
+    /// The caret's offset, and the text of its line before it.
+    pub fn text_before_caret(&self) -> (usize, &str) {
+        let caret = self.cursor();
+        let line = self.line_bounds();
+        (caret, &self.doc.text()[line.start..caret.max(line.start)])
+    }
+
+    /// Whether the selection is a caret.
+    pub fn caret_only(&self) -> bool {
+        self.selected.is_empty() && self.marked.is_none()
     }
 
     /// The inline marks the toolbar shows as on, and the caret line's block kind.
@@ -228,6 +294,7 @@ impl RichEditor {
             return;
         }
         let range = range.start.min(self.doc.len())..range.end.min(self.doc.len());
+        let range = self.doc.expand_to_atoms(range);
         let room = self.max_len.saturating_sub(self.doc.text().chars().count() - self.doc.text()[range.clone()].chars().count());
         let text: String = text.chars().take(room).collect();
         let marks = self.pending.take().unwrap_or_else(|| {
@@ -243,7 +310,17 @@ impl RichEditor {
         cx.notify();
     }
 
+    /// `offset`, moved out of any atom it falls inside, to the nearer edge.
+    fn snap(&self, offset: usize) -> usize {
+        match self.doc.atom_around(offset) {
+            Some(atom) if offset - atom.start < atom.end - offset => atom.start,
+            Some(atom) => atom.end,
+            None => offset,
+        }
+    }
+
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = self.snap(offset);
         self.selected = offset..offset;
         self.reversed = false;
         self.pending = None;
@@ -252,6 +329,7 @@ impl RichEditor {
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = self.snap(offset);
         if self.reversed {
             self.selected.start = offset;
         } else {
@@ -267,23 +345,27 @@ impl RichEditor {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.doc.text().grapheme_indices(true).rev().find_map(|(index, _)| (index < offset).then_some(index)).unwrap_or(0)
+        let previous = self.doc.text().grapheme_indices(true).rev().find_map(|(index, _)| (index < offset).then_some(index)).unwrap_or(0);
+        self.doc.atom_around(previous).map_or(previous, |atom| atom.start)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.doc.text().grapheme_indices(true).find_map(|(index, _)| (index > offset).then_some(index)).unwrap_or(self.doc.len())
+        let next = self.doc.text().grapheme_indices(true).find_map(|(index, _)| (index > offset).then_some(index)).unwrap_or(self.doc.len());
+        self.doc.atom_around(next).map_or(next, |atom| atom.end)
     }
 
     fn previous_word(&self, offset: usize) -> usize {
-        self.doc.text().split_word_bound_indices().rev()
+        let previous = self.doc.text().split_word_bound_indices().rev()
             .find(|(index, word)| *index < offset && !word.trim().is_empty())
-            .map_or(0, |(index, _)| index)
+            .map_or(0, |(index, _)| index);
+        self.doc.atom_around(previous).map_or(previous, |atom| atom.start)
     }
 
     fn next_word(&self, offset: usize) -> usize {
-        self.doc.text().split_word_bound_indices()
+        let next = self.doc.text().split_word_bound_indices()
             .find(|(index, word)| index + word.len() > offset && !word.trim().is_empty())
-            .map_or(self.doc.len(), |(index, word)| index + word.len())
+            .map_or(self.doc.len(), |(index, word)| index + word.len());
+        self.doc.atom_around(next).map_or(next, |atom| atom.end)
     }
 
     /// The offset one visual row above (`-1`) or below (`1`) the caret.
@@ -317,7 +399,19 @@ impl RichEditor {
         self.move_to(target, cx);
     }
 
+    fn complete(&mut self, _: &Complete, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture_navigation {
+            cx.emit(SuggestionKey::Complete);
+        } else {
+            cx.propagate();
+        }
+    }
+
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture_navigation {
+            cx.emit(SuggestionKey::Navigate(-1));
+            return;
+        }
         let goal = self.goal_x;
         let target = self.vertical(-1.);
         let keep = self.goal_x.or(goal);
@@ -326,6 +420,10 @@ impl RichEditor {
     }
 
     fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture_navigation {
+            cx.emit(SuggestionKey::Navigate(1));
+            return;
+        }
         let goal = self.goal_x;
         let target = self.vertical(1.);
         let keep = self.goal_x.or(goal);
@@ -477,13 +575,13 @@ impl RichEditor {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.doc.text()[self.selected.clone()].to_owned()));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.doc.plain(self.selected.clone())));
         }
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected.is_empty() && !self.disabled {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.doc.text()[self.selected.clone()].to_owned()));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.doc.plain(self.selected.clone())));
             self.replace(self.selected.clone(), "", cx);
         }
     }
@@ -709,6 +807,7 @@ impl Render for RichEditor {
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::complete))
             .on_action(cx.listener(Self::toggle_bold))
             .on_action(cx.listener(Self::toggle_italic))
             .on_action(cx.listener(Self::toggle_underline))

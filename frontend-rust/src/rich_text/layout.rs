@@ -13,7 +13,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::doc::{BlockKind, Marks, RichDoc};
+use super::doc::{Atom, BlockKind, Marks, RichDoc};
 use crate::theme;
 
 const LIST_INDENT: Pixels = px(24.);
@@ -33,6 +33,8 @@ pub struct Style {
     pub link: Hsla,
     pub code_background: Hsla,
     pub quote_bar: Hsla,
+    /// Behind mentions and timestamps.
+    pub chip: Hsla,
 }
 
 impl Style {
@@ -51,6 +53,7 @@ impl Style {
             link: theme::primary(),
             code_background: theme::mix(theme::foreground(), 0.10, theme::field()),
             quote_bar: theme::muted_foreground().opacity(0.5),
+            chip: theme::primary().opacity(0.16),
         }
     }
 }
@@ -79,6 +82,8 @@ pub struct LaidLine {
     pub shaped: WrappedLine,
     /// Emoji graphemes by byte range within the line, drawn as images over invisible glyphs.
     emoji: Vec<Range<usize>>,
+    /// Server emojis among them, by the same ranges, with their IDs.
+    custom: Vec<(Range<usize>, String)>,
 }
 
 pub struct Layout {
@@ -119,7 +124,13 @@ impl Layout {
             number = if line.kind == BlockKind::Ordered { number + 1 } else { 0 };
             let indent = indent(line.kind);
             let wrap = (width - indent - if line.kind == BlockKind::CodeBlock { CODE_PAD } else { Pixels::ZERO }).max(px(20.));
-            let emoji: Vec<Range<usize>> = if line.text.is_ascii() {
+            let custom: Vec<(Range<usize>, String)> = doc.atoms().iter().filter_map(|(range, atom)| match atom {
+                Atom::Emoji { id, .. } if line.range.start <= range.start && range.end <= line.range.end => {
+                    Some((range.start - line.range.start..range.end - line.range.start, id.clone()))
+                }
+                _ => None,
+            }).collect();
+            let mut emoji: Vec<Range<usize>> = if line.text.is_ascii() {
                 Vec::new()
             } else {
                 line.text.grapheme_indices(true)
@@ -127,6 +138,11 @@ impl Layout {
                     .map(|(index, cluster)| index..index + cluster.len())
                     .collect()
             };
+            for (range, _) in &custom {
+                if !emoji.contains(range) {
+                    emoji.push(range.clone());
+                }
+            }
             let runs = runs(doc, line.range.clone(), line.kind, &decorations, &emoji, style);
             let shaped = window.text_system()
                 .shape_text(SharedString::from(line.text.to_owned()), style.font_size, &runs, Some(wrap), None)
@@ -134,7 +150,7 @@ impl Layout {
                 .and_then(|mut lines| (!lines.is_empty()).then(|| lines.remove(0)))
                 .unwrap_or_default();
             let height = shaped.size(style.line_height).height.max(style.line_height);
-            lines.push(LaidLine { range: line.range, kind: line.kind, number, origin: point(indent, y), height, shaped, emoji });
+            lines.push(LaidLine { range: line.range, kind: line.kind, number, origin: point(indent, y), height, shaped, emoji, custom });
             y += height;
         }
         Self { lines, size: size(width, y), width, style: style.clone(), placeholder: false }
@@ -205,6 +221,16 @@ impl Layout {
         rects
     }
 
+    /// The document offset of the character under `position`, if it is over one.
+    pub fn offset_at(&self, position: Point<Pixels>) -> Option<usize> {
+        if self.placeholder {
+            return None;
+        }
+        let line = self.lines.iter().find(|line| position.y >= line.origin.y && position.y < line.origin.y + line.height)?;
+        let index = line.shaped.index_for_position(position - line.origin, self.style.line_height).ok()?;
+        Some(line.range.start + index)
+    }
+
     /// The link under `position`, if any.
     pub fn link_at<'a>(&self, position: Point<Pixels>, links: &'a [(Range<usize>, String)]) -> Option<&'a str> {
         if links.is_empty() || self.placeholder {
@@ -254,13 +280,22 @@ impl Layout {
             }
             let emoji_size = (style.font_size * 1.2).min(line_height);
             for range in &line.emoji {
-                let Some(image) = crate::emoji::render_image_for(&line.shaped.text[range.clone()]) else { continue };
+                let custom = line.custom.iter().find(|(custom, _)| custom == range).map(|(_, id)| id.as_str());
+                let image = match custom {
+                    Some(id) => crate::state::custom_emoji::image(id),
+                    None => crate::emoji::render_image_for(&line.shaped.text[range.clone()]),
+                };
                 let start = line.shaped.position_for_index(range.start, line_height).unwrap_or_default();
                 let end = line.shaped.position_for_index(range.end, line_height).unwrap_or_default();
                 let width = if end.y == start.y && end.x > start.x { end.x - start.x } else { emoji_size };
                 let center = text_origin + start + point(width / 2., line_height / 2.);
                 let bounds = Bounds::new(center - point(emoji_size / 2., emoji_size / 2.), size(emoji_size, emoji_size));
-                let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                match image {
+                    Some(image) => { let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false); }
+                    // A server emoji still loading, or deleted: a faint placeholder.
+                    None if custom.is_some() => window.paint_quad(fill(bounds, style.muted.opacity(0.25)).corner_radii(px(3.))),
+                    None => {}
+                }
             }
         }
     }
@@ -290,6 +325,9 @@ fn runs(doc: &RichDoc, range: Range<usize>, kind: BlockKind, decorations: &Decor
     for cluster in emoji {
         breaks.extend([range.start + cluster.start, range.start + cluster.end]);
     }
+    for (atom, _) in doc.atoms() {
+        breaks.extend([atom.start, atom.end].into_iter().filter(|offset| inside(*offset)));
+    }
     let breaks: Vec<_> = breaks.into_iter().collect();
     breaks.windows(2).filter(|pair| pair[1] > pair[0]).map(|pair| {
         let start = pair[0];
@@ -297,20 +335,27 @@ fn runs(doc: &RichDoc, range: Range<usize>, kind: BlockKind, decorations: &Decor
         let link = decorations.links.iter().any(|(link, _)| link.contains(&start));
         let marked = decorations.marked.as_ref().is_some_and(|marked| marked.contains(&start));
         let is_emoji = emoji.iter().any(|cluster| cluster.start == start - range.start);
+        let chip = doc.atoms().iter().find(|(atom, _)| atom.contains(&start)).and_then(|(_, atom)| match atom {
+            Atom::Mention { .. } => Some(true),
+            Atom::Timestamp { .. } => Some(false),
+            Atom::Emoji { .. } => None,
+        });
         let mut font = if kind == BlockKind::CodeBlock || marks.contains(Marks::CODE) { style.mono.clone() } else { style.font.clone() };
         if marks.contains(Marks::BOLD) {
             font.weight = FontWeight::BOLD;
+        } else if chip == Some(true) {
+            font.weight = FontWeight::SEMIBOLD;
         }
         if marks.contains(Marks::ITALIC) {
             font.style = FontStyle::Italic;
         }
-        let color = if is_emoji { gpui::transparent_black() } else if link { style.link } else { style.color };
+        let color = if is_emoji { gpui::transparent_black() } else if link || chip == Some(true) { style.link } else { style.color };
         let line_color = if link { style.link } else { style.color };
         TextRun {
             len: pair[1] - start,
             font,
             color,
-            background_color: marks.contains(Marks::CODE).then_some(style.code_background),
+            background_color: if chip.is_some() { Some(style.chip) } else { marks.contains(Marks::CODE).then_some(style.code_background) },
             underline: (marks.contains(Marks::UNDERLINE) || link || marked)
                 .then_some(UnderlineStyle { thickness: px(1.), color: Some(line_color), wavy: false }),
             strikethrough: marks.contains(Marks::STRIKE).then_some(StrikethroughStyle { thickness: px(1.), color: Some(line_color) }),

@@ -334,9 +334,25 @@ pub struct Presence {
 #[serde(rename_all = "camelCase")]
 pub struct DirectPermissions {
     #[serde(default)]
-    pub can_send: bool,
+    pub can_send: Option<bool>,
     #[serde(default)]
     pub blocked_accounts: Vec<String>,
+    #[serde(default)]
+    pub max_bytes: usize,
+    #[serde(default)]
+    pub persistent: bool,
+    #[serde(default)]
+    pub offline_delivery: bool,
+    #[serde(default)]
+    pub contact_proof: bool,
+    #[serde(default)]
+    pub can_attach_files: bool,
+}
+
+impl DirectPermissions {
+    pub fn accepts_offline(&self) -> bool {
+        self.persistent || self.offline_delivery
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -409,9 +425,23 @@ pub struct Snapshot {
     /// `shareScreen` there).
     #[serde(default)]
     pub can_share_screen: bool,
+    /// Roles anyone here may mention; older servers leave it out and mark roles instead.
+    #[serde(default)]
+    pub mentionable_roles: Option<Vec<String>>,
+    /// The server has a custom emoji catalog, listed separately when `custom_emojis` is missing.
+    #[serde(default)]
+    pub custom_emoji_catalog: bool,
+    #[serde(default)]
+    pub custom_emojis: Option<Vec<crate::administration::CustomEmoji>>,
 }
 
 impl Snapshot {
+    pub fn can_send_direct(&self) -> bool {
+        self.direct_messages.as_ref().is_some_and(|direct| {
+            direct.can_send.unwrap_or_else(|| self.has_permission("text"))
+        })
+    }
+
     pub fn me(&self) -> Option<&Member> {
         self.members.iter().find(|m| m.connection_id == self.connection_id)
     }

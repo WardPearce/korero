@@ -60,7 +60,7 @@ impl RenderOnce for Avatar {
         // A line box exactly the text's height, so flex centring centres the letters themselves
         // rather than a taller line with the glyphs sitting high in it.
         let fallback = match initials(&self.name) {
-            text if text.is_empty() => icon("user-round", (size * 0.5).round(), foreground()).into_any_element(),
+            text if text.is_empty() => icon("user-round", (size * 0.5).round(), secondary_foreground()).into_any_element(),
             text => div().flex_none().text_size(px(text_size)).line_height(relative(1.)).child(text).into_any_element(),
         };
         let face = div()
@@ -71,11 +71,12 @@ impl RenderOnce for Avatar {
             .size(px(size))
             .rounded_full()
             .overflow_hidden()
-            .bg(muted())
+            // Like the web client's `AvatarFallback`: the theme's secondary colour.
+            .bg(secondary())
             .border_1()
             .border_color(border())
             .font_weight(FontWeight::MEDIUM)
-            .text_color(foreground())
+            .text_color(secondary_foreground())
             .map(|this| match self.image {
                 Some(source) => this.child(img(source).size_full().rounded_full().object_fit(ObjectFit::Cover)),
                 None => this.child(fallback),

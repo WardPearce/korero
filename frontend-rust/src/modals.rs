@@ -146,6 +146,17 @@ impl KoreroApp {
             Modal::ConnectionInfo(index) => self.connection_info_dialog(index, cx),
             Modal::ChatMedia => self.chat_media_dialog(cx),
             Modal::DeleteMessage | Modal::DeleteDemoMessage { .. } => self.delete_message_dialog(cx),
+            Modal::DeleteDirect => (
+                None,
+                "Delete message?".into(),
+                Some("This removes the message from the conversation.".into()),
+                actions()
+                    .child(Button::new("keep-direct").label("Cancel").on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
+                    .child(Button::new("delete-direct").label("Delete message").destructive()
+                        .on_click(cx.listener(|app, _, _, cx| app.delete_direct(cx))))
+                    .into_any_element(),
+            ),
+            Modal::SafetyCode if self.live.is_some() => self.direct_safety_dialog(cx),
             Modal::SafetyCode => (
                 Some("shield-check"),
                 "Compare safety codes".into(),
@@ -185,6 +196,32 @@ impl KoreroApp {
             dialog.width(px(if self.screen_picker_open() { 896. } else { 568. }))
         });
         self.track_slider_drag(dialog, cx)
+    }
+
+    fn direct_safety_dialog(&self, cx: &mut Context<Self>) -> (Option<&'static str>, String, Option<String>, AnyElement) {
+        let route = self.direct.safety_route.as_ref();
+        let name = route.and_then(|route| self.contact(route)).map_or_else(|| "your contact".into(), |contact| contact.name);
+        let safety = route.and_then(|route| self.direct_safety(route));
+        let status = route.and_then(|route| self.direct_peer_status(route));
+        let mut body = column();
+        if let Some((code, verified)) = safety {
+            let grouped = code.as_bytes().chunks(4).map(|group| std::str::from_utf8(group).unwrap()).collect::<Vec<_>>().join(" ");
+            body = body.child(detail("Your safety code", KeyDisplay::new(grouped).text_size(px(18.)).text_center()))
+                .when(verified, |body| body.child(Hint::new("You verified this contact’s safety code.")))
+                .when(!verified, |body| body
+                    .child(Field::new("Safety code from your contact", self.form_input(TextField::SafetyCode, "safety-code-live", "", cx)))
+                    .when_some(self.direct.safety_error.clone(), |body, error| body.child(FormError::new(error))))
+                .child(actions()
+                    .child(Button::new("safety-close-live").label(if verified { "Close" } else { "Cancel" })
+                        .on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
+                    .when(!verified, |row| row.child(Button::new("safety-verify-live").primary().label("Verify safety code")
+                        .on_click(cx.listener(|app, _, _, cx| app.verify_direct_safety(cx))))));
+        } else {
+            body = body.child(Hint::new(status.unwrap_or_else(|| "Connect to this contact’s server to see the safety code.".into())));
+        }
+        (Some("shield-check"), "Compare safety codes".into(),
+            Some(format!("Ask {name} to open this conversation on the same server and share their code through a trusted channel.")),
+            body.into_any_element())
     }
 }
 

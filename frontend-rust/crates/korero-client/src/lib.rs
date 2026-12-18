@@ -8,6 +8,7 @@
 pub mod administration;
 pub mod auth;
 pub mod chat;
+pub mod direct;
 pub mod error;
 pub mod http;
 pub mod identity;

@@ -23,7 +23,14 @@ impl KoreroApp {
         if self.chat.emoji_picker.as_ref() == Some(&target) {
             self.chat.emoji_picker = None;
         } else {
+            let custom = target != EmojiTarget::ChannelIcon;
             self.chat.emoji_picker = Some(target);
+            self.chat.compose.sticker_picker = false;
+            self.chat.compose.timestamp = None;
+            if custom {
+                let ids: Vec<_> = self.custom_emojis_of(korero_client::administration::EmojiKind::Emoji).into_iter().map(|emoji| emoji.id).collect();
+                self.load_custom_images(ids.iter().map(String::as_str), cx);
+            }
             self.form.remove(&TextField::EmojiSearch);
             self.chat.emoji_scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
@@ -91,8 +98,10 @@ impl KoreroApp {
         .min_h_0()
         .px(space::SM);
 
+        let custom = (self.chat.emoji_picker != Some(EmojiTarget::ChannelIcon)).then(|| self.custom_emoji_section(&query, cx)).flatten();
         div().flex().flex_col().h(px(400.))
             .child(div().p(space::SM).child(self.form_input(TextField::EmojiSearch, "emoji-search", "Search emoji", cx)))
+            .when_some(custom, |panel, custom| panel.child(custom))
             .when(!searching, |panel| panel.child(
                 div().flex().justify_between().px(space::SM).pb(space::XS).border_b_1().border_color(border())
                     .children(headers.into_iter().map(|(index, group)| {

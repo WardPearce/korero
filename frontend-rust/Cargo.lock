@@ -3790,8 +3790,10 @@ dependencies = [
  "aes-gcm",
  "altcha",
  "base64 0.22.1",
+ "curve25519-dalek",
  "ed25519-dalek",
  "futures",
+ "hkdf 0.12.4",
  "log",
  "pbkdf2 0.12.2",
  "rand 0.8.8",
@@ -3808,7 +3810,9 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "url",
+ "uuid",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
@@ -3832,6 +3836,7 @@ dependencies = [
  "korero-screen",
  "korero-voice",
  "linkify",
+ "raw-window-handle",
  "realfft",
  "rodio",
  "serde",
@@ -3844,6 +3849,7 @@ dependencies = [
  "twemoji-assets",
  "unicode-segmentation",
  "ureq",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
  "x11rb",

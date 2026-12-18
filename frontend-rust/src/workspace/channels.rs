@@ -4,8 +4,8 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElemen
 use korero_client::{Channel, Snapshot};
 use serde_json::{json, Value};
 
-use crate::app::{KoreroApp, Modal, RoomView};
-use crate::components::{ContextMenu, Menu, MenuItem};
+use crate::app::{KoreroApp, Modal, RoomView, Route, SettingsPage, SliderKind, VoiceMenu};
+use crate::components::{ContextMenu, Menu, MenuItem, Popover, Side};
 use crate::data::{Member, CONTACTS};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
@@ -79,6 +79,8 @@ impl KoreroApp {
             (Some(_), snapshot) => snapshot.and_then(|s| s.total_users).map(|n| n as usize),
         };
 
+        let banner = snapshot.and_then(|snapshot| snapshot.banner_image_url.clone());
+        let has_banner = banner.is_some();
         let top = div()
             .relative()
             .flex()
@@ -90,9 +92,13 @@ impl KoreroApp {
             .border_b_1()
             .border_color(border())
             .overflow_hidden()
-            .when_some(snapshot.and_then(|snapshot| snapshot.banner_image_url.clone()), |top, url| {
-                top.child(super::artwork::artwork(url).absolute().inset_0().size_full())
-                    .child(div().absolute().inset_0().bg(muted().opacity(0.72)))
+            .when_some(banner, |top, url| {
+                // Like the web client: a taller header with the title at the bottom, the image
+                // blurred under a dark scrim, and a white title. The image overhangs the edges so
+                // the blur doesn't fade out at them.
+                top.items_end().min_h(px(112.)).text_color(gpui::white())
+                    .child(super::artwork::blurred_artwork(url).absolute().top(px(-6.)).bottom(px(-6.)).left(px(-6.)).right(px(-6.)))
+                    .child(div().absolute().inset_0().bg(gpui::black().opacity(0.72)))
             })
             .child(
                 div()
@@ -105,12 +111,21 @@ impl KoreroApp {
                     .child(if connected { self.server_name() } else { "No server connected".into() }),
             )
             .when(connected && self.can_administer_server(self.focused_server), |top| top.child(
-                ui::button("server-settings", Variant::Outline, Size::Icon)
-                    .relative()
-                    .border_color(border())
-                    .bg(theme::card())
-                    .child(ui::icon("settings-2", 18., muted_foreground()))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_server_settings(cx))),
+                if has_banner {
+                    // Pinned to the banner's top corner, as a translucent button. Built from
+                    // the bare base: the Outline variant already sets a hover style.
+                    ui::button_base("server-settings", Size::Icon).absolute().top(px(10.)).right(px(10.))
+                        .border_color(gpui::white().opacity(0.35))
+                        .bg(gpui::black().opacity(0.4))
+                        .hover(|style| style.border_color(gpui::white().opacity(0.6)).bg(gpui::black().opacity(0.6)))
+                        .child(ui::icon("settings-2", 18., gpui::white()))
+                } else {
+                    ui::button("server-settings", Variant::Outline, Size::Icon).relative()
+                        .border_color(border())
+                        .bg(theme::card())
+                        .child(ui::icon("settings-2", 18., muted_foreground()))
+                }
+                .on_click(cx.listener(|this, _, _, cx| this.open_server_settings(cx))),
             ));
 
         let counts = div()
@@ -503,27 +518,38 @@ impl KoreroApp {
     }
 
     /// `VoiceToolbar.svelte`: mic, deafen, AFK and leave controls.
-    /// Shown whenever a server is focused; the controls are disabled until it's connected.
-    pub fn voice_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = self.live.is_none() || self.focused_snapshot().is_some();
+    /// Shown whenever a server is focused; the presence controls are disabled until it's
+    /// connected. The device dropdowns work regardless, like `QuickAudio`.
+    pub fn voice_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
+        // Mute, deafen and AFK act on the voice connection, so they're inert outside voice. The
+        // device menus beside mute and deafen stay usable.
+        let enabled = (self.live.is_none() || self.focused_snapshot().is_some()) && self.voice_channel.is_some();
         // A disabled control: dimmed and inert, like `<Button disabled>`.
         let gate = |button: gpui::Stateful<Div>, listener: Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>| {
             if enabled { button.on_click(listener) } else { button.opacity(0.5).cursor_default() }
         };
-        let split = |main: gpui::Stateful<Div>, chevron_id: &'static str| {
-            div()
-                .flex()
-                .flex_none()
-                .w(px(57.))
-                .child(main.rounded_r(px(0.)))
-                .child(
-                    ui::button(chevron_id, Variant::Outline, Size::Icon)
-                        .w(px(22.))
-                        .ml(px(-1.))
-                        .rounded_l(px(0.))
-                        .when(!enabled, |button| button.opacity(0.5).cursor_default())
-                        .child(ui::icon("chevron-down", 14., foreground())),
-                )
+        let open = self.voice_menu;
+        let chevron = |id: &'static str, menu: VoiceMenu, clickable: bool, cx: &mut Context<Self>| {
+            let button = ui::button(id, Variant::Outline, Size::Icon)
+                .w(px(22.))
+                .ml(px(-1.))
+                .rounded_l(px(0.))
+                .when(open == Some(menu), |button| button.bg(control_selected()))
+                .child(ui::icon("chevron-down", 14., foreground()));
+            if clickable {
+                button.on_click(cx.listener(move |this, _, _, cx| this.toggle_voice_menu(menu, cx)))
+            } else {
+                button.opacity(0.5).cursor_default()
+            }
+        };
+        let close = {
+            let app = cx.weak_entity();
+            move |_: &mut gpui::Window, cx: &mut gpui::App| {
+                let _ = app.update(cx, |app, cx| app.close_voice_menu(cx));
+            }
+        };
+        let popover = |id: &'static str, trigger: gpui::Stateful<Div>, content: Option<AnyElement>, width: f32| {
+            Popover::new(id, trigger).side(Side::BelowStart).width(px(width)).content(content).on_close(close.clone())
         };
 
         let active_off = |button: gpui::Stateful<Div>, on: bool| {
@@ -555,6 +581,18 @@ impl KoreroApp {
             ),
             self.deafened,
         );
+        let quick_audio = |this: &mut Self, input: bool, cx: &mut Context<Self>| {
+            (open == Some(if input { VoiceMenu::Input } else { VoiceMenu::Output })).then(|| this.quick_audio(input, cx).into_any_element())
+        };
+        let (mic_menu, deafen_menu) = (quick_audio(self, true, cx), quick_audio(self, false, cx));
+        let split = |main: gpui::Stateful<Div>, menu: AnyElement| {
+            div().flex().flex_none().items_center().child(main.rounded_r(px(0.))).child(menu)
+        };
+        let mic = split(mic, popover("voice-mic-popover", chevron("voice-mic-menu", VoiceMenu::Input, true, cx), mic_menu, 256.).into_any_element());
+        let deafen = split(
+            deafen,
+            popover("voice-deafen-popover", chevron("voice-deafen-menu", VoiceMenu::Output, true, cx), deafen_menu, 256.).into_any_element(),
+        );
 
         let afk_main = gate(
             ui::button("voice-afk", Variant::Outline, Size::Default)
@@ -562,23 +600,8 @@ impl KoreroApp {
                 .child(if self.afk { "AFK (away)" } else { "AFK" }),
             Box::new(cx.listener(|this, _, _, cx| this.toggle_afk(cx))),
         );
-        let afk = div()
-            .flex()
-            .flex_none()
-            .child(afk_main.rounded_r(px(0.)))
-            .child(gate(
-                ui::button("voice-afk-menu", Variant::Outline, Size::Icon)
-                    .w(px(22.))
-                    .ml(px(-1.))
-                    .rounded_l(px(0.))
-                    .child(ui::icon("chevron-down", 14., foreground())),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    let current = this.focused_snapshot().and_then(|s| s.me()).and_then(|m| m.afk_message.clone()).unwrap_or_default();
-                    this.set_field(crate::app::TextField::AfkMessage, current);
-                    this.active_field = Some(crate::app::TextField::AfkMessage);
-                    this.open_modal(Modal::AfkMessage, cx)
-                })),
-            ));
+        let afk_menu = (open == Some(VoiceMenu::Afk) && enabled).then(|| self.afk_menu(cx).into_any_element());
+        let afk = split(afk_main, popover("voice-afk-popover", chevron("voice-afk-menu", VoiceMenu::Afk, enabled, cx), afk_menu, 220.).into_any_element());
 
         div()
             .flex()
@@ -590,11 +613,116 @@ impl KoreroApp {
             .py(px(8.))
             .border_b_1()
             .border_color(border())
-            .child(split(mic, "voice-mic-menu"))
-            .child(split(deafen, "voice-deafen-menu"))
+            .child(mic)
+            .child(deafen)
             .when(self.voice_channel.is_some(), |toolbar| {
                 toolbar.child(ui::icon_button("voice-leave", "phone-off").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx))))
             })
             .child(afk)
     }
+
+    fn toggle_voice_menu(&mut self, menu: VoiceMenu, cx: &mut Context<Self>) {
+        self.voice_menu = if self.voice_menu == Some(menu) { None } else { Some(menu) };
+        // `QuickAudio` refreshes the device list each time it opens.
+        if matches!(self.voice_menu, Some(VoiceMenu::Input | VoiceMenu::Output)) {
+            self.load_devices(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_voice_menu(&mut self, cx: &mut Context<Self>) {
+        if self.voice_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// `QuickAudio.svelte`: the device and level for one direction, and a link to Audio settings.
+    fn quick_audio(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
+        let level = if input { (SliderKind::InputLevel, "Input level (%)") } else { (SliderKind::OutputLevel, "Output level (%)") };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(12.))
+            .text_size(text_small())
+            .child(self.device_field(input, cx))
+            .child(self.slider_control(level.0, level.1, cx))
+            .when(!crate::state::voice::AVAILABLE, |this| this.child(ui::hint_text("This build has no voice support.")))
+            .child(
+                div()
+                    .id(if input { "voice-mic-settings" } else { "voice-deafen-settings" })
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .text_color(foreground())
+                    .hover(|s| s.text_color(primary()))
+                    .child(ui::icon("settings-2", 15., muted_foreground()))
+                    .child("Audio settings")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.voice_menu = None;
+                        this.go(Route::Settings(SettingsPage::Audio), cx);
+                    })),
+            )
+    }
+
+    /// The AFK dropdown: go AFK with a preset message, write your own, or clear it.
+    fn afk_menu(&mut self, cx: &mut Context<Self>) -> Div {
+        let current = self.focused_snapshot().and_then(|s| s.me()).filter(|m| m.afk).map(|m| m.afk_message.clone().unwrap_or_default());
+        let row = |id: SharedString, icon: &'static str, label: SharedString, checked: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(space::MD)
+                .px(space::MD)
+                .py(space::SM)
+                .rounded(radius_md())
+                .cursor_pointer()
+                .hover(|s| s.bg(control_hover()))
+                .child(ui::icon(icon, 14., muted_foreground()))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when(checked, |this| this.child(ui::icon("check", 14., foreground())))
+        };
+        let presets = AFK_PRESETS.iter().map(|preset| {
+            let checked = current.as_deref() == Some(*preset);
+            row(SharedString::from(format!("afk-preset-{preset}")), "moon", (*preset).into(), checked).on_click(cx.listener(move |this, _, _, cx| {
+                this.voice_menu = None;
+                this.go_afk_with(preset, cx);
+            }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .p(space::XS)
+            .text_size(text_small())
+            .child(
+                div()
+                    .px(space::MD)
+                    .pt(space::SM)
+                    .pb(space::XXS)
+                    .text_size(text_caption())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(muted_foreground())
+                    .child("Go AFK with a message"),
+            )
+            .children(presets)
+            .child(div().flex_none().my(space::XS).h(px(1.)).bg(border()))
+            .child(row("afk-custom".into(), "pencil", "Custom message…".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                let current = this.focused_snapshot().and_then(|s| s.me()).and_then(|m| m.afk_message.clone()).unwrap_or_default();
+                this.voice_menu = None;
+                this.set_field(crate::app::TextField::AfkMessage, current);
+                this.active_field = Some(crate::app::TextField::AfkMessage);
+                this.open_modal(Modal::AfkMessage, cx)
+            })))
+            .when(current.as_deref().is_some_and(|m| !m.is_empty()), |this| {
+                this.child(row("afk-clear".into(), "x", "Clear message".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                    this.voice_menu = None;
+                    this.go_afk_with("", cx);
+                })))
+            })
+    }
 }
+
+/// Ready-made AFK messages, so going away with a reason is one click.
+const AFK_PRESETS: [&str; 5] = ["Be right back", "Grabbing food", "On a call", "In a meeting", "Stepped away"];

@@ -357,7 +357,7 @@ pub enum EmojiKind {
     Sticker,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomEmoji {
     pub id: String,

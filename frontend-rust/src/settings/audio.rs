@@ -19,7 +19,7 @@ impl KoreroApp {
 
     /// `AudioDeviceFields`' device select: "System default", the saved device if it's gone, then
     /// every device the platform lists.
-    fn device_field(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn device_field(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
         let saved = if input { self.audio.input.as_str() } else { self.audio.output.as_str() };
         let listed = self.audio_ui.devices.as_ref().map(|(inputs, outputs)| if input { inputs } else { outputs });
         let selected = listed.and_then(|devices| {

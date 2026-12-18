@@ -19,6 +19,7 @@ use crate::data::{self, Channel, Message};
 use crate::state::notifications::{preferences::{Sound, MAX_SPEED, MAX_SPOKEN_PHRASE, MAX_VOLUME, MIN_SPEED}, tone::MAX_CUE_LENGTH, Notifications};
 use crate::theme::{self, *};
 use crate::ui;
+use crate::window_chrome;
 use crate::workspace::{ChannelEditor, ChannelField, MemberUi, Pokes, ServerEditor, ServerField, SettingsAction};
 
 /// A pane whose width is dragged with the divider on its right.
@@ -62,6 +63,7 @@ pub enum RoomView {
     ServerSettings,
     ChannelSettings(usize),
     Contact(usize),
+    LiveContact,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,17 @@ pub enum ChannelTab {
     Roles,
 }
 
+/// Which voice toolbar dropdown is open.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VoiceMenu {
+    /// `QuickAudio` for the microphone.
+    Input,
+    /// `QuickAudio` for playback.
+    Output,
+    /// AFK message presets.
+    Afk,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     Connect,
@@ -92,6 +105,7 @@ pub enum Modal {
     SignIn,
     AfkMessage,
     SafetyCode,
+    DeleteDirect,
     DeleteTheme,
     /// Create or import the local identity used to sign in to servers.
     LocalIdentity,
@@ -153,6 +167,8 @@ pub enum TextField {
     SoundPhrase(Sound),
     SoundCue(Sound),
     ChatSearch,
+    DirectSearch,
+    SafetyCode,
     /// The emoji picker's filter.
     EmojiSearch,
 }
@@ -279,6 +295,7 @@ pub struct KoreroApp {
     pub(crate) members: MemberUi,
     pub(crate) pokes: Pokes,
     pub modal: Option<Modal>,
+    pub voice_menu: Option<VoiceMenu>,
 
     pub focused_server: usize,
     pub selected_channel: usize,
@@ -320,6 +337,7 @@ pub struct KoreroApp {
     pub channels: Vec<Channel>,
     pub messages: Vec<Message>,
     pub direct_messages: Vec<Message>,
+    pub(crate) direct: crate::state::direct::DirectUi,
     pub chat: crate::state::chat::ChatUi,
 
     /// Live servers and sessions. `None` in demo mode, where nothing connects.
@@ -354,7 +372,7 @@ pub struct KoreroApp {
 }
 
 impl KoreroApp {
-    pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(demo: bool, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let checks = [
             "chat.avatars",
             "chat.timestamps",
@@ -377,6 +395,7 @@ impl KoreroApp {
             members: MemberUi::default(),
             pokes: Pokes::default(),
             modal: None,
+            voice_menu: None,
             focused_server: 0,
             selected_channel: 0,
             voice_channel: demo.then_some(0),
@@ -387,7 +406,7 @@ impl KoreroApp {
             deafened: false,
             afk: false,
             checks: checks.into_iter().collect(),
-            appearance: Appearance::load(),
+            appearance,
             theme_filter: ThemeFilter::All,
             theme_editor: None,
             preview_in_app: false,
@@ -409,7 +428,8 @@ impl KoreroApp {
             })],
             channels: if demo { data::channels() } else { Vec::new() },
             messages: data::messages(),
-            direct_messages: data::direct_messages(),
+            direct_messages: if demo { data::direct_messages() } else { Vec::new() },
+            direct: Default::default(),
             chat: Default::default(),
             live: None,
             // `defaultAccountProvider` in the web client.
@@ -445,6 +465,7 @@ impl KoreroApp {
                 app.active_field = Some(TextField::DisplayName);
             }
             app.live = Some(live);
+            app.open_direct_archive();
             app.load_speech(cx);
             // Say goodbye to each server on quit so it frees the voice seat immediately instead
             // of waiting for the idle timeout. GPUI gives quit handlers 100ms.
@@ -463,10 +484,7 @@ impl KoreroApp {
                     this.window_deactivated(cx);
                 }
             }));
-            // Reconnect the first saved server that auto-connects, as the web client does on launch.
-            if let Some(index) = app.live.as_ref().and_then(|live| live.servers.iter().position(|server| server.saved.auto_connect)) {
-                app.focus_server(index, cx);
-            }
+            app.restore_saved_servers(cx);
         }
         app.refresh_shortcuts(cx);
         app
@@ -918,6 +936,7 @@ impl KoreroApp {
             TextField::Server(field) => self.submit_server_field(field, cx),
             TextField::ExportPassphrase => self.export_identity(cx),
             TextField::ChatSearch => self.load_chat_panel(false, cx),
+            TextField::SafetyCode => self.verify_direct_safety(cx),
             _ => {}
         }
     }
@@ -1015,6 +1034,11 @@ impl KoreroApp {
                 if let Some(room) = &mut self.chat.room {
                     room.delete = None;
                 }
+            }
+            Some(Modal::DeleteDirect) => self.direct.deleting = None,
+            Some(Modal::SafetyCode) => {
+                self.direct.safety_route = None;
+                self.form.remove(&TextField::SafetyCode);
             }
             _ => {}
         }
@@ -1154,12 +1178,14 @@ impl KoreroApp {
 }
 
 impl Render for KoreroApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::apply(self.shown_theme(), self.appearance.glass());
-        self.viewport_width = f32::from(_window.viewport_size().width);
+        self.viewport_width = f32::from(window.viewport_size().width);
         #[cfg(feature = "screen-share")]
-        self.update_screen_preview(_window.is_window_active());
+        self.update_screen_preview(window.is_window_active());
 
+        let custom_title_bar = window_chrome::uses_custom_title_bar(window);
+        let show_title_bar = custom_title_bar && !window.is_fullscreen();
         let contact_open = matches!(self.room_view, RoomView::Contact(_)) && self.route == Route::Workspace;
 
         let shell = div()
@@ -1176,7 +1202,7 @@ impl Render for KoreroApp {
                 .child(self.render_channel_pane(cx))
                 .child(self.pane_divider(Pane::Channel, cx))
                 .child(self.render_room(cx)),
-            Route::Settings(page) => shell.child(self.render_settings(page, cx)),
+            Route::Settings(page) => shell.child(self.render_settings(page, custom_title_bar, cx)),
         };
 
         let root = div()
@@ -1213,11 +1239,19 @@ impl Render for KoreroApp {
             }));
         let root = self.track_pane_drag(root, cx);
         let root = self.track_slider_drag(root, cx)
-            .when(theme::glass_enabled(), |this| this.child(glass_backdrop()))
-            .child(shell)
-            .children(self.poke_overlays(cx));
+            .when(theme::glass_enabled(), |this| this.child(glass_backdrop()));
+        #[cfg(debug_assertions)]
+        let root = root.child(window_chrome::development_banner());
+        let root = root
+            .when(show_title_bar, |this| this.child(window_chrome::title_bar(window, cx)))
+            .child(shell);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let root = root.when(show_title_bar && window.is_resizable() && !window.is_maximized(), |this| {
+            this.children(window_chrome::resize_handles())
+        });
+        let root = root.children(self.poke_overlays(cx));
         #[cfg(feature = "screen-share")]
-        let root = root.children(self.floating_screen_viewer(cx)).children(self.screen_fullscreen(_window, cx));
+        let root = root.children(self.floating_screen_viewer(cx)).children(self.screen_fullscreen(window, cx));
         root.when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))
     }
 }

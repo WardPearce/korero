@@ -456,6 +456,7 @@ pub fn muted_foreground() -> Hsla { hsla(active().muted_foreground) }
 pub fn primary() -> Hsla { c(color::PRIMARY) }
 pub fn primary_foreground() -> Hsla { hsla(active().primary_foreground) }
 pub fn secondary() -> Hsla { c(color::SECONDARY) }
+pub fn secondary_foreground() -> Hsla { hsla(on_color(active().colors[color::SECONDARY])) }
 pub fn accent() -> Hsla { c(color::ACCENT) }
 pub fn success() -> Hsla { c(color::SUCCESS) }
 pub fn destructive() -> Hsla { c(color::DANGER) }

@@ -9,23 +9,27 @@ use gpui::{
 };
 use linkify::{LinkFinder, LinkKind};
 
-use super::doc::RichDoc;
+use super::doc::{Atom, RichDoc};
 use super::layout::{Decorations, Layout, Style as TextStyle};
 
+/// Called with a mention someone clicked in a message.
+pub type MentionHandler = Rc<dyn Fn(&Atom, &mut Window, &mut App)>;
+
 /// Message text: `html` when the message has it and it reads, else `text` with its URLs linked.
-pub fn message(text: &str, html: Option<&str>) -> RichText {
-    if let Some(html) = html {
-        let parsed = super::html::parse(html);
-        if !parsed.doc.text().trim().is_empty() {
-            let mut links = parsed.links;
-            let found: Vec<_> = find_links(parsed.doc.text()).into_iter().filter(|(range, _)| {
-                !links.iter().any(|(existing, _)| existing.start < range.end && range.start < existing.end)
-            }).collect();
-            links.extend(found);
-            return RichText { doc: Rc::new(parsed.doc), links: Rc::new(links), selection: None };
-        }
-    }
-    RichText { links: Rc::new(find_links(text)), doc: Rc::new(RichDoc::from_plain(text)), selection: None }
+/// Timestamp tokens show in the reader's time zone, on the 24-hour clock when `twenty_four`.
+pub fn message(text: &str, html: Option<&str>, twenty_four: bool) -> RichText {
+    let (mut doc, mut links) = match html.map(super::html::parse).filter(|parsed| !parsed.doc.text().trim().is_empty()) {
+        Some(parsed) => (parsed.doc, parsed.links),
+        None => (RichDoc::from_plain(text), Vec::new()),
+    };
+    let now = chrono::Utc::now().timestamp();
+    super::timestamps::render(&mut doc, &mut links, now, twenty_four);
+    let found: Vec<_> = find_links(doc.text()).into_iter().filter(|(range, _)| {
+        !links.iter().any(|(existing, _)| existing.start < range.end && range.start < existing.end)
+            && !doc.atoms().iter().any(|(atom, _)| atom.start < range.end && range.start < atom.end)
+    }).collect();
+    links.extend(found);
+    RichText { doc: Rc::new(doc), links: Rc::new(links), selection: None, on_mention: None }
 }
 
 /// Web links in `text`: those with an http(s) scheme, and `www.` addresses.
@@ -49,6 +53,7 @@ pub struct RichText {
     doc: Rc<RichDoc>,
     links: Rc<Vec<(Range<usize>, String)>>,
     selection: Option<Entity<Selection>>,
+    on_mention: Option<MentionHandler>,
 }
 
 #[derive(Default)]
@@ -70,11 +75,51 @@ impl RichText {
         self
     }
 
+    pub fn on_mention(mut self, handler: MentionHandler) -> Self {
+        self.on_mention = Some(handler);
+        self
+    }
+
     pub fn selected_text(&self, cx: &App) -> Option<String> {
         let range = self.selection.as_ref()?.read(cx).range();
-        let text = self.doc.text().get(range)?;
-        (!text.is_empty()).then(|| text.to_owned())
+        let range = self.doc.expand_to_atoms(range);
+        let text = self.doc.plain(range);
+        (!text.is_empty()).then_some(text)
     }
+
+    /// The distinct web links in the message, in order, outside code, at most `limit`
+    /// (`messageLinks` in `embeds.ts`).
+    pub fn web_links(&self, limit: usize) -> Vec<String> {
+        use super::doc::{BlockKind, Marks};
+        let code_lines: Vec<_> = self.doc.lines().filter(|line| line.kind == BlockKind::CodeBlock).map(|line| line.range).collect();
+        let mut links: Vec<_> = self.links.iter()
+            .filter(|(range, _)| !self.doc.marks_of(range.start).contains(Marks::CODE)
+                && !code_lines.iter().any(|line| line.start <= range.start && range.start <= line.end))
+            .collect();
+        links.sort_by_key(|(range, _)| range.start);
+        let mut found: Vec<String> = Vec::new();
+        for (_, url) in links {
+            let lower = url.to_ascii_lowercase();
+            if (lower.starts_with("https://") || lower.starts_with("http://")) && !found.contains(url) {
+                found.push(url.clone());
+            }
+        }
+        found.truncate(limit);
+        found
+    }
+
+    /// The server emojis the message shows, for loading their images.
+    pub fn emoji_ids(&self) -> impl Iterator<Item = &str> {
+        self.doc.atoms().iter().filter_map(|(_, atom)| match atom {
+            Atom::Emoji { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+    }
+}
+
+fn mention_at<'a>(doc: &'a RichDoc, layout: &Layout, position: gpui::Point<Pixels>) -> Option<&'a Atom> {
+    let offset = layout.offset_at(position)?;
+    doc.atoms().iter().find(|(range, atom)| range.contains(&offset) && matches!(atom, Atom::Mention { .. })).map(|(_, atom)| atom)
 }
 
 impl Element for RichText {
@@ -134,11 +179,13 @@ impl Element for RichText {
         let Some((layout, hitbox)) = state.take() else { return };
         let selected = self.selection.as_ref().map_or_else(Vec::new, |state| layout.selection_rects(state.read(cx).range()));
         layout.paint(bounds.origin, &selected, crate::theme::primary().opacity(0.28), window, cx);
-        if self.links.is_empty() && self.selection.is_none() {
+        if self.links.is_empty() && self.selection.is_none() && self.on_mention.is_none() {
             return;
         }
         if hitbox.is_hovered(window) {
-            if layout.link_at(window.mouse_position() - bounds.origin, &self.links).is_some() {
+            let position = window.mouse_position() - bounds.origin;
+            let mention = self.on_mention.is_some() && mention_at(&self.doc, &layout, position).is_some();
+            if mention || layout.link_at(position, &self.links).is_some() {
                 window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
             } else if self.selection.is_some() {
                 window.set_cursor_style(CursorStyle::IBeam, &hitbox);
@@ -183,6 +230,8 @@ impl Element for RichText {
             });
         }
         let selection = self.selection.clone();
+        let doc = self.doc.clone();
+        let on_mention = self.on_mention.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if !phase.bubble() || event.button != MouseButton::Left {
                 return;
@@ -195,8 +244,11 @@ impl Element for RichText {
                 })
             });
             if click && hitbox.is_hovered(window) {
-                if let Some(url) = layout.link_at(event.position - bounds.origin, &links) {
+                let position = event.position - bounds.origin;
+                if let Some(url) = layout.link_at(position, &links) {
                     cx.open_url(url);
+                } else if let (Some(handler), Some(atom)) = (&on_mention, mention_at(&doc, &layout, position)) {
+                    handler(atom, window, cx);
                 }
             }
         });

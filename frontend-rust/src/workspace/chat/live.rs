@@ -161,12 +161,27 @@ impl KoreroApp {
             .when(message.pinned_at.is_some(), |row| row.child(div().flex().items_center().gap(space::XS)
                 .text_size(text_caption()).text_color(accent()).child(ui::icon("pin", 12., accent())).child("Pinned")));
 
-        let text = (!message.text.is_empty()).then(|| {
+        let app = cx.weak_entity();
+        let on_mention: crate::rich_text::view::MentionHandler = std::rc::Rc::new(move |atom, window, cx| {
+            if let crate::rich_text::Atom::Mention { kind, target, label } = atom.clone() {
+                let _ = app.update(cx, |app, cx| app.insert_chat_mention(kind, target, label, window, cx));
+            }
+        });
+        let text = (!message.text.is_empty() && message.sticker_id.is_none()).then(|| {
             let revision = message.edited_at.unwrap_or(message.created_at);
             let id = SharedString::from(format!("chat-selection-{serial}-{}-{revision}", message.id));
             let selection = window.use_keyed_state(id, cx, |_, _| Default::default());
-            crate::rich_text::view::message(&message.text, message.html.as_deref()).selectable(selection)
+            crate::rich_text::view::message(&message.text, message.html.as_deref(), self.prefs.clock.twenty_four())
+                .selectable(selection).on_mention(on_mention)
         });
+        let (emoji_ids, links) = text.as_ref().map_or_else(Default::default, |text| {
+            (text.emoji_ids().map(str::to_owned).collect::<Vec<_>>(), text.web_links(super::compose::MAX_EMBEDS))
+        });
+        let reaction_ids: Vec<_> = message.reactions.iter()
+            .filter_map(|reaction| crate::state::custom_emoji::custom_reaction(&reaction.emoji).map(str::to_owned)).collect();
+        self.load_custom_images(emoji_ids.iter().chain(&reaction_ids).map(String::as_str), cx);
+        let embeds = self.message_embeds(&message.id, &links, cx);
+        let sticker = message.sticker_id.as_deref().map(|id| self.sticker_message(id, cx));
         let menu = self.chat_message_menu(serial, &message, text.as_ref().and_then(|text| text.selected_text(cx)), &name, cx);
         let body = div().flex().flex_col().flex_1().min_w_0().gap(space::XS)
             .when_some(message.reply_to.as_ref(), |body, reply| {
@@ -185,9 +200,10 @@ impl KoreroApp {
             })
             .when(!grouped, |body| body.child(meta))
             .when_some(text, |body, text| body.child(div().w_full().min_w_0().child(text)))
-            .when(message.sticker_id.is_some(), |body| body.child(ui::hint_text("Sticker")))
+            .when_some(sticker, |body, sticker| body.child(sticker))
             .when(message.edited_at.is_some(), |body| body.child(ui::hint_text("Edited").text_size(text_caption())))
             .when(!message.attachments.is_empty(), |body| body.child(self.render_chat_attachments(&message, cx)))
+            .when_some(embeds, |body, embeds| body.child(embeds))
             .when(!message.reactions.is_empty(), |body| body.child(
                 self.message_reactions(&message, can_react, acting, cx)
             ));
@@ -239,9 +255,8 @@ impl KoreroApp {
             let (channel, id, emoji, add) = (message.channel_id.clone(), message.id.clone(), reaction.emoji.clone(), !reaction.me);
             reactions = reactions.child(
                 Button::new(("reaction", index)).small().selected(reaction.me).disabled(!allowed || busy)
-                    .tooltip(format!("{} {}", if add { "React with" } else { "Remove" }, reaction.emoji))
-                    .child(if reaction.emoji.starts_with("custom:") { ui::icon("smile", 14., muted_foreground()).into_any_element() }
-                        else { ui::emoji(&reaction.emoji, 14.) })
+                    .tooltip(format!("{} {}", if add { "React with" } else { "Remove" }, self.reaction_name(&reaction.emoji)))
+                    .child(self.reaction_emoji(&reaction.emoji, 14.))
                     .child(reaction.count.to_string())
                     .on_click(cx.listener(move |app, _, _, cx| app.chat_action("message.react",
                         json!({ "channelId": channel, "messageId": id, "emoji": emoji, "reacted": add }), cx))),
@@ -250,7 +265,7 @@ impl KoreroApp {
         reactions
     }
 
-    pub(super) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.active_field, Some(TextField::ChatSearch | TextField::EmojiSearch)) {
             self.active_field = None;
         }
@@ -276,14 +291,14 @@ impl KoreroApp {
             "You can’t send messages in this channel.".into()
         };
         let composer = room.composer.clone();
+        let suggestions = self.mention_suggestions(cx);
+        let suggesting = suggestions.is_some();
         composer.update(cx, |composer, _| {
             composer.set_placeholder(placeholder);
             composer.set_disabled(disabled);
+            composer.capture_navigation(suggesting);
         });
-        let (focused, (marks, block)) = {
-            let composer = composer.read(cx);
-            (composer.focused(), composer.active_formats())
-        };
+        let focused = composer.read(cx).focused();
         let hint = if editing {
             Some("Editing message".into())
         } else {
@@ -297,32 +312,19 @@ impl KoreroApp {
         let picking = self.chat.emoji_picker == Some(EmojiTarget::Composer);
         let app = cx.weak_entity();
 
-        let mut formatting = div().flex().flex_wrap().items_center().gap(space::XXS);
-        for (index, (icon, label, format)) in FORMATS.into_iter().enumerate() {
-            let active = match format {
-                Format::Mark(mark) => marks.contains(mark),
-                Format::Block(kind) => block == kind,
-            };
-            let composer = composer.clone();
-            formatting = formatting.child(
-                IconButton::new(("format", index), icon).ghost().size(crate::components::Size::Small).w(px(30.))
-                    .selected(active).disabled(disabled).tooltip(label)
-                    .on_click(move |_, window, cx| {
-                        composer.update(cx, |composer, cx| match format {
-                            Format::Mark(mark) => composer.toggle_mark(mark, cx),
-                            Format::Block(kind) => composer.toggle_block(kind, cx),
-                        });
-                        window.focus(&composer.read(cx).focus_handle(cx), cx);
-                    }),
-            );
-        }
+        let formatting = formatting_toolbar(&composer, disabled, cx);
 
+        let has_stickers = !self.custom_emojis_of(korero_client::administration::EmojiKind::Sticker).is_empty();
+        let memo = (!editing && self.chat_can_attach()).then(|| self.voice_memo_button(disabled, cx)).flatten();
         let actions = div().flex().items_center().gap(space::XS)
             .when(!editing, |row| row.child(IconButton::new("attach-chat-files", "paperclip").tooltip("Attach files")
                 .disabled(!can_attach).on_click(cx.listener(|app, _, window, cx| {
                     app.focus_composer(window, cx);
                     app.choose_chat_files(cx);
                 }))))
+            .when_some(memo, |row, memo| row.child(memo))
+            .child(self.timestamp_picker(disabled, cx))
+            .when(!editing && has_stickers, |row| row.child(self.sticker_picker(disabled, cx)))
             .child(
                 Popover::new("composer-emoji-popover",
                     IconButton::new("composer-emoji", "smile").tooltip("Emoji").selected(picking).disabled(disabled)
@@ -348,6 +350,8 @@ impl KoreroApp {
                         .disabled(room.sending).on_click(cx.listener(|app, _, _, cx| app.cancel_compose_mode(cx)))),
             ))
             .when(!editing && !room.draft.files.is_empty(), |composer| composer.child(self.chat_draft_files(room, cx)))
+            .when_some(self.voice_memo_status(cx), |composer, status| composer.child(status))
+            .when_some(suggestions, |composer, suggestions| composer.child(suggestions))
             .child(
                 div().id("channel-composer").flex().flex_col().min_w_0().rounded(radius_lg()).border_1()
                     .border_color(if focused { primary() } else { theme::input() })
@@ -432,7 +436,7 @@ impl KoreroApp {
         div().id(SharedString::from(message.id.clone())).p(space::SM).rounded(radius_md()).text_size(text_small())
             .when(panel.selected.as_deref() == Some(message.id.as_str()), |row| row.bg(primary().opacity(0.14)))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{name} · {time}")))
-            .child(message_text(&message.text, message.html.as_deref()))
+            .child(message_text(&message.text, message.html.as_deref(), self.prefs.clock.twenty_four()))
             .children(message.attachments.iter().cloned().enumerate().map(|(index, info)| {
                 let file = crate::state::chat::AttachmentRef::new(message.id.clone(), index, info);
                 Button::new(("context-file", index)).small().icon("paperclip").label(file.info.name.clone())
@@ -467,14 +471,14 @@ pub(super) fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) 
     }
 }
 
-fn chat_time(timestamp: i64, twenty_four: bool) -> String {
+pub(super) fn chat_time(timestamp: i64, twenty_four: bool) -> String {
     DateTime::from_timestamp_millis(timestamp).map(|date| date.with_timezone(&Local).format(
         if twenty_four { "%H:%M" } else { "%-I:%M %p" },
     ).to_string()).unwrap_or_default()
 }
 
-fn message_text(text: &str, html: Option<&str>) -> Div {
-    div().w_full().min_w_0().child(crate::rich_text::view::message(text, html))
+fn message_text(text: &str, html: Option<&str>, twenty_four: bool) -> Div {
+    div().w_full().min_w_0().child(crate::rich_text::view::message(text, html, twenty_four))
 }
 
 #[derive(Clone, Copy)]
@@ -495,3 +499,28 @@ const FORMATS: [(&str, &str, Format); 9] = [
     ("list", "Bulleted list", Format::Block(BlockKind::Bullet)),
     ("list-ordered", "Numbered list", Format::Block(BlockKind::Ordered)),
 ];
+
+pub(super) fn formatting_toolbar(composer: &gpui::Entity<crate::rich_text::RichEditor>, disabled: bool, cx: &mut Context<KoreroApp>) -> Div {
+    let (marks, block) = composer.read(cx).active_formats();
+    let mut formatting = div().flex().flex_wrap().items_center().gap(space::XXS);
+    for (index, (icon, label, format)) in FORMATS.into_iter().enumerate() {
+        let active = match format {
+            Format::Mark(mark) => marks.contains(mark),
+            Format::Block(kind) => block == kind,
+        };
+        let composer = composer.clone();
+        formatting = formatting.child(
+            IconButton::new(("format", index), icon).ghost().size(crate::components::Size::Small).w(px(30.))
+                .selected(active).disabled(disabled).tooltip(label)
+                .on_click(move |_, window, cx| {
+                    composer.update(cx, |composer, cx| match format {
+                        Format::Mark(mark) => composer.toggle_mark(mark, cx),
+                        Format::Block(kind) => composer.toggle_block(kind, cx),
+                    });
+                    window.focus(&composer.read(cx).focus_handle(cx), cx);
+                }),
+        );
+    }
+
+    formatting
+}

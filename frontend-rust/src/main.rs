@@ -19,6 +19,7 @@ mod settings;
 mod state;
 mod theme;
 mod ui;
+mod window_chrome;
 mod workspace;
 
 use std::borrow::Cow;
@@ -28,6 +29,7 @@ use anyhow::Result;
 use gpui::{px, size, App, AppContext, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions};
 
 use crate::app::KoreroApp;
+use crate::appearance::Appearance;
 
 /// Loads the packaged assets beside the executable, or the source assets in development.
 struct Assets {
@@ -63,19 +65,23 @@ fn main() {
             }
             cx.dismiss_system_notification(&response.tag).detach();
         });
+        let appearance = Appearance::load();
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("Korero.chat".into()), ..Default::default() }),
+            window_decorations: Some(window_chrome::decorations(appearance.native_title_bar)),
             window_min_size: Some(size(px(900.), px(560.))),
             app_id: Some("chat.korero.gpui".into()),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
+            #[cfg(target_os = "windows")]
+            window_chrome::apply_preference(window, appearance.native_title_bar, cx);
             cx.new(|cx| {
                 let args: Vec<String> = std::env::args().collect();
                 let demo = args.iter().any(|a| a == "--demo" || a == "--view");
-                let mut app = KoreroApp::new(demo, window, cx);
+                let mut app = KoreroApp::new(demo, appearance, window, cx);
                 if let Some(view) = args.iter().position(|a| a == "--view").and_then(|i| args.get(i + 1)) {
                     if !app.open_view(view) {
                         eprintln!("unknown view {view:?}; see `KoreroApp::open_view` for the list");

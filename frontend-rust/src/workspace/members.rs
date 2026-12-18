@@ -157,6 +157,12 @@ impl KoreroApp {
 
         let mut menu = roles_menu(person.roles().iter().map(|id| snapshot.role_name(id).unwrap_or("Unknown role")));
         let origin = &server.saved.origin;
+        if !person.own() && snapshot.direct_messages.is_some() {
+            let recipient = target.clone();
+            menu = menu.item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| {
+                app.open_direct_peer(&recipient.origin, &recipient.account, &recipient.name, cx);
+            })).icon("message-circle"));
+        }
         match poke_availability(snapshot, account) {
             PokeAvailability::Available => {
                 let wait = self.poke_cooldown(origin);

@@ -87,6 +87,7 @@ impl KoreroApp {
         self.voice_channel = None;
         self.set_talking(false, cx);
         let closing = self.close_all_sessions();
+        self.forget_direct_archive();
         let live = self.live.as_mut().unwrap();
         for server in &live.servers {
             live.store.forget_session(&server.saved.origin);

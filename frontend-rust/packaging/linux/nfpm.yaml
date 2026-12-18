@@ -1,0 +1,73 @@
+# deb and rpm packages for the native client. scripts/package-linux.sh copies this folder next
+# to the staged korero-gpui/ app folder, sets $KORERO_VERSION and runs nfpm from there.
+name: korero-gpui
+arch: amd64
+platform: linux
+version: ${KORERO_VERSION}
+version_schema: semver
+section: net
+priority: optional
+maintainer: WardPearce
+description: Native Korero.chat desktop client built with GPUI.
+homepage: https://github.com/WardPearce/korero
+license: AGPL-3.0-only
+
+contents:
+  - src: korero-gpui/
+    dst: /opt/korero-gpui
+    type: tree
+  - src: /opt/korero-gpui/korero-gpui
+    dst: /usr/bin/korero-gpui
+    type: symlink
+  - src: chat.korero.gpui.desktop
+    dst: /usr/share/applications/chat.korero.gpui.desktop
+  - src: chat.korero.gpui.png
+    dst: /usr/share/icons/hicolor/512x512/apps/chat.korero.gpui.png
+
+# Video playback and screen sharing load GStreamer plug-ins at run time, so they are listed
+# alongside the libraries the binary links. GPUI loads Vulkan and Wayland with dlopen.
+overrides:
+  deb:
+    depends:
+      - libgstreamer1.0-0 (>= 1.22)
+      - libgstreamer-plugins-base1.0-0 (>= 1.22)
+      - libgstreamer-plugins-bad1.0-0 (>= 1.22)
+      - gstreamer1.0-plugins-base
+      - gstreamer1.0-plugins-good
+      - gstreamer1.0-plugins-bad
+      - gstreamer1.0-nice
+      - libasound2t64 | libasound2
+      - libdbus-1-3
+      - libfontconfig1
+      - libfreetype6
+      - libvulkan1
+      - libwayland-client0
+      - libx11-6
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+    recommends:
+      - gstreamer1.0-pipewire
+      - gstreamer1.0-libav
+      - xdg-desktop-portal
+  rpm:
+    depends:
+      - gstreamer1 >= 1.22
+      - gstreamer1-plugins-base
+      - gstreamer1-plugins-good
+      - gstreamer1-plugins-bad-free
+      - libnice-gstreamer1
+      - alsa-lib
+      - dbus-libs
+      - fontconfig
+      - freetype
+      - vulkan-loader
+      - libwayland-client
+      - libX11
+      - libxcb
+      - libxkbcommon
+      - libxkbcommon-x11
+    recommends:
+      - pipewire-gstreamer
+      - gstreamer1-plugin-libav
+      - xdg-desktop-portal

@@ -36,6 +36,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 ureq = "2.12"
 uuid = { version = "1", features = ["v4"] }
+url = "2"
 unicode-segmentation = "1"
 # Twemoji, embedded as 72px PNGs (about 4 MB) so every emoji draws on the first frame.
 twemoji-assets = { version = "1.5", default-features = false, features = ["png"] }
@@ -49,7 +50,8 @@ realfft = "3"
 x11rb = { version = "0.13", features = ["xinput"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc")))'.dependencies]
 korero-voice = { path = "crates/korero-voice", optional = true }

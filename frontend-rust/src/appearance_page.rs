@@ -1,5 +1,5 @@
-//! Settings → Appearance (`routes/settings/appearance/+page.svelte`): pick, follow-system, frosted
-//! glass, and the custom theme editor with import and export.
+//! Settings → Appearance (`routes/settings/appearance/+page.svelte`): themes, frosted glass,
+//! window title bar, and the custom theme editor with import and export.
 
 use std::path::PathBuf;
 
@@ -12,6 +12,7 @@ use crate::app::{KoreroApp, Modal, SliderKind, Status, TextField, ThemeEditor, T
 use crate::appearance::{self, export_file_name, new_custom_id};
 use crate::theme::{self, color, *};
 use crate::ui::{self, Variant};
+use crate::window_chrome;
 
 /// Text colours below this contrast against any surface get a warning, as in the web client.
 const MIN_CONTRAST: f32 = 4.5;
@@ -233,7 +234,7 @@ impl KoreroApp {
     // Page
     // -----------------------------------------------------------------------------------------
 
-    pub fn appearance_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn appearance_page(&mut self, custom_title_bar: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.theme_editor.is_some();
         let actions = div()
             .flex()
@@ -250,7 +251,7 @@ impl KoreroApp {
             )
             .into_any_element();
 
-        let mut cards = vec![self.current_theme_card(cx).into_any_element()];
+        let mut cards = vec![self.current_theme_card(custom_title_bar, cx).into_any_element()];
         if editing {
             cards.push(self.editor_card(cx).into_any_element());
         }
@@ -269,12 +270,13 @@ impl KoreroApp {
         crate::components::Page::new("palette", "Appearance").id("appearance-content").action(actions).children(cards)
     }
 
-    fn current_theme_card(&mut self, cx: &mut Context<Self>) -> Div {
+    fn current_theme_card(&mut self, custom_title_bar: bool, cx: &mut Context<Self>) -> Div {
         let shown = self.appearance.theme_for(self.system_dark).clone();
         let custom = self.appearance.is_custom(&shown.id);
         let editing = self.theme_editor.is_some();
         let glass = self.appearance.glassmorphism;
         let following = self.appearance.follow_system;
+        let native_title_bar = self.appearance.native_title_bar;
 
         let status = match &self.appearance_status {
             Some(Status::Info(message)) => Some(message.clone()),
@@ -320,6 +322,18 @@ impl KoreroApp {
             })))
             .when(glass, |this| {
                 this.child(div().w(px(288.)).max_w_full().child(self.slider_control(SliderKind::GlassIntensity, "Glass strength", cx)))
+            })
+            .when(window_chrome::SUPPORTS_TITLE_BAR_PREFERENCE, |this| {
+                this.child(ui::checkbox("native-title-bar", "Use native title bar", native_title_bar).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let native = !this.appearance.native_title_bar;
+                        this.update_appearance(None, |appearance| appearance.native_title_bar = native, cx);
+                        window_chrome::apply_preference(window, native, cx);
+                    },
+                )))
+            })
+            .when_some(window_chrome::preference_hint(native_title_bar, custom_title_bar), |this, hint| {
+                this.child(ui::hint_text(hint))
             })
             .when_some(status, |this, status| this.child(ui::hint_text(status)));
 

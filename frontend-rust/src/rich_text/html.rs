@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::doc::{BlockKind, Marks, RichDoc};
+use super::doc::{is_custom_emoji_id, Atom, BlockKind, Marks, MentionKind, RichDoc, EMOJI_PLACEHOLDER};
 
 pub struct Parsed {
     pub doc: RichDoc,
@@ -31,6 +31,15 @@ struct Reader {
     /// Whether the document has its first line yet ([`RichDoc::default`] starts with one empty line).
     started: bool,
     dropping: Option<String>,
+    /// Open `span`s, innermost last, so a closing tag finds the mention or emoji it ends.
+    spans: Vec<Span>,
+}
+
+enum Span {
+    Plain,
+    /// Its text is the emoji's `:name:`, collected rather than shown.
+    Emoji { id: String, name: String },
+    Mention { kind: MentionKind, target: String, start: usize },
 }
 
 impl Reader {
@@ -75,6 +84,14 @@ impl Reader {
     }
 
     fn text(&mut self, text: &str) {
+        if let Some(Span::Emoji { name, .. }) = self.spans.iter_mut().rev().find(|span| matches!(span, Span::Emoji { .. })) {
+            name.push_str(text);
+            return;
+        }
+        self.push_text(text);
+    }
+
+    fn push_text(&mut self, text: &str) {
         let code = self.kind() == BlockKind::CodeBlock;
         let text = if code { text.to_owned() } else { collapse(text) };
         if !self.open {
@@ -106,6 +123,22 @@ impl Reader {
                 self.doc.replace(end..end, "\n", Marks::NONE);
             }
             "a" => self.link = attribute(attributes, "href").map(|href| (self.doc.len(), href)),
+            "span" => {
+                let inside_atom = self.spans.iter().any(|span| !matches!(span, Span::Plain));
+                let span = if inside_atom || self.kind() == BlockKind::CodeBlock {
+                    Span::Plain
+                } else if let Some(id) = attribute(attributes, "data-emoji").filter(|id| is_custom_emoji_id(id)) {
+                    Span::Emoji { id, name: String::new() }
+                } else if let Some((kind, target)) = attribute(attributes, "data-mention").and_then(|value| MentionKind::parse(&value)) {
+                    if !self.open {
+                        self.start_line();
+                    }
+                    Span::Mention { kind, target, start: self.doc.len() }
+                } else {
+                    Span::Plain
+                };
+                self.spans.push(span);
+            }
             _ => {
                 if let Some(index) = mark_index(name) {
                     self.marks[index] += 1;
@@ -123,6 +156,28 @@ impl Reader {
                 }
                 self.end_line();
             }
+            "span" => match self.spans.pop() {
+                Some(Span::Emoji { id, name }) => {
+                    let name = name.trim().trim_matches(':').to_owned();
+                    if !self.open {
+                        self.start_line();
+                    }
+                    let end = self.doc.len();
+                    let marks = self.current_marks();
+                    self.doc.insert_atom(end..end, EMOJI_PLACEHOLDER, marks, Atom::Emoji { id, name });
+                }
+                Some(Span::Mention { kind, target, start }) => {
+                    let end = self.doc.len();
+                    let text = &self.doc.text()[start.min(end)..end];
+                    if !text.is_empty() && !text.contains('\n') {
+                        let label = text.strip_prefix('@').unwrap_or(text).to_owned();
+                        let text = text.to_owned();
+                        let marks = self.doc.marks_of(start);
+                        self.doc.insert_atom(start..end, &text, marks, Atom::Mention { kind, target, label });
+                    }
+                }
+                _ => {}
+            },
             "a" => {
                 if let Some((start, href)) = self.link.take() {
                     if start < self.doc.len() {

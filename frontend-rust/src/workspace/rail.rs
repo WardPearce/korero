@@ -2,7 +2,7 @@
 
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
-use crate::app::{KoreroApp, Modal, Route, RoomView};
+use crate::app::{KoreroApp, Modal, Route, RoomView, TextField};
 use crate::components::{icon, logo, Button, ContextMenu, CountBadge, Menu, MenuItem, SectionLabel, StatusDot};
 use crate::data::CONTACTS;
 use crate::theme::{self, *};
@@ -139,9 +139,8 @@ impl KoreroApp {
                     .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             )
             .child(div().flex().flex_col().gap(space::XS).mt(space::XXL).child(SectionLabel::new("Servers")).children(servers))
-            // `ServerRail` lists contacts only once there are DM sessions, which the native client
-            // doesn't have yet; the demo keeps its sample contacts.
-            .when(self.live.is_none(), |top| top.child(self.render_contacts(cx)));
+            .when(self.live.is_none(), |top| top.child(self.render_contacts(cx)))
+            .when(self.live.is_some(), |top| top.child(self.render_live_contacts(cx)));
 
         div().flex().flex_col().flex_none().w(px(self.rail_width())).h_full().bg(muted()).child(top).child(self.account_button(cx))
     }
@@ -228,9 +227,9 @@ impl KoreroApp {
             })
     }
 
-    fn render_contacts(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn contact_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.contacts_open;
-        let summary = div()
+        div()
             .id("contacts-summary")
             .flex()
             .items_center()
@@ -249,8 +248,12 @@ impl KoreroApp {
             }))
             .child(icon("user-round", 16., muted_foreground()))
             .child(div().flex_1().truncate().child("Contacts"))
-            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., muted_foreground()));
+            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., muted_foreground()))
+    }
 
+    fn render_contacts(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.contacts_open;
+        let summary = self.contact_summary(cx);
         let selected = match self.room_view {
             RoomView::Contact(index) if self.route == Route::Workspace => Some(index),
             _ => None,
@@ -316,5 +319,52 @@ impl KoreroApp {
                     div().flex().flex_col().gap(space::XXS).p(space::XS).border_t_1().border_color(border()).children(rows),
                 )
             })
+    }
+
+    fn render_live_contacts(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let contacts = self.contacts();
+        let results = if self.direct.search_open { self.direct_search(&self.field_text(TextField::DirectSearch)) } else { Vec::new() };
+        let rows: Vec<_> = contacts.into_iter().enumerate().map(|(index, contact)| {
+            let address = contact.address;
+            let (open, close, block) = (address.clone(), address.clone(), address.clone());
+            let current = self.direct_selected(&address);
+            let blocked = contact.blocked;
+            let block_item = MenuItem::new(if blocked { "Unblock" } else { "Block" },
+                cx.listener(move |app, _, _, cx| app.block_direct_contact(&block, !blocked, cx))).icon("ban");
+            let menu = Menu::new()
+                .item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| app.open_direct_contact(open.clone(), cx))).icon("message-circle"))
+                .item(MenuItem::new("Close", cx.listener(move |app, _, _, cx| app.close_direct_contact(&close, cx))).icon("x"))
+                .separator().item(if blocked { block_item } else { block_item.destructive() });
+            ContextMenu::new(("live-contact", index)).menu(menu)
+                .flex().items_center().gap(space::SM).min_h(px(36.)).p(space::SM).rounded(radius_sm())
+                .text_size(text_small()).cursor_pointer().hover(|row| row.bg(control_hover()))
+                .when(current, |row| row.bg(theme::mix(primary(), 0.14, background())))
+                .on_click(cx.listener(move |app, _, _, cx| app.open_direct_contact(address.clone(), cx)))
+                .child(StatusDot::new(contact.online).size(8.))
+                .child(div().flex_1().truncate().child(contact.name))
+                .when(blocked, |row| row.child(icon("ban", 13., muted_foreground())))
+                    .when(contact.unread > 0, |row| row.child(CountBadge(contact.unread)))
+        }).collect();
+        div().mt(space::XL).rounded(radius_md()).border_1().border_color(border()).bg(field())
+            .child(self.contact_summary(cx))
+            .when(self.contacts_open, |body| body.child(
+                div().p(space::SM).border_t_1().border_color(border()).flex().flex_col().gap(space::XS)
+                    .child(self.form_input(TextField::DirectSearch, "live-contact-search", "Search DMs", cx)
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|app, _, _, cx| {
+                            app.direct.search_open = true;
+                            cx.notify();
+                        })))
+                    .when(self.direct.search_open && !self.field_text(TextField::DirectSearch).trim().is_empty(), |body| {
+                        body.when(results.is_empty(), |body| body.child(crate::ui::hint_text("No matching messages.")))
+                            .children(results.into_iter().enumerate().map(|(index, (address, reference, name, text))| {
+                                div().id(("direct-search-result", index)).p(space::XS).rounded(radius_md()).cursor_pointer()
+                                    .hover(|row| row.bg(control_hover())).text_size(text_small())
+                                    .on_click(cx.listener(move |app, _, _, cx| app.show_direct_result(address.clone(), &reference, cx)))
+                                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+                                    .child(div().truncate().text_color(muted_foreground()).child(text))
+                            }))
+                    })
+                    .children(rows),
+            ))
     }
 }

@@ -97,6 +97,10 @@ impl Identity {
         encode_base64url(self.signing.verifying_key().as_bytes())
     }
 
+    pub(crate) fn signing_key(&self) -> &SigningKey {
+        &self.signing
+    }
+
     /// Signs the compact JSON of `transcript`, as `JSON.stringify` would produce it.
     pub fn sign_transcript<T: Serialize + ?Sized>(&self, transcript: &T) -> Result<String> {
         let bytes = serde_json::to_vec(transcript).map_err(|e| Error::Protocol(e.to_string()))?;

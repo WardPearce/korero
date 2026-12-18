@@ -5,10 +5,11 @@ pub mod doc;
 pub mod editor;
 pub mod html;
 mod layout;
+pub mod timestamps;
 pub mod view;
 
 #[cfg(test)]
 mod tests;
 
-pub use doc::{BlockKind, Marks, RichDoc};
-pub use editor::{EditorEvent, RichEditor};
+pub use doc::{Atom, BlockKind, Marks, MentionKind, RichDoc, EMOJI_PLACEHOLDER};
+pub use editor::{EditorEvent, RichEditor, SuggestionKey};

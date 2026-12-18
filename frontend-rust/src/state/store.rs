@@ -195,20 +195,12 @@ impl Store {
 }
 
 /// Writes a file readable only by its owner, replacing it atomically.
-fn write_private(path: &std::path::Path, contents: &str) -> Result<(), String> {
+pub(super) fn write_private(path: &std::path::Path, contents: &str) -> Result<(), String> {
     use std::io::Write;
     let dir = path.parent().ok_or("Invalid config path.")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let temporary = path.with_extension("tmp");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     file.write_all(contents.as_bytes()).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist(path).map(drop).map_err(|e| e.to_string())
 }

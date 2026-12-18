@@ -10,6 +10,7 @@ use futures::StreamExt;
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, RenderImage, Task};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use korero_client::chat::{Attachment, ChatConnection, UploadFile, MAX_FILES};
+use korero_client::direct::{crypto::DirectAttachment, DirectConnection};
 
 use crate::app::{KoreroApp, Modal};
 use crate::state::{picture, runtime::run};
@@ -35,7 +36,7 @@ enum DraftSource {
 }
 
 impl DraftFile {
-    fn picked(path: PathBuf, limit: u64) -> Result<Self, String> {
+    pub(crate) fn picked(path: PathBuf, limit: u64) -> Result<Self, String> {
         let name = path.file_name().and_then(|name| name.to_str())
             .ok_or_else(|| "This file doesn’t have a readable name.".to_owned())?;
         let name = safe_filename(name);
@@ -47,7 +48,14 @@ impl DraftFile {
         Ok(Self { name, size: info.len(), source: DraftSource::Picked(path) })
     }
 
-    pub(super) fn read(&self, limit: u64) -> Result<UploadFile, String> {
+    pub(crate) fn clipboard(image: &gpui::Image, limit: u64) -> Result<Self, String> {
+        let name = format!("image.{}", image.format.extension());
+        let size = image.bytes.len() as u64;
+        validate_size(&name, size, limit)?;
+        Ok(Self { name, size, source: DraftSource::Clipboard(Arc::new(image.bytes.clone())) })
+    }
+
+    pub(crate) fn read(&self, limit: u64) -> Result<UploadFile, String> {
         let failed = || format!("Couldn’t read {}.", self.name);
         let bytes = match &self.source {
             DraftSource::Picked(path) => {
@@ -96,11 +104,17 @@ pub struct AttachmentId {
 pub struct AttachmentRef {
     pub id: AttachmentId,
     pub info: Attachment,
+    direct: Option<(DirectConnection, DirectAttachment)>,
 }
 
 impl AttachmentRef {
     pub fn new(message_id: String, index: usize, info: Attachment) -> Self {
-        Self { id: AttachmentId { message_id, index }, info }
+        Self { id: AttachmentId { message_id, index }, info, direct: None }
+    }
+
+    pub(crate) fn direct(message_id: String, index: usize, file: DirectAttachment, rpc: DirectConnection) -> Self {
+        let info = Attachment { name: file.name.clone(), size: file.size };
+        Self { id: AttachmentId { message_id, index }, info, direct: Some((rpc, file)) }
     }
 
     pub fn kind(&self) -> MediaKind {
@@ -118,8 +132,14 @@ impl AttachmentRef {
         self.kind() == MediaKind::Image && self.info.size <= INLINE_FILE_LIMIT
     }
 
-    async fn download(&self, connection: &ChatConnection) -> Result<Vec<u8>, String> {
-        connection.download(&self.id.message_id, self.id.index, self.info.size).await.map_err(|error| error.to_string())
+    async fn download(&self, connection: Option<&ChatConnection>) -> Result<Vec<u8>, String> {
+        let result = if let Some((rpc, file)) = &self.direct {
+            rpc.download(&self.id.message_id, self.id.index, file).await
+        } else {
+            let connection = connection.ok_or("Connect to the server to download this attachment.")?;
+            connection.download(&self.id.message_id, self.id.index, self.info.size).await
+        };
+        result.map_err(|error| error.to_string())
     }
 }
 
@@ -169,7 +189,7 @@ impl MediaCache {
     }
 }
 
-fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Arc<RenderImage>, String> {
+pub(crate) fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Arc<RenderImage>, String> {
     let mut image = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|error| error.to_string())?;
     if !matches!(image.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) {
         return Err("This file isn’t a supported image format.".into());
@@ -217,14 +237,14 @@ enum Opened {
 }
 
 impl Viewer {
-    fn new(file: AttachmentRef, connection: ChatConnection, cx: &mut Context<Self>) -> Self {
+    fn new(file: AttachmentRef, connection: Option<ChatConnection>, cx: &mut Context<Self>) -> Self {
         let download = file.clone();
         let kind = file.kind();
         let prepared = run(async move {
             if kind != MediaKind::Image && !cfg!(feature = "video") {
                 return Err("This build has no media player. Download the file to open it.".into());
             }
-            let bytes = download.download(&connection).await?;
+            let bytes = download.download(connection.as_ref()).await?;
             tokio::task::spawn_blocking(move || match kind {
                 MediaKind::Image => decode_image(&bytes, 1920, 1440).map(Opened::Image),
                 #[cfg(feature = "video")]
@@ -346,12 +366,7 @@ impl KoreroApp {
                 }
                 ClipboardEntry::Image(image) => {
                     found = true;
-                    let name = format!("image.{}", image.format.extension());
-                    let bytes = &image.bytes;
-                    let size = bytes.len() as u64;
-                    files.push(validate_size(&name, size, limit).map(|()| DraftFile {
-                        name, size, source: DraftSource::Clipboard(Arc::new(bytes.clone())),
-                    }));
+                    files.push(DraftFile::clipboard(image, limit));
                     if files.len() > MAX_FILES {
                         break;
                     }
@@ -408,7 +423,7 @@ impl KoreroApp {
         let (serial, connection, attachment) = (room.serial, room.connection.clone(), attachment.clone());
         let id = attachment.id.clone();
         let preview = run(async move {
-            let bytes = attachment.download(&connection).await.ok()?;
+            let bytes = attachment.download(Some(&connection)).await.ok()?;
             tokio::task::spawn_blocking(move || decode_image(&bytes, 560, 360).ok()).await.ok().flatten()
         });
         cx.spawn(async move |this, cx| {
@@ -425,8 +440,8 @@ impl KoreroApp {
     }
 
     pub(crate) fn open_chat_viewer(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
-        let Some(room) = &self.chat.room else { return };
-        let connection = room.connection.clone();
+        let connection = self.chat.room.as_ref().map(|room| room.connection.clone());
+        if file.direct.is_none() && connection.is_none() { return }
         self.close_chat_viewer(cx);
         self.active_field = None;
         self.chat.viewer = Some(cx.new(|cx| Viewer::new(file, connection, cx)));
@@ -443,29 +458,31 @@ impl KoreroApp {
     }
 
     pub(crate) fn save_chat_attachment(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
-        let Some(room) = &self.chat.room else { return };
-        let serial = room.serial;
-        let connection = room.connection.clone();
+        let channel = self.chat.room.as_ref().map(|room| (room.serial, room.connection.clone()));
+        if file.direct.is_none() && channel.is_none() { return }
+        let serial = channel.as_ref().map(|(serial, _)| *serial);
         let directory = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
         let picker = cx.prompt_for_new_path(&directory, Some(&safe_filename(&file.info.name)));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = picker.await else { return };
             let id = file.id.clone();
             let result = run(async move {
-                let bytes = file.download(&connection).await?;
+                let bytes = file.download(channel.as_ref().map(|(_, connection)| connection)).await?;
                 tokio::task::spawn_blocking(move || save_file(&path, &bytes)).await.map_err(|error| error.to_string())?
                     .map_err(|error| format!("Couldn’t save the attachment. {error}"))
             }).await;
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
-                    let Some(room) = app.chat.room.as_mut().filter(|room| room.serial == serial) else { return };
                     if let Some(viewer) = app.chat.viewer.as_ref().filter(|viewer| viewer.read(cx).file.id == id) {
                         viewer.update(cx, |viewer, cx| {
                             viewer.save_error = Some(error);
                             cx.notify();
                         });
-                    } else {
+                    } else if let Some(room) = app.chat.room.as_mut().filter(|room| Some(room.serial) == serial) {
                         room.error = Some(error);
+                        cx.notify();
+                    } else if serial.is_none() {
+                        app.direct.error = Some(error);
                         cx.notify();
                     }
                 });

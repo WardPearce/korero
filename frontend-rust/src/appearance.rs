@@ -12,6 +12,7 @@ use crate::theme::{self, Density, Theme, COLOR_FIELDS, GLASS_DEFAULT, GLASS_MAX,
 
 /// The largest theme file accepted on import, as in the web client.
 const MAX_IMPORT_BYTES: u64 = 16_384;
+const CONFIG_DIR_NAME: &str = "korero-gpui";
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Appearance {
@@ -132,13 +133,11 @@ impl Appearance {
     // Storage
     // -----------------------------------------------------------------------------------------
 
-    /// `$XDG_CONFIG_HOME/korero-gpui/appearance.json`, or `~/.config/...` without it.
+    /// The appearance file in the shared app directory. New Windows profiles use Local AppData
+    /// by default. An absolute `XDG_CONFIG_HOME` overrides the platform default.
     pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-        Some(base.join("korero-gpui").join("appearance.json"))
+        let base = config_home(cfg!(windows), |name| std::env::var_os(name).map(PathBuf::from))?;
+        Some(base.join(CONFIG_DIR_NAME).join("appearance.json"))
     }
 
     /// The saved appearance, or the default when there's none or it can't be read.
@@ -177,6 +176,29 @@ impl Appearance {
             "darkTheme": self.dark_theme,
         })
     }
+}
+
+fn config_home(windows: bool, env_path: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(explicit) = env_path("XDG_CONFIG_HOME").filter(|path| path.is_absolute()) {
+        return Some(explicit);
+    }
+
+    let home = env_path("HOME").map(|path| path.join(".config"));
+    if !windows {
+        return home;
+    }
+
+    // An earlier Windows build could save beneath HOME. Explorer may expose that same home
+    // directory as USERPROFILE only, so look for an existing profile in both places.
+    let user_profile = env_path("USERPROFILE").map(|path| path.join(".config"));
+    let existing = home
+        .iter()
+        .chain(user_profile.iter())
+        .find(|path| path.is_absolute() && path.join(CONFIG_DIR_NAME).is_dir())
+        .cloned();
+    existing
+        .or_else(|| env_path("LOCALAPPDATA").filter(|path| path.is_absolute()))
+        .or(home)
 }
 
 /// A fresh custom theme ID, in the web client's `custom-<uuid>` format.
@@ -309,6 +331,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_uses_local_app_data_without_a_home_variable() {
+        let app_data = std::env::temp_dir().join("AppData").join("Local");
+        let base = config_home(true, |name| (name == "LOCALAPPDATA").then(|| app_data.clone()));
+        assert_eq!(base, Some(app_data));
+    }
+
+    #[test]
+    fn windows_finds_an_existing_profile_under_the_user_directory() {
+        let user = tempfile::tempdir().unwrap();
+        let legacy = user.path().join(".config");
+        let app_data = user.path().join("AppData").join("Local");
+        let base = || {
+            config_home(true, |name| match name {
+                "USERPROFILE" => Some(user.path().to_path_buf()),
+                "LOCALAPPDATA" => Some(app_data.clone()),
+                _ => None,
+            })
+        };
+
+        assert_eq!(base(), Some(app_data.clone()));
+        std::fs::create_dir_all(legacy.join(CONFIG_DIR_NAME)).unwrap();
+        assert_eq!(base(), Some(legacy));
+    }
+
+    #[test]
+    fn windows_honors_an_explicit_xdg_directory() {
+        let temp = std::env::temp_dir();
+        let explicit = temp.join("config");
+        let base = config_home(true, |name| match name {
+            "XDG_CONFIG_HOME" => Some(explicit.clone()),
+            "LOCALAPPDATA" => Some(temp.join("AppData").join("Local")),
+            _ => None,
+        });
+        assert_eq!(base, Some(explicit));
+    }
+
+    #[test]
     fn appearance_round_trips_through_json() {
         let mut appearance = Appearance::default();
         let mut custom = theme::built_in_by_id("nord").unwrap().clone();
@@ -318,6 +377,7 @@ mod tests {
         appearance.save_custom(custom);
         appearance.glassmorphism = true;
         appearance.glass_intensity = 42;
+        appearance.native_title_bar = true;
         let mut data = appearance.to_json();
         data["version"] = json!(1);
         assert_eq!(parse_appearance(&data), Some(appearance));
@@ -340,6 +400,7 @@ mod tests {
         let appearance = parse_appearance(&data).unwrap();
         assert_eq!(appearance.active, theme::DEFAULT_ID);
         assert_eq!(appearance.dark_theme, theme::DEFAULT_ID);
+        assert!(!appearance.native_title_bar);
     }
 
     #[test]

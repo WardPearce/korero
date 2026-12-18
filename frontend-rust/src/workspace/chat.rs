@@ -2,7 +2,9 @@
 //! `ContactConversation.svelte`.
 
 pub(super) mod emoji_picker;
+mod compose;
 mod live;
+mod direct;
 mod media;
 mod message_menu;
 
@@ -24,6 +26,7 @@ impl KoreroApp {
             RoomView::ChannelSettings(id) if id < self.channels.len() => self.demo_channel_settings(id, cx).into_any_element(),
             RoomView::ChannelSettings(_) => self.empty_room().into_any_element(),
             RoomView::Contact(index) => self.contact_conversation(index, cx).into_any_element(),
+            RoomView::LiveContact => self.live_contact_conversation(cx).into_any_element(),
         };
         div().flex().flex_col().flex_1().min_w_0().h_full().child(body)
     }

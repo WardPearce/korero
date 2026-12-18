@@ -1,6 +1,9 @@
 //! The selected channel's live timeline, composer and server subscription.
 
+pub(crate) mod compose;
 mod media;
+#[cfg(feature = "video")]
+mod memo;
 mod panel;
 #[cfg(feature = "video")]
 pub(crate) mod video;
@@ -16,10 +19,10 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::app::{KoreroApp, Modal, RoomView, Route, TextField};
-use crate::rich_text::{EditorEvent, RichDoc, RichEditor};
+use crate::rich_text::{EditorEvent, RichDoc, RichEditor, SuggestionKey};
 use super::runtime::{run, runtime};
 
-pub(crate) use media::{AttachmentRef, DraftFile, MediaKind, PreviewImage, Viewer};
+pub(crate) use media::{decode_image, AttachmentRef, DraftFile, MediaKind, PreviewImage, Viewer};
 pub(crate) use panel::{ChatPanel, PanelKind};
 
 const TYPING_INTERVAL: Duration = Duration::from_secs(3);
@@ -67,6 +70,7 @@ pub struct ChatUi {
     pub emoji_picker: Option<EmojiTarget>,
     /// The emoji picker's grid scroll position, reset when it opens or its filter changes.
     pub emoji_scroll: gpui::UniformListScrollHandle,
+    pub compose: compose::ComposeUi,
     serial: u64,
     // Serialize changes to the server's single channel.view subscription.
     watch_tail: Option<oneshot::Receiver<()>>,
@@ -129,6 +133,7 @@ pub struct RoomChat {
     /// Edits [`Draft::input`]; its changes are copied back on every keystroke.
     pub composer: Entity<RichEditor>,
     _composer_events: Subscription,
+    _suggestion_keys: Subscription,
     pub sending: bool,
     pub error: Option<String>,
     pub delete: Option<String>,
@@ -145,11 +150,12 @@ impl RoomChat {
         let list = ListState::new(0, ListAlignment::Bottom, px(240.));
         list.set_follow_mode(FollowMode::Tail);
         let composer = cx.new(|cx| RichEditor::new(MAX_TEXT, cx));
-        let events = cx.subscribe(&composer, move |app, _, event, cx| app.composer_event(serial, event, cx));
+        let events = cx.subscribe(&composer, move |app, _, event: &EditorEvent, cx| app.composer_event(serial, event, cx));
+        let keys = cx.subscribe(&composer, move |app, _, key: &SuggestionKey, cx| app.chat_suggestion_key(serial, key, cx));
         Self {
             key, serial, connection, watch, subscribed: false, history_loading: true,
             history_error: None, history_loaded: false, older: None, pending_pushes: Vec::new(),
-            list, messages: Vec::new(), draft: Draft::default(), composer, _composer_events: events,
+            list, messages: Vec::new(), draft: Draft::default(), composer, _composer_events: events, _suggestion_keys: keys,
             sending: false, error: None, delete: None,
             acting: false, panel: None, panel_revision: 0, last_typing: None, typing: HashMap::new(),
             media: Default::default(),
@@ -568,10 +574,15 @@ impl KoreroApp {
         }
         let can_attach = self.chat_can_attach();
         let limit = self.chat_file_limit();
+        let emojis: Vec<(String, String)> = self.custom_emojis().iter()
+            .filter(|emoji| emoji.kind == korero_client::administration::EmojiKind::Emoji)
+            .map(|emoji| (emoji.name.clone(), emoji.id.clone())).collect();
         let Some(room) = self.chat.room.as_mut().filter(|room| !room.sending) else { return };
-        let input = room.draft.input();
-        let text = input.text().trim().to_owned();
+        let input = typed_shortcodes(room.draft.input(), &emojis);
+        let text = input.plain_text().trim().to_owned();
         let html = (input.is_formatted() && !text.is_empty()).then(|| input.to_html());
+        let (accounts, roles) = input.mentions();
+        let mentions = Mentions { accounts, roles };
         if html.as_ref().is_some_and(|html| html.len() > MAX_HTML) {
             room.error = Some("This message has too much formatting to send.".into());
             cx.notify();
@@ -597,13 +608,13 @@ impl KoreroApp {
         let edited = editing.is_some();
         let send = run(async move {
             if let Some(id) = editing {
-                connection.edit(&id, &text, html.as_deref()).await.map_err(|error| error.to_string())
+                connection.edit(&id, &text, html.as_deref(), &mentions).await.map_err(|error| error.to_string())
             } else {
                 let files = if files.is_empty() { Vec::new() } else {
                     tokio::task::spawn_blocking(move || files.iter().map(|file| file.read(limit)).collect::<Result<Vec<_>, _>>())
                         .await.map_err(|error| error.to_string())??
                 };
-                connection.send(&text, html.as_deref(), reply.as_deref(), files).await.map(|_| ()).map_err(|error| error.to_string())
+                connection.send(&text, html.as_deref(), reply.as_deref(), Some(&mentions), files).await.map(|_| ()).map_err(|error| error.to_string())
             }
         });
         cx.spawn(async move |this, cx| {
@@ -656,17 +667,23 @@ impl KoreroApp {
         match event {
             EditorEvent::Changed => {
                 *room.draft.input_mut() = room.composer.read(cx).doc().clone();
+                self.chat.compose.mention_index = 0;
                 if self.checks.contains("chat.typing") {
                     self.chat_typing();
                 }
                 cx.notify();
             }
-            EditorEvent::Submit => self.send_chat_message(cx),
+            EditorEvent::Submit => {
+                if !self.complete_chat_mention(cx) {
+                    self.send_chat_message(cx);
+                }
+            }
             EditorEvent::Focus => cx.notify(),
             EditorEvent::Cancel => {
                 let composing = room.draft.edit.is_some() || room.draft.reply.is_some();
                 let (sending, panel) = (room.sending, room.panel.is_some());
-                if self.chat.emoji_picker.take().is_some() {
+                if self.dismiss_chat_mention(cx) {
+                } else if self.chat.emoji_picker.take().is_some() {
                 } else if composing {
                     if !sending {
                         self.cancel_compose_mode(cx);
@@ -706,6 +723,43 @@ impl KoreroApp {
         room.draft.edit = Some((id.to_owned(), doc.clone()));
         room.composer.update(cx, |composer, cx| composer.set_doc(doc, cx));
     }
+}
+
+/// `draft` with typed `:name:` shortcodes of the server's emojis turned into emoji atoms, outside
+/// code (`replaceTypedShortcodes` in `custom-emojis.ts`). `emojis` holds names and IDs.
+fn typed_shortcodes(draft: &RichDoc, emojis: &[(String, String)]) -> RichDoc {
+    use crate::rich_text::{Atom, BlockKind, Marks, EMOJI_PLACEHOLDER};
+    let mut doc = draft.clone();
+    if emojis.is_empty() || !doc.text().contains(':') {
+        return doc;
+    }
+    let text = doc.text().to_owned();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(index) = text[from..].find(':') {
+        let start = from + index;
+        let name_len = text[start + 1..].bytes().take_while(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_').count();
+        let end = start + 1 + name_len;
+        if (2..=32).contains(&name_len) && text[end..].starts_with(':') {
+            let name = &text[start + 1..end];
+            if let Some((_, id)) = emojis.iter().find(|(candidate, _)| candidate == name) {
+                found.push((start..end + 1, name.to_owned(), id.clone()));
+                from = end + 1;
+                continue;
+            }
+        }
+        from = start + 1;
+    }
+    for (range, name, id) in found.into_iter().rev() {
+        let line = doc.kind(doc.line_index(range.start));
+        let marks = doc.marks_of(range.start);
+        let inside_atom = doc.atoms().iter().any(|(atom, _)| atom.start < range.end && range.start < atom.end);
+        if line == BlockKind::CodeBlock || marks.contains(Marks::CODE) || inside_atom {
+            continue;
+        }
+        doc.insert_atom(range, EMOJI_PLACEHOLDER, marks, Atom::Emoji { id, name });
+    }
+    doc
 }
 
 fn send_result(draft: &mut Draft, edited: bool, result: Result<(), String>) -> Option<String> {

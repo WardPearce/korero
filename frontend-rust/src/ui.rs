@@ -72,6 +72,25 @@ pub enum Size {
 
 /// A shadcn-style button. Add content with `.child(...)`, or use [`button_with`].
 pub fn button(id: impl Into<ElementId>, variant: Variant, size: Size) -> Stateful<Div> {
+    let base = button_base(id, size).text_color(variant.foreground());
+
+    match variant {
+        Variant::Default => base.bg(primary()).hover(|s| s.opacity(0.92)),
+        Variant::Outline => base
+            .border_color(theme::input())
+            .bg(theme::field())
+            .hover(|s| s.bg(control_hover())),
+        Variant::Ghost => base.hover(|s| s.bg(control_hover())),
+        Variant::Destructive => base
+            .bg(destructive().opacity(0.2))
+            .hover(|s| s.bg(destructive().opacity(0.3))),
+        Variant::Link => base.px(px(0.)).hover(|s| s.underline()),
+    }
+}
+
+/// A button's shape and text without any variant colours or hover style, for
+/// callers that supply their own (GPUI panics if `.hover` is set twice).
+pub fn button_base(id: impl Into<ElementId>, size: Size) -> Stateful<Div> {
     let base = div()
         .id(id)
         .flex()
@@ -85,26 +104,12 @@ pub fn button(id: impl Into<ElementId>, variant: Variant, size: Size) -> Statefu
         .text_size(text_small())
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .cursor_pointer()
-        .text_color(variant.foreground());
+        .cursor_pointer();
 
-    let base = match size {
+    match size {
         Size::Default => base.h(control_height()).px(px(10.)),
         Size::Small => base.h(px(28.)).px(px(10.)).text_size(px(12.8)).rounded(radius_md()),
         Size::Icon => base.size(control_height()),
-    };
-
-    match variant {
-        Variant::Default => base.bg(primary()).hover(|s| s.opacity(0.92)),
-        Variant::Outline => base
-            .border_color(theme::input())
-            .bg(theme::field())
-            .hover(|s| s.bg(control_hover())),
-        Variant::Ghost => base.hover(|s| s.bg(control_hover())),
-        Variant::Destructive => base
-            .bg(destructive().opacity(0.2))
-            .hover(|s| s.bg(destructive().opacity(0.3))),
-        Variant::Link => base.px(px(0.)).hover(|s| s.underline()),
     }
 }
 

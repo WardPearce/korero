@@ -107,7 +107,8 @@ pub(crate) enum PokeAvailability {
 pub(crate) fn poke_availability(snapshot: &Snapshot, account: &str) -> PokeAvailability {
     let allowed = snapshot.poke_max_length.unwrap_or_default() > 0
         && account != snapshot.account.id
-        && snapshot.direct_messages.as_ref().is_some_and(|dm| dm.can_send && !dm.blocked_accounts.iter().any(|id| id == account));
+        && snapshot.can_send_direct()
+        && snapshot.direct_messages.as_ref().is_some_and(|dm| !dm.blocked_accounts.iter().any(|id| id == account));
     if !allowed {
         PokeAvailability::Unavailable
     } else if snapshot.presence.iter().any(|peer| peer.account_id == account) {
@@ -145,6 +146,7 @@ fn readable(reason: &str) -> &str {
 impl KoreroApp {
     /// Who the user can poke on `origin` right now, or `None` when the server or recipient does not allow it.
     pub(crate) fn poke_target(&self, origin: &Origin, account: &str, name: &str) -> Option<PokeTarget> {
+        if self.blocks_direct_peer(origin, account) { return None }
         let live = self.live.as_ref()?;
         let server = live.servers.iter().find(|server| &server.saved.origin == origin)?;
         server.view.as_ref().filter(|view| view.phase == Phase::Online)?;
@@ -448,22 +450,19 @@ impl KoreroApp {
         self.poke_target(&poke.origin, &poke.sender_id, &poke.sender_name)
     }
 
-    /// The direct conversation a reply opens. Direct messages only reach the native client's
-    /// demo conversations so far, matched by name as the channel member menu does.
+    /// Match the preview sender to a demo conversation.
     fn poke_contact(&self, poke: &IncomingPoke) -> Option<usize> {
         CONTACTS.iter().position(|contact| contact.name == poke.sender_name && !contact.blocked)
     }
 
     fn reply_to_poke(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(poke) = self.poke_entry(key) else { return };
-        let Some(contact) = self.poke_contact(poke) else { return };
-        let origin = poke.origin.clone();
-        if let Some(index) = self.live.as_ref().and_then(|live| live.index_of(&origin)) {
-            if index != self.focused_server {
-                self.focus_server(index, cx);
-            }
+        if self.live.is_some() {
+            let (origin, account, name) = (poke.origin.clone(), poke.sender_id.clone(), poke.sender_name.clone());
+            self.open_direct_peer(&origin, &account, &name, cx);
+        } else if let Some(contact) = self.poke_contact(poke) {
+            self.show_room(RoomView::Contact(contact), cx);
         }
-        self.show_room(RoomView::Contact(contact), cx);
         self.dismiss_poke(key, cx);
     }
 
@@ -569,7 +568,7 @@ impl KoreroApp {
             cx.listener(move |app: &mut KoreroApp, _: &gpui::ClickEvent, _, cx| app_action(app, &key, cx))
         };
         let mut actions = div().mt(space::SM).flex().flex_wrap().gap(px(6.));
-        if self.poke_contact(poke).is_some() {
+        if self.live.is_some() || self.poke_contact(poke).is_some() {
             actions = actions.child(Button::new(SharedString::from(format!("poke-reply-{key}")))
                 .small().primary().icon("message-circle").label("Reply").on_click(action(Self::reply_to_poke)));
         }
