@@ -15,6 +15,11 @@ use crate::state::runtime::run;
 use crate::theme::{primary, text_small};
 use crate::ui;
 
+pub(super) const BAN_LENGTHS: &[(&str, Option<u64>)] = &[
+    ("Never expires", None), ("1 hour", Some(3_600)), ("24 hours", Some(86_400)),
+    ("7 days", Some(604_800)), ("30 days", Some(2_592_000)), ("1 year", Some(31_536_000)),
+];
+
 #[derive(Default)]
 pub(crate) struct SettingsAction {
     request: Option<Uuid>,
@@ -43,6 +48,8 @@ impl SettingsAction {
 pub(super) enum SettingsScope {
     Channel,
     DeleteChannel,
+    ChannelOrder,
+    Member,
     Server,
     Metrics,
 }
@@ -52,6 +59,8 @@ impl KoreroApp {
         match scope {
             SettingsScope::Channel => self.channel_editor.as_mut().map(|editor| &mut editor.action),
             SettingsScope::DeleteChannel => Some(&mut self.channel_delete),
+            SettingsScope::ChannelOrder => Some(&mut self.channel_order),
+            SettingsScope::Member => Some(&mut self.members.action),
             SettingsScope::Server => self.server_editor.as_mut().map(|editor| &mut editor.action),
             SettingsScope::Metrics => self.server_editor.as_mut().map(|editor| &mut editor.metrics_action),
         }

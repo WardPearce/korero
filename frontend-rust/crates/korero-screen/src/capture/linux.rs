@@ -1,6 +1,6 @@
 use std::{
     os::fd::{AsRawFd, OwnedFd},
-    sync::{atomic::AtomicBool, Arc},
+    sync::Arc,
 };
 
 use anyhow::{ensure, Context, Result};
@@ -21,7 +21,7 @@ use x11rb::{
 };
 
 use super::{Source, SourceKind};
-use crate::{pipeline::element, video::FrameHandler};
+use crate::pipeline::element;
 
 #[derive(Clone)]
 pub(super) enum SourceId {
@@ -100,9 +100,7 @@ pub(super) fn initialize_capture() {
 }
 
 pub(super) async fn list() -> Result<Vec<Source>> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
-        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland");
-    if wayland {
+    if wayland() {
         return Ok(vec![Source {
             label: "Selected source".into(),
             kind: SourceKind::Portal,
@@ -206,7 +204,7 @@ fn x11_sources() -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) -> Result<Input> {
+pub(super) async fn video(id: &SourceId) -> Result<Input> {
     if matches!(id, SourceId::Portal) {
         let source = element("pipewiresrc")?;
         let portal = Screencast::new()
@@ -265,7 +263,7 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
             }
         }));
         return Ok(Input {
-            element: square_pixels(source)?,
+            element: source,
             fixed_rate: false,
             _portal: Some(lease),
         });
@@ -296,21 +294,6 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
     })
 }
 
-/// Some portals (COSMIC) omit the pixel aspect ratio. pipewiresrc then fixates it to the
-/// extreme 1/2147483647 from downstream's range, and scaling the preview overflows.
-fn square_pixels(source: gst::Element) -> Result<gst::Element> {
-    let bin = gst::Bin::new();
-    let filter = crate::pipeline::filter(
-        &gst::Caps::builder("video/x-raw")
-            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-            .build(),
-    )?;
-    crate::pipeline::chain(&bin, &[&source, &filter])?;
-    let output = filter.static_pad("src").context("Missing capture output")?;
-    bin.add_pad(&gst::GhostPad::with_target(&output)?)?;
-    Ok(bin.upcast())
-}
-
 pub(crate) async fn audio(_: &SourceId) -> Result<Input> {
     let source = element("pulsesrc")?;
     source.set_property("device", "@DEFAULT_MONITOR@");
@@ -320,4 +303,18 @@ pub(crate) async fn audio(_: &SourceId) -> Result<Input> {
         fixed_rate: false,
         _portal: None,
     })
+}
+
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
+        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+}
+
+pub(super) fn available() -> (bool, bool) {
+    let capture = if wayland() {
+        crate::pipeline::has("pipewiresrc")
+    } else {
+        std::env::var_os("DISPLAY").is_some() && crate::pipeline::has("ximagesrc")
+    };
+    (capture, crate::pipeline::has("pulsesrc"))
 }

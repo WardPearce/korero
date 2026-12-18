@@ -1,7 +1,11 @@
 //! Voice for live sessions, or a stand-in that reports voice as unavailable when the client is
 //! built without the `voice` feature. Either way the UI sees the same names.
 
-pub const AVAILABLE: bool = cfg!(all(feature = "voice", any(target_os = "linux", target_os = "macos")));
+#[derive(Clone)]
+pub struct AudioDevice {
+    pub name: String,
+    pub value: String,
+}
 
 /// What the microphone preview reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -14,15 +18,17 @@ pub struct PreviewState {
     pub level: f32,
 }
 
-#[cfg(all(feature = "voice", any(target_os = "linux", target_os = "macos")))]
-mod available {
+#[cfg(all(feature = "voice", any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc"))))]
+mod platform {
     use std::collections::HashMap;
 
     pub use korero_voice::{Voice, VoiceMode, VoiceSettings, VoiceStatus};
     use korero_voice::{AudioBackend, AudioSettings, TransmitConfig, TransmitMode};
 
     use super::super::audio_prefs::{AudioPreferences, InputMode};
-    use super::PreviewState;
+    use super::{AudioDevice, PreviewState};
+
+    pub const AVAILABLE: bool = true;
 
     /// KORERO_GPUI_AUDIO=synthetic swaps the sound card for a test tone and a silent output, to
     /// try voice without a microphone or speakers.
@@ -34,8 +40,8 @@ mod available {
         }
     }
 
-    fn device(name: &str) -> Option<String> {
-        (!name.is_empty()).then(|| name.to_owned())
+    fn device(value: &str) -> Option<String> {
+        (!value.is_empty()).then(|| value.to_owned())
     }
 
     fn transmit(prefs: &AudioPreferences) -> TransmitConfig {
@@ -76,14 +82,15 @@ mod available {
         }
     }
 
-    /// Device names for the Audio page. Opens the audio layer, so call it off the UI thread.
-    pub fn list_devices(input: bool) -> Vec<String> {
+    /// Device choices for the Audio page. Opens the audio layer, so call it off the UI thread.
+    pub fn list_devices(input: bool) -> Vec<AudioDevice> {
         let backend = backend();
-        let devices = korero_voice::audio_devices(backend, input).into_iter().map(|d| d.name);
-        // The platform layers list the system default first ("default: <name>" on PulseAudio);
-        // the page offers "System default" itself.
-        let skip = usize::from(backend == AudioBackend::Platform);
-        devices.skip(skip).collect()
+        // The Unix layers put a default alias at index zero. Core Audio lists actual endpoints.
+        let skip_default = !cfg!(windows) && backend == AudioBackend::Platform;
+        korero_voice::audio_devices(backend, input).into_iter()
+            .filter(|device| !skip_default || device.index != 0)
+            .map(|device| AudioDevice { value: device.preference().to_owned(), name: device.name })
+            .collect()
     }
 
     /// "Listen to microphone".
@@ -113,17 +120,16 @@ mod available {
     }
 }
 
-#[cfg(all(feature = "voice", any(target_os = "linux", target_os = "macos")))]
-pub use available::*;
-
-#[cfg(not(all(feature = "voice", any(target_os = "linux", target_os = "macos"))))]
-mod unavailable {
+#[cfg(not(all(feature = "voice", any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc")))))]
+mod platform {
     use std::collections::HashMap;
 
     use korero_client::{Event, SessionHandle, SessionView};
 
     use super::super::audio_prefs::AudioPreferences;
-    use super::PreviewState;
+    use super::{AudioDevice, PreviewState};
+
+    pub const AVAILABLE: bool = false;
 
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct VoiceSettings;
@@ -164,7 +170,7 @@ mod unavailable {
         VoiceSettings
     }
 
-    pub fn list_devices(_: bool) -> Vec<String> {
+    pub fn list_devices(_: bool) -> Vec<AudioDevice> {
         Vec::new()
     }
 
@@ -182,8 +188,7 @@ mod unavailable {
     }
 }
 
-#[cfg(not(all(feature = "voice", any(target_os = "linux", target_os = "macos"))))]
-pub use unavailable::*;
+pub use platform::*;
 
 /// A volume percentage as a gain, for `Voice::set_volume`.
 pub fn gain(percent: u32) -> f64 {

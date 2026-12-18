@@ -6,7 +6,7 @@ use korero_screen::{ShareStatus, SourceKind};
 
 use crate::{
     app::{KoreroApp, RoomView, Route, SliderKind, TextField},
-    components::{Button, Checkbox, DialogActions, Field, Hint, IconButton, Select},
+    components::{Button, Checkbox, ContextMenu, DialogActions, Field, Hint, IconButton, Menu, MenuItem, Select, VolumeSlider},
     theme::*,
     ui,
 };
@@ -44,6 +44,13 @@ impl KoreroApp {
         let opening = draft.opening.is_some();
         let preview = draft.preview.as_ref().map(|preview| preview.video.clone());
         let preview_label = draft.preview.as_ref().map(|preview| preview.source.clone());
+        let application_audio = cfg!(any(target_os = "windows", target_os = "macos"))
+            && draft.preview.as_ref().is_some_and(|preview| preview.kind == SourceKind::Window);
+        let audio_label = if application_audio {
+            "Share application audio"
+        } else {
+            "Share system audio"
+        };
         let error = draft.error.clone();
         let choose_source = Button::new("choose-screen-source")
             .icon("monitor")
@@ -105,7 +112,7 @@ impl KoreroApp {
                     ))),
             )
             .child(
-                Checkbox::new("screen-system-audio", "Share all audio", settings.system_audio).on_toggle(cx.listener(
+                Checkbox::new("screen-system-audio", audio_label, settings.system_audio).on_toggle(cx.listener(
                     |this, checked: &bool, _, cx| {
                         if let Some(draft) = &mut this.screen.draft {
                             draft.settings.system_audio = *checked;
@@ -119,6 +126,8 @@ impl KoreroApp {
                     .child(self.slider_control(SliderKind::ScreenVolume, "Volume viewers hear", cx))
                     .child(Hint::new(if cfg!(target_os = "linux") {
                         "Shares the default output, including any Korero playback."
+                    } else if application_audio {
+                        "Shares audio from the selected window’s application."
                     } else {
                         "Shares everything playing on this device except Korero’s own sounds."
                     }))
@@ -268,7 +277,14 @@ impl KoreroApp {
             .keys()
             .copied()
             .map(|id| Tile::Own(id))
-            .chain(remote.iter().map(|share| Tile::Remote(share.producer_id.clone())));
+            .chain(remote.iter().map(|share| Tile::Remote(share.producer_id.clone())))
+            .collect::<Vec<_>>();
+        let has_hidden = tiles.iter().any(|tile| self.screen.hidden.contains(tile));
+        let visible = tiles.into_iter().filter(|tile| !self.screen.hidden.contains(tile)).collect::<Vec<_>>();
+        let can_spotlight = !floating && visible.len() > 1;
+        let spotlight = self.screen.spotlight.as_ref().filter(|tile| {
+            can_spotlight && visible.contains(tile) && self.screen_tile_has_video(tile)
+        });
         Some(
             div()
                 .id("screen-shares")
@@ -293,17 +309,22 @@ impl KoreroApp {
                 .border_color(border())
                 .bg(card())
                 .child(
-                    div()
-                        .text_size(text_heading())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Screen shares"),
+                    div().flex().items_center().justify_between().gap(space::SM)
+                        .child(div().text_size(text_heading()).font_weight(FontWeight::SEMIBOLD).child("Screen shares"))
+                        .when(has_hidden, |row| row.child(Button::new("show-hidden-screen-shares").small().ghost().label("Show hidden shares")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.screen.hidden.clear();
+                                cx.notify();
+                            })))),
                 )
+                .when_some(spotlight, |panel, tile| panel.children(self.screen_tile(tile.clone(), shares, false, can_spotlight, cx)))
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(space::SM)
-                        .children(tiles.filter_map(|tile| self.screen_tile(tile, shares, false, cx))),
+                        .children(visible.into_iter().filter(|tile| Some(tile) != spotlight)
+                            .filter_map(|tile| self.screen_tile(tile, shares, false, can_spotlight, cx))),
                 )
                 .when_some(self.screen.issue.clone(), |body, error| {
                     body.child(ui::form_error(error))
@@ -318,7 +339,7 @@ impl KoreroApp {
             .screen_snapshot()
             .and_then(|snapshot| snapshot.screens.as_ref())
             .map_or(&[][..], Vec::as_slice);
-        let Some(tile) = self.screen_tile(fullscreen.tile.clone(), shares, true, cx) else {
+        let Some(tile) = self.screen_tile(fullscreen.tile.clone(), shares, true, false, cx) else {
             cx.defer_in(window, |this, window, cx| {
                 this.exit_screen_fullscreen(window, cx);
             });
@@ -355,6 +376,7 @@ impl KoreroApp {
         tile: Tile,
         shares: &[ScreenShare],
         expanded: bool,
+        can_spotlight: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, frame, state, viewers, trail, error) = match &tile {
@@ -376,13 +398,7 @@ impl KoreroApp {
                 let id = *id;
                 let stop = IconButton::new(("stop-screen-share", id), "square")
                     .tooltip("Stop sharing")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.screen.publishing.remove(&id);
-                        if expanded {
-                            this.exit_screen_fullscreen(window, cx);
-                        }
-                        cx.notify();
-                    }));
+                    .on_click(cx.listener(move |this, _, window, cx| this.stop_screen_publication(id, window, cx)));
                 let video = (!self.screen.preview_hidden).then(|| share.preview.video.clone());
                 let state = if self.screen.preview_hidden {
                     Some("Preview hidden while Korero isn’t in focus.")
@@ -408,13 +424,13 @@ impl KoreroApp {
                 }
                 let audio = if share.audio_producer_id.is_some() {
                     watching.map(|entry| {
-                        let id = id.clone();
+                        let tile = tile.clone();
                         IconButton::new(
                             ElementId::Name(format!("screen-audio-{id}").into()),
-                            if entry.muted { "volume-x" } else { "volume-2" },
+                            if entry.audio.muted { "volume-x" } else { "volume-2" },
                         )
-                        .tooltip(if entry.muted { "Unmute stream" } else { "Mute stream" })
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_screen_audio(&id, cx)))
+                        .tooltip(if entry.audio.muted { "Unmute stream" } else { "Mute stream" })
+                        .on_click(cx.listener(move |this, _, _, cx| this.edit_screen_audio(&tile, |audio| audio.muted = !audio.muted, cx)))
                     })
                 } else {
                     None
@@ -428,12 +444,7 @@ impl KoreroApp {
                     .icon(if watching.is_some() { "x" } else { "monitor" })
                     .label(if watching.is_some() { "Stop watching" } else { "Watch" })
                     .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_screen_watch(share.clone(), window, cx);
-                        if expanded {
-                            this.exit_screen_fullscreen(window, cx);
-                        }
-                    }));
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_screen_watch(share.clone(), window, cx)));
                 let trail = div().flex().items_center().gap(space::XS).children(audio).child(button);
                 (
                     title,
@@ -454,13 +465,20 @@ impl KoreroApp {
             Some(
                 IconButton::new(ElementId::Name(button_id), "maximize")
                     .tooltip("Fullscreen")
-                    .on_click(cx.listener(move |this, _, window, cx| this.fullscreen_screen(tile.clone(), window, cx))),
+                    .on_click(cx.listener({
+                        let tile = tile.clone();
+                        move |this, _, window, cx| this.fullscreen_screen(tile.clone(), window, cx)
+                    })),
             )
         } else {
             None
         };
         Some(
-            div()
+            ContextMenu::new(match &tile {
+                Tile::Own(id) => format!("screen-menu-own-{id}"),
+                Tile::Remote(id) => format!("screen-menu-{id}"),
+            })
+                .menu(self.screen_tile_menu(tile, shares, expanded, can_spotlight && has_video, cx))
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -521,6 +539,69 @@ impl KoreroApp {
                 })
                 .into_any_element(),
         )
+    }
+
+    fn screen_tile_has_video(&self, tile: &Tile) -> bool {
+        match tile {
+            Tile::Own(id) => self.screen.publishing.contains_key(id) && !self.screen.preview_hidden,
+            Tile::Remote(id) => self.screen.watching.contains_key(id),
+        }
+    }
+
+    fn screen_tile_menu(&self, tile: Tile, shares: &[ScreenShare], fullscreen: bool, can_spotlight: bool, cx: &mut Context<Self>) -> Menu {
+        let mut menu = Menu::new();
+        if let Some(audio) = self.screen_tile_audio(&tile) {
+            let (muted_label, active_label, volume_label) = match tile {
+                Tile::Own(_) => ("Unmute share audio", "Mute share audio", "Volume viewers hear"),
+                Tile::Remote(_) => ("Unmute stream", "Mute stream", "Stream volume"),
+            };
+            let mute_tile = tile.clone();
+            let volume_tile = tile.clone();
+            menu = menu.item(MenuItem::new(if audio.muted { muted_label } else { active_label }, cx.listener(move |app, _, _, cx| {
+                app.edit_screen_audio(&mute_tile, |audio| audio.muted = !audio.muted, cx);
+            })).icon(if audio.muted { "volume-2" } else { "volume-x" }).keep_open())
+                .custom(VolumeSlider {
+                    label: volume_label,
+                    value: audio.volume,
+                    max: 100,
+                    on_change: cx.listener(move |app, level: &u32, _, cx| {
+                        app.edit_screen_audio(&volume_tile, |audio| audio.volume = *level, cx);
+                    }),
+                }).separator();
+        }
+        if !fullscreen {
+            if can_spotlight {
+                let spotlight = self.screen.spotlight.as_ref() == Some(&tile);
+                let focus = tile.clone();
+                menu = menu.item(MenuItem::new(if spotlight { "Back to grid" } else { "Spotlight" }, cx.listener(move |app, _, _, cx| {
+                    app.screen.spotlight = (app.screen.spotlight.as_ref() != Some(&focus)).then(|| focus.clone());
+                    cx.notify();
+                })).icon("maximize"));
+            }
+            if self.screen_tile_has_video(&tile) {
+                let focus = tile.clone();
+                menu = menu.item(MenuItem::new("Fullscreen", cx.listener(move |app, _, window, cx| app.fullscreen_screen(focus.clone(), window, cx)))
+                    .icon("maximize"));
+            }
+            let hide = tile.clone();
+            menu = menu.item(MenuItem::new("Hide share", cx.listener(move |app, _, window, cx| {
+                app.screen.hidden.insert(hide.clone());
+                app.clear_screen_tile_focus(&hide, window, cx);
+                cx.notify();
+            })).icon("eye-off")).separator();
+        }
+        match tile {
+            Tile::Own(id) => menu.item(MenuItem::new("Stop sharing", cx.listener(move |app, _, window, cx| app.stop_screen_publication(id, window, cx)))
+                .icon("square")),
+            Tile::Remote(id) => {
+                let Some(share) = shares.iter().find(|share| share.producer_id == id).cloned() else { return menu };
+                let watching = self.screen.watching.contains_key(&id);
+                let disabled = !watching && !self.screen_snapshot().and_then(|view| view.me()).is_some_and(|member| member.can_receive());
+                menu.item(MenuItem::new(if watching { "Stop watching" } else { "Watch" }, cx.listener(move |app, _, window, cx| {
+                    app.toggle_screen_watch(share.clone(), window, cx);
+                })).icon(if watching { "x" } else { "monitor" }).disabled(disabled))
+            }
+        }
     }
 
     fn screen_title(&self, share: &ScreenShare) -> String {

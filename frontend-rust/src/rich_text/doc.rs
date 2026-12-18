@@ -178,6 +178,10 @@ impl RichDoc {
         }
     }
 
+    pub(super) fn clear_marks(&mut self, range: Range<usize>) {
+        self.marks[range].fill(Marks::NONE);
+    }
+
     /// Sets every line touching `range` to `kind`, or back to paragraphs when they all are already.
     pub fn toggle_block(&mut self, range: Range<usize>, kind: BlockKind) {
         let lines = self.line_index(range.start)..=self.line_index(range.end);

@@ -152,3 +152,54 @@ pub(crate) async fn failure(bus: &mut (impl futures::Stream<Item = gst::Message>
         _ => anyhow!("The GStreamer pipeline closed"),
     }
 }
+
+/// Reuse the capture device context. Without it, a converter can open the primary GPU
+/// even though the selected display belongs to another adapter.
+pub(crate) fn share_context(source: &gst::Element, pipeline: &gst::Pipeline) {
+    for context in source.contexts() {
+        pipeline.set_context(&context);
+    }
+}
+
+pub(crate) async fn feed_video(
+    mut frames: tokio::sync::watch::Receiver<Option<gst::Sample>>,
+    input: AppSrc,
+    fps: u32,
+    keep_alive: bool,
+) -> Result<()> {
+    use std::time::Duration;
+    use tokio::time::{self, Instant};
+    let period = Duration::from_nanos(1_000_000_000 / u64::from(fps));
+    let mut next = Instant::now();
+    frames
+        .wait_for(Option::is_some)
+        .await
+        .context("Screen capture stopped")?;
+    loop {
+        time::sleep_until(next).await;
+        let sample = frames
+            .borrow_and_update()
+            .clone()
+            .context("Missing captured video frame")?;
+        let caps = sample.caps_owned().context("Missing capture format")?;
+        let mut buffer = sample.buffer_owned().context("Missing capture buffer")?;
+        // Each pipeline has its own clock. Re-timestamp the header while retaining the memory.
+        let header = buffer.make_mut();
+        header.set_pts(None);
+        header.set_dts(None);
+        input.push_sample(&gst::Sample::builder().buffer(&buffer).caps(&caps).build())?;
+        let now = Instant::now();
+        next += period;
+        if next < now {
+            next = now + period;
+        }
+        if keep_alive {
+            // A static desktop still needs to respond to a new viewer's keyframe request.
+            if let Ok(result) = time::timeout(Duration::from_millis(500), frames.changed()).await {
+                result.context("Screen capture stopped")?;
+            }
+        } else {
+            frames.changed().await.context("Screen capture stopped")?;
+        }
+    }
+}

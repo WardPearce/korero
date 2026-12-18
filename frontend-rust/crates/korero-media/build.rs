@@ -1,32 +1,45 @@
 //! Compiles libmediasoupclient, libsdptransform and the engine against the prebuilt libwebrtc.
 //!
-//! The dependencies come from `scripts/fetch-media-deps.sh` (or `KORERO_MEDIA_DEPS`). All C++ must
-//! be compiled by `tools/clang++`, which `.cargo/config.toml` sets as `CXX`: libwebrtc bundles
-//! Chromium's libc++, and every C++ object in the binary has to use that same library.
+//! The dependency fetch scripts use Chromium's libc++ on Unix and the MSVC STL on Windows.
+//! `.cargo/config.toml` selects matching compilers for this bridge and the cxx runtime.
 
 use std::path::{Path, PathBuf};
 
 fn main() {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let (fetch, archive) = match os.as_str() {
+        "linux" | "macos" => ("scripts/fetch-media-deps.sh", "libwebrtc.a"),
+        "windows" if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") => {
+            ("pwsh -File scripts/fetch-media-deps.ps1", "webrtc.lib")
+        }
+        _ => panic!("korero-media doesn't support target {}", std::env::var("TARGET").unwrap()),
+    };
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let workspace = manifest.join("../..").canonicalize().unwrap();
+    let workspace = manifest.parent().unwrap().parent().unwrap();
     println!("cargo:rerun-if-env-changed=KORERO_MEDIA_DEPS");
     let deps = std::env::var_os("KORERO_MEDIA_DEPS").map(PathBuf::from).unwrap_or_else(|| workspace.join("third_party/media"));
     let webrtc = deps.join("libwebrtc");
     let mediasoup = deps.join("libmediasoupclient");
     let sdp = deps.join("libsdptransform");
-    for required in [webrtc.join("lib"), mediasoup.join("src"), sdp.join("src"), deps.join("libcxx/__config")] {
+    let archive = webrtc.join("lib").join(archive);
+    let mut required = vec![archive.clone(), webrtc.join("include"), mediasoup.join("src"), sdp.join("src")];
+    if os != "windows" {
+        required.push(deps.join("libcxx/__config"));
+        let compiler = std::env::var("CXX").unwrap_or_default();
+        if !compiler.ends_with("tools/clang++") {
+            println!("cargo:warning=CXX is {compiler:?}, not tools/clang++; linking against libwebrtc will likely fail");
+        }
+    }
+    for required in required {
         if !required.exists() {
             panic!(
-                "\n\nkorero-media: {} is missing.\nRun `scripts/fetch-media-deps.sh` in frontend-rust, or build without voice: \
+                "\n\nkorero-media: {} is missing.\nRun `{fetch}` in frontend-rust, or build without voice: \
                  `cargo build --no-default-features`.\n\n",
                 required.display()
             );
         }
     }
-    let compiler = std::env::var("CXX").unwrap_or_default();
-    if !compiler.ends_with("tools/clang++") {
-        println!("cargo:warning=CXX is {compiler:?}, not tools/clang++; linking against libwebrtc will likely fail");
-    }
+    println!("cargo:rerun-if-changed={}", archive.display());
 
     let sources = |dir: &Path| -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "cpp")).collect();
@@ -42,32 +55,39 @@ fn main() {
         .files(sources(&sdp.join("src")))
         .file("cxx/engine.cpp")
         .file("cxx/webrtc_missing.cc")
-        .include(&workspace.join("crates"))
+        .include(workspace.join("crates"))
         .include(mediasoup.join("include"))
         .include(sdp.join("include"))
         .include(webrtc.join("include"))
         .include(webrtc.join("include/third_party/abseil-cpp"))
         // Third-party sources; their warnings aren't ours to fix.
         .warnings(false);
-    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("linux") => {
+    match os.as_str() {
+        "linux" => {
             build.define("WEBRTC_POSIX", None).define("WEBRTC_LINUX", None);
         }
-        Ok("macos") => {
+        "macos" => {
             build.define("WEBRTC_POSIX", None).define("WEBRTC_MAC", None);
         }
-        Ok(other) => panic!("korero-media doesn't support {other} yet"),
-        Err(_) => {}
+        "windows" => {
+            build.flag("/EHsc").define("WEBRTC_WIN", None).define("NOMINMAX", None).define("WIN32_LEAN_AND_MEAN", None);
+        }
+        _ => unreachable!(),
     }
     build.compile("korero-media");
 
     println!("cargo:rustc-link-search=native={}", webrtc.join("lib").display());
     // Linked into the final binary rather than copied into this crate's rlib (80 MB).
     println!("cargo:rustc-link-lib=static:-bundle=webrtc");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        for lib in ["dl", "pthread", "m"] {
-            println!("cargo:rustc-link-lib={lib}");
-        }
+    let libraries: &[&str] = match os.as_str() {
+        "linux" => &["dl", "pthread", "m"],
+        // WASAPI and WebRTC's Windows socket and timing code. The archive also names several
+        // SDK libraries in its COFF linker directives, including ole32 and ws2_32.
+        "windows" => &["amstrmid", "dmoguids", "iphlpapi", "msdmo", "winmm", "wmcodecdspuuid"],
+        _ => &[],
+    };
+    for lib in libraries {
+        println!("cargo:rustc-link-lib={lib}");
     }
     for path in ["src/ffi.rs", "cxx/engine.hpp", "cxx/engine.cpp", "cxx/webrtc_missing.cc"] {
         println!("cargo:rerun-if-changed={path}");

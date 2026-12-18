@@ -48,11 +48,22 @@ impl KoreroApp {
     pub fn continue_without_account(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_mut() else { return self.close_modal(cx) };
         live.identity_error = None;
-        if live.identity.is_some() {
+        if live.identity_ready() {
             return self.close_modal(cx);
         }
-        self.active_field = Some(TextField::DisplayName);
-        self.open_modal(Modal::LocalIdentity, cx);
+        self.prompt_identity(cx);
+    }
+
+    /// Opens whichever dialog the identity still needs: sign in when there is no key, or the
+    /// local identity dialog to choose a username for the stored key.
+    pub fn prompt_identity(&mut self, cx: &mut Context<Self>) {
+        if self.live.as_ref().is_some_and(|live| live.identity.is_some()) {
+            self.active_field = Some(TextField::DisplayName);
+            self.open_modal(Modal::LocalIdentity, cx);
+        } else {
+            self.modal = Some(Modal::SignIn);
+            cx.notify();
+        }
     }
 
     /// Hosted accounts and device linking need the account provider API, which the native
@@ -108,8 +119,10 @@ impl KoreroApp {
         if live.identity_busy {
             return;
         }
-        let length = name.chars().count();
-        let error = if !(4..=32).contains(&length) {
+        // Keeps the stored key when only the username is missing, so existing server accounts
+        // still recognise this device.
+        let existing = if importing { None } else { live.identity.clone() };
+        let error = if !super::valid_username(&name) {
             Some("Choose a username of 4 to 32 characters.")
         } else if importing && blob.is_empty() {
             Some("Choose an identity backup.")
@@ -129,7 +142,9 @@ impl KoreroApp {
         cx.spawn(async move |this, cx| {
             // Restoring runs 600,000 PBKDF2 rounds: keep them off the UI thread.
             let result = run(async move {
-                if importing {
+                if let Some(identity) = existing {
+                    Ok(identity)
+                } else if importing {
                     korero_client::Identity::import(&blob, &passphrase)
                 } else {
                     Ok(korero_client::Identity::generate())
@@ -164,10 +179,8 @@ impl KoreroApp {
     pub fn open_connect(&mut self, address: Option<String>, cx: &mut Context<Self>) {
         if let Some(live) = self.live.as_mut() {
             live.connect = ConnectFlow::default();
-            if live.identity.is_none() {
-                self.modal = Some(Modal::SignIn);
-                cx.notify();
-                return;
+            if !live.identity_ready() {
+                return self.prompt_identity(cx);
             }
         }
         for field in [TextField::SetupToken, TextField::ServerPassword, TextField::InvitationCode] {
@@ -577,6 +590,13 @@ impl KoreroApp {
 
     /// Shows a server, connecting it with stored credentials or the connect dialog.
     pub fn focus_server(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index != self.focused_server {
+            self.channel_order = Default::default();
+            if matches!(self.modal, Some(Modal::MemberAction | Modal::MemberVolume)) {
+                self.close_modal(cx);
+            }
+            self.members.action = Default::default();
+        }
         if matches!(self.modal, Some(Modal::CreateChannel | Modal::DeleteChannel(_))) {
             self.close_modal(cx);
         }
@@ -610,9 +630,11 @@ impl KoreroApp {
     /// Closes the connection but keeps the server and its credentials.
     pub fn disconnect_server(&mut self, index: usize, cx: &mut Context<Self>) {
         if index == self.focused_server {
-            if matches!(self.modal, Some(Modal::CreateChannel | Modal::DeleteChannel(_))) {
+            if matches!(self.modal, Some(Modal::CreateChannel | Modal::DeleteChannel(_) | Modal::MemberAction | Modal::MemberVolume)) {
                 self.close_modal(cx);
             }
+            self.channel_order = Default::default();
+            self.members.action = Default::default();
             self.show_room(RoomView::Chat, cx);
         }
         let Some(live) = self.live.as_mut() else { return };
@@ -665,6 +687,7 @@ impl KoreroApp {
         // Not remembered any more, so disconnecting drops it from the list.
         self.disconnect_server(index, cx);
         self.forget_server_chat(&origin);
+        self.forget_pokes(&origin);
         let live = self.live.as_mut().unwrap();
         if let Err(error) = live.save_profile() {
             live.notice = Some(format!("Couldn’t save the server list: {error}"));

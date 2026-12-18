@@ -10,7 +10,7 @@ use crate::theme::{border, text_caption, ui_gap};
 use crate::ui;
 
 use super::super::admin::panel;
-use super::super::settings_support::{actions, changed, number, SettingsScope, PERMISSIONS};
+use super::super::settings_support::{actions, changed, number, SettingsScope, BAN_LENGTHS, PERMISSIONS};
 use super::monitoring::local_date;
 use super::{ServerEditor, ServerField};
 
@@ -19,10 +19,6 @@ const ACCOUNT_ROLES: &str = "/api/v1/admin/accounts/roles";
 const ROLE_DEFINITION: &str = "/api/v1/admin/roles/definition";
 
 const USER_STATUS: &[(&str, Option<&str>)] = &[("Any status", None), ("Active", Some("active")), ("Banned", Some("banned"))];
-const BAN_LENGTHS: &[(&str, Option<u64>)] = &[
-    ("Never expires", None), ("1 hour", Some(3_600)), ("24 hours", Some(86_400)),
-    ("7 days", Some(604_800)), ("30 days", Some(2_592_000)), ("1 year", Some(31_536_000)),
-];
 const ROLE_TEMPLATES: &[(&str, &[&str])] = &[
     ("Listener", &["join"]),
     ("Text only", &["join", "text"]),
@@ -223,6 +219,7 @@ impl KoreroApp {
 
     fn server_user_row(&self, state: &Accounts, page: &AccountPage, account: &AdminAccount, busy: bool, cx: &mut Context<Self>) -> Div {
         let id = &account.id;
+        let avatar = self.account_avatar(&account.display_name, Some(id), 32., cx);
         let role_chips = account.held_roles().iter().map(|role| {
             let name = self.role_name(page, role);
             let removable = account.editable && page.roles.contains(role);
@@ -243,7 +240,7 @@ impl KoreroApp {
         let ban_label = if account.banned { "Unban" } else { "Ban" };
         let row = div().flex().flex_col().gap(px(8.)).pb(px(10.)).border_b_1().border_color(border())
             .child(div().flex().items_center().gap(px(8.))
-                .child(ui::avatar(&account.display_name, 32., false, false))
+                .child(avatar)
                 .child(div().flex_1().min_w_0()
                     .child(div().flex().flex_wrap().items_center().gap(px(6.)).font_weight(FontWeight::SEMIBOLD).child(account.display_name.clone())
                         .children(account.badge.clone().map(|badge| ui::badge(badge, false)))

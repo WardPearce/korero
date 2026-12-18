@@ -46,7 +46,6 @@ struct TransmitState;
 class Listener;
 class RecvListener;
 class LevelMeter;
-class SyntheticAudioDevice;
 class VoiceGate;
 class MonitorTransport;
 
@@ -97,7 +96,7 @@ class Engine {
   rust::String consumer_stats(rust::Str producer_id) const;
 
   rust::Vec<DeviceInfo> audio_devices(bool input) const;
-  // Index into audio_devices(); -1 selects the system default.
+  // The device's audio module index; -1 selects the system default.
   void select_audio_device(bool input, int32_t index);
 
   // Input level, input mode and noise gate for the microphone. Applies immediately.
@@ -122,7 +121,7 @@ class Engine {
   std::unique_ptr<webrtc::Thread> worker;
   std::unique_ptr<webrtc::Thread> signaling;
   std::unique_ptr<webrtc::scoped_refptr<webrtc::AudioDeviceModule>> adm;
-  SyntheticAudioDevice* synthetic = nullptr;
+  const bool synthetic;
   std::unique_ptr<webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface>> factory;
   std::unique_ptr<mediasoupclient::Device> device;
   std::unique_ptr<Listener> listener;
@@ -143,7 +142,7 @@ std::unique_ptr<Engine> new_engine(rust::Box<Callbacks> callbacks, bool syntheti
 // so it works outside a call. Every method may be called from any thread.
 class Monitor {
  public:
-  // Device indexes are into list_audio_devices(); -1 is the system default.
+  // Audio module indexes; -1 selects the system default.
   Monitor(bool synthetic, const TransmitConfig& config, int32_t input, int32_t output);
   ~Monitor();
 

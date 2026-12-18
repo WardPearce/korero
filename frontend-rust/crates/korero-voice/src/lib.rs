@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use korero_client::{Event, Phase, SessionHandle, SessionView, Snapshot};
 pub use korero_media::{audio_devices, AudioBackend, AudioSettings, DeviceInfo, Monitor, TransmitConfig, TransmitMode, TransmitState};
-use korero_media::{Direction, MediaEngine, Signal};
+use korero_media::{device_index, Direction, MediaEngine, Signal};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -36,7 +36,7 @@ const LEVEL_INTERVAL: Duration = Duration::from_millis(100);
 pub struct VoiceSettings {
     pub backend: AudioBackend,
     pub audio: AudioSettings,
-    /// Device names from [`Voice::devices`]. `None`, or a name that's gone, uses the default.
+    /// Device preferences from [`Voice::devices`]. A missing device uses the system default.
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     /// Input level, input mode and noise gate.
@@ -663,11 +663,11 @@ impl Actor {
     }
 }
 
-/// Picks the configured devices by name. A device that has gone away falls back to the default.
+/// Picks the configured devices. A device that has gone away falls back to the default.
 async fn select_devices(engine: &MediaEngine, settings: &VoiceSettings) {
-    for (input, name) in [(true, &settings.input_device), (false, &settings.output_device)] {
-        let index = match name {
-            Some(name) => engine.audio_devices(input).await.unwrap_or_default().iter().position(|d| &d.name == name),
+    for (input, preference) in [(true, &settings.input_device), (false, &settings.output_device)] {
+        let index = match preference.as_deref() {
+            Some(preference) => device_index(&engine.audio_devices(input).await.unwrap_or_default(), Some(preference)),
             None => None,
         };
         if let Err(error) = engine.select_audio_device(input, index).await {

@@ -301,6 +301,10 @@ pub struct Member {
 }
 
 impl Member {
+    pub fn held_roles(&self) -> &[String] {
+        if self.roles.is_empty() { self.role.as_slice() } else { &self.roles }
+    }
+
     /// Mirrors `canReceive` in `web-voice.ts`.
     pub fn can_receive(&self) -> bool {
         !self.deafened && !self.admin_deafened && !self.afk
@@ -320,6 +324,19 @@ pub struct Presence {
     pub connections: u32,
     #[serde(default)]
     pub avatar_id: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default)]
+    pub badge: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectPermissions {
+    #[serde(default)]
+    pub can_send: bool,
+    #[serde(default)]
+    pub blocked_accounts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -359,6 +376,10 @@ pub struct Snapshot {
     #[serde(default)]
     pub server_permissions: Vec<String>,
     #[serde(default)]
+    pub lower_roles: Vec<String>,
+    #[serde(default)]
+    pub assignable_roles: Vec<String>,
+    #[serde(default)]
     pub roles: Vec<RoleSummary>,
     #[serde(default)]
     pub banner_image_url: Option<String>,
@@ -377,6 +398,10 @@ pub struct Snapshot {
     #[serde(default)]
     pub can_reorder_channels: Option<bool>,
     #[serde(default)]
+    pub direct_messages: Option<DirectPermissions>,
+    #[serde(default)]
+    pub poke_max_length: Option<usize>,
+    #[serde(default)]
     pub accounts_revision: Option<u64>,
     #[serde(default)]
     pub screens: Option<Vec<ScreenShare>>,
@@ -393,6 +418,14 @@ impl Snapshot {
 
     pub fn channel(&self, id: &str) -> Option<&Channel> {
         self.channels.iter().find(|c| c.id == id)
+    }
+
+    pub fn members_in(&self, id: &str) -> &[Member] {
+        if self.channel_id.as_deref() == Some(id) {
+            &self.members
+        } else {
+            self.channel_members.as_ref().and_then(|roster| roster.get(id)).map_or(&[], Vec::as_slice)
+        }
     }
 
     pub fn role_name(&self, id: &str) -> Option<&str> {

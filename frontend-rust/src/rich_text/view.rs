@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, LayoutId, MouseButton,
-    MouseUpEvent, Pixels, Style, Window,
+    App, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Style, Window,
 };
 use linkify::{LinkFinder, LinkKind};
 
@@ -22,10 +22,10 @@ pub fn message(text: &str, html: Option<&str>) -> RichText {
                 !links.iter().any(|(existing, _)| existing.start < range.end && range.start < existing.end)
             }).collect();
             links.extend(found);
-            return RichText { doc: Rc::new(parsed.doc), links: Rc::new(links) };
+            return RichText { doc: Rc::new(parsed.doc), links: Rc::new(links), selection: None };
         }
     }
-    RichText { links: Rc::new(find_links(text)), doc: Rc::new(RichDoc::from_plain(text)) }
+    RichText { links: Rc::new(find_links(text)), doc: Rc::new(RichDoc::from_plain(text)), selection: None }
 }
 
 /// Web links in `text`: those with an http(s) scheme, and `www.` addresses.
@@ -48,6 +48,33 @@ fn find_links(text: &str) -> Vec<(Range<usize>, String)> {
 pub struct RichText {
     doc: Rc<RichDoc>,
     links: Rc<Vec<(Range<usize>, String)>>,
+    selection: Option<Entity<Selection>>,
+}
+
+#[derive(Default)]
+pub struct Selection {
+    anchor: usize,
+    end: usize,
+    dragging: bool,
+}
+
+impl Selection {
+    fn range(&self) -> Range<usize> {
+        self.anchor.min(self.end)..self.anchor.max(self.end)
+    }
+}
+
+impl RichText {
+    pub fn selectable(mut self, selection: Entity<Selection>) -> Self {
+        self.selection = Some(selection);
+        self
+    }
+
+    pub fn selected_text(&self, cx: &App) -> Option<String> {
+        let range = self.selection.as_ref()?.read(cx).range();
+        let text = self.doc.text().get(range)?;
+        (!text.is_empty()).then(|| text.to_owned())
+    }
 }
 
 impl Element for RichText {
@@ -105,17 +132,69 @@ impl Element for RichText {
         cx: &mut App,
     ) {
         let Some((layout, hitbox)) = state.take() else { return };
-        layout.paint(bounds.origin, &[], gpui::transparent_black(), window, cx);
-        if self.links.is_empty() {
+        let selected = self.selection.as_ref().map_or_else(Vec::new, |state| layout.selection_rects(state.read(cx).range()));
+        layout.paint(bounds.origin, &selected, crate::theme::primary().opacity(0.28), window, cx);
+        if self.links.is_empty() && self.selection.is_none() {
             return;
         }
-        if hitbox.is_hovered(window) && layout.link_at(window.mouse_position() - bounds.origin, &self.links).is_some() {
-            window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+        if hitbox.is_hovered(window) {
+            if layout.link_at(window.mouse_position() - bounds.origin, &self.links).is_some() {
+                window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+            } else if self.selection.is_some() {
+                window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+            }
         }
         let links = self.links.clone();
         let layout = Rc::new(layout);
+        if let Some(selection) = self.selection.clone() {
+            let down_layout = layout.clone();
+            let down_hitbox = hitbox.clone();
+            let down_selection = selection.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                if phase.capture() && !down_hitbox.is_hovered(window) {
+                    if !down_selection.read(cx).range().is_empty() {
+                        down_selection.update(cx, |state, cx| {
+                            *state = Selection::default();
+                            cx.notify();
+                        });
+                    }
+                } else if phase.bubble() && down_hitbox.is_hovered(window) {
+                    let offset = down_layout.index_at(event.position - bounds.origin);
+                    down_selection.update(cx, |state, cx| {
+                        *state = Selection { anchor: offset, end: offset, dragging: true };
+                        cx.notify();
+                    });
+                }
+            });
+            let move_layout = layout.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() && event.pressed_button == Some(MouseButton::Left) && selection.read(cx).dragging {
+                    let offset = move_layout.index_at(event.position - bounds.origin);
+                    if offset != selection.read(cx).end {
+                        selection.update(cx, |state, cx| {
+                            state.end = offset;
+                            cx.notify();
+                        });
+                    }
+                }
+            });
+        }
+        let selection = self.selection.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+            if !phase.bubble() || event.button != MouseButton::Left {
+                return;
+            }
+            let click = selection.as_ref().is_none_or(|selection| {
+                selection.update(cx, |state, _| {
+                    let click = state.dragging && state.range().is_empty();
+                    state.dragging = false;
+                    click
+                })
+            });
+            if click && hitbox.is_hovered(window) {
                 if let Some(url) = layout.link_at(event.position - bounds.origin, &links) {
                     cx.open_url(url);
                 }

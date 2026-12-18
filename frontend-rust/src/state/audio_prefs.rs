@@ -37,9 +37,9 @@ impl InputMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioPreferences {
-    /// Microphone device name; empty for the system default.
+    /// Microphone device name or Windows endpoint ID. Empty selects the system default.
     pub input: String,
-    /// Playback device name; empty for the system default.
+    /// Playback device name or Windows endpoint ID. Empty selects the system default.
     pub output: String,
     /// 0–100%.
     pub input_level: u32,

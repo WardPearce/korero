@@ -8,10 +8,12 @@
 
 namespace webrtc {
 
-// The package's patched headers add these constructors. Both structs initialize every member in
-// the declaration, so the defaulted constructor is the intended definition.
+#if !defined(WEBRTC_WIN)
+// These constructors are declared in the Unix packages' patched headers. The Windows package
+// keeps the upstream aggregates, which have implicit default constructors.
 RtpStreamConfig::Rtx::Rtx() = default;
 LossBasedBweV2::Config::Config() = default;
+#endif
 
 // api/field_trials.cc isn't in the archive. Only libmediasoupclient's fallback for a missing
 // PeerConnectionFactory calls this, and the native client always supplies its own factory.

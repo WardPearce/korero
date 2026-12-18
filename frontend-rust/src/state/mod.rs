@@ -7,6 +7,7 @@
 pub mod account;
 pub mod audio;
 pub mod audio_prefs;
+pub mod avatars;
 pub mod chat;
 pub mod keys;
 pub mod identity;
@@ -155,6 +156,12 @@ impl Live {
         Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error, backup_name: None, account: Default::default() }
     }
 
+    /// Whether the stored identity has the username a new server account starts with. A profile
+    /// can lose it while the key stays in the credential store, and servers reject an empty name.
+    pub fn identity_ready(&self) -> bool {
+        self.identity.is_some() && valid_username(&self.profile.username)
+    }
+
     pub fn index_of(&self, origin: &korero_client::Origin) -> Option<usize> {
         self.servers.iter().position(|server| &server.saved.origin == origin)
     }
@@ -166,6 +173,11 @@ impl Live {
     }
 }
 
+/// The server's display name rule for new accounts: 4 to 32 characters.
+pub fn valid_username(name: &str) -> bool {
+    (4..=32).contains(&name.chars().count())
+}
+
 /// Built-in role IDs, fixed across servers (`frontend/src/lib/roles.ts`).
 const GUEST_ROLE: &str = "00000000-0000-4000-8000-000000000100";
 const MEMBER_ROLE: &str = "00000000-0000-4000-8000-000000000101";
@@ -173,10 +185,9 @@ const MEMBER_ROLE: &str = "00000000-0000-4000-8000-000000000101";
 /// The role shown next to a member's name: their highest held role that is neither a base role
 /// nor marked "Do not display".
 fn displayed_role(snapshot: &Snapshot, member: &korero_client::Member) -> Option<SharedString> {
-    let held: Vec<&String> = if member.roles.is_empty() { member.role.iter().collect() } else { member.roles.iter().collect() };
-    held.into_iter()
+    member.held_roles().iter()
         .filter(|id| id.as_str() != GUEST_ROLE && id.as_str() != MEMBER_ROLE)
-        .find(|id| !snapshot.roles.iter().any(|role| &&role.id == id && role.badge_hidden))
+        .find(|id| !snapshot.roles.iter().any(|role| &role.id == *id && role.badge_hidden))
         .map(|id| snapshot.role_name(id).unwrap_or("Unknown role").to_owned().into())
 }
 

@@ -29,7 +29,7 @@ use gpui::{px, size, App, AppContext, AssetSource, Bounds, SharedString, Titleba
 
 use crate::app::KoreroApp;
 
-/// Loads icons and the logo from `assets/` next to `Cargo.toml`. Emoji are built in (`emoji.rs`).
+/// Loads the packaged assets beside the executable, or the source assets in development.
 struct Assets {
     base: PathBuf,
 }
@@ -49,7 +49,10 @@ impl AssetSource for Assets {
 fn main() {
     #[cfg(feature = "screen-share")]
     korero_screen::initialize_capture();
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let base = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("assets")))
+        .filter(|assets| assets.is_dir())
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets"));
     gpui_platform::application().with_assets(Assets { base }).run(|cx: &mut App| {
         cx.set_app_identity("chat.korero.gpui", "Korero.chat");
         rich_text::editor::bind_keys(cx);

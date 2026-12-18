@@ -2,13 +2,17 @@
 //! `-devel` package (which provides the unversioned `libxkbcommon-x11.so` the linker looks for).
 //! When that's the case, this links a private `libxkbcommon-x11.so` to the runtime library.
 
-use std::path::{Path, PathBuf};
-
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
-        return;
+    #[cfg(unix)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        link_xkbcommon();
     }
+}
+
+#[cfg(unix)]
+fn link_xkbcommon() {
+    use std::path::{Path, PathBuf};
 
     let lib_dirs = ["/usr/lib64", "/usr/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu"];
     if lib_dirs.iter().any(|dir| Path::new(dir).join("libxkbcommon-x11.so").exists()) {

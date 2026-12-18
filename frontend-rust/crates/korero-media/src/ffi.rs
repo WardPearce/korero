@@ -15,6 +15,7 @@ pub(crate) mod bridge {
     struct DeviceInfo {
         name: String,
         id: String,
+        index: u16,
     }
 
     /// When the microphone transmits (`AudioPreferences.transmitMode` in the web client).

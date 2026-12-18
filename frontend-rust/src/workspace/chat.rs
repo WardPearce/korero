@@ -1,13 +1,15 @@
 //! The room pane: `ChatView.svelte`, `ChatMessage.svelte`, `ChatComposer.svelte` and
 //! `ContactConversation.svelte`.
 
-mod emoji_picker;
+pub(super) mod emoji_picker;
 mod live;
 mod media;
+mod message_menu;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
 
 use crate::app::{KoreroApp, Modal, RoomView};
+use crate::components::{ContextMenu, Menu, MenuItem};
 use crate::data::{Message, CONTACTS};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
@@ -95,7 +97,6 @@ impl KoreroApp {
             );
 
         if live {
-            let background_url = self.remote_channel(id).and_then(|channel| channel.background_image_url.clone());
             let content = div().relative().flex().flex_col().size_full()
                 .child(header)
                 .when(!motd_text.is_empty(), |room| room.child(motd));
@@ -105,15 +106,11 @@ impl KoreroApp {
                 .relative()
                 .overflow_hidden()
                 .size_full()
-                .when_some(background_url, |room, url| {
-                    room.child(super::artwork::artwork(url).absolute().inset_0().size_full())
-                        .child(div().absolute().inset_0().bg(background().opacity(0.82)))
-                })
                 .child(content.child(self.live_chat(&channel, cx)))
                 .into_any_element();
         }
 
-        let log = message_log("chat-log", &self.messages);
+        let log = self.demo_message_log(false, cx);
         let composer = composer(&format!("Message #{}", channel.name), true);
 
         div()
@@ -185,6 +182,7 @@ impl KoreroApp {
 
     fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let contact = &CONTACTS[index];
+        let blocked = contact.blocked != self.toggled_blocks.contains(&index);
         let header = ui::workspace_header()
             .child(ui::icon_button("dm-back", "arrow-left").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))))
             .child(ui::avatar(contact.name, 32., false, false))
@@ -209,14 +207,14 @@ impl KoreroApp {
                             .child("End-to-end encrypted"),
                     ),
             )
-            .child(ui::icon_button("dm-poke", "bell-ring"))
+            .children(self.contact_poke_button(contact.name, contact.online, blocked, cx))
             .child(
                 ui::button_with("dm-safety", Variant::Outline, Some("shield-check"), "Safety code")
                     .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SafetyCode, cx))),
             )
             .child(ui::button_with("dm-route", Variant::Outline, Some("server"), "via Kōrero Dev"));
 
-        let body: AnyElement = if contact.blocked {
+        let body: AnyElement = if blocked {
             div()
                 .flex()
                 .flex_1()
@@ -226,7 +224,7 @@ impl KoreroApp {
                 .child(ui::notice(Some("ban"), format!("You blocked {}. Unblock them to exchange messages.", contact.name)))
                 .into_any_element()
         } else {
-            message_log("dm-log", &self.direct_messages).into_any_element()
+            self.demo_message_log(true, cx).into_any_element()
         };
 
         div()
@@ -234,7 +232,7 @@ impl KoreroApp {
             .flex_col()
             .size_full()
             .child(header)
-            .when(!contact.online && !contact.blocked, |this| {
+            .when(!contact.online && !blocked, |this| {
                 this.child(
                     div().px(px(8.)).pt(px(8.)).child(ui::notice(
                         Some("circle-alert"),
@@ -243,35 +241,29 @@ impl KoreroApp {
                 )
             })
             .child(body)
-            .child(composer(&format!("Message @{}", contact.name), !contact.blocked))
+            .child(composer(&format!("Message @{}", contact.name), !blocked))
     }
-}
 
-/// A scrolling list of chat messages, grouping consecutive messages from the same author.
-pub fn message_log(id: &'static str, messages: &[Message]) -> impl IntoElement {
-    let rows = messages.iter().enumerate().map(|(index, message)| {
-        let grouped = index > 0
-            && messages[index - 1].author == message.author
-            && message.reply_to.is_none()
-            && !message.pinned;
-        chat_message(message, grouped)
-    });
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .py(px(8.))
-        .child(
-            div()
-                .flex()
-                .justify_center()
-                .py(px(8.))
-                .child(ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child("Load older messages")),
-        )
-        .children(rows)
+    fn demo_message_log(&self, direct: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let messages = if direct { &self.direct_messages } else { &self.messages };
+        let rows = messages.iter().enumerate().map(|(index, message)| {
+            let grouped = index > 0 && messages[index - 1].author == message.author && message.reply_to.is_none() && !message.pinned;
+            let menu = Menu::new()
+                .when(!message.text.trim().is_empty(), |menu| menu.item(message_menu::copy_text("Copy text", message.text)))
+                .when(!direct || message.author == "Ward", |menu| menu.separator()
+                    .item(MenuItem::new("Delete message", cx.listener(move |app, _, _, cx| {
+                        app.open_modal(Modal::DeleteDemoMessage { index, direct }, cx);
+                    })).icon("trash-2").destructive()));
+            ContextMenu::new(("demo-message", index)).child(chat_message(message, grouped)).menu(menu)
+        });
+        div()
+            .id(if direct { "dm-log" } else { "chat-log" })
+            .flex().flex_col().flex_1().min_h_0().overflow_y_scroll().py(px(8.))
+            .child(div().flex().justify_center().py(px(8.)).child(
+                ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child("Load older messages"),
+            ))
+            .children(rows)
+    }
 }
 
 fn chat_message(message: &Message, grouped: bool) -> Div {

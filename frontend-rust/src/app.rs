@@ -19,10 +19,22 @@ use crate::data::{self, Channel, Message};
 use crate::state::notifications::{preferences::{Sound, MAX_SPEED, MAX_SPOKEN_PHRASE, MAX_VOLUME, MIN_SPEED}, tone::MAX_CUE_LENGTH, Notifications};
 use crate::theme::{self, *};
 use crate::ui;
-use crate::workspace::{ChannelEditor, ChannelField, ServerEditor, ServerField, SettingsAction};
+use crate::workspace::{ChannelEditor, ChannelField, MemberUi, Pokes, ServerEditor, ServerField, SettingsAction};
 
-pub const RAIL_WIDTH: f32 = 230.;
-pub const CHANNEL_WIDTH: f32 = 366.;
+/// A pane whose width is dragged with the divider on its right.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pane {
+    Rail,
+    Channel,
+}
+
+/// A divider drag in progress: where the pointer and the pane's edge started.
+#[derive(Clone, Copy, Debug)]
+pub struct PaneDrag {
+    pane: Pane,
+    start_x: Pixels,
+    start_width: f32,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -87,6 +99,9 @@ pub enum Modal {
     RevokeSession,
     /// Someone's playback volume (`MemberMenu`'s volume slider).
     MemberVolume,
+    MemberAction,
+    /// Poke someone with an optional message (`PokeDialog.svelte`).
+    Poke,
     /// Confirms signing out of this device.
     SignOut,
     /// Confirms removing a server from the list.
@@ -95,6 +110,7 @@ pub enum Modal {
     ConnectionInfo(usize),
     ChatMedia,
     DeleteMessage,
+    DeleteDemoMessage { index: usize, direct: bool },
 }
 
 /// Which built-in themes the gallery shows.
@@ -129,6 +145,9 @@ pub enum TextField {
     AfkMessage,
     /// The display name on the Account page.
     ProfileName,
+    MemberName,
+    MemberBadge,
+    PokeMessage,
     /// The Account page's encrypted backup passphrase.
     ExportPassphrase,
     SoundPhrase(Sound),
@@ -162,7 +181,10 @@ impl TextField {
             TextField::AccountUsername | TextField::DisplayName => 32,
             TextField::AccountPassword => 256,
             TextField::AfkMessage => 120,
-            TextField::ProfileName => 80,
+            TextField::ProfileName | TextField::MemberName => 80,
+            TextField::MemberBadge => 32,
+            // The open dialog trims drafts to the server's own limit.
+            TextField::PokeMessage => 2_000,
             TextField::SoundPhrase(_) => MAX_SPOKEN_PHRASE,
             TextField::SoundCue(_) => MAX_CUE_LENGTH,
             TextField::Channel(field) => field.max_len(),
@@ -253,6 +275,9 @@ pub struct KoreroApp {
     pub(crate) channel_editor: Option<ChannelEditor>,
     pub(crate) server_editor: Option<ServerEditor>,
     pub(crate) channel_delete: SettingsAction,
+    pub(crate) channel_order: SettingsAction,
+    pub(crate) members: MemberUi,
+    pub(crate) pokes: Pokes,
     pub modal: Option<Modal>,
 
     pub focused_server: usize,
@@ -284,6 +309,11 @@ pub struct KoreroApp {
     /// through its own input handler rather than `active_field`.
     pub composer_focused: bool,
     pub dragging: Option<SliderKind>,
+    pub pane_drag: Option<PaneDrag>,
+    /// The window's width at the last render, which caps how wide the panes can be.
+    pub viewport_width: f32,
+    /// Profile pictures by server origin and account (`state::avatars`).
+    pub pictures: std::cell::RefCell<crate::state::avatars::Pictures>,
     pub slider_bounds: HashMap<SliderKind, Rc<Cell<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 
@@ -343,6 +373,9 @@ impl KoreroApp {
             channel_editor: None,
             server_editor: None,
             channel_delete: SettingsAction::default(),
+            channel_order: SettingsAction::default(),
+            members: MemberUi::default(),
+            pokes: Pokes::default(),
             modal: None,
             focused_server: 0,
             selected_channel: 0,
@@ -365,6 +398,9 @@ impl KoreroApp {
             selected_all: None,
             composer_focused: false,
             dragging: None,
+            pane_drag: None,
+            viewport_width: f32::from(window.viewport_size().width),
+            pictures: Default::default(),
             slider_bounds: HashMap::new(),
             // Re-render when the system switches between light and dark, for "Match device".
             _subscriptions: vec![cx.observe_window_appearance(window, |this, window, cx| {
@@ -403,6 +439,10 @@ impl KoreroApp {
             app.prefs = live.profile.preferences.clone();
             if live.identity.is_none() {
                 app.modal = Some(Modal::SignIn);
+            } else if !live.identity_ready() {
+                // The key survived but the profile lost its username: ask for one before connecting.
+                app.modal = Some(Modal::LocalIdentity);
+                app.active_field = Some(TextField::DisplayName);
             }
             app.live = Some(live);
             app.load_speech(cx);
@@ -446,6 +486,7 @@ impl KoreroApp {
             "admin-emojis" => (self.room_view, self.admin_tab) = (RoomView::ServerSettings, AdminTab::Emojis),
             "channel-settings" => self.room_view = RoomView::ChannelSettings(1),
             "dm" => self.room_view = RoomView::Contact(0),
+            "pokes" => self.show_demo_pokes(),
             "general" => self.route = settings(SettingsPage::General),
             "appearance" => self.route = settings(SettingsPage::Appearance),
             "theme-editor" => {
@@ -715,7 +756,7 @@ impl KoreroApp {
                 return;
             }
         }
-        if keystroke.key == "escape" && matches!(self.modal, Some(Modal::ChatMedia | Modal::DeleteMessage)) {
+        if keystroke.key == "escape" && matches!(self.modal, Some(Modal::ChatMedia | Modal::DeleteMessage | Modal::DeleteDemoMessage { .. })) {
             if !self.chat.room.as_ref().is_some_and(|room| self.modal == Some(Modal::DeleteMessage) && room.acting) {
                 self.close_modal(cx);
             }
@@ -763,6 +804,7 @@ impl KoreroApp {
             }
         }
         if field.is_form() {
+            let poke_limit = self.poke_max_length();
             let text = self.field_text_mut(field).expect("form field");
             match keystroke.key.as_str() {
                 "backspace" => {
@@ -784,6 +826,9 @@ impl KoreroApp {
                         Some(typed) if !typed.is_empty() => {
                             let room = field.max_len().saturating_sub(text.chars().count());
                             text.extend(typed.chars().take(room));
+                            if field == TextField::PokeMessage {
+                                crate::workspace::clamp_poke_draft(text, poke_limit);
+                            }
                         }
                         _ => return,
                     }
@@ -866,6 +911,8 @@ impl KoreroApp {
             TextField::DisplayName | TextField::IdentityBackup | TextField::IdentityPassphrase => self.submit_local_identity(cx),
             TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword => self.hosted_unavailable(cx),
             TextField::ProfileName => self.save_display_name(cx),
+            TextField::MemberName | TextField::MemberBadge => self.submit_member_dialog(cx),
+            TextField::PokeMessage => self.submit_poke_dialog(None, cx),
             TextField::SoundCue(sound) => self.save_notification_tone(sound, cx),
             TextField::Channel(_) => self.save_channel_settings(cx),
             TextField::Server(field) => self.submit_server_field(field, cx),
@@ -929,6 +976,12 @@ impl KoreroApp {
     }
 
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
+        if modal != Modal::MemberAction && self.modal == Some(Modal::MemberAction) {
+            self.clear_member_dialog();
+        }
+        if modal != Modal::Poke && self.modal == Some(Modal::Poke) {
+            self.clear_poke_dialog();
+        }
         #[cfg(feature = "screen-share")]
         if modal != Modal::ScreenShare && self.modal == Some(Modal::ScreenShare) {
             self.close_screen_setup();
@@ -955,6 +1008,8 @@ impl KoreroApp {
             Some(Modal::ScreenShare) => self.close_screen_setup(),
             Some(Modal::CreateChannel) => self.clear_channel_editor(),
             Some(Modal::DeleteChannel(_)) => self.channel_delete = SettingsAction::default(),
+            Some(Modal::MemberAction) => self.clear_member_dialog(),
+            Some(Modal::Poke) => self.clear_poke_dialog(),
             Some(Modal::ChatMedia) => self.close_chat_viewer(cx),
             Some(Modal::DeleteMessage) => {
                 if let Some(room) = &mut self.chat.room {
@@ -1017,20 +1072,91 @@ fn glass_backdrop() -> Div {
         .child(wash(315., theme::mix(primary(), 0.6, secondary()), 0.22))
 }
 
-/// `.pane-divider`: the 6px resize handle between panes (resizing itself isn't wired up).
-pub fn pane_divider() -> Div {
-    div()
-        .w(px(6.))
-        .h_full()
-        .flex_none()
-        .bg(border())
-        .cursor(CursorStyle::ResizeLeftRight)
-        .hover(|s| s.bg(foreground()))
+impl KoreroApp {
+    /// The server rail's and channel pane's widths, fitted to the window.
+    pub fn pane_widths(&self) -> (f32, f32) {
+        crate::state::prefs::pane_widths(self.prefs.rail_width, self.prefs.channel_width, self.viewport_width)
+    }
+
+    pub fn rail_width(&self) -> f32 {
+        self.pane_widths().0
+    }
+
+    pub fn channel_width(&self) -> f32 {
+        self.pane_widths().1
+    }
+
+    /// `PaneDivider.svelte`: the bar to the right of `pane`. Dragging it resizes the pane within
+    /// its limits, and a double click restores the default width.
+    fn pane_divider(&self, pane: Pane, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = match pane {
+            Pane::Rail => "rail-divider",
+            Pane::Channel => "channel-divider",
+        };
+        let active = self.pane_drag.is_some_and(|drag| drag.pane == pane);
+        crate::components::pane_divider()
+            .id(id)
+            .when(active, |this| this.bg(foreground()))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if event.click_count >= 2 {
+                    this.pane_drag = None;
+                    let (rail, channel) = (crate::state::prefs::RAIL_WIDTH, crate::state::prefs::CHANNEL_WIDTH);
+                    this.update_prefs(|prefs| match pane {
+                        Pane::Rail => prefs.rail_width = rail,
+                        Pane::Channel => prefs.channel_width = channel,
+                    }, cx);
+                    return;
+                }
+                let start_width = match pane {
+                    Pane::Rail => this.rail_width(),
+                    Pane::Channel => this.channel_width(),
+                };
+                this.pane_drag = Some(PaneDrag { pane, start_x: event.position.x, start_width });
+                cx.notify();
+            }))
+    }
+
+    /// Follows a divider drag from the root, since the pointer soon leaves the 6px bar.
+    fn track_pane_drag(&self, element: Div, cx: &mut Context<Self>) -> Div {
+        element
+            .when(self.pane_drag.is_some(), |this| this.cursor(CursorStyle::ResizeLeftRight))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some(drag) = this.pane_drag else { return };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    // The button was released outside the window.
+                    this.finish_pane_drag(cx);
+                    return;
+                }
+                let width = drag.start_width + f32::from(event.position.x - drag.start_x);
+                // Store the width as fitted, so dragging back from past a limit responds at once.
+                let (rail, channel) = this.pane_widths();
+                let (rail, channel) = match drag.pane {
+                    Pane::Rail => (width, channel),
+                    Pane::Channel => (rail, width),
+                };
+                let (rail, channel) = crate::state::prefs::pane_widths(rail, channel, this.viewport_width);
+                match drag.pane {
+                    Pane::Rail => this.prefs.rail_width = rail,
+                    Pane::Channel => this.prefs.channel_width = channel,
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_pane_drag(cx)))
+    }
+
+    /// Saves the width a drag ended at.
+    fn finish_pane_drag(&mut self, cx: &mut Context<Self>) {
+        if self.pane_drag.take().is_some() {
+            self.update_prefs(|_| {}, cx);
+        }
+    }
 }
 
 impl Render for KoreroApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         theme::apply(self.shown_theme(), self.appearance.glass());
+        self.viewport_width = f32::from(_window.viewport_size().width);
         #[cfg(feature = "screen-share")]
         self.update_screen_preview(_window.is_window_active());
 
@@ -1042,13 +1168,13 @@ impl Render for KoreroApp {
             .min_h_0()
             .w_full()
             .child(self.render_rail(cx))
-            .child(pane_divider());
+            .child(self.pane_divider(Pane::Rail, cx));
 
         let shell = match self.route {
             Route::Workspace if contact_open => shell.child(self.render_room(cx)),
             Route::Workspace => shell
                 .child(self.render_channel_pane(cx))
-                .child(pane_divider())
+                .child(self.pane_divider(Pane::Channel, cx))
                 .child(self.render_room(cx)),
             Route::Settings(page) => shell.child(self.render_settings(page, cx)),
         };
@@ -1085,10 +1211,11 @@ impl Render for KoreroApp {
                     cx.notify();
                 }
             }));
+        let root = self.track_pane_drag(root, cx);
         let root = self.track_slider_drag(root, cx)
             .when(theme::glass_enabled(), |this| this.child(glass_backdrop()))
-            .children(self.poke_banner(cx))
-            .child(shell);
+            .child(shell)
+            .children(self.poke_overlays(cx));
         #[cfg(feature = "screen-share")]
         let root = root.children(self.floating_screen_viewer(cx)).children(self.screen_fullscreen(_window, cx));
         root.when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))

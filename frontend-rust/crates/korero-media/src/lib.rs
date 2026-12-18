@@ -328,7 +328,7 @@ impl MediaEngine {
         self.call(move |engine| engine.as_ref().audio_devices(input)).await
     }
 
-    /// Selects an entry of [`audio_devices`](Self::audio_devices), or the default with `None`.
+    /// Selects a native device index from [`audio_devices`](Self::audio_devices), or the default with `None`.
     pub async fn select_audio_device(&self, input: bool, index: Option<usize>) -> Result<()> {
         let index = index.map_or(-1, |i| i as i32);
         Ok(self.call(move |engine| engine.select_audio_device(input, index)).await??)
@@ -374,10 +374,19 @@ pub fn audio_devices(backend: AudioBackend, input: bool) -> Vec<DeviceInfo> {
     ffi::bridge::list_audio_devices(backend == AudioBackend::Synthetic, input)
 }
 
-/// Finds a device by name in a list from [`audio_devices`]. `None`, or a name that's gone,
-/// means the system default.
-pub fn device_index(devices: &[DeviceInfo], name: Option<&str>) -> Option<usize> {
-    name.and_then(|name| devices.iter().position(|d| d.name == name))
+impl DeviceInfo {
+    /// Windows uses the Core Audio endpoint ID so devices with the same name can be selected.
+    pub fn preference(&self) -> &str {
+        if cfg!(windows) && !self.id.is_empty() { &self.id } else { &self.name }
+    }
+}
+
+/// Resolves a saved device preference to its audio module index. Missing devices use the default.
+pub fn device_index(devices: &[DeviceInfo], preference: Option<&str>) -> Option<usize> {
+    let preference = preference.filter(|value| !value.is_empty())?;
+    devices.iter().find(|d| d.preference() == preference)
+        .or_else(|| devices.iter().find(|d| d.name == preference))
+        .map(|d| usize::from(d.index))
 }
 
 /// "Listen to microphone": plays the microphone back through the input level, input mode and
@@ -387,7 +396,7 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    /// Starts the preview on the named devices (`None` for the default). Blocks while the audio
+    /// Starts the preview on the selected devices (`None` for the default). Blocks while the audio
     /// device opens, so call it off the UI thread.
     pub fn start(backend: AudioBackend, config: TransmitConfig, input: Option<&str>, output: Option<&str>) -> Result<Monitor> {
         let synthetic = backend == AudioBackend::Synthetic;
@@ -441,6 +450,19 @@ mod tests {
         assert_eq!(inputs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Synthetic tone"]);
         assert_eq!(device_index(&inputs, Some("Synthetic tone")), Some(0));
         assert_eq!(device_index(&inputs, Some("Gone")), None);
+    }
+
+    #[test]
+    fn resolves_device_preferences_to_native_indexes() {
+        let devices = [
+            DeviceInfo { name: "Headset".into(), id: "first".into(), index: 2 },
+            DeviceInfo { name: "Headset".into(), id: "second".into(), index: 5 },
+        ];
+        assert_eq!(device_index(&devices, Some("Headset")), Some(2));
+        assert_eq!(device_index(&devices, None), None);
+        assert_eq!(device_index(&devices, Some("unplugged")), None);
+        #[cfg(windows)]
+        assert_eq!(device_index(&devices, Some(devices[1].preference())), Some(5));
     }
 
     /// Waits for the monitor's gate, polling its state.

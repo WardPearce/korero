@@ -1,14 +1,14 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use gst::prelude::*;
 use tokio::sync::{oneshot, watch};
 
-use crate::pipeline::{chain, element, failure, filter, init, queue, sink, Pipeline};
+use crate::pipeline::{chain, failure, filter, init, sink, Pipeline};
+use crate::surface::{self, Memory};
 use crate::video::FrameHandler;
 
 #[cfg(target_os = "linux")]
@@ -56,30 +56,57 @@ pub struct Capture {
     pub(crate) error: watch::Receiver<Option<String>>,
     pub(crate) source: Source,
     controls: watch::Sender<Controls>,
+    preview: watch::Sender<bool>,
+    device_source: gst::Element,
     _stop: oneshot::Sender<()>,
 }
 
 #[derive(Clone, Copy)]
 struct Controls {
-    preview: bool,
     fps: u32,
+    native_memory: bool,
+    height: Option<u32>,
 }
 
 impl Capture {
     pub fn show_preview(&self, visible: bool) {
-        self.controls.send_if_modified(|current| {
-            let changed = current.preview != visible;
-            current.preview = visible;
+        self.preview.send_if_modified(|current| {
+            let changed = *current != visible;
+            *current = visible;
             changed
         });
     }
 
-    pub(crate) fn set_fps(&self, fps: u32) {
+    pub(crate) fn configure_video(&self, fps: u32, height: Option<u32>) {
         self.controls.send_if_modified(|current| {
-            let changed = current.fps != fps;
+            let changed = current.fps != fps || current.height != height;
             current.fps = fps;
+            current.height = height;
             changed
         });
+    }
+
+    pub(crate) fn device_source(&self) -> &gst::Element {
+        &self.device_source
+    }
+
+    pub(crate) async fn system_frames(&self) -> Result<()> {
+        self.controls
+            .send_if_modified(|current| std::mem::take(&mut current.native_memory));
+        let mut frames = self.frames.clone();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(3),
+            frames.wait_for(|sample| {
+                sample
+                    .as_ref()
+                    .and_then(|sample| sample.caps())
+                    .is_some_and(|caps| Memory::of(caps) == Memory::System)
+            }),
+        )
+        .await
+        .context("The source could not switch to shared memory")?
+        .context("The screen capture ended")?;
+        Ok(())
     }
 
     pub fn errors(&self) -> watch::Receiver<Option<String>> {
@@ -95,39 +122,62 @@ impl Capture {
 /// native capture stream. Both the encoder and the preview can use the same capture.
 pub async fn open_source(source: Source, preview: FrameHandler) -> Result<Arc<Capture>> {
     init()?;
+    #[cfg(windows)]
+    if native::modern_available() {
+        match start_source(source.clone(), preview.clone(), true).await {
+            Ok(capture) => return Ok(capture),
+            Err(error) => log::debug!("Direct3D 12 screen capture unavailable: {error:#}"),
+        }
+    }
+    start_source(source, preview, false).await
+}
+
+async fn start_source(source: Source, preview: FrameHandler, _modern: bool) -> Result<Arc<Capture>> {
     let pipeline = Pipeline::new();
     let mut bus = pipeline.errors();
-    let initial = Controls { preview: true, fps: 15 };
+    let initial = Controls {
+        fps: 15,
+        native_memory: true,
+        height: None,
+    };
     let (controls, mut changes) = watch::channel(initial);
+    let (visibility, visible) = watch::channel(true);
+    #[cfg(target_os = "macos")]
     let preview_visible = Arc::new(AtomicBool::new(true));
-    let input = native::video(&source.id, preview.clone(), preview_visible.clone()).await?;
+    #[cfg(target_os = "macos")]
+    let input = native::video(&source.id, preview, preview_visible.clone()).await?;
+    #[cfg(target_os = "linux")]
+    let input = native::video(&source.id).await?;
+    #[cfg(windows)]
+    let input = native::video(&source.id, _modern).await?;
+    let native_source = input.element.clone();
+    let portal = source.kind == SourceKind::Portal;
+    let memory = filter(&surface::capture_caps(&native_source, portal, initial.native_memory))?;
     let (frames, mut first) = watch::channel(None);
     let latest = sink(move |sample| {
         frames.send_replace(Some(sample));
     });
-    // The shared frames feed videoconvert and software encoders. Without this, the app sink
-    // accepts PipeWire DMA-BUF or D3D11 textures, which neither can read.
-    let memory = filter(&gst::Caps::new_empty_simple("video/x-raw"))?;
-    let tee = element("tee")?;
-    let queue = queue()?;
     let rate = input.fixed_rate.then(|| filter(&fps_caps(initial.fps))).transpose()?;
     if let Some(rate) = &rate {
-        chain(
-            pipeline.gst(),
-            &[&input.element, &memory, rate, &tee, &queue, latest.upcast_ref()],
-        )?;
+        chain(pipeline.gst(), &[&native_source, &memory, rate, latest.upcast_ref()])?;
     } else {
-        chain(
-            pipeline.gst(),
-            &[&input.element, &memory, &tee, &queue, latest.upcast_ref()],
-        )?;
+        chain(pipeline.gst(), &[&native_source, &memory, latest.upcast_ref()])?;
     }
-    #[cfg(not(target_os = "macos"))]
-    let valve = crate::video::branch(pipeline.gst(), &tee, true, preview)?;
     let (errors, error) = watch::channel(None);
     let (stop, mut stopping) = oneshot::channel();
     pipeline.play().await?;
+    #[cfg(not(target_os = "macos"))]
+    let preview = crate::video::preview(first.clone(), visible, native_source.clone(), preview);
+    #[cfg(target_os = "macos")]
+    let preview = async move {
+        let mut visible = visible;
+        while visible.changed().await.is_ok() {
+            preview_visible.store(*visible.borrow_and_update(), Ordering::Relaxed);
+        }
+    };
+    let preview = tokio::spawn(preview);
     tokio::spawn(async move {
+        let mut applied = initial;
         loop {
             tokio::select! {
                 _ = &mut stopping => break,
@@ -137,18 +187,26 @@ pub async fn open_source(source: Source, preview: FrameHandler) -> Result<Arc<Ca
                 }
                 Ok(()) = changes.changed() => {
                     let control = *changes.borrow_and_update();
-                    preview_visible.store(control.preview, Ordering::Relaxed);
-                    #[cfg(not(target_os = "macos"))]
-                    valve.set_property("drop", !control.preview);
-                    if let Some(rate) = &rate {
-                        let caps = fps_caps(control.fps);
-                        if rate.property::<gst::Caps>("caps") != caps {
-                            rate.set_property("caps", caps);
+                    if applied.native_memory != control.native_memory {
+                        // Renegotiate on the existing PipeWire node or Direct3D source.
+                        memory.set_property("caps", surface::capture_caps(&input.element, portal, control.native_memory));
+                    }
+                    if applied.fps != control.fps {
+                        if let Some(rate) = &rate {
+                            rate.set_property("caps", fps_caps(control.fps));
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    if applied.fps != control.fps || applied.height != control.height {
+                        if let Err(error) = input.configure_video(control.fps, control.height) {
+                            log::warn!("Could not update ScreenCaptureKit capture geometry: {error:#}");
+                        }
+                    }
+                    applied = control;
                 }
             }
         }
+        preview.abort();
         pipeline.stop().await;
         drop(input);
     });
@@ -167,6 +225,8 @@ pub async fn open_source(source: Source, preview: FrameHandler) -> Result<Arc<Ca
         error,
         source,
         controls,
+        preview: visibility,
+        device_source: native_source,
         _stop: stop,
     }))
 }
@@ -176,4 +236,37 @@ fn fps_caps(fps: u32) -> gst::Caps {
         .any_features()
         .field("framerate", gst::Fraction::new(fps as i32, 1))
         .build()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    /// Local capture and preview support.
+    pub capture: bool,
+    pub system_audio: bool,
+    pub excludes_own_audio: bool,
+    pub encode: Vec<crate::Codec>,
+    pub decode: Vec<crate::Codec>,
+}
+
+/// Reports installed media support without opening a capture or triggering a permission prompt.
+pub fn capabilities() -> Result<Capabilities> {
+    use crate::{pipeline::has, Codec};
+    init()?;
+    let (capture, system_audio) = native::available();
+    let system_audio = system_audio && has("opusenc") && has("rtpopuspay");
+    let rtc = crate::rtc::require_plugins().is_ok();
+    Ok(Capabilities {
+        capture,
+        system_audio,
+        excludes_own_audio: system_audio && !cfg!(target_os = "linux"),
+        encode: Codec::ALL
+            .into_iter()
+            .filter(|codec| rtc && codec.can_encode())
+            .collect(),
+        decode: Codec::ALL
+            .into_iter()
+            .filter(|codec| rtc && codec.can_decode())
+            .collect(),
+    })
 }

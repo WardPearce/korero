@@ -12,12 +12,12 @@ impl KoreroApp {
             .id("screen-sharing-content")
             .child(
                 Card::new()
-                    .child(Heading::new("Video").hint("Applies to screen and camera shares you start from now on."))
+                    .child(Heading::new("Video").hint("Applies to new screen shares."))
                     .child(
                         div()
                             .child(self.pref_select("screen-codec", "Video codec", |p| p.screen_codec, |p, v| p.screen_codec = v, cx))
                             .child(Hint::new(
-                                "H.264 can be encoded by your graphics card, so it keeps up while you play games. Some Linux browsers can’t play it, so choose VP8 if viewers report they can’t watch. Korero uses the other codec when your server can’t send the one you chose.",
+                                "Automatic prefers hardware encoding when your device and server support it. Choose VP8 or H.264 to prefer that codec when it’s available.",
                             )),
                     ),
             )

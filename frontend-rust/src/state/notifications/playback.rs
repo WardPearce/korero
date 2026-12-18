@@ -195,13 +195,17 @@ impl Clip {
     fn mono(samples: Vec<f32>, rate: u32) -> Self {
         Self { channels: NonZeroU16::MIN, rate: NonZeroU32::new(rate).unwrap(), samples }
     }
+
+    fn tone(samples: Vec<f32>) -> Self {
+        Self { channels: NonZeroU16::new(tone::CHANNELS).unwrap(), rate: NonZeroU32::new(tone::SAMPLE_RATE).unwrap(), samples }
+    }
 }
 
 impl Cue {
     fn render(&self) -> Result<Clip> {
         match self {
-            Self::BuiltIn(sound) => Ok(Clip::mono(tone::Cue::parse(tone::builtin(*sound))?.render(), tone::SAMPLE_RATE)),
-            Self::CustomTone(cue) => Ok(Clip::mono(tone::Cue::parse(cue)?.render(), tone::SAMPLE_RATE)),
+            Self::BuiltIn(sound) => Ok(Clip::tone(tone::Cue::parse(tone::builtin(*sound))?.render())),
+            Self::CustomTone(cue) => Ok(Clip::tone(tone::Cue::parse(cue)?.render())),
             Self::Recording(sound) => decode_mp3(sound.recording()),
             Self::File(path) => decode_mp3(read_mp3(path)?),
         }
@@ -244,7 +248,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_sound_has_a_recording_and_a_playable_fun_dsp_cue() {
+    fn every_sound_has_a_recording_and_a_playable_synthesized_cue() {
         for &sound in Sound::ALL {
             for cue in [Cue::Recording(sound), Cue::BuiltIn(sound)] {
                 let clip = cue.render().unwrap_or_else(|error| panic!("{}: {error}", sound.name()));

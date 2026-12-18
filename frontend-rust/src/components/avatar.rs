@@ -1,6 +1,6 @@
 //! Round avatars with initials, the speaking ring and the AFK badge.
 
-use gpui::{div, img, prelude::*, px, App, FontWeight, IntoElement, SharedString, Window};
+use gpui::{div, img, prelude::*, px, relative, App, FontWeight, IntoElement, ObjectFit, SharedString, Window};
 
 use super::icon;
 use crate::theme::{self, *};
@@ -56,22 +56,29 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let size = self.size;
+        let text_size = (size * 0.38).max(8.).round();
+        // A line box exactly the text's height, so flex centring centres the letters themselves
+        // rather than a taller line with the glyphs sitting high in it.
+        let fallback = match initials(&self.name) {
+            text if text.is_empty() => icon("user-round", (size * 0.5).round(), foreground()).into_any_element(),
+            text => div().flex_none().text_size(px(text_size)).line_height(relative(1.)).child(text).into_any_element(),
+        };
         let face = div()
             .flex()
             .items_center()
             .justify_center()
+            .flex_none()
             .size(px(size))
             .rounded_full()
             .overflow_hidden()
             .bg(muted())
             .border_1()
             .border_color(border())
-            .text_size(px((size * 0.38).max(8.)))
             .font_weight(FontWeight::MEDIUM)
             .text_color(foreground())
             .map(|this| match self.image {
-                Some(source) => this.child(img(source).size_full().rounded_full()),
-                None => this.child(initials(&self.name)),
+                Some(source) => this.child(img(source).size_full().rounded_full().object_fit(ObjectFit::Cover)),
+                None => this.child(fallback),
             });
         let ring = if self.speaking && !self.afk { success() } else { gpui::transparent_black() };
         div().relative().flex_none().p(px(1.)).rounded_full().border_2().border_color(ring).child(face).when(self.afk, |this| {

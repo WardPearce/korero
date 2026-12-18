@@ -38,7 +38,7 @@ choice!(Language { System => "System default", English => "English" } default Sy
 choice!(Clock { System => "System default", Twelve => "12-hour (2:30 PM)", TwentyFour => "24-hour (14:30)" } default System);
 choice!(Fullscreen { Screen => "The whole screen", Window => "The app window" } default Screen);
 choice!(Density { Comfortable => "Comfortable", Compact => "Compact" } default Comfortable);
-choice!(Codec { H264 => "H.264 (recommended)", Vp8 => "VP8" } default H264);
+choice!(Codec { Auto => "Automatic", H264 => "H.264", Vp8 => "VP8" } default Auto);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -52,6 +52,26 @@ pub struct Preferences {
     pub screen_capture: ScreenCapture,
     /// The emoji picker's "recently used" row, newest first (`recent-emoji.ts`).
     pub recent_emoji: Vec<String>,
+    /// The dragged widths of the server rail and channel pane, as wanted before fitting them to
+    /// the window (`PaneDivider.svelte`).
+    pub rail_width: f32,
+    pub channel_width: f32,
+}
+
+/// Default, smallest and largest pane widths, as in the web client's `+layout.svelte`.
+pub const RAIL_WIDTH: f32 = 230.;
+pub const RAIL_MIN: f32 = 180.;
+pub const RAIL_MAX: f32 = 340.;
+pub const CHANNEL_WIDTH: f32 = 366.;
+pub const CHANNEL_MIN: f32 = 222.;
+pub const CHANNEL_MAX: f32 = 500.;
+
+/// The rail and channel pane widths that fit a window `viewport` pixels wide, keeping room for
+/// the chat: the rail leaves at least 530 pixels, the channel pane at least 298 beside both.
+pub fn pane_widths(rail: f32, channel: f32, viewport: f32) -> (f32, f32) {
+    let rail = rail.clamp(RAIL_MIN, RAIL_MIN.max(RAIL_MAX.min(viewport - 530.)));
+    let channel = channel.clamp(CHANNEL_MIN, CHANNEL_MIN.max(CHANNEL_MAX.min(viewport - rail - 298.)));
+    (rail.round(), channel.round())
 }
 
 /// How many recently used emoji the picker keeps.
@@ -77,6 +97,8 @@ impl Default for Preferences {
             hide_preview_in_background: true,
             screen_capture: ScreenCapture::default(),
             recent_emoji: Vec::new(),
+            rail_width: RAIL_WIDTH,
+            channel_width: CHANNEL_WIDTH,
         }
     }
 }
@@ -144,10 +166,25 @@ mod tests {
     }
 
     #[test]
+    fn pane_widths_fit_the_window() {
+        assert_eq!(pane_widths(RAIL_WIDTH, CHANNEL_WIDTH, 1440.), (230., 366.));
+        assert_eq!(pane_widths(1000., 1000., 1440.), (340., 500.));
+        assert_eq!(pane_widths(0., 0., 1440.), (180., 222.));
+        // A narrow window shrinks both panes, but never below their minimums.
+        assert_eq!(pane_widths(300., 400., 900.), (300., 302.));
+        assert_eq!(pane_widths(300., 400., 600.), (180., 222.));
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!((prefs.rail_width, prefs.channel_width), (RAIL_WIDTH, CHANNEL_WIDTH));
+    }
+
+    #[test]
     fn choices_round_trip() {
         assert_eq!(Clock::ALL[Clock::TwentyFour.index()], Clock::TwentyFour);
         let prefs: Preferences = serde_json::from_str(r#"{"clock":"twentyFour"}"#).unwrap();
         assert_eq!(prefs.clock, Clock::TwentyFour);
         assert_eq!(prefs.fullscreen, Fullscreen::Screen);
+        assert_eq!(prefs.screen_codec, Codec::Auto);
+        let prefs: Preferences = serde_json::from_str(r#"{"screenCodec":"h264"}"#).unwrap();
+        assert_eq!(prefs.screen_codec, Codec::H264);
     }
 }

@@ -1,5 +1,5 @@
 //! `EmojiPicker.svelte`: a searchable emoji grid by category, with a recently used row. It
-//! inserts into the composer or reacts to a message.
+//! inserts into the composer, reacts to a message, or sets a channel's icon.
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use crate::theme::*;
 use crate::ui;
 
 const ROW: f32 = 36.;
-pub(super) const WIDTH: f32 = 316.;
+pub(in crate::workspace) const WIDTH: f32 = 316.;
 /// Offered for reactions before anything has been used.
 const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "👀", "😮"];
 
@@ -62,12 +62,16 @@ impl KoreroApp {
                 self.close_emoji_picker(cx);
                 self.chat_action("message.react", payload, cx);
             }
+            EmojiTarget::ChannelIcon => {
+                self.close_emoji_picker(cx);
+                self.set_channel_icon(emoji, cx);
+            }
         }
         self.update_prefs(|prefs| prefs.push_recent_emoji(emoji), cx);
     }
 
     /// The picker's content, for a [`Popover`](crate::components::Popover).
-    pub(super) fn emoji_picker_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::workspace) fn emoji_picker_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.field_text(TextField::EmojiSearch);
         let searching = !query.trim().is_empty();
         let rows = Rc::new(picker_rows(&query));

@@ -46,6 +46,45 @@ pub fn voice_index(index: usize) -> usize {
     if index < VOICES.len() { index } else { 0 }
 }
 
+/// The spoken version of chat text skips fenced code and reads the host of a link.
+pub(super) fn message_text(text: &str) -> String {
+    use linkify::{LinkFinder, LinkKind};
+
+    let mut finder = LinkFinder::new();
+    finder.kinds(&[LinkKind::Url]);
+    let mut spoken = String::new();
+    for block in text.split("```").step_by(2) {
+        let mut end = 0;
+        for link in finder.links(block) {
+            let Some((scheme, address)) = link.as_str().split_once("://") else { continue };
+            if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+                continue;
+            }
+            let host = address.split(['/', '?', '#']).next().unwrap_or(address);
+            let host = host.rsplit('@').next().unwrap_or(host);
+            spoken.push_str(&block[end..link.start()]);
+            spoken.push_str(" link to ");
+            spoken.push_str(host.strip_prefix("www.").unwrap_or(host));
+            end = link.end();
+        }
+        spoken.push_str(&block[end..]);
+        spoken.push(' ');
+    }
+    let spoken = spoken.replace(['*', '_', '~', '`', '>', '#', '|'], " ");
+    let mut text = String::new();
+    for word in spoken.split_whitespace() {
+        if text.len() + word.len() > 1200 {
+            text.push('…');
+            break;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(word);
+    }
+    text
+}
+
 pub struct Model(OfflineTts);
 
 impl Model {

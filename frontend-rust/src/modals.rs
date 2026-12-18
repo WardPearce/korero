@@ -93,7 +93,7 @@ impl KoreroApp {
                         .child(Button::new("delete-cancel").label("Cancel").disabled(self.channel_delete.busy())
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
                         .child(Button::new("delete-confirm").destructive().label("Delete channel")
-                            .disabled(self.live.is_some() && (!self.can_delete_channel(id) || self.channel_delete.busy()))
+                            .disabled(!self.can_delete_channel(id) || self.channel_delete.busy())
                             .on_click(cx.listener(|this, _, _, cx| this.delete_channel(cx)))))
                     .into_any_element(),
             ),
@@ -139,11 +139,13 @@ impl KoreroApp {
             Modal::LocalIdentity => self.local_identity_dialog(cx),
             Modal::RevokeSession => self.revoke_session_dialog(cx),
             Modal::MemberVolume => self.member_volume_dialog(cx),
+            Modal::MemberAction => self.member_action_dialog(cx),
+            Modal::Poke => self.poke_dialog(cx),
             Modal::SignOut => self.sign_out_dialog(cx),
             Modal::RemoveServer(index) => self.remove_server_dialog(index, cx),
             Modal::ConnectionInfo(index) => self.connection_info_dialog(index, cx),
             Modal::ChatMedia => self.chat_media_dialog(cx),
-            Modal::DeleteMessage => self.delete_message_dialog(cx),
+            Modal::DeleteMessage | Modal::DeleteDemoMessage { .. } => self.delete_message_dialog(cx),
             Modal::SafetyCode => (
                 Some("shield-check"),
                 "Compare safety codes".into(),
@@ -198,6 +200,8 @@ impl KoreroApp {
             Modal::RevokeSession => !self.live.as_ref().is_some_and(|live| live.account.revoking),
             Modal::CreateChannel => !self.channel_editor.as_ref().is_some_and(|editor| editor.busy()),
             Modal::DeleteChannel(_) => !self.channel_delete.busy(),
+            Modal::MemberAction => self.member_dialog_dismissible(),
+            Modal::Poke => self.poke_dialog_dismissible(),
             Modal::DeleteMessage => !self.chat.room.as_ref().is_some_and(|room| room.acting),
             Modal::SignOut => !self.identity_ui.signing_out,
             _ => true,
@@ -221,18 +225,25 @@ impl KoreroApp {
         let room = self.chat.room.as_ref();
         let id = room.and_then(|room| room.delete.clone());
         let busy = room.is_some_and(|room| room.acting);
+        let demo = matches!(self.modal, Some(Modal::DeleteDemoMessage { .. }));
         let body = column()
             .when_some(room.and_then(|room| room.error.clone()), |body, error| body.child(FormError::new(error)))
             .child(actions()
                 .child(Button::new("cancel-delete-message").label("Cancel").disabled(busy)
                     .on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
-                .child(Button::new("confirm-delete-message").destructive().label("Delete message").disabled(busy || id.is_none())
+                .child(Button::new("confirm-delete-message").destructive().label("Delete message").disabled(busy || (id.is_none() && !demo))
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(id) = &id {
+                        if let Some(Modal::DeleteDemoMessage { index, direct }) = app.modal {
+                            let messages = if direct { &mut app.direct_messages } else { &mut app.messages };
+                            if index < messages.len() {
+                                messages.remove(index);
+                            }
+                            app.close_modal(cx);
+                        } else if let Some(id) = &id {
                             app.chat_action("message.delete", serde_json::json!({ "messageId": id }), cx);
                         }
                     }))));
-        (None, "Delete message?".into(), Some("This removes the message and its attachments from the channel.".into()), body.into_any_element())
+        (None, "Delete message?".into(), Some("This removes the message and its attachments.".into()), body.into_any_element())
     }
 
     /// The Create channel dialog's parent picker: top level, or any channel.

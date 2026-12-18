@@ -1,15 +1,70 @@
 //! `ChannelPane.svelte`, `ChannelMember.svelte` and `VoiceToolbar.svelte`.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString};
+use korero_client::{Channel, Snapshot};
+use serde_json::{json, Value};
 
-use crate::app::{KoreroApp, Modal, RoomView, CHANNEL_WIDTH};
+use crate::app::{KoreroApp, Modal, RoomView};
 use crate::components::{ContextMenu, Menu, MenuItem};
-use crate::data::Member;
+use crate::data::{Member, CONTACTS};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
 
+use super::{members::roles_menu, settings_support::SettingsScope};
+
 /// Width of the expander column (`--channel-label-inset`).
 const LABEL_INSET: f32 = 26.;
+
+#[derive(Clone, Copy)]
+enum Placement {
+    Before,
+    After,
+    Inside,
+}
+
+impl Placement {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+            Self::Inside => "inside",
+        }
+    }
+
+    fn parent(self, target: &Channel) -> Option<&str> {
+        match self {
+            Self::Inside => Some(&target.id),
+            _ => target.parent_id.as_deref(),
+        }
+    }
+
+    fn allowed(self, snapshot: &Snapshot, source: &Channel, target: &Channel) -> bool {
+        if source.id == target.id || source.can_edit != Some(true) || target.can_edit != Some(true) {
+            return false;
+        }
+        let parent = self.parent(target);
+        if source.parent_id.as_deref() == parent {
+            return true;
+        }
+        if source.can_reparent != Some(true) {
+            return false;
+        }
+        let Some(parent) = parent else { return true };
+        let Some(parent) = snapshot.channel(parent) else { return false };
+        if parent.temporary || parent.can_edit != Some(true) {
+            return false;
+        }
+        let mut ancestor = Some(parent);
+        for _ in 0..snapshot.channels.len() {
+            let Some(channel) = ancestor else { return true };
+            if channel.id == source.id {
+                return false;
+            }
+            ancestor = channel.parent_id.as_deref().and_then(|id| snapshot.channel(id));
+        }
+        ancestor.is_none()
+    }
+}
 
 impl KoreroApp {
     pub fn render_channel_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -136,8 +191,7 @@ impl KoreroApp {
             .when(connected && self.can_create_channel(), |footer| footer.child(
                 ui::button_with("new-channel", Variant::Outline, Some("plus"), "Channel")
                     .on_click(cx.listener(|this, _, _, cx| this.open_create_channel(cx))),
-            ))
-            .when(connected, |footer| footer.child(ui::button_with("activities", Variant::Outline, Some("gamepad-2"), "Activities")));
+            ));
         #[cfg(feature = "screen-share")]
         let footer = footer.when(connected, |footer| footer.child(self.screen_share_button(cx)));
 
@@ -145,7 +199,7 @@ impl KoreroApp {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(CHANNEL_WIDTH))
+            .w(px(self.channel_width()))
             .h_full()
             .bg(muted())
             .child(top)
@@ -153,6 +207,10 @@ impl KoreroApp {
             .child(self.voice_toolbar(cx))
             .when_some(self.live.as_ref().and_then(|live| live.notice.clone()).or_else(|| self.voice_error()), |this, notice| {
                 this.child(div().px(px(12.)).pt(px(8.)).child(ui::form_error(notice)))
+            })
+            .when_some(self.channel_order.feedback(), |this, feedback| this.child(div().px(px(12.)).pt(px(8.)).child(feedback)))
+            .when_some(self.members.action.feedback().filter(|_| self.modal != Some(Modal::MemberAction)), |this, feedback| {
+                this.child(div().px(px(12.)).pt(px(8.)).child(feedback))
             })
             .child(search)
             .child(list)
@@ -165,6 +223,7 @@ impl KoreroApp {
         let expandable = !children.is_empty() || !channel.members.is_empty();
         let collapsed = self.collapsed.contains(&id);
         let selected = self.selected_channel == id && matches!(self.room_view, RoomView::Chat);
+        let background = self.remote_channel(id).and_then(|channel| channel.background_image_url.clone());
 
         let mut row = div()
             .id(("channel-row", id))
@@ -180,12 +239,22 @@ impl KoreroApp {
             .font_weight(if selected { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
             .cursor_pointer()
             .hover(|s| s.bg(control_hover()).border_color(theme::mix(border(), 0.45, primary())))
+            .when_some(background, |row, url| {
+                // Like the web client: the image under a dark scrim, with white text on top.
+                row.overflow_hidden().text_color(gpui::white())
+                    .child(super::artwork::artwork(url).absolute().inset_0().size_full().rounded(radius_md()))
+                    .child(div().absolute().inset_0().rounded(radius_md()).bg(gpui::black().opacity(0.72)))
+            })
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.selected_channel = id;
                 this.show_room(RoomView::Chat, cx);
-                // Double-click joins voice, like the Svelte tree.
-                if event.click_count() >= 2 && this.voice_channel != Some(id) {
-                    this.join_voice(id, None, cx);
+                // Double-click joins voice, or leaves it if already in this channel.
+                if event.click_count() >= 2 {
+                    if this.voice_channel == Some(id) {
+                        this.leave_voice(cx);
+                    } else {
+                        this.join_voice(id, None, cx);
+                    }
                 }
                 cx.notify();
             }));
@@ -224,6 +293,9 @@ impl KoreroApp {
             });
 
         let hidden_members: Vec<&Member> = if collapsed { self.members_beneath(id) } else { Vec::new() };
+        let hidden_avatars: Vec<_> = hidden_members.iter().take(6)
+            .map(|m| self.account_avatar(&m.name, m.account_id.as_deref(), 22., cx).speaking(m.speaking).afk(m.afk.is_some()))
+            .collect();
 
         let target = div()
             .flex()
@@ -244,21 +316,17 @@ impl KoreroApp {
                         .w_full()
                         .items_center()
                         .gap(px(4.))
-                        .children(hidden_members.iter().take(6).map(|m| ui::avatar(&m.name, 22., m.speaking, m.afk.is_some()))),
+                        .children(hidden_avatars),
                 )
             });
 
         row = row.child(expander).child(target);
 
-        let mut menu = Menu::new();
-        if self.can_edit_channel(id) {
-            menu = menu.item(MenuItem::new("Edit channel", cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))).icon("pencil"));
-        }
-        if self.can_delete_channel(id) {
-            menu = menu.item(MenuItem::new("Delete channel", cx.listener(move |this, _, _, cx| this.open_delete_channel(id, cx))).icon("trash-2").destructive());
-        }
-        let menu_id = channel.remote_id.as_ref().map_or_else(|| format!("channel-actions-{id}"), |id| format!("channel-actions-{id}"));
-        let mut item = div().flex().flex_col().pt(px(10.)).child(ContextMenu::new(menu_id).child(row).menu(menu));
+        let menu_id = match (self.focused_live(), &channel.remote_id) {
+            (Some(server), Some(id)) => format!("channel-actions-{}-{id}", server.saved.origin),
+            _ => format!("channel-actions-{id}"),
+        };
+        let mut item = div().flex().flex_col().pt(px(10.)).child(ContextMenu::new(menu_id).child(row).menu(self.channel_menu(id, cx)));
 
         if !collapsed && !channel.members.is_empty() {
             item = item.child(
@@ -287,6 +355,62 @@ impl KoreroApp {
         item.into_any_element()
     }
 
+    fn channel_menu(&self, id: usize, cx: &mut Context<Self>) -> Menu {
+        let mut menu = Menu::new()
+            .when(self.can_edit_channel(id), |menu| menu.item(
+                MenuItem::new("Edit channel", cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))).icon("pencil"),
+            ))
+            .when(self.can_delete_channel(id), |menu| menu.item(
+                MenuItem::new("Delete channel", cx.listener(move |this, _, _, cx| this.open_delete_channel(id, cx))).icon("trash-2").destructive(),
+            ));
+        let (Some(snapshot), Some(source)) = (self.focused_snapshot(), self.remote_channel(id)) else { return menu };
+        if source.can_edit != Some(true) {
+            return menu;
+        }
+        let parent = self.channel(id).parent;
+        let previous = self.channels[..id].iter().rfind(|channel| channel.parent == parent);
+        let next = self.channels[id + 1..].iter().find(|channel| channel.parent == parent);
+        let parent = parent.and_then(|parent| self.remote_channel(parent));
+        let previous = previous.and_then(|channel| self.remote_channel(channel.id));
+        let next = next.and_then(|channel| self.remote_channel(channel.id));
+        let placements = [
+            ("Move up", "arrow-up", previous, Placement::Before),
+            ("Move down", "arrow-down", next, Placement::After),
+            ("Move into channel above", "arrow-down-left", previous, Placement::Inside),
+            ("Move out of parent channel", "arrow-right", parent, Placement::After),
+        ];
+        menu = menu.separator();
+        for (label, icon, target, placement) in placements {
+            let Some(target) = target.filter(|target| placement.allowed(snapshot, source, target)) else { continue };
+            let (source, target) = (source.id.clone(), target.id.clone());
+            menu = menu.item(MenuItem::new(label, cx.listener(move |this, _, _, cx| {
+                this.place_channel(&source, &target, placement, cx);
+            })).icon(icon).disabled(self.channel_order.busy()));
+        }
+        menu
+    }
+
+    fn place_channel(&mut self, source: &str, target: &str, placement: Placement, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.focused_snapshot() else { return };
+        let (Some(source), Some(target)) = (snapshot.channel(source), snapshot.channel(target)) else { return };
+        if !placement.allowed(snapshot, source, target) {
+            return;
+        }
+        let parent = placement.parent(target).map(str::to_owned);
+        let mut payload = json!({ "channelId": source.id, "targetId": target.id, "placement": placement.name() });
+        // The API uses an omitted parent to require the channels to still be siblings.
+        if parent != source.parent_id {
+            payload["parentId"] = json!(parent);
+        }
+        self.run_settings(SettingsScope::ChannelOrder, move |session, _| async move {
+            session.patch_json::<Value>("/api/v1/channels/order", &payload).await
+        }, move |app, _, _| {
+            if let Some(index) = parent.and_then(|id| app.channels.iter().position(|c| c.remote_id.as_deref() == Some(id.as_str()))) {
+                app.collapsed.remove(&index);
+            }
+        }, cx);
+    }
+
     fn members_beneath(&self, id: usize) -> Vec<&Member> {
         let mut found: Vec<&Member> = self.channel(id).members.iter().collect();
         for child in self.channels.iter().filter(|c| c.parent == Some(id)) {
@@ -296,7 +420,6 @@ impl KoreroApp {
     }
 
     fn member_row(&self, channel: usize, index: usize, member: &Member, cx: &mut Context<Self>) -> impl IntoElement {
-        let own_account = self.focused_snapshot().map(|s| s.account.id.clone());
         let mut states: Vec<AnyElement> = Vec::new();
         if member.talk_request {
             states.push(ui::icon("hand", 16., accent()).into_any_element());
@@ -337,8 +460,19 @@ impl KoreroApp {
                 )
             });
 
-        div()
-            .id(("member", channel * 100 + index))
+        let menu = if let Some(account) = &member.account_id {
+            self.person_menu(account, &member.name, member.connection_id.as_deref(), cx)
+        } else {
+            roles_menu([member.role.as_deref().unwrap_or("Member")])
+                .when_some(CONTACTS.iter().position(|contact| contact.name == member.name.as_ref()), |menu, index| {
+                    menu.item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| app.show_room(RoomView::Contact(index), cx)))
+                        .icon("message-circle"))
+                })
+        };
+        let menu_id = member.connection_id.as_ref().map_or_else(|| format!("member-menu-{channel}-{index}"), |id| format!("member-menu-{id}"));
+        ContextMenu::new(menu_id)
+            .open_on_click(true)
+            .menu(menu)
             .flex()
             .items_center()
             .gap(px(8.))
@@ -349,23 +483,7 @@ impl KoreroApp {
             .font_weight(FontWeight::NORMAL)
             .cursor_pointer()
             .hover(|s| s.bg(control_hover()))
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() >= 2 {
-                    this.show_room(RoomView::Contact(0), cx);
-                }
-            }))
-            // Right-click sets their volume (`MemberMenu`), except for yourself.
-            .when_some(member.account_id.clone().filter(|account| Some(account.as_str()) != own_account.as_deref()), |this, account| {
-                let name = member.name.to_string();
-                this.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_member_volume(account.clone(), name.clone(), cx);
-                    }),
-                )
-            })
-            .child(ui::avatar(&member.name, 32., member.speaking, member.afk.is_some()))
+            .child(self.account_avatar(&member.name, member.account_id.as_deref(), 32., cx).speaking(member.speaking).afk(member.afk.is_some()))
             .child(details)
             .when(!states.is_empty(), |this| this.child(div().flex().flex_none().gap(px(4.)).children(states)))
     }

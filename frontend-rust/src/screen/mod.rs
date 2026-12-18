@@ -4,7 +4,7 @@
 mod video;
 mod view;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 use gpui::{Context, Entity, Task, Window};
 use korero_client::{Event, Origin, Phase, ScreenShare, Snapshot};
@@ -34,6 +34,7 @@ struct Scope {
 
 struct Preview {
     source: String,
+    kind: SourceKind,
     capture: Arc<Capture>,
     video: Entity<Video>,
 }
@@ -57,8 +58,9 @@ impl Drop for Draft {
 
 struct Publishing {
     preview: Preview,
-    _publication: Publication,
+    publication: Publication,
     status: ShareStatus,
+    audio: Option<StreamAudio>,
     seen: bool,
     _updates: Task<()>,
 }
@@ -66,7 +68,19 @@ struct Publishing {
 struct Watching {
     view: Entity<Video>,
     frames: FrameHandler,
+    audio: StreamAudio,
+}
+
+#[derive(Clone, Copy)]
+struct StreamAudio {
+    volume: u32,
     muted: bool,
+}
+
+impl StreamAudio {
+    fn level(self) -> u32 {
+        if self.muted { 0 } else { self.volume }
+    }
 }
 
 struct Receiver {
@@ -74,7 +88,7 @@ struct Receiver {
     _updates: Task<()>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Tile {
     Own(usize),
     Remote(String),
@@ -97,6 +111,8 @@ pub(crate) struct ScreenUi {
     issue: Option<String>,
     stream_errors: std::collections::HashMap<String, String>,
     fullscreen: Option<Fullscreen>,
+    spotlight: Option<Tile>,
+    hidden: BTreeSet<Tile>,
     preview_hidden: bool,
 }
 
@@ -187,6 +203,10 @@ impl KoreroApp {
         self.screen
             .watching
             .retain(|producer, _| can_receive && shares.iter().any(|share| &share.producer_id == producer));
+        self.screen.hidden.retain(|tile| match tile {
+            Tile::Own(id) => self.screen.publishing.contains_key(id),
+            Tile::Remote(id) => shares.iter().any(|share| share.producer_id == *id),
+        });
         self.refresh_screen_receiver(&shares, cx);
     }
 
@@ -235,6 +255,8 @@ impl KoreroApp {
         self.screen.watching.clear();
         self.screen.receiver = None;
         self.screen.stream_errors.clear();
+        self.screen.hidden.clear();
+        self.screen.spotlight = None;
         self.screen.issue = None;
         if self.modal == Some(Modal::ScreenShare) {
             self.modal = None;
@@ -328,6 +350,7 @@ impl KoreroApp {
         draft.error = None;
         let (video, frames) = Video::new(window, cx);
         let label = source.label.clone();
+        let kind = source.kind;
         let opening = runtime().spawn(korero_screen::open_source(source, frames));
         draft.opening = Some(opening.abort_handle());
         cx.spawn(async move |this, cx| {
@@ -343,6 +366,7 @@ impl KoreroApp {
                         let source = Arc::downgrade(&capture);
                         draft.preview = Some(Preview {
                             source: label,
+                            kind,
                             capture,
                             video,
                         });
@@ -408,8 +432,9 @@ impl KoreroApp {
             fps: settings.fps,
             bitrate: bitrate * 1000,
             codec: match self.prefs.screen_codec {
-                prefs::Codec::H264 => korero_screen::Codec::H264,
-                prefs::Codec::Vp8 => korero_screen::Codec::Vp8,
+                prefs::Codec::Auto => None,
+                prefs::Codec::H264 => Some(korero_screen::Codec::H264),
+                prefs::Codec::Vp8 => Some(korero_screen::Codec::Vp8),
             },
             audio: settings.system_audio.then_some(korero_screen::AudioOptions {
                 bitrate: settings.audio_kbps * 1000,
@@ -429,6 +454,7 @@ impl KoreroApp {
             }
         };
         let preview = draft.preview.take().unwrap();
+        preview.capture.show_preview(!self.screen.preview_hidden);
         let id = draft.id;
         let mut statuses = publication.status.clone();
         let task = cx.spawn(async move |this, cx| loop {
@@ -457,8 +483,9 @@ impl KoreroApp {
             id,
             Publishing {
                 preview,
-                _publication: publication,
+                publication,
                 status: ShareStatus::Connecting,
+                audio: settings.system_audio.then_some(StreamAudio { volume: settings.audio_volume, muted: false }),
                 seen: false,
                 _updates: task,
             },
@@ -470,34 +497,76 @@ impl KoreroApp {
     fn toggle_screen_watch(&mut self, share: ScreenShare, window: &Window, cx: &mut Context<Self>) {
         self.screen.issue = None;
         self.screen.stream_errors.remove(&share.producer_id);
+        let tile = Tile::Remote(share.producer_id.clone());
         if self.screen.watching.remove(&share.producer_id).is_none() {
+            if !self.screen_snapshot().and_then(Snapshot::me).is_some_and(|member| member.can_receive()) {
+                return;
+            }
             let (view, frames) = Video::new(window, cx);
             self.screen.watching.insert(
                 share.producer_id,
                 Watching {
                     view,
                     frames,
-                    muted: false,
+                    audio: StreamAudio { volume: 100, muted: false },
                 },
             );
+        } else {
+            self.clear_screen_tile_focus(&tile, window, cx);
         }
-        let shares = self
-            .screen_snapshot()
-            .and_then(|snapshot| snapshot.screens.clone())
-            .unwrap_or_default();
-        self.refresh_screen_receiver(&shares, cx);
+        self.refresh_current_screen_receiver(cx);
         cx.notify();
     }
 
-    fn toggle_screen_audio(&mut self, producer: &str, cx: &mut Context<Self>) {
-        if let Some(watch) = self.screen.watching.get_mut(producer) {
-            watch.muted = !watch.muted;
-        }
+    fn refresh_current_screen_receiver(&mut self, cx: &mut Context<Self>) {
         let shares = self
             .screen_snapshot()
             .and_then(|snapshot| snapshot.screens.clone())
             .unwrap_or_default();
         self.refresh_screen_receiver(&shares, cx);
+    }
+
+    fn screen_tile_audio(&self, tile: &Tile) -> Option<StreamAudio> {
+        match tile {
+            Tile::Own(id) => self.screen.publishing.get(id)?.audio,
+            Tile::Remote(id) => {
+                let shares = self.screen_snapshot()?.screens.as_ref()?;
+                shares.iter().any(|share| share.producer_id == *id && share.audio_producer_id.is_some())
+                    .then(|| self.screen.watching.get(id).map(|watch| watch.audio)).flatten()
+            }
+        }
+    }
+
+    fn edit_screen_audio(&mut self, tile: &Tile, edit: impl FnOnce(&mut StreamAudio), cx: &mut Context<Self>) {
+        match tile {
+            Tile::Own(id) => {
+                let Some(share) = self.screen.publishing.get_mut(id) else { return };
+                let Some(audio) = &mut share.audio else { return };
+                edit(audio);
+                share.publication.set_volume(audio.level());
+            }
+            Tile::Remote(id) => {
+                let Some(watch) = self.screen.watching.get_mut(id) else { return };
+                edit(&mut watch.audio);
+                self.refresh_current_screen_receiver(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_screen_tile_focus(&mut self, tile: &Tile, window: &Window, cx: &mut Context<Self>) {
+        if self.screen.spotlight.as_ref() == Some(tile) {
+            self.screen.spotlight = None;
+        }
+        if self.screen.fullscreen.as_ref().is_some_and(|entry| &entry.tile == tile) {
+            self.exit_screen_fullscreen(window, cx);
+        }
+    }
+
+    fn stop_screen_publication(&mut self, id: usize, window: &Window, cx: &mut Context<Self>) {
+        self.screen.publishing.remove(&id);
+        self.screen.hidden.remove(&Tile::Own(id));
+        self.clear_screen_tile_focus(&Tile::Own(id), window, cx);
         cx.notify();
     }
 
@@ -510,7 +579,7 @@ impl KoreroApp {
                     producer_id: share.producer_id.clone(),
                     audio_producer_id: share.audio_producer_id.clone(),
                     frames: watch.frames.clone(),
-                    volume: if watch.muted { 0 } else { 100 },
+                    volume: watch.audio.level(),
                 })
             })
             .collect();

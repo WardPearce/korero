@@ -10,8 +10,8 @@ use std::{sync::Arc, time::Duration};
 use common::{start_session, Backend};
 use korero_client::Identity;
 use korero_screen::{
-    list_sources, open_source, publish, watch, AudioOptions, Codec, Frame, Options, Room, ShareStatus, SourceKind,
-    WatchSource,
+    list_sources, open_source, publish, watch, AudioOptions, CaptureMemory, Codec, Frame, Options, Room, ShareStatus,
+    SourceKind, WatchSource,
 };
 use tokio::{sync::watch as mailbox, time::timeout};
 use x11rb::{
@@ -50,9 +50,34 @@ async fn shares_and_watches_two_screens() {
         })
         .await;
     let sources = list_sources().await.unwrap();
-    let display = sources.iter().find(|source| source.kind == SourceKind::Display).unwrap().clone();
-    let window = sources.into_iter().find(|source| source.label == "Korero capture test window").unwrap();
-    let display = open_source(display, Arc::new(|_| {})).await.unwrap();
+    let display = sources
+        .iter()
+        .find(|source| source.kind == SourceKind::Display)
+        .unwrap()
+        .clone();
+    let window = sources
+        .into_iter()
+        .find(|source| source.label == "Korero capture test window")
+        .unwrap();
+    let (preview, mut preview_frames) = mailbox::channel(None);
+    let display = open_source(
+        display,
+        Arc::new(move |frame| {
+            let Frame::Bgra { width, height, .. } = frame;
+            preview.send_replace(Some((width, height)));
+        }),
+    )
+    .await
+    .unwrap();
+    {
+        let frame = timeout(Duration::from_secs(5), preview_frames.wait_for(Option::is_some))
+            .await
+            .expect("no local preview")
+            .unwrap();
+        let (width, height) = frame.unwrap();
+        assert!(width <= 960 && height <= 540);
+    }
+    display.show_preview(false);
     let window = open_source(window, Arc::new(|_| {})).await.unwrap();
     let send = Room::new(publisher.clone(), publishing_view.generation, channel.clone());
     let receive = Room::new(viewer.clone(), viewing_view.generation, channel);
@@ -65,11 +90,11 @@ async fn shares_and_watches_two_screens() {
         });
     let mut vp8 = publish(
         send.clone(),
-        display,
+        display.clone(),
         Options {
             height: Some(480),
             fps: 60,
-            codec: Codec::Vp8,
+            codec: Some(Codec::Vp8),
             ..Options::default()
         },
     )
@@ -79,7 +104,7 @@ async fn shares_and_watches_two_screens() {
         window,
         Options {
             height: Some(360),
-            codec: Codec::H264,
+            codec: Some(Codec::H264),
             audio,
             ..Options::default()
         },
@@ -118,6 +143,29 @@ async fn shares_and_watches_two_screens() {
     }
     let mut receiver = watch(receive, vec![first_watch.clone()]);
     wait_for_frame(&mut first_frames, &mut receiver.status, 480).await;
+    preview_frames.borrow_and_update();
+    assert!(
+        timeout(Duration::from_millis(250), preview_frames.changed())
+            .await
+            .is_err(),
+        "a hidden preview still produced frames"
+    );
+    display.show_preview(true);
+    timeout(Duration::from_secs(5), preview_frames.changed())
+        .await
+        .expect("local preview did not resume")
+        .unwrap();
+    {
+        let stats = timeout(Duration::from_secs(8), vp8.stats.wait_for(|stats| stats.bytes_sent > 0))
+            .await
+            .expect("no WebRTC send statistics")
+            .unwrap();
+        assert_eq!(stats.capture_memory, Some(CaptureMemory::System));
+        assert!(!stats.encoder.is_empty());
+    }
+    if audio.is_some() {
+        h264.set_volume(50);
+    }
     // Exercise renegotiation on an already-connected, bundled receive transport.
     receiver.set_sources(vec![first_watch.clone(), second_watch.clone()]);
     wait_for_frame(&mut second_frames, &mut receiver.status, 360).await;
@@ -176,13 +224,34 @@ fn capture_window() -> x11rb::rust_connection::RustConnection {
     let (connection, screen) = x11rb::connect(None).unwrap();
     let root = &connection.setup().roots[screen];
     let id = connection.generate_id().unwrap();
-    connection.create_window(
-        x11rb::COPY_DEPTH_FROM_PARENT, id, root.root, 20, 20, 640, 480, 0,
-        WindowClass::INPUT_OUTPUT, root.root_visual, &CreateWindowAux::new().background_pixel(root.white_pixel),
-    ).unwrap().check().unwrap();
-    connection.change_property8(
-        PropMode::REPLACE, id, AtomEnum::WM_NAME, AtomEnum::STRING, b"Korero capture test window",
-    ).unwrap().check().unwrap();
+    connection
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            id,
+            root.root,
+            20,
+            20,
+            640,
+            480,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            root.root_visual,
+            &CreateWindowAux::new().background_pixel(root.white_pixel),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    connection
+        .change_property8(
+            PropMode::REPLACE,
+            id,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            b"Korero capture test window",
+        )
+        .unwrap()
+        .check()
+        .unwrap();
     connection.map_window(id).unwrap().check().unwrap();
     connection
 }

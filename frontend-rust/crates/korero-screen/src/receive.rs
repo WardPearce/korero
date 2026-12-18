@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::{
-    codec::{can_decode, RtpCodecName},
+    codec::{av1_depayloader, can_decode, RtpCodecName},
     pipeline::{chain, element, failure, init, Pipeline},
     rtc::{self, Peer},
     sdp::{self, Media},
@@ -433,10 +433,9 @@ impl Links {
         if self.idle.contains(pad) {
             return;
         }
-        pad.add_probe(
-            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
-            |_, _| gst::PadProbeReturn::Drop,
-        );
+        pad.add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST, |_, _| {
+            gst::PadProbeReturn::Drop
+        });
         self.idle.push(pad.clone());
     }
 }
@@ -474,19 +473,32 @@ impl Branch {
                 )?;
                 volume = Some(gain_element);
             }
-            RtpCodecName::Vp8 => {
-                let decoder = element("vp8dec")?;
-                chain(&bin, &[&queue, &element("rtpvp8depay")?, &decoder])?;
-                video::branch(&bin, &decoder, false, frames)?;
+            RtpCodecName::Vp8 | RtpCodecName::Vp9 => {
+                let (depay, decoder) = if matches!(codec, RtpCodecName::Vp8) {
+                    ("rtpvp8depay", "vp8dec")
+                } else {
+                    ("rtpvp9depay", "vp9dec")
+                };
+                let decoder = element(decoder)?;
+                chain(&bin, &[&queue, &element(depay)?, &decoder])?;
+                video::branch(&bin, &decoder, frames)?;
             }
-            RtpCodecName::H264 => {
-                let depay = gst::ElementFactory::make("rtph264depay")
-                    .property("wait-for-keyframe", true)
-                    .property("request-keyframe", true)
-                    .build()?;
+            RtpCodecName::H264 | RtpCodecName::Av1 => {
+                let (depay, parser) = if matches!(codec, RtpCodecName::H264) {
+                    let depay = gst::ElementFactory::make("rtph264depay")
+                        .property("wait-for-keyframe", true)
+                        .property("request-keyframe", true)
+                        .build()?;
+                    (depay, "h264parse")
+                } else {
+                    (
+                        element(av1_depayloader().context("Missing AV1 depayloader")?)?,
+                        "av1parse",
+                    )
+                };
                 let decode = element("decodebin")?;
                 let raw = element("identity")?;
-                chain(&bin, &[&queue, &depay, &element("h264parse")?, &decode])?;
+                chain(&bin, &[&queue, &depay, &element(parser)?, &decode])?;
                 bin.add(&raw)?;
                 let sink = raw.static_pad("sink").context("Missing video decoder output")?;
                 decode.connect_pad_added(move |decoder, pad| {
@@ -494,7 +506,7 @@ impl Branch {
                         gst::element_error!(decoder, gst::StreamError::Decode, ("Linking screen decoder: {error}"));
                     }
                 });
-                video::branch(&bin, &raw, false, frames)?;
+                video::branch(&bin, &raw, frames)?;
             }
         }
         let sink = gst::GhostPad::with_target(&queue.static_pad("sink").context("Missing RTP input")?)?;

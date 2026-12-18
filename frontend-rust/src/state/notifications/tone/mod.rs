@@ -1,20 +1,19 @@
+//! Renders notification cues the way `frontend/src/lib/ui-sounds.ts` plays them with Tone.js.
+
+mod effects;
+mod voices;
+
 use anyhow::{bail, ensure, Context, Result};
-use fundsp::prelude32::{bandpass_q, envelope, pink, sine_hz, triangle_hz, AudioUnit};
 use serde::Deserialize;
 
 use super::preferences::Sound;
+use effects::{Biquad, Compressor};
+use voices::Instrument;
 
 pub const SAMPLE_RATE: u32 = 48_000;
+/// Rendered cues are interleaved stereo, because the reverb is.
+pub const CHANNELS: u16 = 2;
 pub const MAX_CUE_LENGTH: usize = 8_000;
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Instrument {
-    Bell,
-    Pluck,
-    Pad,
-    Knock,
-}
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -90,41 +89,48 @@ impl Cue {
         Ok(cue)
     }
 
+    /// Renders interleaved stereo through the web client's chain: instruments -> lowpass -> reverb -> limiter -> gain ->
+    /// safety limiter. Knock skips the lowpass and reverb. The master volume is applied later by the player.
     pub fn render(&self) -> Vec<f32> {
-        let end = self.notes.iter().map(|Note(_, _, at, length, _)| at + length + 0.08).fold(0.25_f32, f32::max);
-        let mut samples = vec![0.; frames(end)];
+        let swish_end = if self.swish.is_some() { voices::swish_duration() } else { 0. };
+        let end = self.notes.iter().map(|Note(instrument, _, at, length, _)| at + instrument.duration(*length)).fold(swish_end, f32::max);
+        let mut filtered = vec![0.; frames(end)];
+        let mut direct = vec![0.; frames(end)];
         for Note(instrument, pitch, at, length, velocity) in &self.notes {
             let Some(hz) = pitch.frequency() else { continue };
-            let hz = hz.min(20_000.);
-            let (mut oscillator, attack, decay, release): (Box<dyn AudioUnit>, _, _, _) = match instrument {
-                Instrument::Bell => (Box::new(sine_hz(hz) * 0.8 + sine_hz((hz * 2.75).min(20_000.)) * 0.2), 0.006, 3., 0.08),
-                Instrument::Pluck => (Box::new(triangle_hz(hz)), 0.004, 6., 0.035),
-                Instrument::Pad => (Box::new((sine_hz(hz * 0.997) + sine_hz(hz * 1.003)) * 0.5), 0.04, 1., 0.08),
-                Instrument::Knock => (Box::new(sine_hz(hz) * 0.8 + triangle_hz((hz * 1.6).min(20_000.)) * 0.2), 0.003, 12., 0.04),
-            };
-            oscillator.set_sample_rate(f64::from(SAMPLE_RATE));
-            for (index, sample) in samples.iter_mut().skip(frames(*at)).take(frames(length + release)).enumerate() {
-                let time = index as f32 / SAMPLE_RATE as f32;
-                let rise = (time / attack).min(1.);
-                let fall = ((length + release - time) / release).clamp(0., 1.);
-                *sample += oscillator.get_mono() * velocity * rise * fall * (-time * decay).exp() * 0.26;
-            }
+            let bus = if instrument.filtered() { &mut filtered } else { &mut direct };
+            let start = frames(*at);
+            let stop = (start + frames(instrument.duration(*length))).min(bus.len());
+            instrument.play(hz, *length, *velocity, &mut bus[start..stop]);
         }
         if let Some(swish) = self.swish {
             let (from, to) = match swish { Swish::Up => (500., 3_200.), Swish::Down => (3_200., 500.) };
-            let mut sweep = (pink() | envelope(move |t| from + (to - from) * (t / 0.22).min(1.))) >> bandpass_q(1.4);
-            sweep.set_sample_rate(f64::from(SAMPLE_RATE));
-            for (index, sample) in samples.iter_mut().take(frames(0.22)).enumerate() {
-                let progress = index as f32 / frames(0.22) as f32;
-                *sample += sweep.get_mono() * (std::f32::consts::PI * progress).sin() * 0.09;
-            }
+            voices::swish(from, to, &mut filtered);
         }
-        // Leave headroom for the 200% volume setting even when a custom cue stacks many notes.
-        let peak = samples.iter().fold(0.45_f32, |peak, sample| peak.max(sample.abs()));
-        if peak > 0.45 {
-            for sample in &mut samples {
-                *sample *= 0.45 / peak;
-            }
+
+        let mut lowpass = Biquad::default();
+        lowpass.set_lowpass(5_200., 1.);
+        let filtered: Vec<f32> = filtered.into_iter().map(|sample| lowpass.process(sample)).collect();
+        let [left, right] = effects::reverb(&filtered);
+        // Leave room for both compressors' 6 ms pre-delay.
+        let length = left.len() + frames(0.012);
+        let mut samples = vec![0.; length * 2];
+        for (index, frame) in samples.chunks_exact_mut(2).enumerate() {
+            let direct = direct.get(index).copied().unwrap_or(0.);
+            frame[0] = left.get(index).copied().unwrap_or(0.) + direct;
+            frame[1] = right.get(index).copied().unwrap_or(0.) + direct;
+        }
+        Compressor::new(-8.).process(&mut samples);
+        for sample in &mut samples {
+            *sample *= 0.55;
+        }
+        Compressor::new(-1.).process(&mut samples);
+
+        // Trim the silent tail and keep a 48-note custom cue from clipping.
+        let audible = samples.iter().rposition(|sample| sample.abs() > 1e-4).map_or(0, |index| index / 2 + 1);
+        samples.truncate(audible * 2);
+        for sample in &mut samples {
+            *sample = sample.clamp(-1., 1.);
         }
         samples
     }
@@ -159,5 +165,32 @@ pub fn builtin(sound: Sound) -> &'static str {
         Sound::CameraStart => r#"{"notes": [["bell", "D5", 0, 0.2, 0.4], ["bell", "A5", 0.08, 0.35, 0.45]]}"#,
         Sound::CameraStop => r#"{"notes": [["bell", "A5", 0, 0.2, 0.4], ["bell", "D5", 0.08, 0.35, 0.4]]}"#,
         Sound::TalkRequest => r#"{"notes": [["pluck", "E5", 0, 0.08, 0.5], ["bell", "B5", 0.08, 0.2, 0.4], ["bell", "E6", 0.18, 0.3, 0.35]]}"#,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes every built-in cue as a float WAV, to compare against the web client's Tone.js renders:
+    /// `KORERO_TONE_DUMP=/tmp/rust cargo test tone::tests::dump -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump() {
+        let directory = std::path::PathBuf::from(std::env::var("KORERO_TONE_DUMP").expect("set KORERO_TONE_DUMP"));
+        std::fs::create_dir_all(&directory).unwrap();
+        for &sound in Sound::ALL {
+            let samples = Cue::parse(builtin(sound)).unwrap().render();
+            let mut wav = Vec::with_capacity(44 + samples.len() * 4);
+            let data = (samples.len() * 4) as u32;
+            for chunk in [&b"RIFF"[..], &(36 + data).to_le_bytes(), b"WAVEfmt ", &16_u32.to_le_bytes(), &3_u16.to_le_bytes(),
+                &CHANNELS.to_le_bytes(), &SAMPLE_RATE.to_le_bytes(), &(SAMPLE_RATE * 8).to_le_bytes(), &8_u16.to_le_bytes(),
+                &32_u16.to_le_bytes(), b"data", &data.to_le_bytes()]
+            {
+                wav.extend_from_slice(chunk);
+            }
+            wav.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+            std::fs::write(directory.join(format!("{}.wav", sound.name())), wav).unwrap();
+        }
     }
 }

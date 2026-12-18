@@ -1,0 +1,76 @@
+name: Windows voice preview
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-voice-preview.yml
+      - frontend-rust/**
+      - frontend/src/lib/speech/clips/**
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-voice-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: frontend-rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare the Windows toolchain
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          clang-cl --version
+
+      - name: Check the app without voice dependencies
+        run: cargo check --locked --release --target x86_64-pc-windows-msvc -p korero-gpui --no-default-features
+
+      - name: Fetch pinned voice dependencies
+        run: ./scripts/fetch-media-deps.ps1
+
+      - name: Test synthetic voice on Windows
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc -p korero-media --lib
+
+      - name: Build the voice preview
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p korero-gpui --no-default-features --features voice
+
+      - name: Stage the portable app
+        run: |
+          $release = 'target/x86_64-pc-windows-msvc/release'
+          $preview = Join-Path $env:RUNNER_TEMP 'korero-gpui-windows-x64'
+          $licenses = Join-Path $preview 'licenses'
+          New-Item -ItemType Directory -Path $licenses -Force | Out-Null
+
+          Copy-Item -LiteralPath "$release/korero-gpui.exe", "$release/sherpa-onnx-c-api.dll", `
+            "$release/onnxruntime.dll", "$release/onnxruntime_providers_shared.dll" -Destination $preview
+          Copy-Item -LiteralPath assets -Destination $preview -Recurse
+          Copy-Item -LiteralPath ../LICENSE -Destination $preview
+          Copy-Item -LiteralPath third_party/media/libwebrtc/NOTICE -Destination "$licenses/WebRTC-NOTICE.txt"
+          Copy-Item -LiteralPath third_party/media/libmediasoupclient/LICENSE -Destination "$licenses/libmediasoupclient-LICENSE.txt"
+          Copy-Item -LiteralPath third_party/media/libsdptransform/LICENSE -Destination "$licenses/libsdptransform-LICENSE.txt"
+
+          # These versions match the runtime bundled by sherpa-onnx-sys 1.13.8.
+          $sherpa = 'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v1.13.8'
+          $onnx = 'https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2'
+          Invoke-WebRequest -Uri "$sherpa/LICENSE" -OutFile "$licenses/sherpa-onnx-LICENSE.txt" -MaximumRetryCount 3
+          Invoke-WebRequest -Uri "$onnx/LICENSE" -OutFile "$licenses/onnxruntime-LICENSE.txt" -MaximumRetryCount 3
+          Invoke-WebRequest -Uri "$onnx/ThirdPartyNotices.txt" -OutFile "$licenses/onnxruntime-ThirdPartyNotices.txt" -MaximumRetryCount 3
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: korero-gpui-windows-x64-voice-preview
+          path: ${{ runner.temp }}/korero-gpui-windows-x64
+          if-no-files-found: error

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use gpui::{AnyWindowHandle, AppContext, Context, SystemNotification, Task, Window};
+use gpui::{AnyWindowHandle, AppContext, Context, SystemNotification, Window};
 
 use crate::app::{KoreroApp, TextField};
 use crate::appearance::Appearance;
@@ -19,7 +19,7 @@ use crate::appearance::Appearance;
 use super::store::SavedServer;
 use events::{Alert, Incoming};
 use playback::{Cue, Playback, Request, SpokenLine};
-use preferences::{MutedPoker, Preferences, Sound, SoundSource, MAX_SPEED, MAX_SPOKEN_PHRASE, MAX_VOLUME, MIN_SPEED};
+use preferences::{Preferences, Sound, SoundSource, MAX_SPEED, MAX_SPOKEN_PHRASE, MAX_VOLUME, MIN_SPEED};
 
 #[derive(Default)]
 pub enum SpeechState {
@@ -30,12 +30,6 @@ pub enum SpeechState {
     Failed(String),
 }
 
-pub struct IncomingPoke {
-    pub peer: MutedPoker,
-    pub title: String,
-    pub message: Option<String>,
-}
-
 pub struct Notifications {
     pub preferences: Preferences,
     pub speech: SpeechState,
@@ -44,8 +38,6 @@ pub struct Notifications {
     pub sound_errors: HashMap<Sound, String>,
     pub tone_editor: Option<Sound>,
     pub importing: Option<Sound>,
-    pub poke: Option<IncomingPoke>,
-    poke_timer: Option<Task<()>>,
     demo_files: Option<tempfile::TempDir>,
     model_cancel: Option<Arc<AtomicBool>>,
     window: AnyWindowHandle,
@@ -68,8 +60,6 @@ impl Notifications {
             sound_errors: HashMap::new(),
             tone_editor: None,
             importing: None,
-            poke: None,
-            poke_timer: None,
             demo_files: None,
             model_cancel: None,
             last_played: HashMap::new(),
@@ -95,7 +85,7 @@ impl KoreroApp {
         edit(&mut self.notifications.preferences);
         let preferences = &self.notifications.preferences;
         if !preferences.enabled || !preferences.pokes.enabled {
-            self.dismiss_poke();
+            self.dismiss_all_pokes();
         }
         self.save_notifications();
         cx.notify();
@@ -171,6 +161,19 @@ impl KoreroApp {
 
     pub fn stop_speech(&self) {
         self.notifications.playback.stop_speech();
+    }
+
+    pub(crate) fn can_read_messages_aloud(&self) -> bool {
+        self.notifications.preferences.speech.enabled && matches!(self.notifications.speech, SpeechState::Ready(_))
+    }
+
+    pub(crate) fn read_message_aloud(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
+        let body = speech::message_text(text);
+        let text = if body.is_empty() { format!("Message from {name}.") } else { format!("{name} says: {body}") };
+        if let Some(line) = self.notifications.line(text) {
+            self.stop_speech();
+            self.preview_audio(None, Request { speech: Some(line), ..Default::default() }, cx);
+        }
     }
 
     fn audio_file(&self, sound: Sound) -> Option<PathBuf> {
@@ -356,26 +359,6 @@ impl KoreroApp {
             return;
         }
 
-        let read_poke = is_poke && prefs.speech.enabled && prefs.speech.read_pokes;
-        let mut request = if settings.sound { self.sound_request(alert.sound, !read_poke) } else { Request::default() };
-        if read_poke {
-            let mut phrase = format!("You've been poked by {}.", alert.sender_name);
-            if let Some(message) = &alert.message {
-                phrase.push_str(" They said, ");
-                phrase.extend(message.chars().take(240));
-            }
-            request.speech = self.notifications.line(phrase);
-        }
-        let title = match alert.sound {
-            Sound::Poke => format!("{} poked you", alert.sender_name),
-            Sound::Mention => format!("{} mentioned you", alert.sender_name),
-            _ => format!("New direct message from {}", alert.sender_name),
-        };
-        let body = alert.message.as_deref().filter(|_| prefs.previews || is_poke).map(str::to_owned).unwrap_or_else(|| {
-            alert.channel_name.as_ref().map_or_else(|| server.name.clone(), |channel| format!("{channel} · {}", server.name))
-        });
-        self.play_notification(alert.sound, request);
-
         let background = self.notifications.window.update(cx, |_, window, _| {
             let background = !window.is_window_active();
             if background {
@@ -383,36 +366,42 @@ impl KoreroApp {
             }
             background
         }).unwrap_or(false);
-        if background && settings.system {
+        let count = if is_poke {
+            self.receive_poke(&server.origin, &server.server_id, &alert.sender_id, &alert.sender_name, alert.message.clone(), background, cx)
+        } else {
+            1
+        };
+
+        let prefs = &self.notifications.preferences;
+        let settings = prefs.kind(kind);
+        let read_poke = is_poke && prefs.speech.enabled && prefs.speech.read_pokes;
+        let mut request = if settings.sound { self.sound_request(alert.sound, !read_poke) } else { Request::default() };
+        if read_poke {
+            let mut phrase = format!("You've been poked by {}.", alert.sender_name);
+            if let Some(message) = &alert.message {
+                phrase.push_str(" They said: ");
+                phrase.extend(message.chars().take(240));
+            }
+            request.speech = self.notifications.line(phrase);
+        }
+        let prefs = &self.notifications.preferences;
+        let title = match alert.sound {
+            Sound::Poke => crate::workspace::poked_you(&alert.sender_name, count),
+            Sound::Mention => format!("{} mentioned you", alert.sender_name),
+            _ => format!("New direct message from {}", alert.sender_name),
+        };
+        let body = alert.message.as_deref().filter(|_| prefs.previews || is_poke).map(str::to_owned).unwrap_or_else(|| {
+            alert.channel_name.as_ref().map_or_else(|| server.name.clone(), |channel| format!("{channel} · {}", server.name))
+        });
+        let system = settings.system;
+        self.play_notification(alert.sound, request);
+
+        if background && system {
             let target = alert.channel_id.as_deref().unwrap_or(&alert.sender_id);
             let tag = format!("{}:{}/{target}", alert.sound.name(), server.origin);
             #[cfg(target_os = "linux")]
             let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-            cx.show_system_notification(SystemNotification { tag: tag.into(), title: title.clone().into(), body: body.into(), actions: Vec::new() });
-        }
-        if is_poke {
-            let peer = MutedPoker { server_id: server.server_id.clone(), account_id: alert.sender_id, display_name: alert.sender_name };
-            self.notifications.poke = Some(IncomingPoke { peer, title, message: alert.message });
-            self.notifications.poke_timer = (!background).then(|| {
-                let timer = cx.background_executor().timer(Duration::from_secs(10));
-                cx.spawn(async move |this, cx| {
-                    timer.await;
-                    let _ = this.update(cx, |app, cx| { app.notifications.poke = None; cx.notify(); });
-                })
-            });
-            cx.notify();
-        }
-    }
-
-    pub fn dismiss_poke(&mut self) {
-        self.notifications.poke = None;
-        self.notifications.poke_timer = None;
-    }
-
-    pub fn mute_poker(&mut self, cx: &mut Context<Self>) {
-        if let Some(poke) = self.notifications.poke.take() {
-            self.dismiss_poke();
-            self.update_notifications(|prefs| prefs.muted_pokers.push(poke.peer), cx);
+            cx.show_system_notification(SystemNotification { tag: tag.into(), title: title.into(), body: body.into(), actions: Vec::new() });
         }
     }
 }

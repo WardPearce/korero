@@ -21,6 +21,8 @@ const OFFSET: Pixels = px(6.);
 pub enum Side {
     /// Below the trigger, right edges aligned.
     BelowEnd,
+    /// Below the trigger, left edges aligned.
+    BelowStart,
     /// Above the trigger, right edges aligned.
     AboveEnd,
 }
@@ -77,6 +79,7 @@ impl RenderOnce for Popover {
         let bounds = bounds.clone();
         let (corner, position) = match self.side {
             Side::BelowEnd => (Anchor::TopRight, point(area.right(), area.bottom() + OFFSET)),
+            Side::BelowStart => (Anchor::TopLeft, point(area.left(), area.bottom() + OFFSET)),
             Side::AboveEnd => (Anchor::BottomRight, point(area.right(), area.top() - OFFSET)),
         };
         let on_close = self.on_close;

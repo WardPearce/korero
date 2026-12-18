@@ -12,7 +12,7 @@ use korero_client::PresenceUpdate;
 
 use super::audio_prefs::AudioPreferences;
 use super::runtime::{run, runtime};
-use super::voice::{self, MicrophonePreview, PreviewState};
+use super::voice::{self, AudioDevice, MicrophonePreview, PreviewState};
 use crate::app::{KoreroApp, Modal};
 
 /// A running "Listen to microphone".
@@ -28,7 +28,7 @@ pub struct Preview {
 #[derive(Default)]
 pub struct AudioUi {
     /// Microphones and playback devices, once listed.
-    pub devices: Option<(Vec<String>, Vec<String>)>,
+    pub devices: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
     pub loading_devices: bool,
     pub preview: Option<Preview>,
     pub preview_starting: bool,

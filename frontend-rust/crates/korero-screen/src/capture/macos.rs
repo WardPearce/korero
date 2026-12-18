@@ -23,7 +23,7 @@ use objc2_core_audio_types::{
     kAudioFormatFlagIsBigEndian, kAudioFormatFlagIsFloat, kAudioFormatLinearPCM, AudioBuffer, AudioBufferList,
 };
 use objc2_core_foundation::CFRetained;
-use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer};
+use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer, CMTime};
 use objc2_core_video::*;
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol, NSProcessInfo};
 use objc2_screen_capture_kit::{
@@ -185,12 +185,46 @@ define_class!(
 struct Stream {
     stream: Retained<SCStream>,
     _output: Retained<StreamOutput>,
+    geometry: crate::surface::Geometry,
 }
 
 // After setup the session is driven by ScreenCaptureKit on its serial callback queue. The
 // owning worker only submits start/stop requests to the system's asynchronous API.
 unsafe impl Send for Stream {}
 unsafe impl Sync for Stream {}
+
+impl Input {
+    pub(super) fn configure_video(&self, fps: u32, height: Option<u32>) -> Result<()> {
+        let size = self._stream.geometry.fit(7680, height.unwrap_or(4320) as i32);
+        autoreleasepool(|_| unsafe {
+            let config = video_configuration(size, fps)?;
+            let complete = RcBlock::new(|error: *mut NSError| {
+                if !error.is_null() {
+                    log::warn!("{}", error_text(error, "ScreenCaptureKit could not resize the source"));
+                }
+            });
+            self._stream
+                .stream
+                .updateConfiguration_completionHandler(&config, Some(&complete));
+            Ok(())
+        })
+    }
+}
+
+unsafe fn video_configuration(size: crate::surface::Geometry, fps: u32) -> Result<Retained<SCStreamConfiguration>> {
+    let config = unsafe { SCStreamConfiguration::new() };
+    unsafe {
+        config.setWidth(size.width.try_into()?);
+        config.setHeight(size.height.try_into()?);
+        config.setMinimumFrameInterval(CMTime::new(1, fps.try_into()?));
+        config.setShowsCursor(true);
+        // Request SDR NV12. ScreenCaptureKit handles scaling and color conversion before
+        // providing the IOSurface. The NV12 planes are then shared with GStreamer.
+        config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+        config.setQueueDepth(5);
+    }
+    Ok(config)
+}
 
 impl Drop for Stream {
     fn drop(&mut self) {
@@ -204,21 +238,21 @@ pub(super) async fn video(id: &SourceId, frames: FrameHandler, visible: Arc<Atom
         visible,
         last: Mutex::new(Instant::now() - Duration::from_secs(1)),
     };
-    open(Some(id.clone()), Some(preview)).await
+    open(id.clone(), SCStreamOutputType::Screen, Some(preview)).await
 }
 
-pub(crate) async fn audio(_: &SourceId) -> Result<Input> {
+pub(crate) async fn audio(id: &SourceId) -> Result<Input> {
     ensure!(
         NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 13,
         "System audio sharing requires macOS 13 or later"
     );
-    open(None, None).await
+    open(id.clone(), SCStreamOutputType::Audio, None).await
 }
 
-async fn open(selected: Option<SourceId>, preview: Option<Preview>) -> Result<Input> {
+async fn open(selected: SourceId, kind: SCStreamOutputType, preview: Option<Preview>) -> Result<Input> {
     let content = shareable().await?;
     let source = pipeline::source();
-    let stream = autoreleasepool(|_| unsafe { configure(&content.0, selected, preview, source.clone()) })?;
+    let stream = autoreleasepool(|_| unsafe { configure(&content.0, selected, kind, preview, source.clone()) })?;
     let (sender, receiver) = oneshot::channel();
     {
         let sender = Mutex::new(Some(sender));
@@ -246,35 +280,41 @@ async fn open(selected: Option<SourceId>, preview: Option<Preview>) -> Result<In
 
 unsafe fn configure(
     content: &SCShareableContent,
-    selected: Option<SourceId>,
+    selected: SourceId,
+    kind: SCStreamOutputType,
     preview: Option<Preview>,
     source: gst_app::AppSrc,
 ) -> Result<Stream> {
-    let config = unsafe { SCStreamConfiguration::new() };
-    let kind = if selected.is_some() {
-        SCStreamOutputType::Screen
-    } else {
-        SCStreamOutputType::Audio
-    };
     let (filter, width, height) = unsafe {
         match selected {
-            Some(SourceId::Window(id)) => {
+            SourceId::Window(id) => {
                 let window = content
                     .windows()
                     .iter()
                     .find(|window| window.windowID() == id)
                     .context("The selected window is gone")?;
-                let size = window.frame().size;
-                let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
-                (filter, size.width as usize, size.height as usize)
-            }
-            target => {
-                let displays = content.displays();
-                let display = match target {
-                    Some(SourceId::Display(id)) => displays.iter().find(|display| display.displayID() == id),
-                    _ => displays.iter().next(),
+                if kind == SCStreamOutputType::Audio {
+                    let app = window.owningApplication().context("The selected application is gone")?;
+                    let display = content.displays().iter().next().context("No display is available")?;
+                    let filter = SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                        SCContentFilter::alloc(),
+                        &display,
+                        &NSArray::from_retained_slice(&[app]),
+                        &NSArray::new(),
+                    );
+                    (filter, 16, 16)
+                } else {
+                    let size = window.frame().size;
+                    let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+                    (filter, size.width as usize, size.height as usize)
                 }
-                .context("The selected display is gone")?;
+            }
+            SourceId::Display(id) => {
+                let display = content
+                    .displays()
+                    .iter()
+                    .find(|display| display.displayID() == id)
+                    .context("The selected display is gone")?;
                 let filter = SCContentFilter::initWithDisplay_excludingWindows(
                     SCContentFilter::alloc(),
                     &display,
@@ -284,22 +324,24 @@ unsafe fn configure(
             }
         }
     };
-    unsafe {
+    let geometry = crate::surface::Geometry {
+        width: width.try_into()?,
+        height: height.try_into()?,
+    };
+    let config = unsafe {
         if kind == SCStreamOutputType::Screen {
-            config.setWidth((width & !1).max(2));
-            config.setHeight((height & !1).max(2));
-            config.setShowsCursor(true);
-            config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
-            config.setQueueDepth(5);
+            video_configuration(geometry.fit(7680, 4320), 15)?
         } else {
+            let config = SCStreamConfiguration::new();
             config.setWidth(16);
             config.setHeight(16);
             config.setCapturesAudio(true);
             config.setExcludesCurrentProcessAudio(true);
             config.setSampleRate(48_000);
             config.setChannelCount(2);
+            config
         }
-    }
+    };
     let output: Retained<StreamOutput> = unsafe {
         objc2::msg_send![
             super(StreamOutput::alloc().set_ivars(OutputState {
@@ -330,6 +372,7 @@ unsafe fn configure(
     Ok(Stream {
         stream,
         _output: output,
+        geometry,
     })
 }
 
@@ -524,4 +567,12 @@ fn audio_bytes<'a>(buffer: &'a AudioBuffer, _block: &'a CMBlockBuffer) -> Result
     ensure!(!buffer.mData.is_null(), "Missing audio samples");
     // ScreenCaptureKit owns the sample data through the retained block buffer.
     Ok(unsafe { std::slice::from_raw_parts(buffer.mData.cast::<u8>(), buffer.mDataByteSize as usize) })
+}
+
+pub(super) fn available() -> (bool, bool) {
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    (
+        version.majorVersion > 12 || (version.majorVersion == 12 && version.minorVersion >= 3),
+        version.majorVersion >= 13,
+    )
 }

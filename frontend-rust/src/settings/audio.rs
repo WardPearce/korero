@@ -20,24 +20,30 @@ impl KoreroApp {
     /// `AudioDeviceFields`' device select: "System default", the saved device if it's gone, then
     /// every device the platform lists.
     fn device_field(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
-        let selected = if input { self.audio.input.clone() } else { self.audio.output.clone() };
-        let listed = self.audio_ui.devices.as_ref().map(|(inputs, outputs)| if input { inputs.clone() } else { outputs.clone() });
-        let unavailable = !selected.is_empty() && listed.as_ref().is_some_and(|devices| !devices.contains(&selected));
+        let saved = if input { self.audio.input.as_str() } else { self.audio.output.as_str() };
+        let listed = self.audio_ui.devices.as_ref().map(|(inputs, outputs)| if input { inputs } else { outputs });
+        let selected = listed.and_then(|devices| {
+            devices.iter().find(|device| device.value == saved)
+                .or_else(|| devices.iter().find(|device| device.name == saved))
+        });
+        let unavailable = !saved.is_empty() && listed.is_some() && selected.is_none();
         let mut options = vec![SelectOption::new("System default")];
         let mut values: Vec<String> = vec![String::new()];
         if unavailable {
             options.push(SelectOption::new("Saved device unavailable").disabled(true));
-            values.push(selected.clone());
+            values.push(saved.to_owned());
         }
-        let mut seen: Vec<String> = Vec::new();
-        for name in listed.iter().flatten() {
+        let mut seen = Vec::new();
+        for device in listed.into_iter().flatten() {
+            let name = device.name.as_str();
             // `audio.devices.duplicate`: "Name (2)".
-            let count = seen.iter().filter(|n| *n == name).count();
-            seen.push(name.clone());
-            options.push(SelectOption::new(if count == 0 { SharedString::from(name.clone()) } else { format!("{name} ({})", count + 1).into() }));
-            values.push(name.clone());
+            let count = seen.iter().filter(|n| **n == name).count();
+            seen.push(name);
+            options.push(SelectOption::new(if count == 0 { SharedString::from(device.name.clone()) } else { format!("{name} ({})", count + 1).into() }));
+            values.push(device.value.clone());
         }
-        let index = values.iter().position(|value| *value == selected);
+        let selected_value = selected.map_or(saved, |device| device.value.as_str());
+        let index = values.iter().position(|value| value == selected_value);
         let id = if input { "mic-device" } else { "out-device" };
         let select = Select::new(id, options).selected(index).on_select(cx.listener(move |this, index: &usize, _, cx| {
             let value = values[*index].clone();

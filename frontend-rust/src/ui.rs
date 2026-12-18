@@ -224,7 +224,15 @@ pub fn form_error(text: impl Into<SharedString>) -> Div {
         .text_size(text_small())
         .text_color(foreground())
         .child(div().flex_none().w(ACCENT_BAR).bg(destructive()))
-        .child(div().flex_1().px(px(10.)).py(px(6.)).child(text.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .px(px(10.))
+                .py(px(6.))
+                .child(text.into()),
+        )
 }
 
 /// A password input: shows dots for the value, with the show/hide toggle `PasswordField` has.
@@ -604,56 +612,10 @@ pub fn key_display(text: impl Into<SharedString>) -> Div {
 // Avatars
 // ---------------------------------------------------------------------------------------------
 
-pub fn initials(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    match words.as_slice() {
-        [] => String::new(),
-        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
-        [first, .., last] => format!("{}{}", first.chars().next().unwrap_or(' '), last.chars().next().unwrap_or(' ')).to_uppercase(),
-    }
-}
-
-/// A round avatar with initials. `speaking` draws the green ring, `afk` adds the moon badge.
-pub fn avatar(name: &str, size: f32, speaking: bool, afk: bool) -> Div {
-    let face = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .bg(muted())
-        .border_1()
-        .border_color(border())
-        .text_size(px((size * 0.38).max(8.)))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(foreground())
-        .child(initials(name));
-    let ring = if speaking && !afk { success() } else { gpui::transparent_black() };
-    div()
-        .relative()
-        .flex_none()
-        .p(px(1.))
-        .rounded_full()
-        .border_2()
-        .border_color(ring)
-        .child(face)
-        .when(afk, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .right(px(-4.))
-                    .bottom(px(-4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(14.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(border())
-                    .bg(theme::field())
-                    .child(icon("moon", 9., foreground())),
-            )
-        })
+/// A round avatar with initials. `speaking` draws the green ring, `afk` adds the moon badge. For
+/// someone on a server, `KoreroApp::account_avatar` adds their profile picture.
+pub fn avatar(name: &str, size: f32, speaking: bool, afk: bool) -> crate::components::Avatar {
+    crate::components::Avatar::new(name.to_owned()).size(size).speaking(speaking).afk(afk)
 }
 
 /// A small coloured status dot (`.connection-dot`).

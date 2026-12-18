@@ -8,6 +8,20 @@ use tokio::sync::watch;
 use crate::pipeline::has;
 use crate::signaling::IceServer;
 
+pub(crate) fn require_plugins() -> Result<()> {
+    ensure!(
+        has("nicesrc") && has("nicesink"),
+        "GStreamer's libnice ICE plugin is required for screen sharing"
+    );
+    for plugin in ["webrtcbin", "dtlssrtpenc", "dtlssrtpdec"] {
+        ensure!(
+            has(plugin),
+            "GStreamer's {plugin} plugin is required for screen sharing"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) struct Peer {
     pub gst: gst::Element,
     pub state: watch::Receiver<State>,
@@ -15,10 +29,7 @@ pub(crate) struct Peer {
 
 impl Peer {
     pub fn new(bin: &gst::Pipeline, servers: &[IceServer]) -> Result<Self> {
-        ensure!(
-            has("nicesrc") && has("nicesink"),
-            "GStreamer's libnice ICE plugin is required for screen sharing"
-        );
+        require_plugins()?;
         let element = gst::ElementFactory::make("webrtcbin")
             .property("bundle-policy", WebRTCBundlePolicy::MaxBundle)
             .property("latency", 80_u32)
@@ -69,6 +80,12 @@ impl Peer {
         });
         bin.add(&element)?;
         Ok(Self { gst: element, state })
+    }
+
+    pub async fn stats(&self) -> Option<gst::promise::PromiseReply> {
+        let (promise, future) = gst::Promise::new_future();
+        self.gst.emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+        response(future).await.ok().flatten()
     }
 
     pub async fn offer(&self) -> Result<WebRTCSessionDescription> {

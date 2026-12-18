@@ -29,8 +29,8 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
   voice activity with a threshold, push-to-talk and toggle-to-talk), the noise gate, and the
   echo cancellation, noise suppression and automatic gain toggles. Changes apply to the running
   call;
-- the talk shortcut (Shortcuts page). GPUI has no global hotkeys, so it works only while the
-  Korero.chat window is focused, and push-to-talk releases when the window loses focus;
+- system-wide talk, mute, deafen, and AFK shortcuts on Windows and X11, configured on the
+  Shortcuts page. Other platforms use focused-window shortcuts.
 - per-person volume (right-click a member in your voice channel), saved per server;
 - Notifications settings with spoken or tone presets, per-event sounds, a volume control, custom
   phrases and cues, MP3 files, and background system alerts for pokes, mentions and direct messages;
@@ -41,10 +41,9 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 - select all, copy and cut in text fields;
 - automatic reconnection that restores your channel and presence.
 
-**Not implemented yet in live mode:** direct messages, hosted accounts and device
-linking, the voice control shortcuts (mute, deafen, AFK, leave)
-and whisper shortcut, game audio, the Identity page (still sample data) and the other settings
-pages' effects. These show a notice or keep their static UI.
+**Not implemented yet in live mode:** direct messages, hosted accounts and device linking,
+leave and whisper shortcuts, game audio, the Identity page (still sample data) and the other
+settings pages' effects. These show a notice or keep their static UI.
 
 `cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no server connection.
 Open a page or dialog directly with `--view` (implies demo mode):
@@ -75,7 +74,8 @@ Notification audio also works in builds without the `voice` feature.
 Spoken events can play the frontend’s recorded phrases immediately. Enabling text-to-speech in
 Speech settings downloads the 126 MiB Kokoro model into `speech-models` in the Korero configuration
 directory. Sherpa-ONNX then generates announcements on-device using the chosen voice and speed.
-FunDSP plays the built-in tones and custom cue JSON using bell, pluck, pad and knock instruments.
+Built-in tones and custom cue JSON are rendered by a port of the web client's Tone.js voices (bell, pluck,
+pad and knock) and its lowpass, reverb and limiter chain, so both clients sound alike.
 Builds without screen sharing can still preview the viewer cues in Settings.
 
 ### Chat attachment playback
@@ -105,18 +105,20 @@ saved on the device.
 
 The default `screen-share` feature uses GStreamer 1.22 or later. The client reuses Korero’s signed-in
 signaling session and sends media through the existing mediasoup server over DTLS-SRTP.
-It tries available hardware encoders for the selected codec, then software encoding. The
-**Screen sharing** settings page controls codec preference and background previews.
+Automatic codec selection prefers hardware encoders and keeps frames in GPU memory when capture
+and encoding support it. The encoder can lower the bitrate when WebRTC reports packet loss or
+high latency. Set a codec preference or hide your local preview in **Screen sharing** settings.
 
 | Platform | Capture and audio |
 | --- | --- |
-| Wayland | PipeWire and the desktop’s XDG ScreenCast portal. Install the portal backend for your compositor. |
+| Wayland | PipeWire and the desktop’s XDG ScreenCast portal. Capture can use DMA-BUF with compatible plugins and falls back to shared memory. |
 | X11 | X11 displays and windows via `ximagesrc`. |
-| Windows | DXGI display capture and Windows Graphics Capture for windows. System audio uses WASAPI process loopback and requires Windows build 20348 or later. |
+| Windows | DXGI display capture and Windows Graphics Capture for windows. Uses Direct3D 12 when the plugins support it, with Direct3D 11 as a fallback. WASAPI process loopback requires Windows build 20348 or later. |
 | macOS | ScreenCaptureKit on macOS 12.3 or later. System audio requires macOS 13 or later. Enable Screen Recording when macOS prompts. |
 
 Linux system audio uses the default output’s PulseAudio-compatible monitor and includes Korero’s
-playback. Windows and macOS exclude Korero’s own audio. On Fedora, install the SDK and plugins:
+playback. On Windows and macOS, window shares capture the selected application’s audio and display
+shares exclude Korero’s own audio. On Fedora, install the SDK and plugins:
 
 ```sh
 sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
@@ -135,10 +137,9 @@ the pinned GPUI release exposes native texture import through CoreVideo surfaces
 
 ### Building with voice
 
-Voice is the `voice` cargo feature, which is on by default. It links a prebuilt libwebrtc that
-bundles Chromium's libc++, so all C++ in the client is compiled with clang against those headers.
-`.cargo/config.toml` sets `CXX` to `tools/clang++`, a wrapper that does this. Before the first
-build:
+Voice is the `voice` Cargo feature, which is on by default. On Linux and macOS, the prebuilt
+libwebrtc bundles Chromium's libc++, and `.cargo/config.toml` uses `tools/clang++` to compile
+against those headers. Fetch the pinned dependencies before the first build.
 
 ```sh
 sudo dnf install clang            # any recent clang; KORERO_CLANGXX picks a specific binary
@@ -146,8 +147,39 @@ scripts/fetch-media-deps.sh       # pinned downloads into third_party/media (abo
 ```
 
 The script supports Linux x64 and has pinned macOS builds that haven't been tested yet.
-`KORERO_MEDIA_DEPS` points the build at the dependencies somewhere else. To build without voice:
-`cargo build --no-default-features`. The client can still join channels and play notification sounds.
+Set `KORERO_MEDIA_DEPS` to an absolute path to store the dependencies elsewhere.
+`cargo build --no-default-features` builds the core client with chat and notification sounds.
+
+#### Windows 11 x64 voice preview
+
+Install the Rust MSVC toolchain, Visual Studio Build Tools with C++ and a Windows SDK that
+includes `fxc.exe`, LLVM with `clang-cl` on PATH, Git, PowerShell 7.4 or newer, and 7-Zip.
+Run these commands from `frontend-rust`.
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+./scripts/fetch-media-deps.ps1
+cargo run --locked --release --target x86_64-pc-windows-msvc --no-default-features --features voice
+```
+
+The PowerShell script checks the Windows libwebrtc archive's SHA-256 and uses the same source
+commits for libmediasoupclient and libsdptransform as the Unix script. The Windows archive uses
+the Microsoft C++ standard library and static release CRT. Use a separate `KORERO_MEDIA_DEPS`
+directory if you build both native Windows and WSL clients.
+
+Download and extract `korero-gpui-windows-x64-voice-preview` from a successful **Windows voice
+preview** Actions run. Launch `korero-gpui.exe` from the extracted folder alongside its `assets`
+and DLLs. This preview uses the core desktop app with the `voice` feature.
+
+To verify the preview on Windows 11, join a channel on a Linux-hosted Kōrero server with an
+Electron peer. Confirm both users can hear each other. In **Settings → Audio**, test the default
+and a second device, switch devices during a call, and check **Listen to microphone** and the
+meter. With the app in the background, verify push-to-talk starts on press and stops on release.
+Exercise toggle-to-talk, voice activation, mute, deafen, processing and volume changes, and
+reconnect. Unplug a saved device and rejoin to check the default fallback. Disable **Let desktop
+apps access your microphone** in Windows Microphone settings and rejoin to check that Korero shows
+the microphone error while the peer stays audible. Restore microphone access, then verify that
+leaving the call or quitting stops capture.
 
 ### Tests
 

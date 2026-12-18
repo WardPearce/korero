@@ -18,6 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::doc::{BlockKind, Marks, RichDoc};
 use super::layout::{Decorations, Layout, Style as TextStyle};
+use crate::components::{ContextMenu, Menu, MenuItem};
 use crate::theme;
 
 actions!(
@@ -545,6 +546,38 @@ impl RichEditor {
         }
     }
 
+    fn context_menu(&self, cx: &mut Context<Self>) -> Menu {
+        let selected = !self.selected.is_empty();
+        let editable = !self.disabled;
+        let (marks, _) = self.active_formats();
+        let mut menu = Menu::new()
+            .item(MenuItem::new("Cut", cx.listener(|editor, _, window, cx| editor.cut(&Cut, window, cx))).disabled(!selected || !editable))
+            .item(MenuItem::new("Copy", cx.listener(|editor, _, window, cx| editor.copy(&Copy, window, cx))).icon("copy").disabled(!selected))
+            .item(MenuItem::new("Paste", cx.listener(|editor, _, window, cx| editor.paste(&Paste, window, cx))).disabled(!editable))
+            .item(MenuItem::new("Select all", cx.listener(|editor, _, window, cx| editor.select_all(&SelectAll, window, cx))).disabled(self.doc.is_empty()));
+        if selected && editable {
+            menu = menu.separator();
+            for (label, icon, mark) in [
+                ("Bold", "bold", Marks::BOLD),
+                ("Italic", "italic", Marks::ITALIC),
+                ("Underline", "underline", Marks::UNDERLINE),
+                ("Strikethrough", "strikethrough", Marks::STRIKE),
+                ("Inline code", "code", Marks::CODE),
+            ] {
+                menu = menu.item(MenuItem::new(label, cx.listener(move |editor, _, _, cx| editor.toggle_mark(mark, cx)))
+                    .icon(icon).checked(marks.contains(mark)));
+            }
+            menu = menu.item(MenuItem::new("Clear formatting", cx.listener(|editor, _, _, cx| {
+                if !editor.disabled {
+                    editor.doc.clear_marks(editor.selected.clone());
+                    cx.emit(EditorEvent::Changed);
+                    cx.notify();
+                }
+            })));
+        }
+        menu
+    }
+
     fn utf16_to_offset(&self, utf16: usize) -> usize {
         let mut offset = 0;
         let mut count = 0;
@@ -639,7 +672,7 @@ impl EntityInputHandler for RichEditor {
 
 impl Render for RichEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let editor = div()
             .id("rich-editor")
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -685,7 +718,16 @@ impl Render for RichEditor {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .child(EditorElement { editor: cx.entity() })
+            .child(EditorElement { editor: cx.entity() });
+        ContextMenu::new("rich-editor-menu").w_full().menu(self.context_menu(cx))
+            .on_open(cx.listener(|editor, event: &MouseDownEvent, window, cx| {
+                window.focus(&editor.focus_handle, cx);
+                let offset = editor.index_for_mouse(event.position);
+                if offset < editor.selected.start || offset > editor.selected.end {
+                    editor.move_to(offset, cx);
+                }
+            }))
+            .child(editor)
     }
 }
 

@@ -3,7 +3,7 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString, Stateful};
 
 use crate::app::{KoreroApp, Route, SettingsPage, SliderKind, TextField};
-use crate::components::{icon, Button, Card, CardTitle, Checkbox, Field, FormError, Heading, Hint, IconButton, Notice, Page, Progress, Select, TextInput};
+use crate::components::{Button, Card, CardTitle, Checkbox, Field, FormError, Heading, Hint, IconButton, Notice, Page, Progress, Select, TextInput};
 use crate::state::notifications::{
     preferences::{NotificationKind, Sound, SoundSource, SoundStyle, MAX_SPOKEN_PHRASE},
     speech, SpeechState,
@@ -109,14 +109,14 @@ impl KoreroApp {
             .when(matches!(kind, NotificationKind::Pokes), |card| {
                 card.child(div().flex().flex_col().gap(space::SM)
                     .child(div().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child("Muted people"))
-                    .when(prefs.muted_pokers.is_empty(), |list| list.child(Hint::new("Nobody. Mute someone from an incoming poke.")))
+                    .when(prefs.muted_pokers.is_empty(), |list| list.child(Hint::new("Nobody. Mute someone from a poke, or from their menu in the channel list.")))
                     .children(prefs.muted_pokers.iter().enumerate().map(|(index, peer)| {
                         let server_id = peer.server_id.clone();
                         let account_id = peer.account_id.clone();
                         div().flex().items_center().gap(space::SM)
                             .child(div().flex_1().min_w_0().truncate().child(peer.display_name.clone()))
                             .child(Button::new(("unmute-poker", index)).small().label("Unmute").on_click(cx.listener(move |this, _, _, cx| {
-                                this.update_notifications(|prefs| prefs.muted_pokers.retain(|entry| entry.server_id != server_id || entry.account_id != account_id), cx);
+                                this.unmute_pokes(&server_id, &account_id, cx);
                             })))
                     })))
             })
@@ -281,20 +281,6 @@ impl KoreroApp {
                 .child(Hint::new("Off by default. Hear who poked you and their message. Automatic reading requires poke notifications and has its own sound control.")))
             .child(Card::new()
                 .child(Heading::new("Read chat messages").hint("Read aloud from a message menu is still pending in the native client.")))
-    }
-
-    pub(crate) fn poke_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let poke = self.notifications.poke.as_ref()?;
-        Some(div().flex().items_center().gap(space::LG).border_b_1().border_color(border()).bg(muted()).p(ui_gap())
-            .child(icon("bell-ring", 18., primary()))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(space::XS)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(poke.title.clone()))
-                .when_some(poke.message.clone(), |this, message| this.child(div().truncate().child(message))))
-            .child(Button::new("mute-poker").small().label("Mute sender").on_click(cx.listener(|this, _, _, cx| this.mute_poker(cx))))
-            .child(IconButton::new("dismiss-poke", "x").tooltip("Dismiss poke").on_click(cx.listener(|this, _, _, cx| {
-                this.dismiss_poke();
-                cx.notify();
-            }))))
     }
 
     pub(super) fn update_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

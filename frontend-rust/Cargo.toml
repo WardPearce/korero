@@ -16,7 +16,6 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 anyhow = "1"
 bzip2 = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-fundsp = { version = "0.23", default-features = false, features = ["std"] }
 futures = "0.3"
 gst = { package = "gstreamer", version = "0.25", optional = true }
 gst-app = { package = "gstreamer-app", version = "0.25", optional = true }
@@ -43,6 +42,7 @@ twemoji-assets = { version = "1.5", default-features = false, features = ["png"]
 # Decodes those PNGs and profile pictures into GPUI images; the same version GPUI uses.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 emojis = "0.9.1"
+realfft = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # System-wide shortcuts through raw XInput 2 events (src/global_keys.rs). GPUI already uses x11rb.
@@ -51,12 +51,12 @@ x11rb = { version = "0.13", features = ["xinput"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc")))'.dependencies]
 korero-voice = { path = "crates/korero-voice", optional = true }
 
 [features]
 default = ["voice", "screen-share", "video"]
-# Native voice through libmediasoupclient. Needs clang and `scripts/fetch-media-deps.sh`.
+# Native voice through libmediasoupclient. See README.md for the platform build dependencies.
 # Without it the client still connects and joins channels, but sends and plays no audio.
 voice = ["dep:korero-voice"]
 screen-share = ["dep:korero-screen"]

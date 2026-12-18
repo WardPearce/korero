@@ -2,8 +2,8 @@
 
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
-use crate::app::{KoreroApp, Modal, Route, RoomView, RAIL_WIDTH};
-use crate::components::{icon, logo, Avatar, Button, ContextMenu, CountBadge, Menu, MenuItem, SectionLabel, StatusDot};
+use crate::app::{KoreroApp, Modal, Route, RoomView};
+use crate::components::{icon, logo, Button, ContextMenu, CountBadge, Menu, MenuItem, SectionLabel, StatusDot};
 use crate::data::CONTACTS;
 use crate::theme::{self, *};
 
@@ -143,13 +143,14 @@ impl KoreroApp {
             // doesn't have yet; the demo keeps its sample contacts.
             .when(self.live.is_none(), |top| top.child(self.render_contacts(cx)));
 
-        div().flex().flex_col().flex_none().w(px(RAIL_WIDTH)).h_full().bg(muted()).child(top).child(self.account_button(cx))
+        div().flex().flex_col().flex_none().w(px(self.rail_width())).h_full().bg(muted()).child(top).child(self.account_button(cx))
     }
 
     /// The account footer: one button with your avatar, name and connection state that opens
     /// settings at the page you last used this run (General at first), or closes them.
     fn account_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let account = self.account_name();
+        let own_account = self.focused_snapshot().map(|snapshot| snapshot.account.id.clone());
         let online = self.account_online();
         let in_settings = matches!(self.route, Route::Settings(_));
         div().flex_none().p(space::MD).border_t_1().border_color(border()).child(
@@ -171,7 +172,7 @@ impl KoreroApp {
                     let route = if matches!(this.route, Route::Settings(_)) { Route::Workspace } else { Route::Settings(this.last_settings) };
                     this.go(route, cx)
                 }))
-                .child(Avatar::new(account.clone()).size(32.))
+                .child(self.account_avatar(&account, own_account.as_deref(), 32., cx))
                 .child(
                     div()
                         .flex()

@@ -5,14 +5,16 @@ use gpui::{div, list, prelude::*, px, AnyElement, Context, Div, ExternalPaths, F
 use korero_client::chat::{Message, MAX_FILES};
 use serde_json::json;
 
-use crate::app::{KoreroApp, Modal, TextField};
-use crate::components::{Button, IconButton, Popover, Side};
+use crate::app::{KoreroApp, TextField};
+use crate::components::{Button, ContextMenu, IconButton, Popover, Side};
 use crate::data::Channel;
 use crate::rich_text::{BlockKind, Marks};
-use crate::state::chat::{ChatPanel, EmojiTarget, PanelKind, ReplyDraft, RoomChat};
+use crate::state::chat::{ChatPanel, EmojiTarget, PanelKind, RoomChat};
 use crate::state::prefs::Density;
 use crate::theme::{self, *};
 use crate::ui;
+
+use super::message_menu::MessageAction;
 
 impl KoreroApp {
     pub(super) fn chat_header_actions(&self, cx: &mut Context<Self>) -> Div {
@@ -83,8 +85,8 @@ impl KoreroApp {
 
         let serial = room.serial;
         let app = cx.weak_entity();
-        let timeline = list(room.list.clone(), move |index, _, cx| {
-            app.update(cx, |app, cx| app.live_chat_row(serial, index, cx))
+        let timeline = list(room.list.clone(), move |index, window, cx| {
+            app.update(cx, |app, cx| app.live_chat_row(serial, index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         }).flex_1().min_h_0().min_w_0().py(space::SM);
 
@@ -130,7 +132,7 @@ impl KoreroApp {
             .into_any_element()
     }
 
-    fn live_chat_row(&mut self, serial: u64, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn live_chat_row(&mut self, serial: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(room) = self.chat.room.as_ref().filter(|room| room.serial == serial) else { return div().into_any_element() };
         let Some(message) = room.messages.get(index).cloned() else { return div().into_any_element() };
         let Some((snapshot, channel)) = self.chat_channel() else { return div().into_any_element() };
@@ -141,10 +143,6 @@ impl KoreroApp {
             && index.checked_sub(1).and_then(|index| room.messages.get(index)).is_some_and(|previous| {
                 previous.sender_id == message.sender_id && message.created_at.saturating_sub(previous.created_at) < 5 * 60 * 1000
             });
-        let can_reply = self.chat_can_send() && !room.sending;
-        let can_edit = can_reply && own && message.sticker_id.is_none();
-        let can_delete = own || channel.can_delete_messages;
-        let can_pin = channel.can_pin_messages;
         let can_react = channel.message_reactions;
         let reacting = self.chat.emoji_picker == Some(EmojiTarget::Reaction(message.id.clone()));
         let acting = room.acting;
@@ -155,12 +153,21 @@ impl KoreroApp {
             }));
         let time = chat_time(message.created_at, self.prefs.clock.twenty_four());
         let avatar_size = if compact { 24. } else { 32. };
+        let author = div().truncate().font_weight(FontWeight::BOLD).child(name.clone());
+        let member_menu = self.message_sender_menu(&message.sender_id, &name, cx);
         let meta = div().flex().items_baseline().gap(space::SM).min_w_0()
-            .child(div().truncate().font_weight(FontWeight::BOLD).child(name.clone()))
+            .child(ContextMenu::new("message-sender-menu").min_w_0().child(author).menu(member_menu))
             .when(self.checks.contains("chat.timestamps"), |row| row.child(ui::hint_text(time).text_size(text_caption())))
             .when(message.pinned_at.is_some(), |row| row.child(div().flex().items_center().gap(space::XS)
                 .text_size(text_caption()).text_color(accent()).child(ui::icon("pin", 12., accent())).child("Pinned")));
 
+        let text = (!message.text.is_empty()).then(|| {
+            let revision = message.edited_at.unwrap_or(message.created_at);
+            let id = SharedString::from(format!("chat-selection-{serial}-{}-{revision}", message.id));
+            let selection = window.use_keyed_state(id, cx, |_, _| Default::default());
+            crate::rich_text::view::message(&message.text, message.html.as_deref()).selectable(selection)
+        });
+        let menu = self.chat_message_menu(serial, &message, text.as_ref().and_then(|text| text.selected_text(cx)), &name, cx);
         let body = div().flex().flex_col().flex_1().min_w_0().gap(space::XS)
             .when_some(message.reply_to.as_ref(), |body, reply| {
                 let summary = preview_text(reply.text.as_deref().unwrap_or(""), reply.attachment_name.as_deref(), false);
@@ -177,7 +184,7 @@ impl KoreroApp {
                 )
             })
             .when(!grouped, |body| body.child(meta))
-            .when(!message.text.is_empty(), |body| body.child(message_text(&message.text, message.html.as_deref())))
+            .when_some(text, |body, text| body.child(div().w_full().min_w_0().child(text)))
             .when(message.sticker_id.is_some(), |body| body.child(ui::hint_text("Sticker")))
             .when(message.edited_at.is_some(), |body| body.child(ui::hint_text("Edited").text_size(text_caption())))
             .when(!message.attachments.is_empty(), |body| body.child(self.render_chat_attachments(&message, cx)))
@@ -185,70 +192,29 @@ impl KoreroApp {
                 self.message_reactions(&message, can_react, acting, cx)
             ));
 
-        let actions = div().absolute().top(px(2.)).right(ui_gap()).flex().items_center().gap(space::XS)
+        let actions = self.message_actions(&message).map(|action| {
+            let id = message.id.clone();
+            let button = IconButton::new(("message-action", action as usize), action.icon()).ghost().tooltip(action.label(&message))
+                .disabled(action.disabled(acting))
+                .on_click(cx.listener(move |app, _, window, cx| app.run_message_action(serial, &id, action, window, cx)));
+            if action == MessageAction::React {
+                let app = cx.weak_entity();
+                Popover::new(SharedString::from(format!("react-{}", message.id)), button.selected(reacting))
+                    .side(Side::AboveEnd)
+                    .width(px(super::emoji_picker::WIDTH))
+                    .content(reacting.then(|| self.emoji_picker_panel(cx)))
+                    .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); })
+                    .into_any_element()
+            } else {
+                button.into_any_element()
+            }
+        }).collect::<Vec<_>>();
+        let has_actions = !actions.is_empty();
+        let toolbar = div().absolute().top(px(2.)).right(ui_gap()).flex().items_center().gap(space::XS)
             .p(space::XS).rounded(radius_md()).border_1().border_color(border()).bg(theme::card())
             .when(!reacting, |actions| actions.invisible().group_hover("channel-message", |style| style.visible()))
-            .when(can_reply, |actions| {
-                let reply_id = message.id.clone();
-                let summary = preview_text(&message.text, message.attachments.first().map(|file| file.name.as_str()), message.sticker_id.is_some());
-                let sender = name.clone();
-                actions.child(
-                    IconButton::new("message-reply", "corner-up-left").ghost().tooltip("Reply").on_click(
-                        cx.listener(move |app, _, window, cx| {
-                            if let Some(room) = app.chat.room.as_mut().filter(|room| !room.sending) {
-                                if room.draft.edit.is_some() {
-                                    app.cancel_compose_mode(cx);
-                                }
-                                if let Some(room) = &mut app.chat.room {
-                                    room.draft.reply = Some(ReplyDraft { id: reply_id.clone(), sender: sender.clone(), text: summary.clone() });
-                                }
-                                app.focus_composer(window, cx);
-                            }
-                        }),
-                    ),
-                )
-            })
-            .when(can_react, |actions| {
-                let id = message.id.clone();
-                let app = cx.weak_entity();
-                actions.child(
-                    Popover::new(SharedString::from(format!("react-{}", message.id)),
-                        IconButton::new("message-react", "smile-plus").ghost().tooltip("Add reaction").selected(reacting)
-                            .on_click(cx.listener(move |app, _, _, cx| app.toggle_emoji_picker(EmojiTarget::Reaction(id.clone()), cx))))
-                        .side(Side::AboveEnd)
-                        .width(px(super::emoji_picker::WIDTH))
-                        .content(reacting.then(|| self.emoji_picker_panel(cx)))
-                        .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); }),
-                )
-            })
-            .when(can_edit, |actions| {
-                let id = message.id.clone();
-                actions.child(IconButton::new("message-edit", "pencil").ghost().tooltip("Edit message")
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.edit_chat_message(&id, cx);
-                        app.focus_composer(window, cx);
-                    })))
-            })
-            .when(can_pin, |actions| {
-                let (id, channel, pinned) = (message.id.clone(), message.channel_id.clone(), message.pinned_at.is_some());
-                actions.child(IconButton::new("message-pin", "pin").ghost().disabled(acting)
-                    .tooltip(if pinned { "Unpin message" } else { "Pin message" })
-                    .on_click(cx.listener(move |app, _, _, cx| app.chat_action("message.pin",
-                        json!({ "channelId": channel, "messageId": id, "pinned": !pinned }), cx))))
-            })
-            .when(can_delete, |actions| {
-                let id = message.id.clone();
-                actions.child(IconButton::new("message-delete", "trash-2").ghost().disabled(acting).tooltip("Delete message")
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(room) = &mut app.chat.room {
-                            room.delete = Some(id.clone());
-                            room.error = None;
-                            app.active_field = None;
-                            app.open_modal(Modal::DeleteMessage, cx);
-                        }
-                    })))
-            });
-        div().id(SharedString::from(message.id)).group("channel-message").relative()
+            .children(actions);
+        let row = div().group("channel-message").relative()
             .w_full().flex().items_start().gap(space::MD).px(ui_gap())
             .py(if compact || grouped { space::XS } else { space::SM })
             .hover(|style| style.bg(control_hover()))
@@ -257,11 +223,14 @@ impl KoreroApp {
             ))
             .when(show_avatar, |row| {
                 if grouped { row.child(div().w(px(avatar_size)).flex_none()) }
-                else { row.child(ui::avatar(&name, avatar_size, false, false)) }
+                else {
+                    row.child(ContextMenu::new("message-avatar-menu").flex_none().menu(self.message_sender_menu(&message.sender_id, &name, cx))
+                        .child(self.account_avatar(&name, Some(&message.sender_id), avatar_size, cx)))
+                }
             })
             .child(body)
-            .when(can_reply || can_react || can_edit || can_pin || can_delete, |row| row.child(actions))
-            .into_any_element()
+            .when(has_actions, |row| row.child(toolbar));
+        ContextMenu::new(SharedString::from(message.id)).w_full().menu(menu).child(row).into_any_element()
     }
 
     fn message_reactions(&self, message: &Message, allowed: bool, busy: bool, cx: &mut Context<Self>) -> Div {
@@ -281,7 +250,7 @@ impl KoreroApp {
         reactions
     }
 
-    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.active_field, Some(TextField::ChatSearch | TextField::EmojiSearch)) {
             self.active_field = None;
         }
@@ -438,7 +407,7 @@ impl KoreroApp {
                     let time = chat_time(preview.created_at, self.prefs.clock.twenty_four());
                     div().id(SharedString::from(id.clone())).flex().items_start().gap(space::MD).p(space::SM)
                         .rounded(radius_md()).hover(|style| style.bg(control_hover())).cursor_pointer()
-                        .child(ui::avatar(&name, 28., false, false))
+                        .child(self.account_avatar(&name, Some(&preview.sender_id), 28., cx))
                         .child(div().flex().flex_col().flex_1().min_w_0()
                             .child(div().flex().items_baseline().gap(space::SM)
                                 .child(div().truncate().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child(name))
@@ -480,7 +449,7 @@ fn empty_chat(hint: &str) -> Div {
         .child(ui::hint_text(hint.to_owned()).text_center())
 }
 
-fn sender_name(snapshot: &korero_client::Snapshot, id: &str, stored: Option<&str>) -> String {
+pub(super) fn sender_name(snapshot: &korero_client::Snapshot, id: &str, stored: Option<&str>) -> String {
     if id == snapshot.account.id {
         return snapshot.account.display_name.clone();
     }
@@ -488,7 +457,7 @@ fn sender_name(snapshot: &korero_client::Snapshot, id: &str, stored: Option<&str
         .map(|presence| presence.display_name.as_str()).or(stored).unwrap_or("Unknown sender").to_owned()
 }
 
-fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) -> String {
+pub(super) fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) -> String {
     if !text.is_empty() {
         text.chars().take(120).map(|ch| if ch == '\n' { ' ' } else { ch }).collect()
     } else if sticker {

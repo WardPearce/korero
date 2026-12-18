@@ -56,6 +56,8 @@ pub enum EmojiTarget {
     Composer,
     /// Reacts to the message with this ID.
     Reaction(String),
+    /// Sets the icon of the channel being edited in channel settings.
+    ChannelIcon,
 }
 
 #[derive(Default)]

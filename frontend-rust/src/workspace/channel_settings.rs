@@ -8,7 +8,8 @@ use korero_client::{Channel, Error, Result, ServerInfo, Snapshot};
 use serde_json::{json, Map, Value};
 
 use crate::app::{ChannelTab, KoreroApp, Modal, RoomView, TextField};
-use crate::components::{Button, Checkbox, IconButton, Select, Size};
+use crate::state::chat::EmojiTarget;
+use crate::components::{Button, Checkbox, IconButton, Popover, Select, Side};
 use crate::theme::{border, muted_foreground, text_small, ui_gap};
 use crate::ui;
 
@@ -50,7 +51,6 @@ pub(crate) struct ChannelEditor {
     parent: Option<String>,
     bitrate: Option<u32>,
     remove_password: bool,
-    emoji_picker: bool,
     permissions: Option<PermissionEditor>,
     pub(super) action: SettingsAction,
 }
@@ -150,6 +150,9 @@ impl KoreroApp {
     }
 
     pub(crate) fn can_delete_channel(&self, index: usize) -> bool {
+        if self.live.is_none() {
+            return index > 0 && index < self.channels.len() && !self.channels.iter().any(|channel| channel.parent == Some(index));
+        }
         self.remote_channel(index).is_some_and(|channel| channel.can_delete == Some(true))
     }
 
@@ -198,7 +201,6 @@ impl KoreroApp {
             bitrate: saved.as_ref().and_then(|channel| channel.audio_bitrate),
             saved,
             remove_password: false,
-            emoji_picker: false,
             permissions: None,
             action: SettingsAction::default(),
         });
@@ -392,6 +394,29 @@ impl KoreroApp {
 
     pub(crate) fn delete_channel(&mut self, cx: &mut Context<Self>) {
         let Some(Modal::DeleteChannel(index)) = self.modal else { return };
+        if !self.can_delete_channel(index) {
+            return;
+        }
+        if self.live.is_none() {
+            self.channels.remove(index);
+            let reindex = |id: usize| match id.cmp(&index) {
+                std::cmp::Ordering::Less => Some(id),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(id - 1),
+            };
+            for (id, channel) in self.channels.iter_mut().enumerate() {
+                channel.id = id;
+                channel.parent = channel.parent.and_then(reindex);
+            }
+            self.selected_channel = reindex(self.selected_channel).unwrap_or(0);
+            self.voice_channel = self.voice_channel.and_then(reindex);
+            self.collapsed = self.collapsed.iter().copied().filter_map(reindex).collect();
+            if let RoomView::ChannelSettings(id) = self.room_view {
+                self.room_view = reindex(id).map_or(RoomView::Chat, RoomView::ChannelSettings);
+            }
+            self.close_modal(cx);
+            return;
+        }
         let Some(channel) = self.remote_channel(index).filter(|channel| channel.can_delete == Some(true)) else { return };
         let id = channel.id.clone();
         self.run_settings(SettingsScope::DeleteChannel, move |session, generation| async move {
@@ -513,42 +538,42 @@ impl KoreroApp {
                     }
                 }, cx,
             ))))
-            .when(controls.emoji, |form| form.child(self.channel_emoji(editor, disabled, cx)))
+            .when(controls.emoji, |form| form.child(self.channel_emoji(disabled, cx)))
             .when(controls.background, |form| form
                 .child(ui::field("Background image URL", self.settings_input(ChannelField::Background.into(), "https://example.com/channel.jpg", disabled, cx)))
                 .when(editor.saved.is_some(), |form| form.child(ui::hint_text("Clear the URL to remove the background."))))
     }
 
-    fn channel_emoji(&self, editor: &ChannelEditor, disabled: bool, cx: &mut Context<Self>) -> Div {
+    fn channel_emoji(&self, disabled: bool, cx: &mut Context<Self>) -> Div {
         let emoji = self.field_text(ChannelField::Emoji.into());
-        let options = ["😀", "👋", "🎉", "🎮", "🎵", "🏡", "📚", "🛡️", "💤", "❤️", "👀", "🎤", "☕", "🎧", "🏳️‍🌈"];
-        ui::field("Channel emoji", div()
-            .flex().flex_col().gap(px(6.))
-            .child(div().flex().gap(px(6.)).items_center()
-                .child(Button::new("choose-channel-emoji").label("Choose emoji").icon("smile").disabled(disabled)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(editor) = &mut this.channel_editor {
-                            editor.emoji_picker = !editor.emoji_picker;
-                            cx.notify();
-                        }
-                    })))
-                .when(!emoji.is_empty(), |row| row.child(ui::emoji(&emoji, 18.)))
-                .child(self.settings_input(ChannelField::Emoji.into(), "Or paste an emoji", disabled, cx))
-                .when(!emoji.is_empty(), |row| row.child(IconButton::new("clear-channel-emoji", "x").tooltip("Remove emoji").disabled(disabled)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.form.remove(&ChannelField::Emoji.into());
-                        cx.notify();
-                    })))))
-            .when(editor.emoji_picker, |area| area.child(div().flex().flex_wrap().gap(px(4.)).children(options.into_iter().enumerate().map(|(index, emoji)| {
-                Button::new(("channel-emoji-option", index)).size(Size::Icon).tooltip(emoji).disabled(disabled).child(ui::emoji(emoji, 20.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_field(ChannelField::Emoji.into(), emoji);
-                        if let Some(editor) = &mut this.channel_editor {
-                            editor.emoji_picker = false;
-                        }
-                        cx.notify();
-                    }))
-            })))))
+        let picking = self.chat.emoji_picker == Some(EmojiTarget::ChannelIcon);
+        let app = cx.weak_entity();
+        let trigger = Button::new("choose-channel-emoji").selected(picking).disabled(disabled)
+            .map(|button| if emoji.is_empty() {
+                button.label("Choose emoji").icon("smile")
+            } else {
+                button.tooltip("Change emoji").child(ui::emoji(&emoji, 18.))
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_emoji_picker(EmojiTarget::ChannelIcon, cx)));
+        ui::field("Channel emoji", div().flex().gap(px(6.)).items_center()
+            .child(Popover::new("channel-emoji-popover", trigger)
+                .side(Side::BelowStart)
+                .width(px(super::chat::emoji_picker::WIDTH))
+                .content((picking && !disabled).then(|| self.emoji_picker_panel(cx)))
+                .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); }))
+            .when(!emoji.is_empty(), |row| row.child(IconButton::new("clear-channel-emoji", "x").tooltip("Remove emoji").disabled(disabled)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.form.remove(&ChannelField::Emoji.into());
+                    cx.notify();
+                })))))
+    }
+
+    /// Picked from the emoji picker opened for [`EmojiTarget::ChannelIcon`].
+    pub(super) fn set_channel_icon(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        if self.channel_editor.is_some() {
+            self.set_field(ChannelField::Emoji.into(), emoji);
+            cx.notify();
+        }
     }
 
     fn channel_permissions(&self, editor: &ChannelEditor, disabled: bool, cx: &mut Context<Self>) -> Div {

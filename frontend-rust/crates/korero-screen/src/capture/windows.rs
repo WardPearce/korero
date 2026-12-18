@@ -1,7 +1,4 @@
-use std::{
-    ptr,
-    sync::{atomic::AtomicBool, Arc},
-};
+use std::ptr;
 
 use anyhow::{ensure, Result};
 use gst::prelude::*;
@@ -15,12 +12,12 @@ use windows_sys::Win32::{
 };
 
 use super::{Source, SourceKind};
-use crate::{pipeline::element, video::FrameHandler};
+use crate::pipeline::element;
 
 #[derive(Clone)]
 pub(super) enum SourceId {
     Monitor(u64),
-    Window(u64),
+    Window { handle: u64, pid: u32 },
 }
 
 pub(crate) struct Input {
@@ -58,7 +55,7 @@ unsafe extern "system" fn monitor(handle: HMONITOR, _: HDC, rect: *mut RECT, dat
 unsafe extern "system" fn window(handle: HWND, data: LPARAM) -> BOOL {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(handle, &mut pid) };
-    if pid == std::process::id() || unsafe { IsWindowVisible(handle) } == 0 {
+    if pid == 0 || pid == std::process::id() || unsafe { IsWindowVisible(handle) } == 0 {
         return 1;
     }
     let length = unsafe { GetWindowTextLengthW(handle) };
@@ -70,15 +67,31 @@ unsafe extern "system" fn window(handle: HWND, data: LPARAM) -> BOOL {
             sources.push(Source {
                 label: String::from_utf16_lossy(&title[..copied as usize]),
                 kind: SourceKind::Window,
-                id: SourceId::Window(handle as u64),
+                id: SourceId::Window {
+                    handle: handle as u64,
+                    pid,
+                },
             });
         }
     }
     1
 }
 
-pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) -> Result<Input> {
-    let source = element("d3d11screencapturesrc")?;
+pub(super) fn modern_available() -> bool {
+    ["d3d12screencapturesrc", "d3d12convert", "d3d12download"]
+        .into_iter()
+        .all(crate::pipeline::has)
+}
+
+pub(super) async fn video(id: &SourceId, modern: bool) -> Result<Input> {
+    let source = element(if modern {
+        "d3d12screencapturesrc"
+    } else {
+        "d3d11screencapturesrc"
+    })?;
+    if source.find_property("tonemap").is_some() {
+        source.set_property_from_str("tonemap", "reinhard");
+    }
     match *id {
         SourceId::Monitor(handle) => {
             let mut info = MONITORINFO {
@@ -91,11 +104,13 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
             );
             source.set_property("monitor-handle", handle);
         }
-        SourceId::Window(handle) => {
-            ensure!(unsafe { IsWindow(handle as HWND) } != 0, "The selected window is gone");
+        SourceId::Window { handle, pid } => {
+            validate_window(handle, pid)?;
             source.set_property_from_str("capture-api", "wgc");
             source.set_property("window-handle", handle);
-            source.set_property("show-border", true);
+            if source.find_property("show-border").is_some() {
+                source.set_property("show-border", true);
+            }
         }
     }
     source.set_property("show-cursor", true);
@@ -105,13 +120,41 @@ pub(super) async fn video(id: &SourceId, _: FrameHandler, _: Arc<AtomicBool>) ->
     })
 }
 
-pub(crate) async fn audio(_: &SourceId) -> Result<Input> {
+pub(crate) async fn audio(id: &SourceId) -> Result<Input> {
     let source = element("wasapi2src")?;
-    source.set_property_from_str("loopback-mode", "exclude-process-tree");
-    source.set_property("loopback-target-pid", std::process::id());
+    let (mode, pid) = match *id {
+        SourceId::Monitor(_) => ("exclude-process-tree", std::process::id()),
+        SourceId::Window { handle, pid } => {
+            validate_window(handle, pid)?;
+            ("include-process-tree", pid)
+        }
+    };
+    source.set_property_from_str("loopback-mode", mode);
+    source.set_property("loopback-target-pid", pid);
+    source.set_property("loopback", true);
     source.set_property("low-latency", true);
     Ok(Input {
         element: source,
         fixed_rate: false,
     })
+}
+
+pub(super) fn available() -> (bool, bool) {
+    let audio = element("wasapi2src").is_ok_and(|source| {
+        source.find_property("loopback-mode").is_some() && source.find_property("loopback-target-pid").is_some()
+    });
+    (
+        modern_available() || crate::pipeline::has("d3d11screencapturesrc"),
+        audio,
+    )
+}
+
+fn validate_window(handle: u64, pid: u32) -> Result<()> {
+    let mut current = 0;
+    unsafe { GetWindowThreadProcessId(handle as HWND, &mut current) };
+    ensure!(
+        current == pid && current != 0 && unsafe { IsWindow(handle as HWND) } != 0,
+        "The selected window is gone"
+    );
+    Ok(())
 }

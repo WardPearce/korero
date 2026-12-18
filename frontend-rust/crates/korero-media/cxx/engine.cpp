@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -164,7 +166,7 @@ class SyntheticAudioDevice : public webrtc::webrtc_impl::AudioDeviceModuleDefaul
         std::lock_guard<std::mutex> lock(mutex);
         if (transport && recording) {
           for (auto& value : capture) {
-            value = int16_t(0.3 * 32767 * std::sin(2 * M_PI * 440 * double(sample++) / kRate));
+            value = int16_t(0.3 * 32767 * std::sin(2 * std::numbers::pi * 440 * double(sample++) / kRate));
           }
           uint32_t level = 0;
           transport->RecordedDataIsAvailable(capture.data(), kFrames, 2, 1, kRate, 0, 0, 0, false, level);
@@ -368,11 +370,40 @@ class GateProcessor : public webrtc::CustomProcessing {
 void list_devices(webrtc::AudioDeviceModule& module, bool input, rust::Vec<DeviceInfo>& devices) {
   int16_t count = input ? module.RecordingDevices() : module.PlayoutDevices();
   for (int16_t i = 0; i < count; i++) {
+    auto index = static_cast<uint16_t>(i);
     char name[webrtc::kAdmMaxDeviceNameSize] = {0};
     char guid[webrtc::kAdmMaxGuidSize] = {0};
-    int32_t result = input ? module.RecordingDeviceName(i, name, guid) : module.PlayoutDeviceName(i, name, guid);
-    if (result == 0) devices.push_back(DeviceInfo{rust::String::lossy(name), rust::String::lossy(guid)});
+    int32_t result = input ? module.RecordingDeviceName(index, name, guid) : module.PlayoutDeviceName(index, name, guid);
+    if (result == 0) devices.push_back(DeviceInfo{rust::String::lossy(name), rust::String::lossy(guid), index});
   }
+}
+
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> create_device(bool synthetic) {
+  if (synthetic) return webrtc::make_ref_counted<SyntheticAudioDevice>();
+  return webrtc::CreateAudioDeviceModule(webrtc::CreateEnvironment(), webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+}
+
+bool select_device(webrtc::AudioDeviceModule& module, bool input, int32_t index, [[maybe_unused]] bool synthetic) {
+  auto select_index = [&](uint16_t device) {
+    return (input ? module.SetRecordingDevice(device) : module.SetPlayoutDevice(device)) == 0;
+  };
+  if (index >= 0 && select_index(static_cast<uint16_t>(index))) return true;
+#if defined(WEBRTC_WIN)
+  if (!synthetic) {
+    auto device = webrtc::AudioDeviceModule::kDefaultDevice;
+    return (input ? module.SetRecordingDevice(device) : module.SetPlayoutDevice(device)) == 0;
+  }
+#endif
+  return select_index(0);
+}
+
+const char* microphone_error([[maybe_unused]] bool synthetic) {
+#if defined(WEBRTC_WIN)
+  if (!synthetic) {
+    return "Couldn't open the microphone. Check the device and turn on Let desktop apps access your microphone in Windows Microphone settings.";
+  }
+#endif
+  return "Could not access the microphone.";
 }
 
 }  // namespace
@@ -532,7 +563,7 @@ void Responder::fail_all(rust::Str error) const {
 // Engine -------------------------------------------------------------------------------------
 
 Engine::Engine(rust::Box<Callbacks> callbacks_, bool use_synthetic)
-    : callbacks(std::move(callbacks_)), responses(std::make_shared<Responder>()) {
+    : callbacks(std::move(callbacks_)), responses(std::make_shared<Responder>()), synthetic(use_synthetic) {
   static std::once_flag initialized;
   std::call_once(initialized, [] { mediasoupclient::Initialize(); });
 
@@ -551,14 +582,7 @@ Engine::Engine(rust::Box<Callbacks> callbacks_, bool use_synthetic)
   adm = std::make_unique<webrtc::scoped_refptr<webrtc::AudioDeviceModule>>();
   // The audio device belongs to the worker thread.
   worker->BlockingCall([&] {
-    webrtc::scoped_refptr<webrtc::AudioDeviceModule> base;
-    if (use_synthetic) {
-      auto device = webrtc::make_ref_counted<SyntheticAudioDevice>();
-      synthetic = device.get();
-      base = device;
-    } else {
-      base = webrtc::CreateAudioDeviceModule(webrtc::CreateEnvironment(), webrtc::AudioDeviceModule::kPlatformDefaultAudio);
-    }
+    auto base = create_device(synthetic);
     if (base) *adm = webrtc::CreateAudioDeviceWithDataObserver(base, std::make_unique<LevelObserver>(meter.get()));
   });
   if (!*adm) throw std::runtime_error("No audio device is available.");
@@ -571,7 +595,10 @@ Engine::Engine(rust::Box<Callbacks> callbacks_, bool use_synthetic)
       webrtc::BuiltinAudioProcessingBuilder()
           .SetCapturePostProcessing(std::make_unique<GateProcessor>(gate))
           .Build(webrtc::CreateEnvironment())));
-  if (!*factory) throw std::runtime_error("Couldn't create the WebRTC factory.");
+  if (!*factory) {
+    worker->BlockingCall([&] { adm.reset(); });
+    throw std::runtime_error("Couldn't create the WebRTC factory.");
+  }
 
   device = std::make_unique<mediasoupclient::Device>();
   listener = std::make_unique<Listener>(*callbacks, responses);
@@ -673,6 +700,16 @@ void Engine::restart_ice(bool is_send, rust::Str ice_parameters) {
 rust::String Engine::produce_audio(const AudioSettings& settings, uint32_t max_bitrate) {
   if (!send) throw std::runtime_error("No send transport.");
   close_producer();
+#if defined(WEBRTC_WIN)
+  // WebRTC logs WASAPI initialization failures without failing the producer. Check capture
+  // here so a blocked microphone reports a send error while the receive side stays usable.
+  if (!synthetic && !worker->BlockingCall([&] {
+        bool available = false;
+        return (*adm)->Recording() || ((*adm)->RecordingIsAvailable(&available) == 0 && available);
+      })) {
+    throw std::runtime_error(microphone_error(false));
+  }
+#endif
   webrtc::AudioOptions options;
   options.echo_cancellation = settings.echo_cancellation;
   options.noise_suppression = settings.noise_suppression;
@@ -745,22 +782,18 @@ rust::Vec<DeviceInfo> Engine::audio_devices(bool input) const {
 }
 
 void Engine::select_audio_device(bool input, int32_t index) {
-  bool ok = true;
-  worker->BlockingCall([&] {
-    auto& module = *adm;
-    // On Linux and macOS index 0 is the system default.
-    uint16_t device_index = index < 0 ? 0 : uint16_t(index);
+  bool ok = worker->BlockingCall([&] {
+    auto& module = **adm;
     if (input) {
-      bool active = module->Recording();
-      if (active) module->StopRecording();
-      ok = module->SetRecordingDevice(device_index) == 0;
-      if (active && module->InitRecording() == 0) module->StartRecording();
-    } else {
-      bool active = module->Playing();
-      if (active) module->StopPlayout();
-      ok = module->SetPlayoutDevice(device_index) == 0;
-      if (active && module->InitPlayout() == 0) module->StartPlayout();
+      bool active = module.Recording();
+      if (module.RecordingIsInitialized() && module.StopRecording() != 0) return false;
+      return select_device(module, input, index, synthetic) &&
+             (!active || (module.InitRecording() == 0 && module.StartRecording() == 0));
     }
+    bool active = module.Playing();
+    if (module.PlayoutIsInitialized() && module.StopPlayout() != 0) return false;
+    return select_device(module, input, index, synthetic) &&
+           (!active || (module.InitPlayout() == 0 && module.StartPlayout() == 0));
   });
   if (!ok) throw std::runtime_error("Couldn't select that audio device.");
 }
@@ -789,15 +822,6 @@ std::unique_ptr<Engine> new_engine(rust::Box<Callbacks> callbacks, bool syntheti
   return std::make_unique<Engine>(std::move(callbacks), synthetic);
 }
 
-namespace {
-
-webrtc::scoped_refptr<webrtc::AudioDeviceModule> create_device(bool synthetic) {
-  if (synthetic) return webrtc::make_ref_counted<SyntheticAudioDevice>();
-  return webrtc::CreateAudioDeviceModule(webrtc::CreateEnvironment(), webrtc::AudioDeviceModule::kPlatformDefaultAudio);
-}
-
-}  // namespace
-
 Monitor::Monitor(bool synthetic, const TransmitConfig& config, int32_t input, int32_t output)
     : gate(std::make_shared<VoiceGate>()) {
   gate->configure(config);
@@ -815,13 +839,13 @@ Monitor::Monitor(bool synthetic, const TransmitConfig& config, int32_t input, in
     }
     *adm = module;
     module->RegisterAudioCallback(transport.get());
-    if (module->SetRecordingDevice(uint16_t(std::max(0, input))) != 0 || module->InitRecording() != 0 ||
+    if (!select_device(*module, true, input, synthetic) || module->InitRecording() != 0 ||
         module->StartRecording() != 0) {
-      error = "Could not access the microphone.";
+      error = microphone_error(synthetic);
       return;
     }
     // Playback is best effort: the meter still works without it.
-    if (module->SetPlayoutDevice(uint16_t(std::max(0, output))) == 0 && module->InitPlayout() == 0) module->StartPlayout();
+    if (select_device(*module, false, output, synthetic) && module->InitPlayout() == 0) module->StartPlayout();
   });
   if (!error.empty()) {
     shutdown();

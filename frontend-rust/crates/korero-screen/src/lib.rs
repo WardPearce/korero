@@ -9,13 +9,17 @@ mod rtc;
 mod sdp;
 mod send;
 mod signaling;
+mod surface;
 mod video;
 
 #[cfg(target_os = "macos")]
 pub use capture::Surface;
-pub use capture::{initialize_capture, list_sources, open_source, Capture, Source, SourceKind};
+pub use capture::{
+    capabilities, initialize_capture, list_sources, open_source, Capabilities, Capture, Source, SourceKind,
+};
 pub use codec::{AudioOptions, Codec, Options};
 pub use receive::{watch, Watch, WatchSource, WatchStatus};
-pub use send::{publish, Publication, ShareStatus};
+pub use send::{publish, Publication, ShareStats, ShareStatus};
 pub use signaling::Room;
+pub use surface::Memory as CaptureMemory;
 pub use video::{Frame, FrameHandler};
