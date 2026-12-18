@@ -153,7 +153,7 @@ Set `KORERO_MEDIA_DEPS` to an absolute path to store the dependencies elsewhere.
 #### Windows 11 x64 voice preview
 
 Install the Rust MSVC toolchain, Visual Studio Build Tools with C++ and a Windows SDK that
-includes `fxc.exe`, LLVM with `clang-cl` on PATH, Git, PowerShell 7.4 or newer, and 7-Zip.
+includes `fxc.exe` and the "C++ Clang Compiler for Windows" component (put its `clang-cl` first on PATH; a standalone LLVM older than the one Visual Studio ships may be rejected by the MSVC STL), Git, PowerShell 7.4 or newer, and 7-Zip.
 Run these commands from `frontend-rust`.
 
 ```powershell

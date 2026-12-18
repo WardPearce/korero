@@ -108,7 +108,14 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           rustup target add x86_64-pc-windows-msvc
-          clang-cl --version
+          # The image's standalone LLVM in C:\Program Files\LLVM can be older than its MSVC STL accepts
+          # (STL1000). Visual Studio's bundled clang ships with that STL, so put it first on PATH.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+          if (-not $vs) { throw 'Visual Studio clang component (VC.Llvm.Clang) not found' }
+          $llvm = Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+          & (Join-Path $llvm 'clang-cl.exe') --version
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Append
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis --no-progress -y
             "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append
