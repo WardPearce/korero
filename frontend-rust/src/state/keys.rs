@@ -1,11 +1,12 @@
 //! Shortcuts at work: recording new ones on the Shortcuts page, and turning key presses into
-//! talking, muting, deafening and going AFK.
+//! talking, muting, deafening, going AFK and leaving the voice channel.
 //!
 //! Keys come from two places. In the window, GPUI's key events (which can't tell left from right
 //! modifiers). System-wide, [`crate::global_keys`] on X11 and Windows, which sees keys while other
 //! apps are focused. While the system-wide listener runs, it alone drives the shortcuts, so a
 //! press isn't counted twice.
 
+use crate::i18n::t_with;
 use std::collections::HashSet;
 
 use futures::StreamExt;
@@ -150,12 +151,21 @@ impl KoreroApp {
             }
             return;
         }
-        // Voice controls work only in a voice channel.
+        // Voice controls work only in a voice channel; leaving works from any focused server.
         let in_voice = match &self.live {
             None => self.voice_channel.is_some(),
+            Some(_) if action == Action::LeaveVoice => self.voice_server().is_some(),
             Some(_) => self.focused_snapshot().is_some_and(|snapshot| snapshot.channel_id.is_some()),
         };
         if !pressed || !in_voice {
+            return;
+        }
+        if action == Action::LeaveVoice {
+            // Leaves wherever the call is, even when another server is focused.
+            match self.voice_server() {
+                Some(index) if index != self.focused_server => self.leave_voice_on(index, cx),
+                _ => self.leave_voice(cx),
+            }
             return;
         }
         let me = self.focused_snapshot().and_then(|snapshot| snapshot.me());
@@ -172,7 +182,7 @@ impl KoreroApp {
             Action::GoAfk => PresenceUpdate { afk: Some(true), ..Default::default() },
             Action::ReturnFromAfk => PresenceUpdate { afk: Some(false), ..Default::default() },
             Action::ToggleAfk => PresenceUpdate { afk: Some(!afk), ..Default::default() },
-            Action::Talk | Action::Whisper => return,
+            Action::Talk | Action::Whisper | Action::LeaveVoice => return,
         };
         self.send_presence(update, cx);
     }
@@ -300,7 +310,7 @@ impl KoreroApp {
         if let Some(shortcut) = &shortcut {
             let taken = [Action::Talk, Action::Whisper].into_iter().chain(Action::VOICE).find(|other| *other != action && self.shortcut(*other) == Some(shortcut));
             if let Some(other) = taken {
-                self.keys.error = Some(format!("That shortcut is already assigned to {}.", other.label()));
+                self.keys.error = Some(t_with("shortcuts.conflict", &[("name", &other.label())]));
                 cx.notify();
                 return;
             }
@@ -330,7 +340,7 @@ impl KoreroApp {
         if let Some(live) = self.live.as_mut() {
             live.profile.shortcuts = shortcuts;
             if let Err(error) = live.save_profile() {
-                live.notice = Some(format!("Couldn’t save shortcuts: {error}"));
+                live.notice = Some(t_with("native.state.keys.couldntSaveShortcuts", &[("error", &error)]));
             }
         }
     }

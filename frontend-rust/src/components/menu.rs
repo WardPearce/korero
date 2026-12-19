@@ -1,5 +1,6 @@
 //! Menus and right-click context menus (`ContextActions.svelte`, `MemberMenu.svelte`).
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{
@@ -140,7 +141,7 @@ impl Menu {
                 let MenuEntry::Submenu(label, mut menu) = self.entries.remove(index) else { unreachable!() };
                 let state = state.clone();
                 let mut contents = Menu::new()
-                    .item(MenuItem::new("Back", move |_, _, cx| set_section(&state, None, cx)).icon("arrow-left").keep_open())
+                    .item(MenuItem::new(t("common.back"), move |_, _, cx| set_section(&state, None, cx)).icon("arrow-left").keep_open())
                     .separator()
                     .heading(label);
                 contents.entries.append(&mut menu.entries);

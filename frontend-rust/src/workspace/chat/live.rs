@@ -1,5 +1,6 @@
 //! Channel chat presentation using the workspace's existing controls and theme.
 
+use crate::i18n::{t, t_with};
 use chrono::{DateTime, Local};
 use gpui::{canvas, div, list, prelude::*, px, AnyElement, App, Context, ListState, Div, ExternalPaths, Focusable, FontWeight, HighlightStyle, MouseButton, SharedString, StyledText, Window};
 use korero_client::chat::{Message, Preview, MAX_FILES};
@@ -31,7 +32,7 @@ impl KoreroApp {
         div().flex().gap(space::SM)
             .when(channel.message_search, |row| row.child(
                 Popover::new("chat-search-popover",
-                    IconButton::new("chat-search", "search").tooltip("Search messages")
+                    IconButton::new("chat-search", "search").tooltip(t("chat.view.search"))
                         .selected(anchor == Some(PanelKind::Search))
                         .on_click(cx.listener(|app, _, window, cx| {
                             app.toggle_chat_panel(PanelKind::Search, cx);
@@ -47,7 +48,7 @@ impl KoreroApp {
             ))
             .when(channel.message_pins, |row| row.child(
                 Popover::new("chat-pins-popover",
-                    IconButton::new("chat-pins", "pin").tooltip("Pinned messages")
+                    IconButton::new("chat-pins", "pin").tooltip(t("chat.view.pinned"))
                         .selected(anchor == Some(PanelKind::Pins))
                         .on_click(cx.listener(|app, _, _, cx| app.toggle_chat_panel(PanelKind::Pins, cx))))
                     .content(pins)
@@ -78,9 +79,9 @@ impl KoreroApp {
     pub(super) fn live_chat(&mut self, channel: &Channel, cx: &mut Context<Self>) -> AnyElement {
         let Some(room) = &self.chat.room else {
             let hint = if channel.password && self.voice_channel != Some(self.selected_channel) {
-                "Join this channel to read and send messages."
+                t("native.chat.live.joinThisChannelToRead")
             } else {
-                "Chat is unavailable in this channel."
+                t("native.chat.live.chatIsUnavailableInThis")
             };
             return empty_chat(hint).into_any_element();
         };
@@ -109,7 +110,7 @@ impl KoreroApp {
             })
             .map(|body| {
                 if room.messages.is_empty() {
-                    let hint = if room.history_loading || room.history_error.is_some() { "" } else { "No messages yet." };
+                    let hint = if room.history_loading || room.history_error.is_some() { "" } else { t("dm.conversation.empty") };
                     body.child(empty_chat(hint))
                 } else {
                     body.child(timeline)
@@ -159,7 +160,7 @@ impl KoreroApp {
             .child(ContextMenu::new("message-sender-menu").min_w_0().child(author).menu(member_menu))
             .when(self.checks.contains("chat.timestamps"), |row| row.child(ui::hint_text(time).text_size(text_caption())))
             .when(message.pinned_at.is_some(), |row| row.child(div().flex().items_center().gap(space::XS)
-                .text_size(text_caption()).text_color(accent()).child(ui::icon("pin", 12., accent())).child("Pinned")));
+                .text_size(text_caption()).text_color(accent()).child(ui::icon("pin", 12., accent())).child(t("chat.message.pinned"))));
 
         let app = cx.weak_entity();
         let on_mention: crate::rich_text::view::MentionHandler = std::rc::Rc::new(move |atom, window, cx| {
@@ -187,8 +188,8 @@ impl KoreroApp {
         let body = div().flex().flex_col().flex_1().min_w_0().gap(space::XS)
             .when_some(message.reply_to.as_ref(), |body, reply| {
                 let summary = preview_text(reply.text.as_deref().unwrap_or(""), reply.attachment_name.as_deref(), false);
-                let label = if reply.missing { "Original message unavailable".into() }
-                    else { format!("{} · {summary}", reply.sender_name.as_deref().unwrap_or("Reply")) };
+                let label = if reply.missing { t("chat.message.replyMissing").into() }
+                    else { format!("{} · {summary}", reply.sender_name.as_deref().unwrap_or(t("chat.message.reply"))) };
                 let id = reply.id.clone();
                 body.child(
                     div().id("open-reply").flex().items_center().gap(space::SM).min_w_0()
@@ -202,7 +203,7 @@ impl KoreroApp {
             .when(!grouped, |body| body.child(meta))
             .when_some(text, |body, text| body.child(div().w_full().min_w_0().child(text)))
             .when_some(sticker, |body, sticker| body.child(sticker))
-            .when(message.edited_at.is_some(), |body| body.child(ui::hint_text("Edited").text_size(text_caption())))
+            .when(message.edited_at.is_some(), |body| body.child(ui::hint_text(t("native.chat.live.edited")).text_size(text_caption())))
             .when(!message.attachments.is_empty(), |body| body.child(self.render_chat_attachments(&message, cx)))
             .when_some(embeds, |body, embeds| body.child(embeds))
             .when(!message.reactions.is_empty(), |body| body.child(
@@ -256,7 +257,7 @@ impl KoreroApp {
             let (channel, id, emoji, add) = (message.channel_id.clone(), message.id.clone(), reaction.emoji.clone(), !reaction.me);
             reactions = reactions.child(
                 Button::new(("reaction", index)).small().selected(reaction.me).disabled(!allowed || busy)
-                    .tooltip(format!("{} {}", if add { "React with" } else { "Remove" }, self.reaction_name(&reaction.emoji)))
+                    .tooltip(format!("{} {}", if add { t("native.chat.live.reactWith") } else { t("native.chat.live.remove") }, self.reaction_name(&reaction.emoji)))
                     .child(self.reaction_emoji(&reaction.emoji, 14.))
                     .child(reaction.count.to_string())
                     .on_click(cx.listener(move |app, _, _, cx| app.chat_action("message.react",
@@ -292,11 +293,11 @@ impl KoreroApp {
         let disabled = !can_send || room.sending;
         let can_attach = self.chat_can_attach() && !disabled && !editing && room.draft.files.len() < MAX_FILES;
         let placeholder = if can_send {
-            format!("Message #{}", channel.name)
+            t_with("chat.composer.placeholder", &[("name", &channel.name)])
         } else if room.history_loading && !room.ready() {
-            "Connecting to chat…".into()
+            t("native.chat.live.connectingToChat").into()
         } else {
-            "You can’t send messages in this channel.".into()
+            t("native.chat.live.youCantSendMessagesIn").into()
         };
         let composer = room.composer.clone();
         let suggestions = self.mention_suggestions(cx);
@@ -315,7 +316,7 @@ impl KoreroApp {
         };
         let recording = matches!(strip, Some(super::composer::Strip::Recording(_)));
         let strip = strip.map(|kind| super::composer::strip(kind, (!recording).then(|| {
-            Button::new("cancel-compose-mode").icon("x").tooltip(if editing { "Cancel edit (Esc)" } else { "Cancel reply (Esc)" })
+            Button::new("cancel-compose-mode").icon("x").tooltip(if editing { t("chat.composer.cancelEditEsc") } else { t("chat.composer.cancelReplyEsc") })
                 .disabled(room.sending).on_click(cx.listener(|app, _, _, cx| app.cancel_compose_mode(cx)))
         })));
         let has_files = if let Some((id, _)) = &room.draft.edit {
@@ -329,7 +330,7 @@ impl KoreroApp {
         let has_stickers = !self.custom_emojis_of(korero_client::administration::EmojiKind::Sticker).is_empty();
         let memo = (!editing && self.chat_can_attach()).then(|| self.voice_memo_button(disabled, cx)).flatten();
         let actions = div().flex().items_center().gap(space::XS)
-            .when(!editing, |row| row.child(IconButton::new("attach-chat-files", "paperclip").tooltip("Attach file")
+            .when(!editing, |row| row.child(IconButton::new("attach-chat-files", "paperclip").tooltip(t("chat.composer.attach"))
                 .disabled(!can_attach).on_click(cx.listener(|app, _, window, cx| {
                     app.focus_composer(window, cx);
                     app.choose_chat_files(cx);
@@ -339,7 +340,7 @@ impl KoreroApp {
             .child(self.timestamp_picker(disabled, cx))
             .when_some(memo, |row, memo| row.child(memo))
             .child(IconButton::new("send-chat", if editing { "check" } else { "send" }).primary()
-                .tooltip(if editing { "Save edit (Enter)" } else { "Send (Enter)" })
+                .tooltip(if editing { t("native.chat.live.saveEditEnter") } else { t("native.chat.live.sendEnter") })
                 .disabled(disabled || input.text().trim().is_empty() && !has_files)
                 .on_click(cx.listener(|app, _, window, cx| {
                     app.send_chat_message(cx);
@@ -367,41 +368,41 @@ impl KoreroApp {
             .child(ui::icon(icon, 32., muted_foreground())).child(text);
         let top = match panel.kind {
             PanelKind::Pins => header().child(ui::icon("pin", 18., foreground()))
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Pinned Messages")),
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t("chat.view.pinnedTitle"))),
             PanelKind::Search => {
                 let name = self.chat_channel().map(|(_, channel)| channel.name.clone()).unwrap_or_default();
                 header().child(ui::icon("search", 18., foreground()))
-                    .child(self.form_input(TextField::ChatSearch, "search-channel-text", &format!("Search {name}"), cx).flex_1().min_w_0())
+                    .child(self.form_input(TextField::ChatSearch, "search-channel-text", &t_with("chat.view.searchNamed", &[("name", &name)]), cx).flex_1().min_w_0())
             }
             PanelKind::Context => div().flex().items_center().gap(space::SM).px(space::SM).py(space::XS).border_b_1().border_color(border())
-                .when(panel.previous.is_some(), |row| row.child(IconButton::new("chat-panel-back", "arrow-left").ghost().tooltip("Back")
+                .when(panel.previous.is_some(), |row| row.child(IconButton::new("chat-panel-back", "arrow-left").ghost().tooltip(t("common.back"))
                     .on_click(cx.listener(|app, _, _, cx| app.chat_panel_back(cx)))))
-                .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Message context")),
+                .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(t("native.chat.live.messageContext"))),
         };
         let list = div().id("chat-panel-results").flex().flex_col().min_h_0().max_h(px(500.)).overflow_y_scroll().p(space::MD)
             .track_scroll(&panel.scroll)
             .when_some(panel.error.clone(), |list, error| list.child(div().px(space::XS).pb(space::MD).child(ui::form_error(error))));
         let list = match panel.kind {
-            PanelKind::Context if panel.busy && panel.context.is_empty() => list.child(hint("Loading…".into())),
+            PanelKind::Context if panel.busy && panel.context.is_empty() => list.child(hint(t("chat.view.loading").into())),
             PanelKind::Context => list.gap(space::XXS).children(panel.context.iter().map(|message| self.context_row(message, panel, cx))),
             _ if !panel.results.is_empty() => {
-                let more = if panel.kind == PanelKind::Search { "Search older messages" } else { "Load more pins" };
+                let more = if panel.kind == PanelKind::Search { t("chat.view.searchOlder") } else { t("chat.view.morePins") };
                 list.child(div().flex().flex_col().gap(space::MD).children(panel.results.iter().map(|preview| self.panel_card(preview, panel, cx))))
                     .when(panel.has_more, |list| list.child(
                         Button::new("chat-panel-more").small().ghost().w_full().mt(space::MD)
-                            .label(if panel.busy { "Loading…" } else { more }).disabled(panel.busy)
+                            .label(if panel.busy { t("chat.view.loading") } else { more }).disabled(panel.busy)
                             .on_click(cx.listener(|app, _, _, cx| app.load_chat_panel(true, cx))),
                     ))
             }
-            PanelKind::Search if panel.busy => list.child(hint("Searching…".into())),
-            PanelKind::Search if panel.loaded => list.child(empty("search", format!("No stored messages match “{}”.", panel.query))),
+            PanelKind::Search if panel.busy => list.child(hint(t("chat.view.searching").into())),
+            PanelKind::Search if panel.loaded => list.child(empty("search", t_with("chat.view.noMatches", &[("query", &panel.query)]))),
             PanelKind::Search => list.child(hint(if self.field_text(TextField::ChatSearch).trim().is_empty() {
-                "Search this channel’s stored messages.".into()
+                t("chat.view.searchHint").into()
             } else {
-                format!("Type at least {MIN_SEARCH} characters to search.")
+                t_with("native.chat.live.typeAtLeastCharactersTo", &[("MIN_SEARCH", &MIN_SEARCH)])
             })),
-            _ if panel.busy => list.child(hint("Loading pinned messages…".into())),
-            _ if panel.loaded => list.child(empty("pin", "This channel doesn't have any pinned messages… yet.".into())),
+            _ if panel.busy => list.child(hint(t("chat.view.loadingPins").into())),
+            _ if panel.loaded => list.child(empty("pin", t("chat.view.noPins").into())),
             _ => list,
         };
         div().flex().flex_col().max_h(px(576.)).child(top).child(list).into_any_element()
@@ -412,7 +413,7 @@ impl KoreroApp {
         let id = preview.id.clone();
         let group = SharedString::from(format!("panel-card-{id}"));
         let name = self.focused_snapshot().map(|snapshot| sender_name(snapshot, &preview.sender_id, preview.sender_name.as_deref()))
-            .unwrap_or_else(|| "Unknown sender".into());
+            .unwrap_or_else(|| t("native.chat.live.unknownSender").into());
         let twenty_four = self.prefs.clock.twenty_four();
         let (date, full) = DateTime::from_timestamp_millis(preview.created_at).map(|date| date.with_timezone(&Local))
             .map(|date| (
@@ -446,12 +447,12 @@ impl KoreroApp {
                 )))
             .child(div().absolute().top(space::SM).right(space::SM).flex().gap(space::XS).opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
-                .child(Button::new("jump").small().secondary().label("Jump").on_click({
+                .child(Button::new("jump").small().secondary().label(t("chat.view.jump")).on_click({
                     let id = id.clone();
                     cx.listener(move |app, _, _, cx| app.show_chat_message(id.clone(), cx))
                 }))
                 .when(unpin, |actions| actions.child(
-                    IconButton::new("unpin", "x").small().secondary().w(sizes::CONTROL_SMALL).px(px(0.)).tooltip("Unpin message").disabled(acting)
+                    IconButton::new("unpin", "x").small().secondary().w(sizes::CONTROL_SMALL).px(px(0.)).tooltip(t("chat.message.unpin")).disabled(acting)
                         .on_click(cx.listener(move |app, _, _, cx| {
                             let Some((_, channel)) = app.chat_channel() else { return };
                             let payload = json!({ "channelId": channel.id, "messageId": id, "pinned": false });
@@ -462,7 +463,7 @@ impl KoreroApp {
 
     fn context_row(&self, message: &Message, panel: &ChatPanel, cx: &mut Context<Self>) -> impl IntoElement {
         let time = chat_time(message.created_at, self.prefs.clock.twenty_four());
-        let name = message.sender_name.as_deref().unwrap_or("Unknown sender");
+        let name = message.sender_name.as_deref().unwrap_or(t("native.chat.live.unknownSender"));
         div().id(SharedString::from(message.id.clone())).p(space::SM).rounded(radius_md()).text_size(text_small())
             .when(panel.selected.as_deref() == Some(message.id.as_str()), |row| row.bg(primary().opacity(0.14)))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{name} · {time}")))
@@ -497,9 +498,9 @@ pub(super) fn load_older_near_top(list: ListState, load: impl FnOnce(&mut App) +
 pub(super) fn older_status(loading: bool, error: Option<String>, id: &'static str,
     retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Div {
     div().flex_none().flex().flex_col().items_center().gap(space::XS).py(space::XS).px(ui_gap())
-        .when(loading, |bar| bar.child(ui::hint_text("Loading…").text_size(text_caption())))
+        .when(loading, |bar| bar.child(ui::hint_text(t("chat.view.loading")).text_size(text_caption())))
         .when_some(error.filter(|_| !loading), |bar, error| bar.child(ui::form_error(error))
-            .child(Button::new(id).small().label("Retry history").on_click(retry)))
+            .child(Button::new(id).small().label(t("dm.conversation.retryHistory")).on_click(retry)))
 }
 
 fn empty_chat(hint: &str) -> Div {
@@ -512,16 +513,16 @@ pub(super) fn sender_name(snapshot: &korero_client::Snapshot, id: &str, stored: 
         return snapshot.account.display_name.clone();
     }
     snapshot.presence.iter().find(|presence| presence.account_id == id)
-        .map(|presence| presence.display_name.as_str()).or(stored).unwrap_or("Unknown sender").to_owned()
+        .map(|presence| presence.display_name.as_str()).or(stored).unwrap_or(t("native.chat.live.unknownSender")).to_owned()
 }
 
 pub(super) fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) -> String {
     if !text.is_empty() {
         text.chars().take(120).map(|ch| if ch == '\n' { ' ' } else { ch }).collect()
     } else if sticker {
-        "Sticker".into()
+        t("chat.sticker").into()
     } else {
-        attachment.unwrap_or("Message").into()
+        attachment.unwrap_or(t("native.chat.live.message")).into()
     }
 }
 
@@ -561,17 +562,17 @@ enum Format {
     Block(BlockKind),
 }
 
-/// The formatting toolbar, as in `rich-editor-extensions.ts`.
+/// The formatting toolbar, as in `rich-editor-extensions.ts`: icon, label translation key and format.
 const FORMATS: [(&str, &str, Format); 9] = [
-    ("bold", "Bold (Ctrl+B)", Format::Mark(Marks::BOLD)),
-    ("italic", "Italic (Ctrl+I)", Format::Mark(Marks::ITALIC)),
-    ("underline", "Underline (Ctrl+U)", Format::Mark(Marks::UNDERLINE)),
-    ("strikethrough", "Strikethrough (Ctrl+Shift+X)", Format::Mark(Marks::STRIKE)),
-    ("code", "Inline code (Ctrl+E)", Format::Mark(Marks::CODE)),
-    ("square-code", "Code block", Format::Block(BlockKind::CodeBlock)),
-    ("quote", "Quote", Format::Block(BlockKind::Quote)),
-    ("list", "Bulleted list", Format::Block(BlockKind::Bullet)),
-    ("list-ordered", "Numbered list", Format::Block(BlockKind::Ordered)),
+    ("bold", "native.chat.formatting.bold", Format::Mark(Marks::BOLD)),
+    ("italic", "native.chat.formatting.italic", Format::Mark(Marks::ITALIC)),
+    ("underline", "native.chat.formatting.underline", Format::Mark(Marks::UNDERLINE)),
+    ("strikethrough", "native.chat.formatting.strikethrough", Format::Mark(Marks::STRIKE)),
+    ("code", "native.chat.formatting.inlineCode", Format::Mark(Marks::CODE)),
+    ("square-code", "chat.formatting.codeBlock", Format::Block(BlockKind::CodeBlock)),
+    ("quote", "chat.formatting.quote", Format::Block(BlockKind::Quote)),
+    ("list", "chat.formatting.bulletedList", Format::Block(BlockKind::Bullet)),
+    ("list-ordered", "chat.formatting.numberedList", Format::Block(BlockKind::Ordered)),
 ];
 
 pub(super) fn formatting_toolbar(composer: &gpui::Entity<crate::rich_text::RichEditor>, disabled: bool, cx: &mut Context<KoreroApp>) -> Div {
@@ -585,7 +586,7 @@ pub(super) fn formatting_toolbar(composer: &gpui::Entity<crate::rich_text::RichE
         let composer = composer.clone();
         formatting = formatting.child(
             IconButton::new(("format", index), icon).ghost().size(crate::components::Size::Small).w(px(30.))
-                .selected(active).disabled(disabled).tooltip(label)
+                .selected(active).disabled(disabled).tooltip(t(label))
                 .on_click(move |_, window, cx| {
                     composer.update(cx, |composer, cx| match format {
                         Format::Mark(mark) => composer.toggle_mark(mark, cx),

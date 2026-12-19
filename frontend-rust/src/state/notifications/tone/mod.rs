@@ -3,6 +3,7 @@
 mod effects;
 mod voices;
 
+use crate::i18n::{t, t_with};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
@@ -76,14 +77,14 @@ pub struct Cue {
 
 impl Cue {
     pub fn parse(json: &str) -> Result<Self> {
-        ensure!(json.len() <= MAX_CUE_LENGTH, "Keep the cue under {MAX_CUE_LENGTH} bytes.");
-        let cue: Self = serde_json::from_str(json).context("Invalid cue JSON")?;
-        ensure!((1..=48).contains(&cue.notes.len()), "Use between 1 and 48 notes.");
+        ensure!(json.len() <= MAX_CUE_LENGTH, t_with("native.state.notifications.tone.keepCueUnder", &[("max", &MAX_CUE_LENGTH)]));
+        let cue: Self = serde_json::from_str(json).context(t("native.state.notifications.tone.invalidCueJson"))?;
+        ensure!((1..=48).contains(&cue.notes.len()), t("native.state.notifications.tone.useBetween1And48"));
         for (index, Note(_, pitch, at, length, velocity)) in cue.notes.iter().enumerate() {
             if pitch.frequency().is_none() || !(0. ..=4.).contains(at) || !(0.01..=4.).contains(length)
                 || at + length > 5. || !(0. ..=1.).contains(velocity)
             {
-                bail!("Check the pitch, start, length and velocity of note {}.", index + 1);
+                bail!(t_with("native.state.notifications.tone.checkPitchStartLengthAnd", &[("index", &(index + 1))]));
             }
         }
         Ok(cue)

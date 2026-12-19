@@ -2,6 +2,7 @@
 //! across the bottom of the pane, edge to edge, with the reply, edit or recording strip joined to
 //! its top and the formatting toolbar and actions under the editor.
 
+use crate::i18n::t;
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Animation, AnimationExt, AnyElement, Div, FontWeight, SharedString};
@@ -28,18 +29,18 @@ pub(super) fn strip(kind: Strip, cancel: Option<Button>) -> Div {
         Strip::Reply { name, text } => (
             ui::icon("corner-up-left", 14., primary()).flex_none().into_any_element(),
             div().flex().flex_1().items_baseline().gap(space::SM).min_w_0()
-                .child(div().flex().flex_none().items_baseline().gap(space::XS).child("Replying to").child(strong(name.into())))
+                .child(div().flex().flex_none().items_baseline().gap(space::XS).child(t("chat.composer.replyingTo")).child(strong(name.into())))
                 .when(!text.is_empty(), |row| row.child(detail(text.into()))),
         ),
         Strip::Editing => (
             ui::icon("pencil", 14., primary()).flex_none().into_any_element(),
             div().flex().flex_1().items_baseline().gap(space::SM).min_w_0()
-                .child(strong("Editing message".into())).child(detail("Escape to cancel, Enter to save".into())),
+                .child(strong(t("chat.composer.editing").into())).child(detail(t("chat.composer.editingHint").into())),
         ),
         Strip::Recording(clock) => (
             pulse("recording-dot", div().flex_none().size(px(8.)).rounded_full().bg(destructive()), |dot, opacity| dot.opacity(opacity)),
             div().flex().flex_1().items_baseline().gap(space::SM).min_w_0()
-                .child(strong(clock.into())).child(detail("Release to send · slide away to cancel".into())),
+                .child(strong(clock.into())).child(detail(t("chat.composer.voiceMemoRelease").into())),
         ),
     };
     div().relative().flex().items_center().gap(space::SM).min_w_0().min_h(px(34.))

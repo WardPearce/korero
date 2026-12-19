@@ -1,5 +1,6 @@
 //! `routes/settings/chat/+page.svelte`: how messages look, and typing indicators.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, Context, FontWeight, IntoElement};
 
 use crate::app::KoreroApp;
@@ -19,7 +20,7 @@ impl KoreroApp {
             .flex()
             .flex_col()
             .gap(space::MD)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Preview"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("settings.notifications.customSounds.preview")))
             .child(
                 div().rounded(radius_md()).border_1().border_color(border()).bg(background()).py(space::MD).child(
                     div()
@@ -42,19 +43,19 @@ impl KoreroApp {
                                             this.child(div().text_size(text_caption()).text_color(muted_foreground()).child(time))
                                         }),
                                 )
-                                .child("See you in voice.")
+                                .child(t("settings.appearance.sampleMessage"))
                                 .child("Bringing snacks."),
                         ),
                 ),
             );
 
-        Page::new("message-circle", "Chat")
+        Page::new("message-circle", t("settings.chat.title"))
             .id("chat-settings-content")
             .child(
                 Card::new()
                     .child(SettingsRow::new(
-                        Heading::new("Display").hint("Choose how chat messages look on this device."),
-                        Button::new("chat-reset").label("Reset").disabled(!changed).on_click(cx.listener(|this, _, _, cx| {
+                        Heading::new(t("native.settings.chat.display")).hint(t("native.settings.chat.chooseHowChatMessagesLook")),
+                        Button::new("chat-reset").label(t("native.settings.chat.reset")).disabled(!changed).on_click(cx.listener(|this, _, _, cx| {
                             for (key, on) in DISPLAY_DEFAULTS {
                                 if on {
                                     this.checks.insert(key);
@@ -65,20 +66,20 @@ impl KoreroApp {
                             this.update_prefs(|prefs| prefs.density = Density::Comfortable, cx);
                         })),
                     ))
-                    .child(self.pref_select("density", "Density", |p| p.density, |p, v| p.density = v, cx))
-                    .child(self.check("chat.avatars", "Show avatars", cx))
-                    .child(self.check("chat.timestamps", "Show timestamps", cx))
-                    .child(self.check("chat.group", "Group consecutive messages", cx))
-                    .child(Hint::new("Messages from the same person within a few minutes share one header."))
-                    .child(self.check("chat.preview", "Preview links and media", cx))
-                    .child(Hint::new("Show images, videos and link cards inline. Turn off to load them only when you choose."))
+                    .child(self.pref_select("density", t("settings.appearance.densityLabel"), |p| p.density, |p, v| p.density = v, cx))
+                    .child(self.check("chat.avatars", t("settings.chat.showAvatars"), cx))
+                    .child(self.check("chat.timestamps", t("settings.chat.showTimestamps"), cx))
+                    .child(self.check("chat.group", t("settings.chat.groupMessages"), cx))
+                    .child(Hint::new(t("native.settings.chat.messagesFromSamePersonWithin")))
+                    .child(self.check("chat.preview", t("native.settings.chat.previewLinksAndMedia"), cx))
+                    .child(Hint::new(t("native.settings.chat.showImagesVideosAndLink")))
                     .child(preview),
             )
             .child(
                 Card::new()
-                    .child(CardTitle::new("Privacy"))
-                    .child(self.check("chat.typing", "Send typing indicators", cx))
-                    .child(Hint::new("Let others see when you’re typing a message.")),
+                    .child(CardTitle::new(t("settings.chat.privacyHeading")))
+                    .child(self.check("chat.typing", t("settings.chat.sendTypingIndicators"), cx))
+                    .child(Hint::new(t("native.settings.chat.letOthersSeeWhenYoure"))),
             )
     }
 }

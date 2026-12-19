@@ -269,7 +269,6 @@ pub(crate) fn paths(input: &gst::Caps, encoder: &gst::Element, size: Geometry) -
     result
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(crate) fn preview_paths(input: &gst::Caps) -> Vec<Path> {
     let memory = Memory::of(input);
     if memory == Memory::System {

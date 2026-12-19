@@ -70,6 +70,8 @@ jobs:
         # libwebrtc's bundled libc++ needs clang 19 or later; Ubuntu 24.04's default clang is 18.
         env:
           KORERO_CLANGXX: clang++-20
+          # The Update page compares this with the latest GitHub release.
+          KORERO_VERSION: ${{ env.PACKAGE_VERSION }}
         run: cargo build --locked --release -p korero-gpui
 
       - name: Package deb, rpm and AppImage
@@ -136,6 +138,8 @@ jobs:
         run: cargo test --locked --release --target x86_64-pc-windows-msvc -p korero-media --lib
 
       - name: Build
+        env:
+          KORERO_VERSION: ${{ env.PACKAGE_VERSION }}
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p korero-gpui --no-default-features --features voice
 
       - name: Package zip and installer

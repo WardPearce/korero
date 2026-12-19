@@ -1,5 +1,6 @@
 //! `ServerAdministration.svelte` (server settings tabs) and `ChannelForm.svelte` (channel settings).
 
+use crate::i18n::{t, t_with};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
 
 use crate::app::{AdminTab, ChannelTab, KoreroApp, Modal, RoomView};
@@ -7,14 +8,15 @@ use crate::data::{ACCOUNTS, ROLES};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
 
+/// Each tab and its label's translation key.
 pub(super) const ADMIN_TABS: &[(AdminTab, &str)] = &[
-    (AdminTab::Overview, "Overview"),
-    (AdminTab::Users, "Users"),
-    (AdminTab::Roles, "Roles"),
-    (AdminTab::Metrics, "Metrics"),
-    (AdminTab::Audit, "Audit log"),
-    (AdminTab::Invitations, "Invitations"),
-    (AdminTab::Emojis, "Emojis & stickers"),
+    (AdminTab::Overview, "native.admin.tabs.overview"),
+    (AdminTab::Users, "admin.tabs.users"),
+    (AdminTab::Roles, "native.admin.tabs.roles"),
+    (AdminTab::Metrics, "admin.tabs.metrics"),
+    (AdminTab::Audit, "audit.label"),
+    (AdminTab::Invitations, "native.admin.tabs.invitations"),
+    (AdminTab::Emojis, "admin.tabs.emojis"),
 ];
 
 /// `.admin-panel`: a bordered section with a heading and hint.
@@ -47,10 +49,11 @@ impl KoreroApp {
     pub fn demo_server_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let header = ui::workspace_header()
             .child(ui::heading_icon("settings-2"))
-            .child(ui::header_title(Some(&self.server_name()), "Server settings"))
+            .child(ui::header_title(Some(&self.server_name()), t("audit.categories.server")))
             .child(ui::icon_button("admin-close", "x").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))));
 
-        let tabs = div().flex().flex_wrap().gap(px(8.)).children(ADMIN_TABS.iter().map(|&(tab, label)| {
+        let tabs = div().flex().flex_wrap().gap(px(8.)).children(ADMIN_TABS.iter().map(|&(tab, key)| {
+            let label = t(key);
             ui::toggle_button(gpui::SharedString::from(format!("admin-tab-{label}")), self.admin_tab == tab, label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.admin_tab = tab;
@@ -82,35 +85,35 @@ impl KoreroApp {
             .flex_col()
             .gap(px(12.))
             .child(
-                panel("General", "What members see when they connect, and the role new accounts start with.")
+                panel(t("native.admin.general"), t("admin.generalHint"))
                     .child(ui::field(
-                        "Message of the day",
+                        t("server.motd.label"),
                         ui::textarea(
                             "Welcome to Kōrero Dev! Be kind, keep voice channels on-topic, and check #Staff for moderation questions.",
                             "",
                             3,
                         ),
                     ))
-                    .child(ui::hint_text("Appears above the chat for connected members."))
-                    .child(ui::select_field("default-role", "Default role for new members", "Member"))
-                    .child(ui::hint_text("New accounts get this role when they register.")),
+                    .child(ui::hint_text(t("admin.motdHint")))
+                    .child(ui::select_field("default-role", t("admin.defaultRole"), "Member"))
+                    .child(ui::hint_text(t("admin.defaultRoleHint"))),
             )
             .child(
-                panel("Voice and chat", "Defaults for voice quality and file uploads.")
-                    .child(ui::select_field("bitrate", "Default voice bitrate", "64 kbps (Server configuration)"))
-                    .child(ui::hint_text("Used by voice channels that inherit the default."))
-                    .child(ui::field("Maximum chat attachment size (MiB)", ui::input("25", "")))
-                    .child(ui::field("AFK inactive timer (minutes)", ui::input("15", "")))
+                panel(t("admin.voiceAndChat"), t("admin.voiceAndChatHint"))
+                    .child(ui::select_field("bitrate", t("admin.defaultBitrate"), "64 kbps (Server configuration)"))
+                    .child(ui::hint_text(t("admin.bitrateInherit")))
+                    .child(ui::field(t("admin.maxAttachment"), ui::input("25", "")))
+                    .child(ui::field(t("admin.afkTimeout"), ui::input("15", "")))
                     .child(ui::hint_text(
-                        "People in a voice channel who don’t speak or interact for this long are marked AFK. Set to 0 to turn it off.",
+                        t("admin.afkTimeoutHint"),
                     )),
             )
             .child(
-                panel("Appearance", "The image shown at the top of the channel list.")
-                    .child(ui::field("Banner image URL", ui::input("", "https://example.com/banner.jpg")))
-                    .child(ui::hint_text("Clear the URL to remove the banner.")),
+                panel(t("native.admin.appearance"), t("admin.appearanceHint"))
+                    .child(ui::field(t("admin.banner"), ui::input("", "https://example.com/banner.jpg")))
+                    .child(ui::hint_text(t("admin.bannerClear"))),
             )
-            .child(div().flex().justify_end().child(ui::button("admin-save", Variant::Default, Size::Default).opacity(0.5).child("Save settings")))
+            .child(div().flex().justify_end().child(ui::button("admin-save", Variant::Default, Size::Default).opacity(0.5).child(t("admin.saveSettings"))))
     }
 
     fn admin_roles(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -118,9 +121,9 @@ impl KoreroApp {
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .child(div().flex_1().min_w(px(200.)).child(ui::input("", "Search roles").flex_row_reverse().child(ui::icon("search", 16., muted_foreground()))))
-            .child(div().w(px(220.)).child(ui::select("role-filter", "Any permission")))
-            .child(ui::button_with("create-role", Variant::Default, Some("plus"), "Create role"));
+            .child(div().flex_1().min_w(px(200.)).child(ui::input("", t("admin.searchRoles")).flex_row_reverse().child(ui::icon("search", 16., muted_foreground()))))
+            .child(div().w(px(220.)).child(ui::select("role-filter", t("admin.anyPermission"))))
+            .child(ui::button_with("create-role", Variant::Default, Some("plus"), t("admin.createRole")));
 
         let rows = ROLES.iter().enumerate().map(|(index, role)| {
             div()
@@ -143,18 +146,18 @@ impl KoreroApp {
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().font_weight(FontWeight::SEMIBOLD).child(role.name))
-                                .child(ui::badge(if role.built_in { "Built-in" } else { "Custom" }, !role.built_in))
-                                .when(role.name == "Member", |this| this.child(ui::badge("Default", true))),
+                                .child(ui::badge(if role.built_in { t("admin.builtIn") } else { t("admin.custom") }, !role.built_in))
+                                .when(role.name == "Member", |this| this.child(ui::badge(t("admin.default"), true))),
                         )
-                        .child(ui::hint_text(format!("{} · {} members", role.summary, role.members))),
+                        .child(ui::hint_text(t_with("native.admin.members", &[("summary", &role.summary), ("members", &role.members)]))),
                 )
                 .child(
                     div()
                         .flex()
                         .gap(px(6.))
-                        .when(role.name == "Owner", |this| this.child(ui::hint_text("Not editable")))
+                        .when(role.name == "Owner", |this| this.child(ui::hint_text(t("admin.notEditable"))))
                         .when(role.name != "Owner", |this| {
-                            this.child(ui::button_with(("role-edit", index), Variant::Outline, Some("pencil"), "Edit"))
+                            this.child(ui::button_with(("role-edit", index), Variant::Outline, Some("pencil"), t("common.edit")))
                         })
                         .when(!role.built_in, |this| {
                             this.child(
@@ -172,19 +175,19 @@ impl KoreroApp {
             .gap(px(12.))
             .child(toolbar)
             .child(
-                panel("Roles", "Built-in roles cover most servers. Custom roles let you fine-tune permissions.")
+                panel(t("audit.categories.role"), t("native.admin.builtInRolesCoverMost"))
                     .gap(px(0.))
                     .children(rows)
                     .child(div().pt(px(10.)).child(ui::hint_text("Showing 6 of 6 roles."))),
             )
             .child(
-                panel("Create a role", "Start from a template or pick permissions yourself.")
-                    .child(ui::select_field("role-template", "Start from a template", "Choose a template (optional)"))
-                    .child(ui::field("Role name", ui::input("", "")))
-                    .child(self_checkbox_row("Do not display", false))
-                    .child(ui::field("Talk power", ui::input("10", "")))
+                panel(t("admin.createRoleTitle"), t("admin.createRoleHint"))
+                    .child(ui::select_field("role-template", t("admin.template"), t("admin.templatePlaceholder")))
+                    .child(ui::field(t("admin.roleName"), ui::input("", "")))
+                    .child(self_checkbox_row(t("admin.badgeHidden"), false))
+                    .child(ui::field(t("admin.talkPower"), ui::input("10", "")))
                     .child(ui::hint_text(
-                        "Members can speak in channels whose needed talk power is at most the highest talk power among their roles (0 to 1000).",
+                        t("admin.talkPowerHint"),
                     ))
                     .child(permission_grid()),
             )
@@ -192,14 +195,14 @@ impl KoreroApp {
 
     pub fn demo_channel_settings(&mut self, id: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.channel(id).clone();
-        let parent = channel.parent.map(|p| self.channel(p).name.clone()).unwrap_or("Top level".into());
+        let parent = channel.parent.map(|p| self.channel(p).name.clone()).unwrap_or(t("native.admin.topLevel").into());
 
         let header = ui::workspace_header()
             .child(ui::heading_icon("pencil"))
-            .child(ui::header_title(Some(&channel.name), "Channel settings"))
+            .child(ui::header_title(Some(&channel.name), t("native.admin.channelSettings")))
             .child(ui::icon_button("channel-close", "x").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))));
 
-        let tabs = div().flex().gap(px(8.)).children([(ChannelTab::Overview, "Overview"), (ChannelTab::Roles, "Roles")].map(|(tab, label)| {
+        let tabs = div().flex().gap(px(8.)).children([(ChannelTab::Overview, t("native.admin.overview")), (ChannelTab::Roles, t("audit.categories.role"))].map(|(tab, label)| {
             ui::toggle_button(gpui::SharedString::from(format!("channel-tab-{label}")), self.channel_tab == tab, label).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.channel_tab = tab;
@@ -219,45 +222,45 @@ impl KoreroApp {
                         .gap(px(8.))
                         .items_end()
                         .child(ui::field(
-                            "Channel emoji",
+                            t("native.admin.channelEmoji"),
                             ui::button("channel-emoji", Variant::Outline, Size::Icon).child(ui::emoji(channel.icon.as_ref().map(|i| i.as_ref()).unwrap_or("➕"), 16.)),
                         ).w(px(130.)))
-                        .child(ui::field("Channel name", ui::input(&channel.name, ""))),
+                        .child(ui::field(t("native.admin.channelName"), ui::input(&channel.name, ""))),
                 )
-                .child(ui::field("Description", ui::textarea(&channel.description, "", 2)))
-                .child(ui::select_field("channel-parent", "Parent channel", parent))
+                .child(ui::field(t("native.admin.description"), ui::textarea(&channel.description, "", 2)))
+                .child(ui::select_field("channel-parent", t("native.admin.parentChannel"), parent))
                 .child(
                     div()
                         .flex()
                         .gap(px(12.))
-                        .child(ui::field("Capacity", ui::input("", "Unlimited")))
-                        .child(ui::field("Needed talk power", ui::input("0", ""))),
+                        .child(ui::field(t("metrics.capacity"), ui::input("", t("admin.unlimited"))))
+                        .child(ui::field(t("native.admin.neededTalkPower"), ui::input("0", ""))),
                 )
                 .child(ui::hint_text(
-                    "Members need at least this much talk power from their roles to speak here. 0 lets everyone who may speak talk.",
+                    t("channelForm.neededTalkPowerHint"),
                 ))
                 .child(ui::field(
-                    if channel.password { "New password" } else { "Channel password" },
-                    ui::input("", if channel.password { "Leave blank to keep current password" } else { "Optional" }),
+                    if channel.password { t("native.admin.newPassword") } else { t("native.admin.channelPassword") },
+                    ui::input("", if channel.password { t("channelForm.keepPassword") } else { t("common.optional") }),
                 ))
-                .when(channel.password, |this| this.child(self_checkbox_row("Remove channel password", false)))
-                .child(ui::select_field("channel-bitrate", "Voice bitrate", "Server default"))
-                .child(ui::field("Background image URL", ui::input("", "https://example.com/background.jpg")))
-                .child(ui::hint_text("Clear the URL to remove the background."))
+                .when(channel.password, |this| this.child(self_checkbox_row(t("native.admin.removeChannelPassword"), false)))
+                .child(ui::select_field("channel-bitrate", t("native.admin.voiceBitrate"), t("native.admin.serverDefault")))
+                .child(ui::field(t("native.admin.backgroundImageUrl"), ui::input("", "https://example.com/background.jpg")))
+                .child(ui::hint_text(t("channelForm.backgroundClear")))
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .child(ui::button_with("channel-delete", Variant::Destructive, Some("trash-2"), "Delete channel")
+                        .child(ui::button_with("channel-delete", Variant::Destructive, Some("trash-2"), t("native.admin.deleteChannel"))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_modal(Modal::DeleteChannel(id), cx))))
-                        .child(ui::button("channel-save", Variant::Default, Size::Default).child("Save channel")),
+                        .child(ui::button("channel-save", Variant::Default, Size::Default).child(t("native.admin.saveChannel"))),
                 )
                 .into_any_element(),
             ChannelTab::Roles => panel(
-                "Role permissions",
-                "Override what each role can do in this channel. Unset permissions inherit the server role.",
+                t("native.admin.rolePermissions"),
+                t("native.admin.overrideWhatEachRoleCan"),
             )
-            .children(["Owner", "Admin", "Moderator", "Member", "Presenter", "Listener"].iter().enumerate().map(|(i, role)| {
+            .children(["Owner", "Admin", "Moderator", "Member", t("admin.templates.presenter"), t("admin.templates.listener")].iter().enumerate().map(|(i, role)| {
                 div()
                     .flex()
                     .items_center()
@@ -266,7 +269,7 @@ impl KoreroApp {
                     .border_b_1()
                     .border_color(border())
                     .child(div().font_weight(FontWeight::MEDIUM).child(*role))
-                    .child(div().w(px(200.)).child(ui::select(("channel-role", i), if i < 2 { "Full access" } else { "Inherit from server" })))
+                    .child(div().w(px(200.)).child(ui::select(("channel-role", i), if i < 2 { t("native.admin.fullAccess") } else { t("native.admin.inheritFromServer") })))
             }))
             .into_any_element(),
         };
@@ -288,11 +291,11 @@ fn self_checkbox_row(label: &str, checked: bool) -> Div {
 fn permission_grid() -> impl IntoElement {
     let groups: &[(&str, &[(&str, bool)])] = &[
         (
-            "Channel access and voice",
-            &[("Join voice", true), ("Speak", true), ("Share screen", true), ("Camera", true), ("Whisper", false), ("Chat", true), ("Attachments", true)],
+            t("admin.groups.access"),
+            &[(t("native.admin.joinVoice"), true), (t("native.admin.speak"), true), (t("permissions.shareScreen"), true), (t("native.admin.camera"), true), (t("native.admin.whisper"), false), (t("native.admin.chat"), true), (t("metrics.attachments"), true)],
         ),
-        ("Channel management", &[("Create channels", false), ("Edit channels", false), ("Delete channels", false), ("Pin messages", false)]),
-        ("Server administration", &[("Manage roles", false), ("Manage settings", false), ("Ban members", false), ("View audit log", false)]),
+        (t("admin.groups.channels"), &[(t("permissions.createChannels"), false), (t("permissions.editChannels"), false), (t("permissions.removeChannels"), false), (t("native.admin.pinMessages"), false)]),
+        (t("admin.groups.admin"), &[(t("native.admin.manageRoles"), false), (t("native.admin.manageSettings"), false), (t("permissions.ban"), false), (t("native.admin.viewAuditLog"), false)]),
     ];
     div().flex().flex_col().gap(px(12.)).children(groups.iter().map(|(title, perms)| {
         div()
@@ -319,9 +322,9 @@ fn admin_users() -> impl IntoElement {
         .flex()
         .flex_wrap()
         .gap(px(8.))
-        .child(div().flex_1().min_w(px(220.)).child(ui::input("", "Search name or ID").flex_row_reverse().child(ui::icon("search", 16., muted_foreground()))))
-        .child(div().w(px(160.)).child(ui::select("user-role-filter", "All roles")))
-        .child(div().w(px(160.)).child(ui::select("user-ban-filter", "Any status")));
+        .child(div().flex_1().min_w(px(220.)).child(ui::input("", t("admin.searchUsersPlaceholder")).flex_row_reverse().child(ui::icon("search", 16., muted_foreground()))))
+        .child(div().w(px(160.)).child(ui::select("user-role-filter", t("admin.allRoles"))))
+        .child(div().w(px(160.)).child(ui::select("user-ban-filter", t("admin.anyStatus"))));
 
     let rows = ACCOUNTS.iter().enumerate().map(|(index, account)| {
         div()
@@ -350,7 +353,7 @@ fn admin_users() -> impl IntoElement {
                                     .gap(px(6.))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(account.name))
                                     .when(account.banned, |this| {
-                                        this.child(ui::badge("Banned", false).text_color(destructive()))
+                                        this.child(ui::badge(t("admin.banned"), false).text_color(destructive()))
                                     }),
                             )
                             .child(div().text_size(text_caption()).text_color(muted_foreground()).font_family("monospace").child(account.id)),
@@ -365,12 +368,12 @@ fn admin_users() -> impl IntoElement {
                     .children(account.roles.iter().map(|role| {
                         ui::badge(*role, true).flex().items_center().gap(px(2.)).child(ui::icon("x", 12., muted_foreground()))
                     }))
-                    .child(ui::button(("add-role", index), Variant::Ghost, Size::Small).child(ui::icon("plus", 14., foreground())).child("Role"))
-                    .child(ui::button(("badge", index), Variant::Ghost, Size::Small).child("Badge"))
+                    .child(ui::button(("add-role", index), Variant::Ghost, Size::Small).child(ui::icon("plus", 14., foreground())).child(t("native.admin.role")))
+                    .child(ui::button(("badge", index), Variant::Ghost, Size::Small).child(t("native.admin.badge")))
                     .child(if account.banned {
-                        ui::button(("unban", index), Variant::Outline, Size::Small).child("Unban")
+                        ui::button(("unban", index), Variant::Outline, Size::Small).child(t("admin.unban"))
                     } else {
-                        ui::button(("ban", index), Variant::Destructive, Size::Small).child("Ban")
+                        ui::button(("ban", index), Variant::Destructive, Size::Small).child(t("admin.ban"))
                     }),
             )
     });
@@ -380,7 +383,7 @@ fn admin_users() -> impl IntoElement {
         .flex_col()
         .gap(px(12.))
         .child(toolbar)
-        .child(panel("Users", "Users on this page").gap(px(0.)).children(rows))
+        .child(panel(t("admin.tabs.users"), t("admin.usersOnPage")).gap(px(0.)).children(rows))
 }
 
 fn stat(label: &str, value: &str, hint: &str) -> Div {
@@ -423,35 +426,35 @@ fn admin_metrics() -> impl IntoElement {
         .gap(px(12.))
         .child(ui::hint_text("Updated 9:31:04 AM · refreshes every 10 seconds"))
         .child(
-            panel("Connected users", "One account can be connected from several devices.").child(
+            panel(t("metrics.connectedUsers"), t("metrics.connectedUsersHint")).child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(stat("Users online", "12", ""))
-                    .child(stat("Connections", "15", ""))
-                    .child(stat("Voice channels", "4", ""))
-                    .child(stat("Capacity", "12%", "of 128")),
+                    .child(stat(t("metrics.usersOnline"), "12", ""))
+                    .child(stat(t("audit.categories.connection"), "15", ""))
+                    .child(stat(t("metrics.voiceChannels"), "4", ""))
+                    .child(stat(t("metrics.capacity"), "12%", "of 128")),
             ),
         )
         .child(
-            panel("Bandwidth", "Live voice, camera and screen share traffic.").child(
+            panel(t("metrics.bandwidth"), t("metrics.bandwidthHint")).child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(stat("Inbound", "1.8 Mbit/s", ""))
-                    .child(stat("Outbound", "6.2 Mbit/s", ""))
-                    .child(stat("Media transports", "22", ""))
-                    .child(stat("Outbound capacity", "6%", "of 100 Mbit/s")),
+                    .child(stat(t("metrics.inbound"), "1.8 Mbit/s", ""))
+                    .child(stat(t("metrics.outbound"), "6.2 Mbit/s", ""))
+                    .child(stat(t("metrics.transports"), "22", ""))
+                    .child(stat(t("metrics.outboundCapacity"), "6%", "of 100 Mbit/s")),
             ),
         )
         .child(
-            panel("Storage", "Usage against the storage budgets in the server configuration.")
-                .child(meter("Messages", "18,204", 0.18))
-                .child(meter("Attachments", "1.2 GiB of 10 GiB", 0.12))
-                .child(meter("Hosted accounts", "128 of 500 accounts", 0.26))
-                .child(meter("Custom emojis and stickers", "42 of 200 items", 0.21))
+            panel(t("metrics.storage"), t("metrics.storageHint"))
+                .child(meter(t("audit.categories.message"), "18,204", 0.18))
+                .child(meter(t("metrics.attachments"), "1.2 GiB of 10 GiB", 0.12))
+                .child(meter(t("metrics.hostedAccounts"), "128 of 500 accounts", 0.26))
+                .child(meter(t("metrics.customEmojis"), "42 of 200 items", 0.21))
                 .child(ui::hint_text("Database 48 MiB")),
         )
 }
@@ -473,10 +476,10 @@ fn admin_audit() -> impl IntoElement {
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
-                .child(div().flex_1().min_w(px(200.)).child(ui::input("", "Search the audit log")))
-                .child(div().w(px(180.)).child(ui::select("audit-category", "All categories"))),
+                .child(div().flex_1().min_w(px(200.)).child(ui::input("", t("native.admin.searchAuditLog"))))
+                .child(div().w(px(180.)).child(ui::select("audit-category", t("native.admin.allCategories")))),
         )
-        .child(panel("Audit log", "Moderation and configuration changes on this server.").gap(px(0.)).children(entries.iter().map(
+        .child(panel(t("audit.label"), t("native.admin.moderationAndConfigurationChangesOn")).gap(px(0.)).children(entries.iter().map(
             |(who, what, when, icon)| {
                 div()
                     .flex()
@@ -498,26 +501,26 @@ fn admin_audit() -> impl IntoElement {
 }
 
 fn admin_invitations() -> impl IntoElement {
-    let invites = [("Book club friends", "3 of 10 uses", "Active"), ("Weekend LAN", "10 of 10 uses", "Out of uses"), ("Old link", "1 use", "Expired")];
+    let invites = [("Book club friends", "3 of 10 uses", t("admin.status.active")), ("Weekend LAN", "10 of 10 uses", t("admin.status.exhausted")), ("Old link", "1 use", t("admin.status.expired"))];
     div()
         .flex()
         .flex_col()
         .gap(px(12.))
         .child(
-            panel("Create an invitation", "Invitation links let people join without the server password.")
-                .child(ui::field("Label", ui::input("", "Optional")))
+            panel(t("admin.createInvitationTitle"), t("native.admin.invitationLinksLetPeopleJoin"))
+                .child(ui::field(t("native.admin.label"), ui::input("", t("common.optional"))))
                 .child(
                     div()
                         .flex()
                         .gap(px(12.))
-                        .child(ui::field("Maximum uses", ui::input("", "Unlimited")))
-                        .child(ui::select_field("invite-expiry", "Expires", "In 7 days")),
+                        .child(ui::field(t("native.admin.maximumUses"), ui::input("", t("admin.unlimited"))))
+                        .child(ui::select_field("invite-expiry", t("native.admin.expires"), t("native.admin.in7Days"))),
                 )
-                .child(ui::select_field("invite-role", "Role", "Member"))
-                .child(div().flex().justify_end().child(ui::button_with("invite-create", Variant::Default, Some("user-plus"), "Create invitation"))),
+                .child(ui::select_field("invite-role", t("native.admin.role"), "Member"))
+                .child(div().flex().justify_end().child(ui::button_with("invite-create", Variant::Default, Some("user-plus"), t("admin.createInvitation")))),
         )
         .child(
-            panel("Existing invitations", "")
+            panel(t("admin.existingInvitations"), "")
                 .gap(px(0.))
                 .children(invites.iter().enumerate().map(|(index, (label, uses, status))| {
                     let color = if *status == "Active" { success() } else { muted_foreground() };
@@ -543,7 +546,7 @@ fn admin_invitations() -> impl IntoElement {
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().text_size(text_small()).text_color(color).child(*status))
-                                .child(ui::button_with(("invite-copy", index), Variant::Outline, Some("copy"), "Copy link"))
+                                .child(ui::button_with(("invite-copy", index), Variant::Outline, Some("copy"), t("admin.copyLink")))
                                 .child(ui::button(("invite-revoke", index), Variant::Destructive, Size::Icon).child(ui::icon("trash-2", 16., destructive()))),
                         )
                 })),
@@ -557,18 +560,18 @@ fn admin_emojis() -> impl IntoElement {
         .flex_col()
         .gap(px(12.))
         .child(
-            panel("Upload", "PNG, GIF or WebP. Emojis appear inline in messages; stickers are sent on their own.")
+            panel(t("admin.emojis.upload"), t("native.admin.pngGifOrWebpEmojis"))
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(px(8.))
-                        .child(ui::field("Name", ui::input("", "e.g. party_kiwi")).w(px(240.)))
-                        .child(ui::select_field("emoji-kind", "Kind", "Emoji").w(px(160.))),
+                        .child(ui::field(t("admin.emojis.name"), ui::input("", t("native.admin.eGPartyKiwi"))).w(px(240.)))
+                        .child(ui::select_field("emoji-kind", t("admin.emojis.kind"), t("admin.emojis.kindEmoji")).w(px(160.))),
                 )
-                .child(div().flex().gap(px(8.)).child(ui::button_with("emoji-upload", Variant::Outline, Some("upload"), "Choose image"))),
+                .child(div().flex().gap(px(8.)).child(ui::button_with("emoji-upload", Variant::Outline, Some("upload"), t("native.admin.chooseImage")))),
         )
-        .child(panel("Emojis", "42 of 200 items").child(div().flex().flex_wrap().gap(px(8.)).children(emojis.iter().map(|name| {
+        .child(panel(t("admin.emojis.emojis"), "42 of 200 items").child(div().flex().flex_wrap().gap(px(8.)).children(emojis.iter().map(|name| {
             div()
                 .flex()
                 .flex_col()

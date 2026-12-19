@@ -1,5 +1,6 @@
 //! Shared controls and request lifetime for workspace settings.
 
+use crate::i18n::{t, t_with};
 use std::future::Future;
 use std::ops::RangeInclusive;
 
@@ -15,9 +16,10 @@ use crate::state::runtime::run;
 use crate::theme::{primary, text_small};
 use crate::ui;
 
+/// Translation keys for each ban length, with its length in seconds.
 pub(super) const BAN_LENGTHS: &[(&str, Option<u64>)] = &[
-    ("Never expires", None), ("1 hour", Some(3_600)), ("24 hours", Some(86_400)),
-    ("7 days", Some(604_800)), ("30 days", Some(2_592_000)), ("1 year", Some(31_536_000)),
+    ("native.settingsSupport.neverExpires", None), ("ban.duration.hour1", Some(3_600)), ("ban.duration.hours24", Some(86_400)),
+    ("ban.duration.days7", Some(604_800)), ("ban.duration.days30", Some(2_592_000)), ("ban.duration.year1", Some(31_536_000)),
 ];
 
 #[derive(Default)]
@@ -95,7 +97,7 @@ impl KoreroApp {
             return;
         }
         let Some((session, generation)) = connection else {
-            self.settings_error(scope, "Reconnect to this server to continue.", cx);
+            self.settings_error(scope, t("native.settingsSupport.reconnectToThisServerTo"), cx);
             return;
         };
 
@@ -166,7 +168,7 @@ pub(super) fn number(value: &str, label: &str, range: RangeInclusive<u64>) -> Re
         return Ok(None);
     }
     value.trim().parse().ok().filter(|value| range.contains(value)).map(Some).ok_or_else(|| {
-        Error::Protocol(format!("{label} must be a whole number from {} to {}.", range.start(), range.end()))
+        Error::Protocol(t_with("native.settingsSupport.mustBeWholeNumberFrom", &[("label", &label), ("value", &range.start()), ("value2", &range.end())]))
     })
 }
 
@@ -176,7 +178,7 @@ pub(super) fn image_url(value: &str) -> Result<Option<&str>> {
         return Ok(None);
     }
     if !korero_client::administration::valid_image_url(url) {
-        return Err(Error::Protocol("Use an HTTPS image URL.".into()));
+        return Err(Error::Protocol(t("native.settingsSupport.useHttpsImageUrl").into()));
     }
     Ok(Some(url))
 }
@@ -211,20 +213,26 @@ pub(super) fn actions() -> Div {
     div().flex().flex_wrap().items_center().justify_end().gap(px(8.)).text_size(text_small())
 }
 
-/// Permission keys are used on the wire. Labels and grouping follow `permissions.ts`.
-pub(super) const PERMISSIONS: &[(&str, &[(&str, &str)])] = &[
-    ("Access and voice", &[
-        ("join", "See and join channels"), ("bypassChannelPassword", "Bypass channel password"), ("speak", "Speak in voice"),
-        ("shareScreen", "Share screen"), ("useCamera", "Use camera"), ("whisper", "Whisper to other channels"),
+/// Permission keys are used on the wire; `permissions.<key>` labels each one. Grouping follows
+/// `permissions.ts`, with each group's title as a translation key.
+pub(super) const PERMISSIONS: &[(&str, &[&str])] = &[
+    ("permissions.groups.accessAndVoice", &[
+        "join", "bypassChannelPassword", "speak",
+        "shareScreen", "useCamera", "whisper",
     ]),
-    ("Messaging", &[
-        ("text", "Read and send channel messages"), ("attachFiles", "Upload attachments"), ("sendDirectMessages", "Send direct messages"),
-        ("deleteChannels", "Delete other members’ channel messages"), ("pinMessages", "Pin and unpin channel messages"),
+    ("permissions.groups.messaging", &[
+        "text", "attachFiles", "sendDirectMessages",
+        "deleteChannels", "pinMessages",
     ]),
-    ("Channel management", &[("createChannels", "Create channels"), ("editChannels", "Edit channels"), ("removeChannels", "Delete channels")]),
-    ("Moderation", &[("move", "Move members"), ("mute", "Mute members"), ("grantTalkPower", "Grant talk power"), ("kick", "Kick members"), ("ban", "Ban members")]),
-    ("Game activities", &[("startActivities", "Start game activities"), ("joinActivities", "Play in game activities"),
-        ("spectateActivities", "Watch game activities"), ("manageActivities", "Manage game activities")]),
-    ("Server administration", &[("manageRoles", "Assign roles"), ("manageInvitations", "Manage invitations"),
-        ("manageSettings", "Manage server settings"), ("manageEmojis", "Manage custom emojis and stickers"), ("viewAdmin", "View diagnostics and audit log")]),
+    ("admin.groups.channels", &["createChannels", "editChannels", "removeChannels"]),
+    ("permissions.groups.moderation", &["move", "mute", "grantTalkPower", "kick", "ban"]),
+    ("permissions.groups.activities", &["startActivities", "joinActivities",
+        "spectateActivities", "manageActivities"]),
+    ("admin.groups.admin", &["manageRoles", "manageInvitations",
+        "manageSettings", "manageEmojis", "viewAdmin"]),
 ];
+
+/// The label for a permission key.
+pub(super) fn permission_label(permission: &str) -> &'static str {
+    t(&format!("permissions.{permission}"))
+}

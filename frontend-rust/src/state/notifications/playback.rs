@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -102,7 +103,7 @@ impl Playback {
         };
         let speech_epoch = self.controls.speech_epoch.load(Ordering::Relaxed);
         self.queue.as_ref().unwrap().try_send(Job { request, speech_epoch, created: Instant::now(), reply })
-            .map_err(|_| anyhow::anyhow!("Notification playback is busy. Try again in a moment."))?;
+            .map_err(|_| anyhow::anyhow!(t("native.state.notifications.playback.notificationPlaybackIsBusyTry")))?;
         Ok(receiver)
     }
 }
@@ -138,7 +139,7 @@ fn play(controls: &Arc<Controls>, output: &mut Option<MixerDeviceSink>, job: &Jo
         }
         audio.and_then(|audio| {
             let rate = u32::try_from(audio.sample_rate())?;
-            ensure!(rate > 0, "Kokoro returned an invalid sample rate");
+            ensure!(rate > 0, t("native.state.notifications.playback.kokoroReturnedInvalidSampleRate"));
             Ok(Clip::mono(audio.samples().to_vec(), rate))
         })
     } else if let Some(cue) = &request.cue {
@@ -162,7 +163,7 @@ fn play(controls: &Arc<Controls>, output: &mut Option<MixerDeviceSink>, job: &Jo
         return Ok(());
     }
     if output.is_none() {
-        let sink = DeviceSinkBuilder::open_default_sink().context("Couldn't open the default audio output")?;
+        let sink = DeviceSinkBuilder::open_default_sink().context(t("native.state.notifications.playback.couldntOpenDefaultAudioOutput"))?;
         let players = Players { mixer: sink.mixer().clone(), spoken: None, sounds: None };
         *controls.players.lock().unwrap() = Some(players);
         *output = Some(sink);
@@ -215,32 +216,32 @@ impl Cue {
 fn read_mp3(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= MAX_FILE_BYTES, "Choose an MP3 file up to 2 MB.");
+    ensure!(bytes.len() <= MAX_FILE_BYTES, t("native.state.notifications.playback.chooseMp3FileUpTo"));
     Ok(bytes)
 }
 
 fn decode_mp3<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B) -> Result<Clip> {
     let byte_len = bytes.as_ref().len() as u64;
     let reader = Decoder::builder().with_data(Cursor::new(bytes)).with_hint("mp3").with_byte_len(byte_len).build()
-        .context("Couldn't read the MP3")?;
+        .context(t("native.state.notifications.playback.couldntReadMp3"))?;
     let channels = reader.channels();
     let rate = reader.sample_rate();
     let max_samples = MAX_FILE_SECONDS * rate.get() as usize * channels.get() as usize;
     let samples: Vec<_> = reader.take(max_samples + 1).collect();
-    ensure!(!samples.is_empty(), "The MP3 contains no audio.");
-    ensure!(samples.len() <= max_samples, "Choose an MP3 file up to 10 seconds long.");
+    ensure!(!samples.is_empty(), t("native.state.notifications.playback.mp3ContainsNoAudio"));
+    ensure!(samples.len() <= max_samples, t("native.state.notifications.playback.chooseMp3FileUpTo2"));
     Ok(Clip { channels, rate, samples })
 }
 
 pub fn import_mp3(source: &Path, destination: &Path) -> Result<String> {
     let bytes: Arc<[u8]> = read_mp3(source)?.into();
     decode_mp3(bytes.clone())?;
-    let directory = destination.parent().context("No notification sound directory")?;
+    let directory = destination.parent().context(t("native.state.notifications.playback.noNotificationSoundDirectory"))?;
     fs::create_dir_all(directory)?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     temporary.write_all(&bytes)?;
     temporary.persist(destination)?;
-    Ok(source.file_name().context("No file name")?.to_string_lossy().into_owned())
+    Ok(source.file_name().context(t("native.state.notifications.playback.noFileName"))?.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

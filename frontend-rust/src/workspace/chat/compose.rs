@@ -2,6 +2,7 @@
 //! reactions, `@mention` suggestions, the timestamp picker (`TimestampPicker.svelte`), voice memos
 //! (`VoiceMemoButton.svelte`) and link embeds (`components/chat/embeds`).
 
+use crate::i18n::{t, t_with};
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration as Days, NaiveDate};
@@ -33,7 +34,7 @@ impl KoreroApp {
                 .child(fitted(&image, STICKER_SIZE, STICKER_SIZE))
                 .into_any_element(),
             (None, _) if custom_emoji::failed(sticker_id) || self.custom_emojis_listed() && self.custom_emoji(sticker_id).is_none() => {
-                div().italic().text_color(muted_foreground()).child("This sticker was deleted.").into_any_element()
+                div().italic().text_color(muted_foreground()).child(t("native.chat.compose.thisStickerWasDeleted")).into_any_element()
             }
             (None, _) => div().size(px(STICKER_SIZE)).rounded(radius_md()).bg(theme::muted().opacity(0.4)).into_any_element(),
         }
@@ -57,7 +58,7 @@ impl KoreroApp {
         let open = self.chat.compose.sticker_picker && !disabled;
         let app = cx.weak_entity();
         Popover::new("composer-sticker-popover",
-            IconButton::new("composer-sticker", "sticker").tooltip("Choose a sticker").selected(open).disabled(disabled)
+            IconButton::new("composer-sticker", "sticker").tooltip(t("chat.chooseSticker")).selected(open).disabled(disabled)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.chat.compose.sticker_picker = !app.chat.compose.sticker_picker;
                     app.chat.emoji_picker = None;
@@ -80,7 +81,7 @@ impl KoreroApp {
     fn sticker_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let stickers = self.custom_emojis_of(EmojiKind::Sticker);
         if stickers.is_empty() {
-            return div().p(space::LG).child(ui::hint_text("This server has no stickers yet.").text_center()).into_any_element();
+            return div().p(space::LG).child(ui::hint_text(t("chat.noStickers")).text_center()).into_any_element();
         }
         div().id("sticker-grid").flex().flex_wrap().gap(px(2.)).p(space::SM).max_h(px(380.)).overflow_y_scroll()
             .children(stickers.into_iter().map(|sticker| {
@@ -106,7 +107,7 @@ impl KoreroApp {
             return None;
         }
         Some(div().flex().flex_col().gap(space::XXS).px(space::SM).pb(space::XS).border_b_1().border_color(border())
-            .child(div().text_size(text_caption()).font_weight(FontWeight::SEMIBOLD).text_color(muted_foreground()).child("This server"))
+            .child(div().text_size(text_caption()).font_weight(FontWeight::SEMIBOLD).text_color(muted_foreground()).child(t("native.chat.compose.thisServer")))
             .child(div().id("custom-emoji-grid").flex().flex_wrap().max_h(px(112.)).overflow_y_scroll().children(emojis.into_iter().map(|emoji| {
                 let picked = emoji.clone();
                 div().id(SharedString::from(format!("custom-emoji-{}", emoji.id))).flex().flex_none().items_center().justify_center()
@@ -134,7 +135,7 @@ impl KoreroApp {
     /// The reaction's name for its tooltip.
     pub(super) fn reaction_name(&self, emoji: &str) -> String {
         match custom_emoji::custom_reaction(emoji) {
-            Some(id) => self.custom_emoji(id).map_or_else(|| "a server emoji".into(), |item| format!(":{}:", item.name)),
+            Some(id) => self.custom_emoji(id).map_or_else(|| t("native.chat.compose.serverEmoji").into(), |item| format!(":{}:", item.name)),
             None => emoji.to_owned(),
         }
     }
@@ -145,7 +146,7 @@ impl KoreroApp {
         let active = self.chat.compose.mention_index.min(candidates.len() - 1);
         Some(div().flex().flex_col().p(space::XS).rounded(radius_lg()).border_1().border_color(border()).bg(theme::popover())
             .child(div().px(space::SM).py(space::XXS).text_size(text_caption()).text_color(muted_foreground())
-                .child("Mention · ↑↓ to choose, Enter or Tab to insert"))
+                .child(t("native.chat.compose.mentionToChooseEnterOr")))
             .children(candidates.into_iter().enumerate().map(|(index, candidate)| {
                 let role = candidate.kind == crate::rich_text::MentionKind::Role;
                 div().id(("mention-candidate", index)).flex().items_center().gap(space::SM).px(space::SM).py(space::XS)
@@ -155,7 +156,7 @@ impl KoreroApp {
                     .child(if role { ui::icon("users", 16., muted_foreground()).into_any_element() }
                         else { self.account_avatar(&candidate.label, Some(&candidate.target), 20., cx).into_any_element() })
                     .child(div().flex_1().truncate().child(candidate.label.clone()))
-                    .when(role, |row| row.child(ui::hint_text("Role").text_size(text_caption())))
+                    .when(role, |row| row.child(ui::hint_text(t("native.chat.compose.role")).text_size(text_caption())))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.pick_chat_mention(index, cx);
                         app.focus_composer(window, cx);
@@ -168,7 +169,7 @@ impl KoreroApp {
         let open = self.chat.compose.timestamp.is_some() && !disabled;
         let app = cx.weak_entity();
         Popover::new("composer-timestamp-popover",
-            IconButton::new("composer-timestamp", "calendar-clock").tooltip("Insert a timestamp").selected(open).disabled(disabled)
+            IconButton::new("composer-timestamp", "calendar-clock").tooltip(t("native.chat.compose.insertTimestamp")).selected(open).disabled(disabled)
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.chat.emoji_picker = None;
                     app.chat.compose.sticker_picker = false;
@@ -223,12 +224,12 @@ impl KoreroApp {
         let minutes: Vec<String> = (0..60).map(|minute| format!("{minute:02}")).collect();
         let calendar = div().flex().flex_col().gap(space::SM)
             .child(div().flex().items_center().justify_between()
-                .child(IconButton::new("timestamp-previous-month", "chevron-left").ghost().tooltip("Previous month")
+                .child(IconButton::new("timestamp-previous-month", "chevron-left").ghost().tooltip(t("native.chat.compose.previousMonth"))
                     .on_click(cx.listener(move |app, _, _, cx| app.edit_timestamp(shift(-1), cx))))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(month.format("%B %Y").to_string()))
-                .child(IconButton::new("timestamp-next-month", "chevron-right").ghost().tooltip("Next month")
+                .child(IconButton::new("timestamp-next-month", "chevron-right").ghost().tooltip(t("native.chat.compose.nextMonth"))
                     .on_click(cx.listener(move |app, _, _, cx| app.edit_timestamp(shift(1), cx)))))
-            .child(div().flex().gap(px(2.)).children(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].into_iter().map(|label| {
+            .child(div().flex().gap(px(2.)).children([t("native.chat.compose.su"), t("native.chat.compose.mo"), t("native.chat.compose.tu"), t("native.chat.compose.we"), t("native.chat.compose.th"), t("native.chat.compose.fr"), t("native.chat.compose.sa")].into_iter().map(|label| {
                 div().w(px(30.)).text_center().text_size(text_caption()).text_color(muted_foreground()).child(label)
             })))
             .child(grid)
@@ -238,13 +239,13 @@ impl KoreroApp {
                 .child(div().child(":"))
                 .child(Select::new("timestamp-minute", minutes).selected(Some(draft.minute as usize)).w(px(72.))
                     .on_select(cx.listener(|app, minute: &usize, _, cx| app.edit_timestamp(|draft| draft.minute = *minute as u32, cx))))
-                .child(Button::new("timestamp-now").small().label("Now").on_click(cx.listener(|app, _, _, cx| app.reset_timestamp(cx)))));
+                .child(Button::new("timestamp-now").small().label(t("chat.timestamp.now")).on_click(cx.listener(|app, _, _, cx| app.reset_timestamp(cx)))));
         let styles = div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).pl(space::MD).border_l_1().border_color(border())
             .children(timestamps::STYLES.into_iter().map(|(style, label)| {
                 let shown = seconds.map_or_else(|| "—".to_owned(), |seconds| timestamps::format(seconds, style, draft.now, twenty_four));
                 div().id(SharedString::from(format!("timestamp-style-{style}"))).px(space::SM).py(space::XS).rounded(radius_md())
                     .text_size(text_small()).truncate().cursor_pointer().hover(|row| row.bg(primary().opacity(0.16)))
-                    .tooltip(Tooltip::text(label))
+                    .tooltip(Tooltip::text(t(label)))
                     .child(shown)
                     .on_click(cx.listener(move |app, _, window, cx| app.insert_timestamp(style, window, cx)))
             }));
@@ -269,7 +270,7 @@ impl KoreroApp {
             })
             .when(!recording && !disabled, |button| button.cursor_pointer().hover(|style| style.bg(control_hover())))
             .when(disabled, |button| button.opacity(0.5))
-            .when(!recording, |button| button.tooltip(Tooltip::text("Hold to record a voice memo")))
+            .when(!recording, |button| button.tooltip(Tooltip::text(t("chat.composer.voiceMemo"))))
             .child(ui::icon("mic", 17., if recording { theme::primary_foreground() } else { foreground() }))
             .when(!disabled, |button| button
                 .on_mouse_down(MouseButton::Left, cx.listener(|app, _, _, cx| {
@@ -289,11 +290,11 @@ impl KoreroApp {
     pub(super) fn voice_memo_status(&self, cx: &mut Context<Self>) -> Option<Div> {
         let memo = &self.chat.compose.memo;
         if memo.sending {
-            return Some(div().px(space::MD).child(ui::hint_text("Sending voice memo…").text_size(text_small())));
+            return Some(div().px(space::MD).child(ui::hint_text(t("native.chat.compose.sendingVoiceMemo")).text_size(text_small())));
         }
         memo.notice.clone().map(|notice| div().flex().items_center().gap(space::XS).rounded(radius_md()).bg(theme::card()).pl(space::MD)
             .child(div().flex_1().text_size(text_small()).text_color(muted_foreground()).child(notice))
-            .child(IconButton::new("dismiss-memo-notice", "x").ghost().tooltip("Dismiss")
+            .child(IconButton::new("dismiss-memo-notice", "x").ghost().tooltip(t("native.chat.compose.dismiss"))
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.chat.compose.memo.notice = None;
                     cx.notify();
@@ -308,7 +309,7 @@ impl KoreroApp {
         let automatic = self.checks.contains("chat.preview");
         if !automatic && !self.chat.compose.shown_previews.contains(message_id) {
             let id = message_id.to_owned();
-            let label = if links.len() == 1 { "Show link preview".to_owned() } else { format!("Show {} link previews", links.len()) };
+            let label = if links.len() == 1 { t("chat.embed.showPreviews_one").to_owned() } else { t_with("chat.embed.showPreviews_other", &[("count", &links.len())]) };
             return Some(Button::new(SharedString::from(format!("show-previews-{message_id}"))).small().ghost().icon("image").label(label)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.chat.compose.shown_previews.insert(id.clone());
@@ -325,7 +326,7 @@ impl KoreroApp {
         if let Some((id, _)) = youtube_video(url) {
             let thumbnail = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
             let poster = self.preview_image(origin, &thumbnail, cx).ok().flatten();
-            return Some(self.video_card(key, poster, "YouTube · opens in your browser", url, cx));
+            return Some(self.video_card(key, poster, t("native.chat.compose.youtubeOpensInYourBrowser"), url, cx));
         }
         let direct = direct_media_kind(url);
         let preview = if direct.is_none() { self.link_preview(origin, url, cx) } else { None };
@@ -340,7 +341,7 @@ impl KoreroApp {
                 let image = self.preview_image(origin, &media_url, cx).ok()?;
                 Some(self.image_embed(key, image, url, cx))
             }
-            Some(MediaKind::Video) => Some(self.video_card(key, None, "Video · opens in your browser", url, cx)),
+            Some(MediaKind::Video) => Some(self.video_card(key, None, t("native.chat.compose.videoOpensInYourBrowser"), url, cx)),
             None => {
                 let preview = preview?;
                 match &preview.post {

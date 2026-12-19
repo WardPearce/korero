@@ -4,6 +4,7 @@
 //! web client keeps in `localStorage` (`vnx.chat:appearance`), and theme files use the web's export
 //! format (`{ "version": 1, "theme": { ... } }`), so themes move freely between the two apps.
 
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -160,7 +161,7 @@ impl Appearance {
         std::fs::write(path, serde_json::to_string_pretty(&data).unwrap_or_default())
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({
             "active": self.active,
             "custom": self.custom.iter().map(|theme| {
@@ -214,7 +215,7 @@ fn is_custom_id(id: &str) -> bool {
 /// A theme as the web client stores and exports it (without its ID).
 pub fn theme_to_json(theme: &Theme) -> Value {
     let colors: Map<String, Value> =
-        COLOR_FIELDS.iter().zip(theme.colors).map(|((key, _), color)| (key.to_string(), json!(theme::format_hex(color)))).collect();
+        COLOR_FIELDS.iter().zip(theme.colors).map(|(key, color)| (key.to_string(), json!(theme::format_hex(color)))).collect();
     json!({
         "name": theme.name,
         "scheme": if theme.dark { "dark" } else { "light" },
@@ -243,14 +244,14 @@ pub fn parse_theme(data: &Value) -> Option<Theme> {
     let density = Density::from_key(data.get("density")?.as_str()?)?;
     let palette = data.get("colors")?.as_object()?;
     let mut colors = [0u32; 14];
-    for (index, (key, _)) in COLOR_FIELDS.iter().enumerate() {
+    for (index, key) in COLOR_FIELDS.iter().enumerate() {
         colors[index] = theme::parse_hex(palette.get(*key)?.as_str()?)?;
     }
     Some(Theme { id: String::new(), name: name.to_string(), dark, colors, radius, density, text_size })
 }
 
 /// `parseAppearance` from theme.ts: unknown or invalid entries fall back to defaults.
-fn parse_appearance(data: &Value) -> Option<Appearance> {
+pub(crate) fn parse_appearance(data: &Value) -> Option<Appearance> {
     let active = data.get("active")?.as_str()?;
     let mut appearance = Appearance::default();
     for entry in data.get("custom")?.as_array()? {
@@ -285,17 +286,17 @@ fn parse_appearance(data: &Value) -> Option<Appearance> {
 
 /// Read a theme file exported by either client.
 pub fn import_theme(path: &Path) -> Result<Theme, &'static str> {
-    const INVALID: &str = "Choose a valid Korero.chat theme JSON file.";
-    let size = std::fs::metadata(path).map_err(|_| INVALID)?.len();
+    let invalid = t("settings.appearance.invalidImport");
+    let size = std::fs::metadata(path).map_err(|_| invalid)?.len();
     if size > MAX_IMPORT_BYTES {
-        return Err(INVALID);
+        return Err(invalid);
     }
-    let text = std::fs::read_to_string(path).map_err(|_| INVALID)?;
-    let data: Value = serde_json::from_str(&text).map_err(|_| INVALID)?;
+    let text = std::fs::read_to_string(path).map_err(|_| invalid)?;
+    let data: Value = serde_json::from_str(&text).map_err(|_| invalid)?;
     if data.get("version") != Some(&json!(1)) {
-        return Err(INVALID);
+        return Err(invalid);
     }
-    parse_theme(data.get("theme").ok_or(INVALID)?).ok_or(INVALID)
+    parse_theme(data.get("theme").ok_or(invalid)?).ok_or(invalid)
 }
 
 /// Write a theme file in the web client's export format.

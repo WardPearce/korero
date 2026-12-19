@@ -421,6 +421,13 @@ pub struct Snapshot {
     pub accounts_revision: Option<u64>,
     #[serde(default)]
     pub screens: Option<Vec<ScreenShare>>,
+    /// Cameras shared in the current channel. Older servers leave it out.
+    #[serde(default)]
+    pub cameras: Option<Vec<ScreenShare>>,
+    /// Whether this connection may publish its camera here (`speak` and `useCamera`). Older
+    /// servers leave it out; they follow `can_share_screen`.
+    #[serde(default)]
+    pub can_use_camera: Option<bool>,
     /// Whether this connection may publish a screen share in its current channel (`speak` and
     /// `shareScreen` there).
     #[serde(default)]
@@ -536,6 +543,8 @@ pub const SNAPSHOT_EVENTS: &[&str] = &[
     "media.screenAvailable",
     "media.screenClosed",
     "media.screenViewersChanged",
+    "media.cameraAvailable",
+    "media.cameraClosed",
     "media.reset",
 ];
 

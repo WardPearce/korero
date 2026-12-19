@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -37,7 +38,7 @@ const VOICES: [(&str, i32, bool); 13] = [
 
 pub fn voice_labels() -> impl Iterator<Item = String> {
     VOICES.into_iter().map(|(name, _, british)| {
-        let accent = if british { "British English" } else { "American English" };
+        let accent = if british { t("native.state.notifications.speech.britishEnglish") } else { t("native.state.notifications.speech.americanEnglish") };
         format!("{name} · {accent}")
     })
 }
@@ -63,7 +64,7 @@ pub(super) fn message_text(text: &str) -> String {
             let host = address.split(['/', '?', '#']).next().unwrap_or(address);
             let host = host.rsplit('@').next().unwrap_or(host);
             spoken.push_str(&block[end..link.start()]);
-            spoken.push_str(" link to ");
+            spoken.push_str(t("native.state.notifications.speech.linkTo"));
             spoken.push_str(host.strip_prefix("www.").unwrap_or(host));
             end = link.end();
         }
@@ -91,9 +92,9 @@ impl Model {
     pub fn load(cache: &Path, cancelled: &AtomicBool, progress: impl FnMut(u8)) -> Result<Self> {
         let dir = cache.join(MODEL);
         if !is_installed(&dir) {
-            install(cache, &dir, cancelled, progress).context("Couldn't download the Kokoro model")?;
+            install(cache, &dir, cancelled, progress).context(t("native.state.notifications.speech.couldntDownloadKokoroModel"))?;
         }
-        ensure!(!cancelled.load(Ordering::Relaxed), "Speech setup was cancelled");
+        ensure!(!cancelled.load(Ordering::Relaxed), t("native.state.notifications.speech.speechSetupWasCancelled"));
         Ok(Self(open_engine(&dir)?))
     }
 
@@ -112,8 +113,8 @@ impl Model {
             ..Default::default()
         };
         let text = text.replace('\0', "");
-        let audio = self.0.generate_with_config(&text, &config, Some(running)).context("Kokoro couldn't generate speech")?;
-        ensure!(!audio.samples().is_empty(), "Kokoro returned no audio");
+        let audio = self.0.generate_with_config(&text, &config, Some(running)).context(t("native.state.notifications.speech.kokoroCouldntGenerateSpeech"))?;
+        ensure!(!audio.samples().is_empty(), t("native.state.notifications.speech.kokoroReturnedNoAudio"));
         Ok(audio)
     }
 }
@@ -137,7 +138,7 @@ fn open_engine(dir: &Path) -> Result<OfflineTts> {
         max_num_sentences: 1,
         ..Default::default()
     };
-    OfflineTts::create(&config).context("Couldn't load the Kokoro model")
+    OfflineTts::create(&config).context(t("native.state.notifications.speech.couldntLoadKokoroModel"))
 }
 
 fn is_installed(dir: &Path) -> bool {
@@ -153,7 +154,7 @@ fn install(cache: &Path, destination: &Path, cancelled: &AtomicBool, mut progres
         .timeout_read(Duration::from_secs(20))
         .timeout(Duration::from_secs(300))
         .build();
-    ensure!(!cancelled.load(Ordering::Relaxed), "Speech setup was cancelled");
+    ensure!(!cancelled.load(Ordering::Relaxed), t("native.state.notifications.speech.speechSetupWasCancelled"));
     let mut reader = agent.get(MODEL_URL).call()?.into_reader().take(MODEL_BYTES + 1);
     let mut file = File::create(&archive)?;
     let mut hash = Sha256::new();
@@ -161,7 +162,7 @@ fn install(cache: &Path, destination: &Path, cancelled: &AtomicBool, mut progres
     let mut percent = 0;
     let mut buffer = [0; 64 * 1024];
     loop {
-        ensure!(!cancelled.load(Ordering::Relaxed), "Speech setup was cancelled");
+        ensure!(!cancelled.load(Ordering::Relaxed), t("native.state.notifications.speech.speechSetupWasCancelled"));
         let count = reader.read(&mut buffer)?;
         if count == 0 {
             break;
@@ -175,13 +176,13 @@ fn install(cache: &Path, destination: &Path, cancelled: &AtomicBool, mut progres
             progress(percent);
         }
     }
-    ensure!(downloaded == MODEL_BYTES && format!("{:x}", hash.finalize()) == MODEL_SHA256, "The model archive failed verification");
+    ensure!(downloaded == MODEL_BYTES && format!("{:x}", hash.finalize()) == MODEL_SHA256, t("native.state.notifications.speech.modelArchiveFailedVerification"));
     drop(file);
 
     tar::Archive::new(BzDecoder::new(File::open(archive)?)).unpack(staging.path())?;
-    ensure!(!cancelled.load(Ordering::Relaxed), "Speech setup was cancelled");
+    ensure!(!cancelled.load(Ordering::Relaxed), t("native.state.notifications.speech.speechSetupWasCancelled"));
     let unpacked = staging.path().join(MODEL);
-    ensure!(is_installed(&unpacked), "The model archive is incomplete");
+    ensure!(is_installed(&unpacked), t("native.state.notifications.speech.modelArchiveIsIncomplete"));
     // Other profiles can start at the same time. A complete installation wins atomically.
     if let Err(error) = fs::rename(unpacked, destination) {
         if !is_installed(destination) {

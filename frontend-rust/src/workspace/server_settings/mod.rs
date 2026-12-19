@@ -6,6 +6,7 @@ mod invitations;
 mod monitoring;
 mod overview;
 
+use crate::i18n::t;
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, IntoElement, Task};
@@ -209,23 +210,23 @@ impl KoreroApp {
                 AdminTab::Invitations => self.server_invitations(editor, cx).into_any_element(),
                 AdminTab::Emojis => self.server_emojis(editor, cx).into_any_element(),
             },
-            _ => ui::hint_text(if self.focused_snapshot().is_none() { "Reconnect to this server to continue." } else { "Server settings are unavailable." }).into_any_element(),
+            _ => ui::hint_text(if self.focused_snapshot().is_none() { t("native.serverSettings.reconnectToThisServerTo") } else { t("native.serverSettings.serverSettingsAreUnavailable") }).into_any_element(),
         };
-        let tabs = div().flex().flex_wrap().gap(px(8.)).children(available.into_iter().map(|(tab, label)| {
-            Button::new(format!("server-tab-{label}")).label(label).selected(self.admin_tab == tab).disabled(busy)
+        let tabs = div().flex().flex_wrap().gap(px(8.)).children(available.into_iter().map(|(tab, key)| {
+            Button::new(format!("server-tab-{key}")).label(t(key)).selected(self.admin_tab == tab).disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_server_tab(tab, cx)))
         }));
         let header = ui::workspace_header()
             .child(ui::heading_icon("settings-2"))
-            .child(ui::header_title(Some(&self.server_name()), "Server settings"))
-            .child(IconButton::new("admin-close", "x").tooltip("Back to chat").disabled(busy)
+            .child(ui::header_title(Some(&self.server_name()), t("audit.categories.server")))
+            .child(IconButton::new("admin-close", "x").tooltip(t("admin.backToChat")).disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))));
         div().flex().flex_col().size_full()
             .child(header)
             .child(scroll_workspace("admin-scroll")
                 .child(tabs)
                 .children(editor.and_then(|editor| editor.action.feedback()))
-                .when(busy, |page| page.child(ui::hint_text("Working…")))
+                .when(busy, |page| page.child(ui::hint_text(t("admin.working"))))
                 .child(content))
     }
 }

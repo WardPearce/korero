@@ -4,6 +4,7 @@
 //!
 //! Talk shortcut presses arrive through `keys.rs`.
 
+use crate::i18n::t_with;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,7 +66,7 @@ impl KoreroApp {
         if let Some(live) = self.live.as_mut() {
             live.profile.audio = audio;
             if let Err(error) = live.save_profile() {
-                live.notice = Some(format!("Couldn’t save audio settings: {error}"));
+                live.notice = Some(t_with("native.state.audio.couldntSaveAudioSettings", &[("error", &error)]));
             }
         }
     }
@@ -222,7 +223,7 @@ impl KoreroApp {
         }
         if save {
             if let Err(error) = live.save_profile() {
-                live.notice = Some(format!("Couldn’t save the volume: {error}"));
+                live.notice = Some(t_with("native.state.audio.couldntSaveVolume", &[("error", &error)]));
             }
         }
         cx.notify();

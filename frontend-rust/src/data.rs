@@ -2,8 +2,7 @@
 //!
 //! Live servers fill the same types from their snapshots (`state::live`), so the views draw both
 //! the same way. The sample data stands in for what a server would send, and is only used in demo
-//! mode. Chat, contacts and administration still show sample data in every mode until those
-//! features are connected.
+//! mode: live servers render chat, contacts and administration from their own data.
 
 use gpui::SharedString;
 

@@ -4,6 +4,7 @@
 //! come from real servers through `state`. With `--demo` or `--view`, everything shows the sample
 //! data from `data.rs` and nothing connects.
 
+use crate::i18n::t_with;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -92,6 +93,8 @@ pub enum VoiceMenu {
     Output,
     /// AFK message presets.
     Afk,
+    /// Ask to talk with a message.
+    Talk,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,11 +102,19 @@ pub enum Modal {
     Connect,
     #[cfg(feature = "screen-share")]
     ScreenShare,
+    /// Preview and start your camera (`ScreenSharing.svelte` with `source="camera"`).
+    #[cfg(feature = "screen-share")]
+    Camera,
     CreateChannel,
     JoinPassword(usize),
     DeleteChannel(usize),
     SignIn,
+    DeviceLinkImport,
+    DeviceLinkExport,
+    RecoveryCode,
     AfkMessage,
+    /// Ask a moderator for permission to talk, with an optional message.
+    TalkRequest,
     SafetyCode,
     DeleteDirect,
     DeleteTheme,
@@ -126,6 +137,8 @@ pub enum Modal {
     ChatMedia,
     DeleteMessage,
     DeleteDemoMessage { index: usize, direct: bool },
+    /// A newer release was found at launch (`UpdatePrompt.svelte`).
+    UpdatePrompt,
 }
 
 /// Which built-in themes the gallery shows.
@@ -142,6 +155,8 @@ pub enum ThemeFilter {
 pub enum TextField {
     #[cfg(feature = "screen-share")]
     ScreenBitrate,
+    #[cfg(feature = "screen-share")]
+    CameraBitrate,
     ThemeName,
     ThemeColor(usize),
     ServerAddress,
@@ -151,6 +166,10 @@ pub enum TextField {
     AccountProvider,
     AccountUsername,
     AccountPassword,
+    AccountPasswordConfirmation,
+    RecoveryCode,
+    DeviceLinkPayload,
+    DeviceLinkCode,
     DisplayName,
     IdentityBackup,
     IdentityPassphrase,
@@ -158,6 +177,7 @@ pub enum TextField {
     Channel(ChannelField),
     Server(ServerField),
     AfkMessage,
+    TalkMessage,
     /// The display name on the Account page.
     ProfileName,
     MemberName,
@@ -182,7 +202,7 @@ impl TextField {
 
     /// Shown as dots.
     pub fn is_secret(self) -> bool {
-        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::AccountPassword | TextField::IdentityPassphrase | TextField::ChannelPassword | TextField::ExportPassphrase | TextField::Channel(ChannelField::Password))
+        matches!(self, TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode | TextField::AccountPassword | TextField::AccountPasswordConfirmation | TextField::RecoveryCode | TextField::DeviceLinkCode | TextField::IdentityPassphrase | TextField::ChannelPassword | TextField::ExportPassphrase | TextField::Channel(ChannelField::Password))
     }
 
     fn multiline(self) -> bool {
@@ -194,10 +214,14 @@ impl TextField {
             TextField::ThemeName => MAX_NAME_LENGTH,
             TextField::ThemeColor(_) => 7,
             TextField::IdentityBackup => 1024,
-            TextField::ServerAddress => 512,
+            TextField::ServerAddress | TextField::AccountProvider => 512,
             TextField::AccountUsername | TextField::DisplayName => 32,
-            TextField::AccountPassword => 256,
+            TextField::AccountPassword | TextField::AccountPasswordConfirmation => 256,
+            TextField::DeviceLinkPayload => korero_client::device_link::MAX_PAYLOAD_LENGTH,
+            TextField::ServerPassword => 128,
             TextField::AfkMessage => 120,
+            // `talkRequestMaxLength` in the backend protocol.
+            TextField::TalkMessage => 100,
             TextField::ProfileName | TextField::MemberName => 80,
             TextField::MemberBadge => 32,
             // The open dialog trims drafts to the server's own limit.
@@ -315,6 +339,7 @@ pub struct KoreroApp {
     pub checks: HashSet<&'static str>,
 
     pub appearance: Appearance,
+    pub device_appearance: Appearance,
     pub theme_filter: ThemeFilter,
     pub theme_editor: Option<ThemeEditor>,
     pub preview_in_app: bool,
@@ -371,6 +396,13 @@ pub struct KoreroApp {
     pub toggled_blocks: HashSet<usize>,
     /// The dropdown whose options are showing.
     pub open_select: Option<&'static str>,
+    /// Whether the OS starts Korero.chat at sign-in, and why the last change failed.
+    pub autostart: bool,
+    pub autostart_error: Option<String>,
+    pub update: crate::update::UpdateUi,
+    pub call_window: crate::call_window::CallWindowUi,
+    /// The main window, which the call window brings back.
+    pub main_window: Option<gpui::AnyWindowHandle>,
 }
 
 impl KoreroApp {
@@ -381,7 +413,6 @@ impl KoreroApp {
             "chat.group",
             "chat.preview",
             "chat.typing",
-            "update.auto",
             "connect.remember",
             "admin.mentionable",
         ];
@@ -408,6 +439,7 @@ impl KoreroApp {
             deafened: false,
             afk: false,
             checks: checks.into_iter().collect(),
+            device_appearance: appearance.clone(),
             appearance,
             theme_filter: ThemeFilter::All,
             theme_editor: None,
@@ -434,8 +466,7 @@ impl KoreroApp {
             direct: Default::default(),
             chat: Default::default(),
             live: None,
-            // `defaultAccountProvider` in the web client.
-            form: HashMap::from([(TextField::AccountProvider, "account.korero.chat".to_owned())]),
+            form: HashMap::from([(TextField::AccountProvider, korero_client::hosted::DEFAULT_PROVIDER.to_owned())]),
             revealed: HashSet::new(),
             audio: Default::default(),
             audio_ui: Default::default(),
@@ -451,6 +482,12 @@ impl KoreroApp {
             closed_contacts: HashSet::new(),
             toggled_blocks: HashSet::new(),
             open_select: None,
+            // Demo mode never touches the real sign-in entry.
+            autostart: !demo && crate::autostart::enabled(),
+            autostart_error: None,
+            update: Default::default(),
+            call_window: Default::default(),
+            main_window: Some(window.window_handle()),
         };
         if !demo {
             let live = crate::state::Live::load();
@@ -458,16 +495,23 @@ impl KoreroApp {
             app.notifications.load_preferences(live.profile.notifications.clone());
             app.shortcuts = live.profile.shortcuts.clone();
             app.prefs = live.profile.preferences.clone();
+            crate::i18n::set_language(app.prefs.language);
+            if let Some(appearance) = live.hosted.as_ref().and_then(|hosted| hosted.appearance()) {
+                window_chrome::apply_preference(window, appearance.native_title_bar, cx);
+                app.appearance = appearance;
+            }
             if live.identity.is_none() {
                 app.modal = Some(Modal::SignIn);
             } else if !live.identity_ready() {
                 // The key survived but the profile lost its username: ask for one before connecting.
                 app.modal = Some(Modal::LocalIdentity);
                 app.active_field = Some(TextField::DisplayName);
+                window.focus(&app.focus, cx);
             }
             app.live = Some(live);
             app.open_direct_archive();
             app.load_speech(cx);
+            app.check_for_updates_at_launch(cx);
             // Say goodbye to each server on quit so it frees the voice seat immediately instead
             // of waiting for the idle timeout. GPUI gives quit handlers 100ms.
             app._subscriptions.push(cx.on_app_quit(|this, _cx| {
@@ -483,9 +527,12 @@ impl KoreroApp {
                 }
                 if !window.is_window_active() {
                     this.window_deactivated(cx);
+                } else {
+                    this.sync_hosted_profile(cx);
                 }
             }));
             app.restore_saved_servers(cx);
+            app.sync_hosted_profile(cx);
         }
         app.refresh_shortcuts(cx);
         app
@@ -511,7 +558,7 @@ impl KoreroApp {
             "theme-editor" => {
                 self.route = settings(SettingsPage::Appearance);
                 let mut draft = self.appearance.theme_for(self.system_dark).clone();
-                draft.name = format!("My {}", draft.name).chars().take(MAX_NAME_LENGTH).collect();
+                draft.name = t_with("settings.appearance.copyName", &[("name", &draft.name)]).chars().take(MAX_NAME_LENGTH).collect();
                 self.theme_editor = Some(ThemeEditor::new(&draft, None));
             }
             "chat-settings" => self.route = settings(SettingsPage::Chat),
@@ -529,6 +576,7 @@ impl KoreroApp {
             "join-password" => self.modal = Some(Modal::JoinPassword(2)),
             "delete-channel" => self.modal = Some(Modal::DeleteChannel(2)),
             "afk" => self.modal = Some(Modal::AfkMessage),
+            "talk-request" => self.modal = Some(Modal::TalkRequest),
             "safety-code" => (self.room_view, self.modal) = (RoomView::Contact(0), Some(Modal::SafetyCode)),
             _ => return false,
         }
@@ -544,13 +592,33 @@ impl KoreroApp {
     }
 
     /// Change the appearance preferences and save them, reporting `message` (or a save error).
-    pub fn update_appearance(&mut self, message: Option<String>, edit: impl FnOnce(&mut Appearance), cx: &mut Context<Self>) {
+    pub fn update_appearance(&mut self, message: Option<String>, edit: impl Fn(&mut Appearance) + Send + Sync + 'static, cx: &mut Context<Self>) {
         edit(&mut self.appearance);
-        self.appearance_status = match self.appearance.save() {
-            Ok(()) => message.map(Status::Info),
-            Err(error) => Some(Status::Error(format!("Couldn’t save appearance settings: {error}"))),
-        };
+        self.appearance_status = message.map(Status::Info);
+        if self.live.as_ref().is_some_and(|live| live.hosted.is_some()) {
+            self.edit_hosted_profile(crate::state::hosted::ProfileEdit::Appearance {
+                edit: std::sync::Arc::new(edit),
+                fallback: self.device_appearance.clone(),
+            }, cx);
+        } else {
+            self.device_appearance = self.appearance.clone();
+            if let Err(error) = self.appearance.save() {
+                self.appearance_status = Some(Status::Error(t_with("native.app.couldntSaveAppearanceSettings", &[("error", &error)])));
+            }
+        }
         cx.notify();
+    }
+
+    pub fn apply_account_appearance(&mut self, mut appearance: Appearance, cx: &mut Context<Self>) {
+        if self.dragging == Some(SliderKind::GlassIntensity) {
+            appearance.glass_intensity = self.appearance.glass_intensity;
+        }
+        if self.appearance.native_title_bar != appearance.native_title_bar {
+            if let Some(window) = cx.windows().into_iter().next() {
+                let _ = window.update(cx, |_, window, cx| window_chrome::apply_preference(window, appearance.native_title_bar, cx));
+            }
+        }
+        self.appearance = appearance;
     }
 
     /// Follows a slider drag. Mouse moves only reach hovered elements, so both the root and
@@ -658,7 +726,10 @@ impl KoreroApp {
     /// A slider was released: save what it changed, like the web client's `change` event.
     fn finish_slider(&mut self, kind: SliderKind, cx: &mut Context<Self>) {
         match kind {
-            SliderKind::GlassIntensity => self.update_appearance(None, |_| {}, cx),
+            SliderKind::GlassIntensity => {
+                let intensity = self.appearance.glass_intensity;
+                self.update_appearance(None, move |appearance| appearance.glass_intensity = intensity, cx);
+            }
             SliderKind::MemberVolume => {
                 if let Some((account, _)) = self.audio_ui.member_volume.clone() {
                     let volume = self.member_volume(&account);
@@ -705,7 +776,7 @@ impl KoreroApp {
         }
         #[cfg(feature = "screen-share")]
         if keystroke.key == "escape" {
-            if self.modal == Some(Modal::ScreenShare) {
+            if matches!(self.modal, Some(Modal::ScreenShare | Modal::Camera)) {
                 self.close_modal(cx);
                 cx.stop_propagation();
                 return;
@@ -867,6 +938,8 @@ impl KoreroApp {
         match field {
             #[cfg(feature = "screen-share")]
             TextField::ScreenBitrate => self.start_screen_share(cx),
+            #[cfg(feature = "screen-share")]
+            TextField::CameraBitrate => self.start_camera(cx),
             TextField::ServerAddress => self.connect_submit_address(cx),
             TextField::SetupToken | TextField::ServerPassword | TextField::InvitationCode => self.connect_sign_in(cx),
             TextField::ChannelPassword => {
@@ -876,8 +949,12 @@ impl KoreroApp {
                 }
             }
             TextField::AfkMessage => self.save_afk_message(cx),
-            TextField::DisplayName | TextField::IdentityBackup | TextField::IdentityPassphrase => self.submit_local_identity(cx),
-            TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword => self.hosted_unavailable(cx),
+            TextField::TalkMessage => self.send_talk_request_form(cx),
+            TextField::DisplayName => self.submit_local_identity(cx),
+            TextField::IdentityPassphrase if self.modal == Some(Modal::LocalIdentity) => self.submit_local_identity(cx),
+            TextField::AccountProvider | TextField::AccountUsername | TextField::AccountPassword | TextField::AccountPasswordConfirmation
+            | TextField::RecoveryCode | TextField::IdentityPassphrase => self.submit_hosted_account(cx),
+            TextField::DeviceLinkPayload | TextField::DeviceLinkCode => self.submit_device_link(cx),
             TextField::ProfileName => self.save_display_name(cx),
             TextField::MemberName | TextField::MemberBadge => self.submit_member_dialog(cx),
             TextField::PokeMessage => self.submit_poke_dialog(None, cx),
@@ -901,6 +978,9 @@ impl KoreroApp {
         ui::text_input(id, &shown, placeholder, self.active_field == Some(field), self.is_selected_all(field)).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
+                if this.identity_busy() && matches!(this.modal, Some(Modal::SignIn | Modal::LocalIdentity | Modal::DeviceLinkImport)) {
+                    return;
+                }
                 this.active_field = Some(field);
                 this.selected_all = None;
                 window.focus(&this.focus, cx);
@@ -958,6 +1038,10 @@ impl KoreroApp {
         if modal != Modal::ScreenShare && self.modal == Some(Modal::ScreenShare) {
             self.close_screen_setup();
         }
+        #[cfg(feature = "screen-share")]
+        if modal != Modal::Camera && self.modal == Some(Modal::Camera) {
+            self.close_camera_setup();
+        }
         if modal != Modal::ChatMedia && self.modal == Some(Modal::ChatMedia) {
             self.close_chat_viewer(cx);
         }
@@ -978,6 +1062,8 @@ impl KoreroApp {
         match self.modal.take() {
             #[cfg(feature = "screen-share")]
             Some(Modal::ScreenShare) => self.close_screen_setup(),
+            #[cfg(feature = "screen-share")]
+            Some(Modal::Camera) => self.close_camera_setup(),
             Some(Modal::CropPicture) => self.discard_picture_crop(cx),
             Some(Modal::CreateChannel) => self.clear_channel_editor(),
             Some(Modal::DeleteChannel(_)) => self.channel_delete = SettingsAction::default(),
@@ -990,6 +1076,8 @@ impl KoreroApp {
                 }
             }
             Some(Modal::DeleteDirect) => self.direct.deleting = None,
+            Some(Modal::RecoveryCode | Modal::DeviceLinkExport | Modal::DeviceLinkImport) => self.reset_identity_form(),
+            Some(Modal::SignOut) => self.identity_ui.sign_out_error = None,
             Some(Modal::SafetyCode) => {
                 self.direct.safety_route = None;
                 self.form.remove(&TextField::SafetyCode);

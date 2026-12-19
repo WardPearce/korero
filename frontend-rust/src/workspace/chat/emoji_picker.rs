@@ -1,6 +1,7 @@
 //! `EmojiPicker.svelte`: a searchable emoji grid by category, with a recently used row. It
 //! inserts into the composer, reacts to a message, or sets a channel's icon.
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Focusable, FontWeight, ScrollStrategy, SharedString, Window};
@@ -23,7 +24,7 @@ impl KoreroApp {
         let open = self.chat.emoji_picker == Some(EmojiTarget::Composer) && !disabled;
         let app = cx.weak_entity();
         Popover::new("composer-emoji-popover",
-            IconButton::new("composer-emoji", "smile").tooltip("Emoji").selected(open).disabled(disabled)
+            IconButton::new("composer-emoji", "smile").tooltip(t("emoji.unicodeCategory")).selected(open).disabled(disabled)
                 .on_click(cx.listener(|app, _, _, cx| app.toggle_emoji_picker(EmojiTarget::Composer, cx))))
             .side(Side::AboveEnd)
             .width(px(WIDTH))
@@ -113,7 +114,7 @@ impl KoreroApp {
         let custom = (self.room_view != RoomView::LiveContact && self.chat.emoji_picker != Some(EmojiTarget::ChannelIcon))
             .then(|| self.custom_emoji_section(&query, cx)).flatten();
         div().flex().flex_col().h(px(400.))
-            .child(div().p(space::SM).child(self.form_input(TextField::EmojiSearch, "emoji-search", "Search emoji", cx)))
+            .child(div().p(space::SM).child(self.form_input(TextField::EmojiSearch, "emoji-search", t("native.chat.emojiPicker.searchEmoji"), cx)))
             .when_some(custom, |panel, custom| panel.child(custom))
             .when(!searching, |panel| panel.child(
                 div().flex().justify_between().px(space::SM).pb(space::XS).border_b_1().border_color(border())
@@ -130,13 +131,13 @@ impl KoreroApp {
                     })),
             ))
             .map(|panel| if rows.is_empty() {
-                panel.child(div().flex().flex_1().items_center().justify_center().child(ui::hint_text("No emoji found.")))
+                panel.child(div().flex().flex_1().items_center().justify_center().child(ui::hint_text(t("native.chat.emojiPicker.noEmojiFound"))))
             } else {
                 panel.child(grid)
             })
             .when(!recent.is_empty(), |panel| panel.child(
                 div().flex().flex_col().gap(space::XXS).px(space::SM).py(space::XS).border_t_1().border_color(border())
-                    .child(div().text_size(text_caption()).text_color(muted_foreground()).child("Recently used"))
+                    .child(div().text_size(text_caption()).text_color(muted_foreground()).child(t("emoji.recent")))
                     .child(div().flex().children(recent.into_iter().enumerate().map(|(index, emoji)| {
                         self.emoji_button(SharedString::from(format!("recent-emoji-{index}")), emoji, cx)
                     }))),

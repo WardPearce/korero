@@ -2,6 +2,7 @@
 //!
 //! Servers take a PNG of at most 192 pixels per side and 192 KiB (`docs/protocol.md`).
 
+use crate::i18n::t;
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -35,21 +36,21 @@ pub struct CropRegion {
 
 impl PictureCrop {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let read_error = |_| "Couldn’t read that file.".to_owned();
+        let read_error = |_| t("native.state.picture.couldntReadThatFile").to_owned();
         let file = File::open(path).map_err(read_error)?;
         let mut bytes = Vec::new();
         file.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(read_error)?;
         if bytes.len() as u64 > MAX_FILE {
-            return Err("Choose a PNG, JPEG or WebP picture up to 10 MiB.".into());
+            return Err(t("native.state.picture.choosePngJpegOrWebp").into());
         }
-        let image_error = |_| "Choose a PNG, JPEG or WebP picture.".to_owned();
+        let image_error = |_| t("native.state.picture.choosePngJpegOrWebp2").to_owned();
         let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().map_err(read_error)?;
         if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) {
-            return Err("Choose a PNG, JPEG or WebP picture.".into());
+            return Err(t("native.state.picture.choosePngJpegOrWebp2").into());
         }
         let mut decoder = reader.into_decoder().map_err(image_error)?;
         if image::Limits::default().max_alloc.is_some_and(|limit| decoder.total_bytes() > limit) {
-            return Err("That picture is too large to open.".into());
+            return Err(t("native.state.picture.thatPictureIsTooLarge").into());
         }
         let orientation = decoder.orientation().map_err(image_error)?;
         let mut image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
@@ -60,7 +61,7 @@ impl PictureCrop {
     fn new(source: DynamicImage) -> Result<Self, String> {
         let (width, height) = (source.width(), source.height());
         if width == 0 || height == 0 {
-            return Err("That picture is empty.".into());
+            return Err(t("native.state.picture.thatPictureIsEmpty").into());
         }
         let pixels = if width.max(height) > PREVIEW_SIDE {
             source.resize(PREVIEW_SIDE, PREVIEW_SIDE, FilterType::Triangle).into_rgba8()
@@ -143,7 +144,7 @@ fn encode_square(square: DynamicImage) -> Result<Vec<u8>, String> {
             return Ok(png);
         }
         if target <= 32 {
-            return Err("That picture is too detailed to upload.".into());
+            return Err(t("native.state.picture.thatPictureIsTooDetailed").into());
         }
         target = target * 3 / 4;
     }

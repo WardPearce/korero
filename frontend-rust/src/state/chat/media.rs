@@ -1,5 +1,6 @@
 //! File drafts, authenticated attachment downloads and the media viewer's lifetime.
 
+use crate::i18n::{t, t_with};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -38,11 +39,11 @@ enum DraftSource {
 impl DraftFile {
     pub(crate) fn picked(path: PathBuf, limit: u64) -> Result<Self, String> {
         let name = path.file_name().and_then(|name| name.to_str())
-            .ok_or_else(|| "This file doesn’t have a readable name.".to_owned())?;
+            .ok_or_else(|| t("native.state.chat.media.thisFileDoesntHaveReadable").to_owned())?;
         let name = safe_filename(name);
-        let info = path.metadata().map_err(|_| format!("Couldn’t read {name}."))?;
+        let info = path.metadata().map_err(|_| t_with("native.state.chat.media.couldntRead", &[("name", &name)]))?;
         if !info.is_file() {
-            return Err(format!("{name} isn’t a regular file."));
+            return Err(t_with("native.state.chat.media.isntRegularFile", &[("name", &name)]));
         }
         validate_size(&name, info.len(), limit)?;
         Ok(Self { name, size: info.len(), source: DraftSource::Picked(path) })
@@ -56,7 +57,7 @@ impl DraftFile {
     }
 
     pub(crate) fn read(&self, limit: u64) -> Result<UploadFile, String> {
-        let failed = || format!("Couldn’t read {}.", self.name);
+        let failed = || t_with("native.state.chat.media.couldntRead", &[("name", &self.name)]);
         let bytes = match &self.source {
             DraftSource::Picked(path) => {
                 let file = std::fs::File::open(path).map_err(|_| failed())?;
@@ -78,10 +79,10 @@ impl DraftFile {
 
 fn validate_size(name: &str, size: u64, limit: u64) -> Result<(), String> {
     if size == 0 {
-        return Err(format!("{name} is empty."));
+        return Err(t_with("native.state.chat.media.isEmpty", &[("name", &name)]));
     }
     if size > limit {
-        return Err(format!("{name} exceeds the server’s {:.1} MiB limit.", limit as f64 / 1_048_576.));
+        return Err(t_with("native.state.chat.media.exceedsServersMibLimit", &[("name", &name), ("_048_576", &format!("{:.1}", limit as f64 / 1_048_576.))]));
     }
     Ok(())
 }
@@ -136,7 +137,7 @@ impl AttachmentRef {
         let result = if let Some((rpc, file)) = &self.direct {
             rpc.download(&self.id.message_id, self.id.index, file).await
         } else {
-            let connection = connection.ok_or("Connect to the server to download this attachment.")?;
+            let connection = connection.ok_or(t("native.state.chat.media.connectToServerToDownload"))?;
             connection.download(&self.id.message_id, self.id.index, self.info.size).await
         };
         result.map_err(|error| error.to_string())
@@ -192,7 +193,7 @@ impl MediaCache {
 pub(crate) fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Result<Arc<RenderImage>, String> {
     let mut image = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|error| error.to_string())?;
     if !matches!(image.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) {
-        return Err("This file isn’t a supported image format.".into());
+        return Err(t("native.state.chat.media.thisFileIsntSupportedImage").into());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_384);
@@ -202,7 +203,7 @@ pub(crate) fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Res
     let mut decoder = image.into_decoder().map_err(|error| error.to_string())?;
     let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > 32_000_000 {
-        return Err("This image is too large to preview.".into());
+        return Err(t("native.state.chat.media.thisImageIsTooLarge").into());
     }
     let orientation = decoder.orientation().ok();
     let mut decoded = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
@@ -254,14 +255,14 @@ impl Viewer {
         let kind = file.kind();
         let prepared = run(async move {
             if kind != MediaKind::Image && !cfg!(feature = "video") {
-                return Err("This build has no media player. Download the file to open it.".into());
+                return Err(t("native.state.chat.media.thisBuildHasNoMedia").into());
             }
             let bytes = download.download(connection.as_ref()).await?;
             tokio::task::spawn_blocking(move || match kind {
                 MediaKind::Image => decode_image(&bytes, 1920, 1440).map(Opened::Image),
                 #[cfg(feature = "video")]
                 MediaKind::Video | MediaKind::Audio => video::stage(&bytes).map(Opened::Playback).map_err(|error| error.to_string()),
-                _ => Err("This file has no preview.".into()),
+                _ => Err(t("native.state.chat.media.thisFileHasNoPreview").into()),
             }).await.map_err(|error| error.to_string())?
         });
         let task = cx.spawn(async move |this, cx| {
@@ -332,7 +333,7 @@ impl KoreroApp {
     pub(crate) fn choose_chat_files(&mut self, cx: &mut Context<Self>) {
         let Some(serial) = self.chat_attachment_target() else { return };
         let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true, directories: false, multiple: true, prompt: Some("Attach files".into()),
+            files: true, directories: false, multiple: true, prompt: Some(t("native.state.chat.media.attachFiles").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picker.await else { return };
@@ -389,7 +390,7 @@ impl KoreroApp {
         if found {
             if self.chat_attachment_target().is_none() {
                 if let Some(room) = &mut self.chat.room {
-                    room.error = Some("File attachments are unavailable right now.".into());
+                    room.error = Some(t("native.state.chat.media.fileAttachmentsAreUnavailableRight").into());
                     cx.notify();
                 }
             } else if !files.is_empty() {
@@ -401,11 +402,11 @@ impl KoreroApp {
 
     fn add_draft_files(&mut self, files: Vec<Result<DraftFile, String>>, truncated: bool, cx: &mut Context<Self>) {
         let Some(room) = &mut self.chat.room else { return };
-        room.error = truncated.then(|| format!("Attach up to {MAX_FILES} files per message."));
+        room.error = truncated.then(|| t_with("chat.composer.tooManyFiles", &[("count", &MAX_FILES)]));
         for file in files {
             match file {
                 Ok(file) if room.draft.files.len() < MAX_FILES => room.draft.files.push(file),
-                Ok(_) => room.error = Some(format!("Attach up to {MAX_FILES} files per message.")),
+                Ok(_) => room.error = Some(t_with("chat.composer.tooManyFiles", &[("count", &MAX_FILES)])),
                 Err(error) => room.error = Some(error),
             }
         }
@@ -525,7 +526,7 @@ impl KoreroApp {
             let result = run(async move {
                 let bytes = file.download(channel.as_ref().map(|(_, connection)| connection)).await?;
                 tokio::task::spawn_blocking(move || save_file(&path, &bytes)).await.map_err(|error| error.to_string())?
-                    .map_err(|error| format!("Couldn’t save the attachment. {error}"))
+                    .map_err(|error| t_with("native.state.chat.media.couldntSaveAttachment", &[("error", &error)]))
             }).await;
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {

@@ -15,7 +15,8 @@ mod video;
 #[cfg(target_os = "macos")]
 pub use capture::Surface;
 pub use capture::{
-    capabilities, initialize_capture, list_sources, open_source, Capabilities, Capture, Source, SourceKind,
+    capabilities, initialize_capture, list_cameras, list_sources, open_camera, open_source, Camera, Capabilities, Capture,
+    Source, SourceKind,
 };
 pub use codec::{AudioOptions, Codec, Options};
 pub use receive::{watch, Watch, WatchSource, WatchStatus};

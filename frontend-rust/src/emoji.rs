@@ -8,6 +8,7 @@
 //! The 72px PNGs are compiled into the binary. Each is decoded once, on first use, straight into a
 //! GPUI `RenderImage`, so it draws in the same frame with no asset loading or decoding task.
 
+use crate::i18n::t;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -141,15 +142,15 @@ pub enum PickerRow {
 
 pub fn group_label(group: emojis::Group) -> &'static str {
     match group {
-        emojis::Group::SmileysAndEmotion => "Smileys & emotion",
-        emojis::Group::PeopleAndBody => "People & body",
-        emojis::Group::AnimalsAndNature => "Animals & nature",
-        emojis::Group::FoodAndDrink => "Food & drink",
-        emojis::Group::TravelAndPlaces => "Travel & places",
-        emojis::Group::Activities => "Activities",
-        emojis::Group::Objects => "Objects",
-        emojis::Group::Symbols => "Symbols",
-        emojis::Group::Flags => "Flags",
+        emojis::Group::SmileysAndEmotion => t("native.emoji.smileysEmotion"),
+        emojis::Group::PeopleAndBody => t("native.emoji.peopleBody"),
+        emojis::Group::AnimalsAndNature => t("native.emoji.animalsNature"),
+        emojis::Group::FoodAndDrink => t("native.emoji.foodDrink"),
+        emojis::Group::TravelAndPlaces => t("native.emoji.travelPlaces"),
+        emojis::Group::Activities => t("native.emoji.activities"),
+        emojis::Group::Objects => t("native.emoji.objects"),
+        emojis::Group::Symbols => t("native.emoji.symbols"),
+        emojis::Group::Flags => t("native.emoji.flags"),
     }
 }
 

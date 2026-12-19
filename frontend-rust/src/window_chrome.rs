@@ -1,5 +1,6 @@
 //! The main window's title bar and development banner.
 
+use crate::i18n::t;
 use gpui::{
     div, prelude::*, px, rgb, App, Div, IntoElement, Role, Stateful, Window, WindowControlArea,
     WindowDecorations,
@@ -48,8 +49,8 @@ pub fn apply_preference(_window: &Window, _native: bool, _cx: &App) {
 pub fn preference_hint(native: bool, custom_title_bar: bool) -> Option<&'static str> {
     if cfg!(any(target_os = "linux", target_os = "freebsd")) {
         match (native, custom_title_bar) {
-            (true, true) => Some("Native title bars are unavailable on this desktop."),
-            (false, false) => Some("Your window manager uses its own title bar."),
+            (true, true) => Some(t("native.windowChrome.nativeTitleBarsAreUnavailable")),
+            (false, false) => Some(t("native.windowChrome.yourWindowManagerUsesIts")),
             _ => None,
         }
     } else {
@@ -69,7 +70,7 @@ pub fn development_banner() -> Div {
         .text_color(rgb(0x1a1208))
         .text_size(px(12.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child("Rust development build — not for production use")
+        .child(t("native.windowChrome.rustDevelopmentBuildNotFor"))
 }
 
 pub fn title_bar(window: &mut Window, cx: &mut App) -> Div {
@@ -88,13 +89,13 @@ pub fn title_bar(window: &mut Window, cx: &mut App) -> Div {
         .when(controls.minimize && window.is_minimizable(), |bar| {
             bar.child(caption_button(
                 WindowControlArea::Min,
-                "Minimize",
+                t("window.minimize"),
                 div().w(px(10.)).h(px(1.)).bg(icon_color),
                 |window| window.minimize_window(),
             ))
         })
         .when(controls.maximize && window.is_resizable(), |bar| {
-            let (label, symbol) = if maximized { ("Restore", "copy") } else { ("Maximize", "square") };
+            let (label, symbol) = if maximized { (t("window.restore"), "copy") } else { (t("window.maximize"), "square") };
             bar.child(caption_button(
                 WindowControlArea::Max,
                 label,
@@ -104,7 +105,7 @@ pub fn title_bar(window: &mut Window, cx: &mut App) -> Div {
         })
         .child(caption_button(
             WindowControlArea::Close,
-            "Close",
+            t("window.close"),
             icon("x", 16., icon_color),
             Window::remove_window,
         ))
@@ -224,6 +225,52 @@ pub fn resize_handles() -> impl Iterator<Item = Div> {
     })
 }
 
+/// Asks the system to keep `window` above other windows. X11 window managers get
+/// `_NET_WM_STATE_ABOVE` and Windows gets `HWND_TOPMOST`. macOS windows use `WindowKind::PopUp`
+/// instead, and Wayland has no way for a client to ask.
+pub fn keep_above(window: &Window) {
+    #[cfg(target_os = "windows")]
+    windows::keep_above(window);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = x11::keep_above(window) {
+        eprintln!("korero: couldn't keep the call window on top: {error}");
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = window;
+}
+
+#[cfg(target_os = "linux")]
+mod x11 {
+    use gpui::Window;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    pub fn keep_above(window: &Window) -> Result<(), String> {
+        let id = match HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?.as_raw() {
+            RawWindowHandle::Xcb(handle) => handle.window.get(),
+            RawWindowHandle::Xlib(handle) => handle.window as u32,
+            // Wayland has no protocol for this.
+            _ => return Ok(()),
+        };
+        let (connection, screen) = x11rb::connect(None).map_err(|error| error.to_string())?;
+        let root = connection.setup().roots[screen].root;
+        let atom = |name: &str| -> Result<u32, String> {
+            Ok(connection.intern_atom(false, name.as_bytes()).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.atom)
+        };
+        let (state, above) = (atom("_NET_WM_STATE")?, atom("_NET_WM_STATE_ABOVE")?);
+        // Set before the window manager reads it, and ask a running one to apply it now.
+        connection.change_property32(PropMode::APPEND, id, state, AtomEnum::ATOM, &[above]).map_err(|e| e.to_string())?;
+        // `_NET_WM_STATE_ADD`, the state, no second state, and a normal application as the source.
+        let event = ClientMessageEvent::new(32, id, state, [1, above, 0, 1, 0]);
+        connection
+            .send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)
+            .map_err(|e| e.to_string())?;
+        connection.flush().map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use std::{io, ptr};
@@ -281,6 +328,13 @@ mod windows {
             return Err(error);
         }
         Ok(())
+    }
+
+    pub fn keep_above(window: &Window) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::HWND_TOPMOST;
+        if let Some(hwnd) = hwnd(window) {
+            unsafe { SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+        }
     }
 
     pub fn restore(window: &Window) {

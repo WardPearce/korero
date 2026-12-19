@@ -4,6 +4,7 @@ pub mod preferences;
 pub mod speech;
 pub mod tone;
 
+use crate::i18n::{t, t_with};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,7 +109,7 @@ impl KoreroApp {
             return;
         }
         let Some(cache) = Appearance::path().and_then(|path| path.parent().map(|parent| parent.join("speech-models"))) else {
-            self.notifications.speech = SpeechState::Failed("No local directory for the voice model is available.".into());
+            self.notifications.speech = SpeechState::Failed(t("native.state.notifications.noLocalDirectoryForVoice").into());
             cx.notify();
             return;
         };
@@ -169,7 +170,7 @@ impl KoreroApp {
 
     pub(crate) fn read_message_aloud(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
         let body = speech::message_text(text);
-        let text = if body.is_empty() { format!("Message from {name}.") } else { format!("{name} says: {body}") };
+        let text = if body.is_empty() { t_with("native.state.notifications.messageFrom", &[("name", &name)]) } else { t_with("speech.message", &[("name", &name), ("text", &body)]) };
         if let Some(line) = self.notifications.line(text) {
             self.stop_speech();
             self.preview_audio(None, Request { speech: Some(line), ..Default::default() }, cx);
@@ -193,11 +194,11 @@ impl KoreroApp {
             self.notifications.demo_files = tempfile::tempdir().ok();
         }
         let Some(destination) = self.audio_file(sound) else {
-            self.notifications.sound_errors.insert(sound, "No local directory for notification sounds is available.".into());
+            self.notifications.sound_errors.insert(sound, t("native.state.notifications.noLocalDirectoryForNotification").into());
             cx.notify();
             return;
         };
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose MP3".into()) });
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("native.state.notifications.chooseMp3").into()) });
         self.notifications.importing = Some(sound);
         self.notifications.sound_errors.remove(&sound);
         cx.spawn(async move |this, cx| {
@@ -207,7 +208,7 @@ impl KoreroApp {
                     None => None,
                 },
                 Ok(Ok(None)) => None,
-                _ => Some(Err(anyhow::anyhow!("Couldn't open the file picker"))),
+                _ => Some(Err(anyhow::anyhow!(t("native.state.notifications.couldntOpenFilePicker")))),
             };
             let _ = this.update(cx, |app, cx| {
                 app.notifications.importing = None;
@@ -231,7 +232,7 @@ impl KoreroApp {
         if let Some(path) = self.audio_file(sound) {
             if let Err(error) = std::fs::remove_file(path) {
                 if error.kind() != std::io::ErrorKind::NotFound {
-                    self.notifications.sound_errors.insert(sound, format!("Couldn't remove the MP3: {error}"));
+                    self.notifications.sound_errors.insert(sound, t_with("native.state.notifications.couldntRemoveMp3", &[("error", &error)]));
                     cx.notify();
                     return;
                 }
@@ -293,7 +294,7 @@ impl KoreroApp {
 
     pub fn preview_speech(&mut self, cx: &mut Context<Self>) {
         self.stop_speech();
-        if let Some(line) = self.notifications.line("Hello from Korero. This is how spoken messages and notifications will sound.".into()) {
+        if let Some(line) = self.notifications.line(t("settings.speech.previewPhrase").into()) {
             self.preview_audio(None, Request { speech: Some(line), ..Default::default() }, cx);
         }
     }
@@ -303,7 +304,7 @@ impl KoreroApp {
         match self.notifications.playback.enqueue(request, true) {
             Ok(Some(result)) => {
                 cx.spawn(async move |this, cx| {
-                    let error = result.await.unwrap_or_else(|_| Err("Notification playback stopped.".into())).err();
+                    let error = result.await.unwrap_or_else(|_| Err(t("native.state.notifications.notificationPlaybackStopped").into())).err();
                     let _ = this.update(cx, |app, cx| app.set_preview_error(sound, error, cx));
                 }).detach();
             }
@@ -377,9 +378,9 @@ impl KoreroApp {
         let read_poke = is_poke && prefs.speech.enabled && prefs.speech.read_pokes;
         let mut request = if settings.sound { self.sound_request(alert.sound, !read_poke) } else { Request::default() };
         if read_poke {
-            let mut phrase = format!("You've been poked by {}.", alert.sender_name);
+            let mut phrase = t_with("speech.poke", &[("name", &alert.sender_name)]);
             if let Some(message) = &alert.message {
-                phrase.push_str(" They said: ");
+                phrase.push_str(t("native.state.notifications.theySaid"));
                 phrase.extend(message.chars().take(240));
             }
             request.speech = self.notifications.line(phrase);
@@ -387,8 +388,8 @@ impl KoreroApp {
         let prefs = &self.notifications.preferences;
         let title = match alert.sound {
             Sound::Poke => crate::workspace::poked_you(&alert.sender_name, count),
-            Sound::Mention => format!("{} mentioned you", alert.sender_name),
-            _ => format!("New direct message from {}", alert.sender_name),
+            Sound::Mention => t_with("app.mentionedYou", &[("name", &alert.sender_name)]),
+            _ => t_with("native.state.notifications.newDirectMessageFrom", &[("senderName", &alert.sender_name)]),
         };
         let body = alert.message.as_deref().filter(|_| prefs.previews || is_poke).map(str::to_owned).unwrap_or_else(|| {
             alert.channel_name.as_ref().map_or_else(|| server.name.clone(), |channel| format!("{channel} · {}", server.name))

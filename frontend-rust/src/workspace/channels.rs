@@ -1,13 +1,15 @@
 //! `ChannelPane.svelte`, `ChannelMember.svelte` and `VoiceToolbar.svelte`.
 
 mod drag;
+pub(super) use drag::DragLabel;
 
+use crate::i18n::{t, t_with};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString};
 use korero_client::{Channel, Snapshot};
 use serde_json::{json, Value};
 
 use crate::app::{KoreroApp, Modal, RoomView, Route, SettingsPage, SliderKind, VoiceMenu};
-use crate::components::{ContextMenu, Menu, MenuItem, Popover, Side};
+use crate::components::{ContextMenu, Menu, MenuItem, Popover, Side, Tooltip};
 use crate::data::{Member, CONTACTS};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
@@ -115,7 +117,7 @@ impl KoreroApp {
                     .truncate()
                     .text_size(text_heading())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if connected { self.server_name() } else { "No server connected".into() }),
+                    .child(if connected { self.server_name() } else { t("native.channels.noServerConnected").into() }),
             )
             .when(connected && self.can_administer_server(self.focused_server), |top| top.child(
                 if has_banner {
@@ -145,14 +147,14 @@ impl KoreroApp {
             .border_color(border())
             .text_size(text_small())
             .text_color(muted_foreground())
-            .when_some(total, |this, total| this.child(format!("{total} total")))
+            .when_some(total, |this, total| this.child(t_with("channelPane.total", &[("value", &total)])))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .child(div().size(px(6.)).rounded_full().bg(success()))
-                    .child(format!("{total_online} online")),
+                    .child(t_with("channelPane.online", &[("value", &total_online)])),
             );
 
         let has_channels = !self.channels.is_empty();
@@ -162,7 +164,7 @@ impl KoreroApp {
                 .flex_1()
                 .items_center()
                 .gap(px(8.))
-                .child(ui::input("", "Find a channel").child(ui::icon("search", 16., muted_foreground())).flex_row_reverse())
+                .child(ui::input("", t("channelPane.find")).child(ui::icon("search", 16., muted_foreground())).flex_row_reverse())
                 .child(ui::icon_button("close-search", "x").on_click(cx.listener(|this, _, _, cx| {
                     this.channel_search_open = false;
                     cx.notify();
@@ -173,7 +175,7 @@ impl KoreroApp {
                 .flex_1()
                 .justify_start()
                 .child(ui::icon("search", 16., muted_foreground()))
-                .child("Search channels")
+                .child(t("channelPane.search"))
                 .map(|button| {
                     if has_channels {
                         button.on_click(cx.listener(|this, _, _, cx| {
@@ -211,11 +213,11 @@ impl KoreroApp {
             .border_t_1()
             .border_color(border())
             .when(connected && self.can_create_channel(), |footer| footer.child(
-                ui::button_with("new-channel", Variant::Outline, Some("plus"), "Channel")
+                ui::button_with("new-channel", Variant::Outline, Some("plus"), t("channelPane.channel"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_create_channel(cx))),
             ));
         #[cfg(feature = "screen-share")]
-        let footer = footer.when(connected, |footer| footer.child(self.screen_share_button(cx)));
+        let footer = footer.when(connected, |footer| footer.child(self.screen_share_button(cx)).child(self.camera_button(cx)));
 
         div()
             .flex()
@@ -380,10 +382,10 @@ impl KoreroApp {
     fn channel_menu(&self, id: usize, cx: &mut Context<Self>) -> Menu {
         let mut menu = Menu::new()
             .when(self.can_edit_channel(id), |menu| menu.item(
-                MenuItem::new("Edit channel", cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))).icon("pencil"),
+                MenuItem::new(t("channelPane.edit"), cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))).icon("pencil"),
             ))
             .when(self.can_delete_channel(id), |menu| menu.item(
-                MenuItem::new("Delete channel", cx.listener(move |this, _, _, cx| this.open_delete_channel(id, cx))).icon("trash-2").destructive(),
+                MenuItem::new(t("channelPane.delete"), cx.listener(move |this, _, _, cx| this.open_delete_channel(id, cx))).icon("trash-2").destructive(),
             ));
         let (Some(snapshot), Some(source)) = (self.focused_snapshot(), self.remote_channel(id)) else { return menu };
         if source.can_edit != Some(true) {
@@ -396,10 +398,10 @@ impl KoreroApp {
         let previous = previous.and_then(|channel| self.remote_channel(channel.id));
         let next = next.and_then(|channel| self.remote_channel(channel.id));
         let placements = [
-            ("Move up", "arrow-up", previous, Placement::Before),
-            ("Move down", "arrow-down", next, Placement::After),
-            ("Move into channel above", "arrow-down-left", previous, Placement::Inside),
-            ("Move out of parent channel", "arrow-right", parent, Placement::After),
+            (t("channelPane.moveUp"), "arrow-up", previous, Placement::Before),
+            (t("channelPane.moveDown"), "arrow-down", next, Placement::After),
+            (t("native.channels.moveIntoChannelAbove"), "arrow-down-left", previous, Placement::Inside),
+            (t("native.channels.moveOutOfParentChannel"), "arrow-right", parent, Placement::After),
         ];
         menu = menu.separator();
         for (label, icon, target, placement) in placements {
@@ -485,9 +487,9 @@ impl KoreroApp {
         let menu = if let Some(account) = &member.account_id {
             self.person_menu(account, &member.name, member.connection_id.as_deref(), cx)
         } else {
-            roles_menu([member.role.as_deref().unwrap_or("Member")])
+            roles_menu([member.role.as_deref().unwrap_or(t("native.channels.member"))])
                 .when_some(CONTACTS.iter().position(|contact| contact.name == member.name.as_ref()), |menu, index| {
-                    menu.item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| app.show_room(RoomView::Contact(index), cx)))
+                    menu.item(MenuItem::new(t("native.channels.directMessage"), cx.listener(move |app, _, _, cx| app.show_room(RoomView::Contact(index), cx)))
                         .icon("message-circle"))
                 })
         };
@@ -518,9 +520,9 @@ impl KoreroApp {
         let live = self.live.as_ref();
         let server = live.and_then(|live| live.servers.get(self.focused_server));
         let message: SharedString = match (server, self.focused_phase()) {
-            (Some(_), Some(Phase::Online)) => "This server has no channels you can see.".into(),
-            (Some(server), _) if !server.idle() => server.status().unwrap_or_else(|| "Connecting…".into()),
-            _ => "Connect to view channels.".into(),
+            (Some(_), Some(Phase::Online)) => t("native.channels.thisServerHasNoChannels").into(),
+            (Some(server), _) if !server.idle() => server.status().unwrap_or_else(|| t("native.channels.connecting").into()),
+            _ => t("channelPane.connectToView").into(),
         };
         div().pt(px(4.)).child(ui::hint_text(message))
     }
@@ -570,13 +572,21 @@ impl KoreroApp {
             }
         };
 
+        // Without talk power the microphone reads as muted and can't be unmuted until a
+        // moderator grants it.
+        let cannot_talk = self.cannot_talk();
+        let mic_button = ui::button("voice-mic", Variant::Outline, Size::Icon).child(ui::icon(
+            if self.muted || cannot_talk { "mic-off" } else { "mic" },
+            18.,
+            if cannot_talk { warning() } else if self.muted { destructive() } else { foreground() },
+        ));
         let mic = active_off(
-            gate(
-                ui::button("voice-mic", Variant::Outline, Size::Icon)
-                    .child(ui::icon(if self.muted { "mic-off" } else { "mic" }, 18., if self.muted { destructive() } else { foreground() })),
-                Box::new(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
-            ),
-            self.muted,
+            if cannot_talk {
+                mic_button.tooltip(Tooltip::text(t("voice.cannotTalk"))).opacity(0.5).cursor_default()
+            } else {
+                gate(mic_button, Box::new(cx.listener(|this, _, _, cx| this.toggle_mute(cx))))
+            },
+            self.muted || cannot_talk,
         );
         let deafen = active_off(
             gate(
@@ -602,14 +612,45 @@ impl KoreroApp {
             popover("voice-deafen-popover", chevron("voice-deafen-menu", VoiceMenu::Output, true, cx), deafen_menu, 256.).into_any_element(),
         );
 
+        // `VoiceToolbar.svelte`'s talk request: shown only where the channel needs talk power.
+        let talk = self.cannot_talk().then(|| {
+            let requested = self.talk_requested();
+            let main = gate(
+                ui::button("voice-talk", Variant::Outline, Size::Icon)
+                    .when(requested, |this| this.border_color(primary()).bg(control_selected()))
+                    .tooltip(Tooltip::text(if requested { t("voice.cancelTalkRequest") } else { t("voice.requestTalk") }))
+                    .child(ui::icon("hand", 16., foreground())),
+                Box::new(cx.listener(move |this, _, _, cx| this.request_talk(None, requested, cx))),
+            );
+            if requested {
+                main.into_any_element()
+            } else {
+                let menu = (open == Some(VoiceMenu::Talk) && enabled).then(|| self.talk_menu(cx).into_any_element());
+                split(main, popover("voice-talk-popover", chevron("voice-talk-menu", VoiceMenu::Talk, enabled, cx), menu, 240.).into_any_element())
+                    .into_any_element()
+            }
+        });
+
         let afk_main = gate(
             ui::button("voice-afk", Variant::Outline, Size::Default)
                 .when(self.afk, |this| this.border_color(primary()).bg(control_selected()))
-                .child(if self.afk { "AFK (away)" } else { "AFK" }),
+                .child(if self.afk { t("voice.afkAway") } else { "AFK" }),
             Box::new(cx.listener(|this, _, _, cx| this.toggle_afk(cx))),
         );
         let afk_menu = (open == Some(VoiceMenu::Afk) && enabled).then(|| self.afk_menu(cx).into_any_element());
         let afk = split(afk_main, popover("voice-afk-popover", chevron("voice-afk-menu", VoiceMenu::Afk, enabled, cx), afk_menu, 220.).into_any_element());
+
+        // The always-on-top call window (`CallPictureInPicture.svelte`).
+        let popped_out = self.call_window.is_open();
+        let pop_out = gate(
+            ui::button("voice-pop-out", Variant::Outline, Size::Icon)
+                .when(popped_out, |this| this.border_color(primary()).bg(control_selected()))
+                .tooltip(Tooltip::text(if popped_out { t("native.channels.closeCallWindow") } else { t("native.channels.popOutCall") }))
+                .child(ui::icon("picture-in-picture-2", 16., foreground())),
+            Box::new(cx.listener(move |this, _, window, cx| {
+                if popped_out { this.close_call_window(cx) } else { this.pop_out_call(window, cx) }
+            })),
+        );
 
         div()
             .flex()
@@ -622,8 +663,10 @@ impl KoreroApp {
             .border_b_1()
             .border_color(border())
             .child(mic)
+            .children(talk)
             .child(deafen)
             .child(afk)
+            .child(pop_out)
     }
 
     fn toggle_voice_menu(&mut self, menu: VoiceMenu, cx: &mut Context<Self>) {
@@ -643,7 +686,7 @@ impl KoreroApp {
 
     /// `QuickAudio.svelte`: the device and level for one direction, and a link to Audio settings.
     fn quick_audio(&mut self, input: bool, cx: &mut Context<Self>) -> Div {
-        let level = if input { (SliderKind::InputLevel, "Input level (%)") } else { (SliderKind::OutputLevel, "Output level (%)") };
+        let level = if input { (SliderKind::InputLevel, t("native.channels.inputLevel")) } else { (SliderKind::OutputLevel, t("native.channels.outputLevel")) };
         div()
             .flex()
             .flex_col()
@@ -652,7 +695,7 @@ impl KoreroApp {
             .text_size(text_small())
             .child(self.device_field(input, cx))
             .child(self.slider_control(level.0, level.1, cx))
-            .when(!crate::state::voice::AVAILABLE, |this| this.child(ui::hint_text("This build has no voice support.")))
+            .when(!crate::state::voice::AVAILABLE, |this| this.child(ui::hint_text(t("native.channels.thisBuildHasNoVoice"))))
             .child(
                 div()
                     .id(if input { "voice-mic-settings" } else { "voice-deafen-settings" })
@@ -663,12 +706,36 @@ impl KoreroApp {
                     .text_color(foreground())
                     .hover(|s| s.text_color(primary()))
                     .child(ui::icon("settings-2", 15., muted_foreground()))
-                    .child("Audio settings")
+                    .child(t("native.channels.audioSettings"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.voice_menu = None;
                         this.go(Route::Settings(SettingsPage::Audio), cx);
                     })),
             )
+    }
+
+    /// The talk request dropdown: ask with a message.
+    fn talk_menu(&mut self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_col().p(space::XS).text_size(text_small()).child(
+            div()
+                .id("voice-talk-message")
+                .flex()
+                .items_center()
+                .gap(space::MD)
+                .px(space::MD)
+                .py(space::SM)
+                .rounded(radius_md())
+                .cursor_pointer()
+                .hover(|s| s.bg(control_hover()))
+                .child(ui::icon("pencil", 14., muted_foreground()))
+                .child(div().flex_1().min_w_0().truncate().child(t("voice.requestTalkWithMessage")))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.voice_menu = None;
+                    this.set_field(crate::app::TextField::TalkMessage, String::new());
+                    this.active_field = Some(crate::app::TextField::TalkMessage);
+                    this.open_modal(Modal::TalkRequest, cx)
+                })),
+        )
     }
 
     /// The AFK dropdown: go AFK with a preset message, write your own, or clear it.
@@ -689,9 +756,10 @@ impl KoreroApp {
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(checked, |this| this.child(ui::icon("check", 14., foreground())))
         };
-        let presets = AFK_PRESETS.iter().map(|preset| {
-            let checked = current.as_deref() == Some(*preset);
-            row(SharedString::from(format!("afk-preset-{preset}")), "moon", (*preset).into(), checked).on_click(cx.listener(move |this, _, _, cx| {
+        let presets = AFK_PRESETS.iter().map(|key| {
+            let preset = t(key);
+            let checked = current.as_deref() == Some(preset);
+            row(SharedString::from(format!("afk-preset-{key}")), "moon", preset.into(), checked).on_click(cx.listener(move |this, _, _, cx| {
                 this.voice_menu = None;
                 this.go_afk_with(preset, cx);
             }))
@@ -709,11 +777,11 @@ impl KoreroApp {
                     .text_size(text_caption())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(muted_foreground())
-                    .child("Go AFK with a message"),
+                    .child(t("native.channels.goAfkWithMessage")),
             )
             .children(presets)
             .child(div().flex_none().my(space::XS).h(px(1.)).bg(border()))
-            .child(row("afk-custom".into(), "pencil", "Custom message…".into(), false).on_click(cx.listener(|this, _, _, cx| {
+            .child(row("afk-custom".into(), "pencil", t("native.channels.customMessage").into(), false).on_click(cx.listener(|this, _, _, cx| {
                 let current = this.focused_snapshot().and_then(|s| s.me()).and_then(|m| m.afk_message.clone()).unwrap_or_default();
                 this.voice_menu = None;
                 this.set_field(crate::app::TextField::AfkMessage, current);
@@ -721,7 +789,7 @@ impl KoreroApp {
                 this.open_modal(Modal::AfkMessage, cx)
             })))
             .when(current.as_deref().is_some_and(|m| !m.is_empty()), |this| {
-                this.child(row("afk-clear".into(), "x", "Clear message".into(), false).on_click(cx.listener(|this, _, _, cx| {
+                this.child(row("afk-clear".into(), "x", t("native.channels.clearMessage").into(), false).on_click(cx.listener(|this, _, _, cx| {
                     this.voice_menu = None;
                     this.go_afk_with("", cx);
                 })))
@@ -730,4 +798,11 @@ impl KoreroApp {
 }
 
 /// Ready-made AFK messages, so going away with a reason is one click.
-const AFK_PRESETS: [&str; 5] = ["Be right back", "Grabbing food", "On a call", "In a meeting", "Stepped away"];
+/// Translation keys for the AFK message presets.
+const AFK_PRESETS: [&str; 5] = [
+    "native.channels.afkPresets.beRightBack",
+    "native.channels.afkPresets.grabbingFood",
+    "native.channels.afkPresets.onCall",
+    "native.channels.afkPresets.inMeeting",
+    "native.channels.afkPresets.steppedAway",
+];

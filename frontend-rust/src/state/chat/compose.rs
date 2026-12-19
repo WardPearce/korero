@@ -1,6 +1,7 @@
 //! The composer's extras from `ChatComposer.svelte`: stickers, `@mention` suggestions, the
 //! timestamp picker and voice memos; and link previews under messages (`link-previews.ts`).
 
+use crate::i18n::t;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
@@ -478,7 +479,7 @@ impl KoreroApp {
                         Err(error) => {
                             memo.started = None;
                             memo._tick = None;
-                            memo.notice = Some(format!("Couldn’t open the microphone. {error}"));
+                            memo.notice = Some(crate::i18n::t_with("native.state.chat.compose.couldntOpenMicrophone", &[("error", &error)]));
                         }
                     }
                     cx.notify();
@@ -513,14 +514,14 @@ impl KoreroApp {
         let recording = memo.recording.take();
         let tap = started.elapsed() < memo::TAP;
         if tap && !cancel {
-            memo.notice = Some("Hold the button to record a voice memo, and let go to send it.".into());
+            memo.notice = Some(t("native.state.chat.compose.holdButtonToRecordVoice").into());
         }
         cx.notify();
         #[cfg(feature = "video")]
         {
             let Some(recording) = recording else {
                 if !cancel && !tap {
-                    self.chat.compose.memo.notice = Some("The microphone was still opening. Hold the button a little longer.".into());
+                    self.chat.compose.memo.notice = Some(t("native.state.chat.compose.microphoneWasStillOpeningHold").into());
                 }
                 return;
             };
@@ -529,7 +530,7 @@ impl KoreroApp {
                 return;
             }
             if !self.chat_can_attach() {
-                self.chat.compose.memo.notice = Some("You can’t attach files in this channel.".into());
+                self.chat.compose.memo.notice = Some(t("native.state.chat.compose.youCantAttachFilesIn").into());
                 recording.cancel();
                 return;
             }
@@ -545,7 +546,7 @@ impl KoreroApp {
             let send = run(async move {
                 let bytes = tokio::task::spawn_blocking(move || recording.finish()).await.map_err(|error| error.to_string())??;
                 if bytes.len() as u64 > limit {
-                    return Err("The voice memo is larger than this server accepts.".to_owned());
+                    return Err(t("native.state.chat.compose.voiceMemoIsLargerThan").to_owned());
                 }
                 connection.send("", None, reply.as_deref(), None, vec![UploadFile { name, bytes }]).await.map_err(|error| error.to_string())
             });
@@ -560,7 +561,7 @@ impl KoreroApp {
                                 room.list.scroll_to_end();
                             }
                         }
-                        Err(error) => app.chat.compose.memo.notice = Some(format!("The voice memo wasn’t sent. {error}")),
+                        Err(error) => app.chat.compose.memo.notice = Some(crate::i18n::t_with("native.state.chat.compose.voiceMemoWasntSent", &[("error", &error)])),
                     }
                     cx.notify();
                 });

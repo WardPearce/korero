@@ -1,6 +1,7 @@
 //! Audio preferences, saved in the profile: `AudioPreferences` and `defaultAudio` in
 //! `frontend/src/lib/preferences.ts`, with the same names and defaults.
 
+use crate::i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// When the microphone transmits.
@@ -20,11 +21,11 @@ impl InputMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            InputMode::Automatic => "Automatic voice activation (Recommended)",
-            InputMode::Open => "Open microphone",
-            InputMode::Activity => "Voice activity",
-            InputMode::PushToTalk => "Push-to-talk",
-            InputMode::ToggleToTalk => "Toggle-to-talk",
+            InputMode::Automatic => t("settings.audio.modes.automatic"),
+            InputMode::Open => t("native.state.audioPrefs.openMicrophone"),
+            InputMode::Activity => t("native.state.audioPrefs.voiceActivity"),
+            InputMode::PushToTalk => t("native.state.audioPrefs.pushToTalk"),
+            InputMode::ToggleToTalk => t("native.state.audioPrefs.toggleToTalk"),
         }
     }
 

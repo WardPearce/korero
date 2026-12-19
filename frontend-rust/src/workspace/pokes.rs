@@ -1,6 +1,7 @@
 //! Pokes: the poke dialog, the incoming-poke banners and the sent/failed status toast
 //! (`PokeDialog.svelte`, `PokeBanner.svelte` and `pokes.svelte.ts`).
 
+use crate::i18n::{t, t_with};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,8 @@ const MAX_INCOMING: usize = 4;
 const FALLBACK_COOLDOWN: Duration = Duration::from_secs(10);
 /// The message counter shows once the draft nears the server's limit.
 const COUNTER_THRESHOLD: usize = 40;
-const PRESETS: [&str; 3] = ["Join voice?", "Check your messages", "Got a minute?"];
+/// Translation keys for the quick poke messages.
+const PRESETS: [&str; 3] = ["pokes.dialog.presetJoinVoice", "pokes.dialog.presetCheckMessages", "pokes.dialog.presetGotMinute"];
 
 /// Someone the user can poke right now.
 #[derive(Clone)]
@@ -120,17 +122,17 @@ pub(crate) fn poke_availability(snapshot: &Snapshot, account: &str) -> PokeAvail
 }
 
 pub(crate) fn too_fast_message(seconds: u64) -> String {
-    format!("You're poking too fast. Try again in {seconds} {}.", if seconds == 1 { "second" } else { "seconds" })
+    t_with("native.pokes.yourePokingTooFastTry", &[("seconds", &seconds), ("seconds2", &if seconds == 1 { "second" } else { "seconds" })])
 }
 
 pub(crate) fn poked_you(name: &str, count: u32) -> String {
-    if count > 1 { format!("{name} poked you {count} times") } else { format!("{name} poked you") }
+    if count > 1 { t_with("pokes.pokedYou_other", &[("name", &name), ("count", &count)]) } else { t_with("pokes.pokedYou_one", &[("name", &name)]) }
 }
 
 /// The wait the server's rate-limit message names, as in "Try again in 4 seconds".
 fn hinted_wait(reason: &str) -> Option<u64> {
     let lower = reason.to_lowercase();
-    let rest = &lower[lower.find("try again in ")? + "try again in ".len()..];
+    let rest = &lower[lower.find(t("native.pokes.tryAgainIn"))? + t("native.pokes.tryAgainIn").len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let rest = rest[digits.len()..].trim_start();
     rest.starts_with("second").then(|| digits.parse().ok()).flatten()
@@ -243,7 +245,7 @@ impl KoreroApp {
             Some((server.session.clone()?, view.generation, address, live.identity.as_ref()?.public_key()))
         });
         let Some((session, generation, address, identity)) = connection else {
-            self.poke_failed(&target, format!("{} is offline. Send a direct message instead.", target.name), from_dialog, cx);
+            self.poke_failed(&target, t_with("pokes.offline", &[("name", &target.name)]), from_dialog, cx);
             return;
         };
         let text = message.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
@@ -272,7 +274,7 @@ impl KoreroApp {
                             };
                             app.record_direct_poke(address, target.name.clone(), poke, cx);
                         }
-                        app.show_poke_status(StatusKind::Sent, format!("Poked {}", target.name), cx);
+                        app.show_poke_status(StatusKind::Sent, t_with("pokes.sent", &[("name", &target.name)]), cx);
                         if from_dialog && app.modal == Some(Modal::Poke)
                             && app.pokes.dialog.as_ref().is_some_and(|dialog| dialog.target.key() == key) {
                             app.close_modal(cx);
@@ -289,7 +291,7 @@ impl KoreroApp {
                             app.start_poke_cooldown(target.origin.clone(), wait, cx);
                             too_fast_message(app.poke_cooldown(&target.origin).max(1))
                         } else if lower.contains("offline") {
-                            format!("{} is offline. Send a direct message instead.", target.name)
+                            t_with("pokes.offline", &[("name", &target.name)])
                         } else {
                             reason.to_owned()
                         };
@@ -312,7 +314,7 @@ impl KoreroApp {
                 cx.notify();
             }
         } else {
-            self.show_poke_status(StatusKind::Error, format!("Couldn't poke {}. {message}", target.name), cx);
+            self.show_poke_status(StatusKind::Error, t_with("pokes.sendFailed", &[("name", &target.name), ("reason", &message)]), cx);
         }
     }
 
@@ -514,7 +516,7 @@ impl KoreroApp {
 
     /// The poke dialog (`PokeDialog.svelte`).
     pub(crate) fn poke_dialog(&self, cx: &mut Context<Self>) -> (Option<&'static str>, String, Option<String>, AnyElement) {
-        let Some(dialog) = &self.pokes.dialog else { return (None, "Poke".into(), None, div().into_any_element()) };
+        let Some(dialog) = &self.pokes.dialog else { return (None, t("member.poke").into(), None, div().into_any_element()) };
         let target = &dialog.target;
         let sending = self.poke_sending(&target.origin, &target.account);
         let wait = self.poke_cooldown(&target.origin);
@@ -522,8 +524,9 @@ impl KoreroApp {
         let remaining = dialog.max_length as isize - length as isize;
         let shown_error = if wait > 0 { Some(too_fast_message(wait)) } else { dialog.error.clone() };
         let presets = div().flex().flex_wrap().items_center().gap(px(6.))
-            .children(PRESETS.iter().enumerate().map(|(index, preset)| {
-                Button::new(("poke-preset", index)).small().label(*preset).disabled(sending || wait > 0)
+            .children(PRESETS.iter().enumerate().map(|(index, key)| {
+                let preset = t(key);
+                Button::new(("poke-preset", index)).small().label(preset).disabled(sending || wait > 0)
                     .on_click(cx.listener(move |app, _, _, cx| app.submit_poke_dialog(Some(preset), cx)))
             }))
             .when(remaining <= COUNTER_THRESHOLD as isize, |row| row.child(
@@ -531,17 +534,17 @@ impl KoreroApp {
                     .text_color(if remaining <= 0 { destructive() } else { muted_foreground() })
                     .child(format!("{length}/{}", dialog.max_length)),
             ));
-        let submit = if sending { "Sending…".to_owned() } else if wait > 0 { format!("Wait {wait}s") } else { "Send poke".to_owned() };
+        let submit = if sending { t("pokes.dialog.sending").to_owned() } else if wait > 0 { t_with("pokes.dialog.wait", &[("seconds", &wait)]) } else { t("pokes.dialog.send").to_owned() };
         let body = div().flex().flex_col().gap(space::LG)
-            .child(Field::new("Message (optional)", self.settings_input(TextField::PokeMessage, "", sending, cx)))
+            .child(Field::new(t("pokes.dialog.message"), self.settings_input(TextField::PokeMessage, "", sending, cx)))
             .child(presets)
             .children(shown_error.map(ui::form_error))
             .child(DialogActions::new()
-                .child(Button::new("poke-cancel").label("Cancel").disabled(sending)
+                .child(Button::new("poke-cancel").label(t("common.cancel")).disabled(sending)
                     .on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
                 .child(Button::new("poke-send").primary().label(submit).disabled(sending || wait > 0)
                     .on_click(cx.listener(|app, _, _, cx| app.submit_poke_dialog(None, cx)))));
-        (Some("bell-ring"), format!("Poke {}", target.name), Some("Send a sound and a pop-up to get their attention.".into()), body.into_any_element())
+        (Some("bell-ring"), t_with("pokes.dialog.title", &[("name", &target.name)]), Some(t("pokes.dialog.description").into()), body.into_any_element())
     }
 
     /// The incoming-poke banners and the sent/failed toast (`PokeBanner.svelte`).
@@ -584,25 +587,25 @@ impl KoreroApp {
         let mut actions = div().mt(space::SM).flex().flex_wrap().gap(px(6.));
         if self.live.is_some() || self.poke_contact(poke).is_some() {
             actions = actions.child(Button::new(SharedString::from(format!("poke-reply-{key}")))
-                .small().primary().icon("message-circle").label("Reply").on_click(action(Self::reply_to_poke)));
+                .small().primary().icon("message-circle").label(t("pokes.banner.reply")).on_click(action(Self::reply_to_poke)));
         }
         if self.poke_sender(poke).is_some() {
             let wait = self.poke_cooldown(&poke.origin);
             let sending = self.poke_sending(&poke.origin, &poke.sender_id);
             actions = actions.child(Button::new(SharedString::from(format!("poke-back-{key}"))).small().icon("bell-ring")
-                .label(if wait > 0 { format!("Poke back ({wait}s)") } else { "Poke back".into() })
+                .label(if wait > 0 { t_with("pokes.banner.pokeBackWait", &[("seconds", &wait)]) } else { t("pokes.banner.pokeBack").into() })
                 .disabled(wait > 0 || sending)
-                .when(wait > 0, |button| button.tooltip(format!("Try again in {wait}s")))
+                .when(wait > 0, |button| button.tooltip(t_with("pokes.banner.tryAgainIn", &[("seconds", &wait)])))
                 .on_click(action(Self::poke_back)));
         }
         if let Some((_, _, channel)) = self.poke_channel(poke) {
             actions = actions.child(Button::new(SharedString::from(format!("poke-join-{key}"))).small().icon("phone-incoming")
-                .label(format!("Join {channel}")).on_click(action(Self::join_poke_channel)));
+                .label(t_with("pokes.banner.join", &[("channel", &channel)])).on_click(action(Self::join_poke_channel)));
         }
         if !poke.server_id.is_empty() {
             let peer = MutedPoker { server_id: poke.server_id.clone(), account_id: poke.sender_id.clone(), display_name: poke.sender_name.clone() };
             actions = actions.child(Button::new(SharedString::from(format!("poke-mute-{key}"))).small().ghost().icon("bell-off")
-                .label("Mute").tooltip(format!("Ignore pokes from {} on this device", poke.sender_name))
+                .label(t("pokes.banner.mute")).tooltip(t_with("pokes.banner.muteHint", &[("name", &poke.sender_name)]))
                 .on_click(cx.listener(move |app, _, _, cx| app.mute_pokes(peer.clone(), cx))));
         }
         let heading = div().flex().items_center().gap(px(6.)).text_size(text_small())
@@ -633,7 +636,7 @@ impl KoreroApp {
                 .when_some(poke.message.clone(), |column, message| column.child(div().mt(px(2.)).text_size(text_small()).child(message)))
                 .child(actions))
             .child(IconButton::new(SharedString::from(format!("poke-dismiss-{key}")), "x").ghost()
-                .tooltip(format!("Dismiss poke from {}", poke.sender_name))
+                .tooltip(t_with("pokes.banner.dismiss", &[("name", &poke.sender_name)]))
                 .on_click(action(Self::dismiss_poke)))
             .with_animation(SharedString::from(format!("poke-in-{key}")), Animation::new(Duration::from_millis(180)),
                 |card, delta| card.opacity(delta).mt(px(-6. * (1. - delta))))
@@ -648,9 +651,9 @@ impl KoreroApp {
         }
         let wait = self.poke_cooldown(&address.origin);
         let label = match state {
-            PokeAvailability::Offline => format!("{name} is offline, so they can’t be poked"),
-            _ if wait > 0 => format!("Poke again in {wait}s"),
-            _ => format!("Poke {name}"),
+            PokeAvailability::Offline => t_with("native.pokes.isOfflineSoTheyCant", &[("name", &name)]),
+            _ if wait > 0 => t_with("dm.conversation.pokeWait", &[("seconds", &wait)]),
+            _ => t_with("pokes.dialog.title", &[("name", &name)]),
         };
         let target = self.poke_target(&address.origin, &address.peer, name);
         Some(IconButton::new("dm-poke", "bell-ring").tooltip(label).disabled(wait > 0 || target.is_none())
@@ -685,11 +688,11 @@ impl KoreroApp {
         let origin = server.map(|server| server.saved.origin.clone());
         let wait = origin.as_ref().map_or(0, |origin| self.poke_cooldown(origin));
         let label = if state == PokeAvailability::Offline {
-            format!("{name} is offline, so they can't be poked")
+            t_with("dm.conversation.pokeOffline", &[("name", &name)])
         } else if wait > 0 {
-            format!("Poke again in {wait}s")
+            t_with("dm.conversation.pokeWait", &[("seconds", &wait)])
         } else {
-            format!("Poke {name}")
+            t_with("pokes.dialog.title", &[("name", &name)])
         };
         let target = origin.zip(account).and_then(|(origin, account)| self.poke_target(&origin, &account, name));
         let enabled = state == PokeAvailability::Available && wait == 0 && (target.is_some() || self.live.is_none());
@@ -710,7 +713,7 @@ impl KoreroApp {
             key: format!("{origin}/{sender}"), origin: origin.clone(), server_id: "demo".into(), sender_id: sender.into(),
             sender_name: name.into(), message: message.map(str::to_owned), count, away: true,
         };
-        self.pokes.incoming = vec![poke("mere", "Mere Tūhoe", None, 1), poke("aroha", "Aroha Ngata", Some("Got a minute?"), 3)];
+        self.pokes.incoming = vec![poke("mere", "Mere Tūhoe", None, 1), poke("aroha", "Aroha Ngata", Some(t("pokes.dialog.presetGotMinute")), 3)];
         self.pokes.status = Some(PokeStatus { id: 1, kind: StatusKind::Sent, text: "Poked Aroha Ngata".into() });
         let target = PokeTarget { origin, viewer: "demo".into(), account: "aroha".into(), name: "Aroha Ngata".into() };
         self.pokes.dialog = Some(PokeDialog { target, max_length: 200, error: None });

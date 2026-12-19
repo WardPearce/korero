@@ -9,6 +9,7 @@ mod panel;
 #[cfg(feature = "video")]
 pub(crate) mod video;
 
+use crate::i18n::{t, t_with};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -183,9 +184,9 @@ impl RoomChat {
         names.sort_unstable();
         match names.as_slice() {
             [] => None,
-            [one] => Some(format!("{one} is typing…")),
-            [one, two] => Some(format!("{one} and {two} are typing…")),
-            _ => Some("Several people are typing…".into()),
+            [one] => Some(t_with("chat.typing.one", &[("name", &one)])),
+            [one, two] => Some(t_with("chat.typing.two", &[("first", &one), ("second", &two)])),
+            _ => Some(t("chat.typing.several").into()),
         }
     }
 
@@ -593,7 +594,7 @@ impl KoreroApp {
         let (accounts, roles) = input.mentions();
         let mentions = Mentions { accounts, roles };
         if html.as_ref().is_some_and(|html| html.len() > MAX_HTML) {
-            room.error = Some("This message has too much formatting to send.".into());
+            room.error = Some(t("native.state.chat.thisMessageHasTooMuch").into());
             cx.notify();
             return;
         }
@@ -605,7 +606,7 @@ impl KoreroApp {
             return;
         }
         if !can_attach && !files.is_empty() {
-            room.error = Some("You don’t have permission to attach files in this channel.".into());
+            room.error = Some(t("native.state.chat.youDontHavePermissionTo").into());
             cx.notify();
             return;
         }

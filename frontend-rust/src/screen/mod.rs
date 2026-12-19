@@ -1,10 +1,12 @@
 //! Session and UI state for screen sharing. Capture, WebRTC and rendering each have their own
 //! bounded update path, so a busy window never blocks a native media callback.
 
+mod camera;
 mod popout;
 mod video;
 mod view;
 
+use crate::i18n::t;
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 use gpui::{Context, Entity, Task, Window, WindowId};
@@ -118,6 +120,7 @@ pub(crate) struct ScreenUi {
     popout: Option<popout::Popout>,
     main_active: bool,
     preview_hidden: bool,
+    camera: camera::CameraUi,
 }
 
 impl KoreroApp {
@@ -149,22 +152,22 @@ impl KoreroApp {
     /// Why sharing is unavailable, shown on the disabled Screenshare button.
     pub(crate) fn screen_share_blocker(&self) -> Option<&'static str> {
         let Some((_, snapshot, scope)) = self.screen_room() else {
-            return Some("Join a voice channel to share your screen");
+            return Some(t("native.screen.joinVoiceChannelToShare"));
         };
         if !self
             .focused_live()
             .is_some_and(|server| server.saved.origin == scope.origin)
         {
-            return Some("Switch to the server you're in voice on to share your screen");
+            return Some(t("native.screen.switchToServerYoureIn"));
         }
         if !snapshot.can_share_screen {
-            return Some("You don't have permission to share your screen here");
+            return Some(t("native.screen.youDontHavePermissionTo"));
         }
         match snapshot.me() {
-            Some(member) if member.admin_muted => Some("You can't share while server-muted"),
-            Some(member) if !member.can_receive() => Some("Undeafen and leave AFK to share your screen"),
+            Some(member) if member.admin_muted => Some(t("native.screen.youCantShareWhileServer")),
+            Some(member) if !member.can_receive() => Some(t("native.screen.undeafenAndLeaveAfkTo")),
             Some(_) => None,
-            None => Some("Join a voice channel to share your screen"),
+            None => Some(t("native.screen.joinVoiceChannelToShare")),
         }
     }
 
@@ -212,6 +215,7 @@ impl KoreroApp {
             Tile::Remote(id) => shares.iter().any(|share| share.producer_id == *id),
         });
         self.refresh_screen_receiver(&shares, cx);
+        self.sync_cameras(cx);
     }
 
     pub(crate) fn screen_event(&mut self, origin: &Origin, generation: u64, event: &Event, cx: &mut Context<Self>) {
@@ -239,15 +243,21 @@ impl KoreroApp {
                 {
                     self.screen.receiver = None;
                     self.screen.watching.clear();
-                    self.screen.issue = Some("The screen-share connection was lost.".into());
+                    self.screen.issue = Some(t("native.screen.screenShareConnectionWasLost").into());
                 } else if self.screen.publishing.len() != before {
-                    self.screen.issue = Some("The screen-share connection was lost.".into());
+                    self.screen.issue = Some(t("native.screen.screenShareConnectionWasLost").into());
                 }
                 cx.notify();
             }
+            "media.cameraTransportFailed" => {
+                if let Some(id) = event.payload["transportId"].as_str() {
+                    self.camera_transport_failed(id);
+                    cx.notify();
+                }
+            }
             "media.reset" => {
                 self.clear_screens(cx);
-                self.screen.issue = Some("The server restarted its media worker.".into());
+                self.screen.issue = Some(t("native.screen.serverRestartedItsMediaWorker").into());
                 cx.notify();
             }
             _ => {}
@@ -263,6 +273,7 @@ impl KoreroApp {
         self.screen.hidden.clear();
         self.screen.spotlight = None;
         self.screen.issue = None;
+        self.clear_cameras();
         if self.modal == Some(Modal::ScreenShare) {
             self.modal = None;
             self.close_screen_setup();
@@ -336,7 +347,7 @@ impl KoreroApp {
                         app.preview_source(sources.remove(0), cx);
                     }
                     Ok(sources) if !sources.is_empty() => draft.sources = sources,
-                    Ok(_) => draft.error = Some("No screens or windows are available to share.".into()),
+                    Ok(_) => draft.error = Some(t("native.screen.noScreensOrWindowsAre").into()),
                     Err(error) => draft.error = Some(format!("{error:#}")),
                 }
                 cx.notify();
@@ -426,7 +437,7 @@ impl KoreroApp {
         }
         let Some(preview) = &draft.preview else { return };
         let Some(bitrate) = bitrate.filter(|bitrate| (500..=12_000).contains(bitrate)) else {
-            draft.error = Some("Enter a video bitrate between 500 and 12000 kbps.".into());
+            draft.error = Some(t("native.screen.enterVideoBitrateBetween500").into());
             cx.notify();
             return;
         };

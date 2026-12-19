@@ -1,5 +1,6 @@
 //! Direct message composition. A retry reuses the exact packet and server until it is acknowledged.
 
+use crate::i18n::{t, t_with};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,7 +43,7 @@ impl KoreroApp {
         self.chat.compose.timestamp = None;
         let editor = cx.new(|cx| {
             let mut editor = RichEditor::new(MAX_TEXT, cx);
-            editor.set_placeholder("Write a direct message");
+            editor.set_placeholder(t("chat.composer.directPlaceholder"));
             editor
         });
         let events = cx.subscribe(&editor, |app, editor, event, cx| {
@@ -109,7 +110,7 @@ impl KoreroApp {
         if self.direct_file_limit().is_none() { return }
         let active = self.direct.active.clone();
         let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true, directories: false, multiple: true, prompt: Some("Attach encrypted files".into()),
+            files: true, directories: false, multiple: true, prompt: Some(t("native.state.direct.compose.attachEncryptedFiles").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picker.await else { return };
@@ -134,7 +135,7 @@ impl KoreroApp {
                 if app.direct.active == active && app.room_view == RoomView::LiveContact {
                     app.add_direct_file_results(files, cx);
                     if file_count > MAX_ATTACHMENTS {
-                        app.direct.error = Some(format!("Attach up to {MAX_ATTACHMENTS} files per message."));
+                        app.direct.error = Some(t_with("chat.composer.tooManyFiles", &[("count", &MAX_ATTACHMENTS)]));
                     }
                 }
             });
@@ -148,7 +149,7 @@ impl KoreroApp {
         for file in files {
             match file {
                 Ok(file) if composer.files.len() < MAX_ATTACHMENTS => composer.files.push(file),
-                Ok(_) => self.direct.error = Some(format!("Attach up to {MAX_ATTACHMENTS} files per message.")),
+                Ok(_) => self.direct.error = Some(t_with("chat.composer.tooManyFiles", &[("count", &MAX_ATTACHMENTS)])),
                 Err(error) => self.direct.error = Some(error),
             }
         }
@@ -223,7 +224,7 @@ impl KoreroApp {
         let files = if edit.is_some() { Vec::new() } else { room.files.clone() };
         if text.is_empty() && files.is_empty() && attachments.is_empty() { return }
         if !files.is_empty() && !policy.can_attach_files {
-            self.direct.error = Some("This server doesn’t allow direct message attachments for your account.".into());
+            self.direct.error = Some(t("native.state.direct.compose.thisServerDoesntAllowDirect").into());
             cx.notify();
             return;
         }
@@ -241,7 +242,7 @@ impl KoreroApp {
                     || !app.route_can_send(&address, app.peer_online(&address))
                 {
                     app.direct.composer.as_mut().unwrap().sending = false;
-                    app.direct.error = Some("This direct message route is unavailable.".into());
+                    app.direct.error = Some(t("native.state.direct.compose.thisDirectMessageRouteIs").into());
                     cx.notify();
                     return false;
                 }
@@ -255,7 +256,7 @@ impl KoreroApp {
                 if !matched {
                     app.direct.composer.as_mut().unwrap().sending = false;
                     if app.direct.error.is_none() {
-                        app.direct.error = Some("This contact’s identity changed.".into());
+                        app.direct.error = Some(t("native.state.direct.compose.thisContactsIdentityChanged").into());
                     }
                     cx.notify();
                 }
@@ -279,7 +280,7 @@ impl KoreroApp {
                     }
                     let encoded = content.encode().map_err(|error| error.to_string())?;
                     if max_bytes > 0 && encoded.len() > max_bytes {
-                        return Err(format!("This direct message exceeds the server’s {max_bytes}-byte limit."));
+                        return Err(t_with("native.state.direct.compose.thisDirectMessageExceedsServers", &[("maxBytes", &max_bytes)]));
                     }
                     let packet = conversation.encrypt(&encoded, edit_id.as_deref()).map_err(|error| error.to_string())?;
                     Ok(Arc::new(Prepared { packet, files: sealed }))
@@ -307,7 +308,7 @@ impl KoreroApp {
                 } else {
                     let reply = rpc.send(&send.packet, &send.files).await?;
                     if reply.message_id != send.packet.id {
-                        return Err(Error::Protocol("The server acknowledged a different message.".into()));
+                        return Err(Error::Protocol(t("native.state.direct.compose.serverAcknowledgedDifferentMessage").into()));
                     }
                     Ok(())
                 }

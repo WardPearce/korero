@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::collections::{HashMap, HashSet};
 
 use korero_client::{Event, Phase, SessionView, Snapshot};
@@ -144,7 +145,7 @@ fn alert(snapshot: &Snapshot, event: &Event) -> Option<Alert> {
     Some(Alert {
         sound,
         sender_id: sender_id.to_owned(),
-        sender_name: sender_name.filter(|name| !name.trim().is_empty()).unwrap_or("Someone").to_owned(),
+        sender_name: sender_name.filter(|name| !name.trim().is_empty()).unwrap_or(t("app.someone")).to_owned(),
         channel_id: channel_id.map(str::to_owned),
         channel_name: channel_id.and_then(|id| snapshot.channel(id)).map(|channel| channel.name.clone()),
         message: message.filter(|text| !text.trim().is_empty()).map(|text| text.chars().take(1_200).collect()),

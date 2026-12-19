@@ -1,5 +1,6 @@
 //! Local attachment playback with GStreamer as the audio and video clock.
 
+use crate::i18n::{t, t_with};
 use std::io::Write;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ impl Player {
                 let _ = notify.try_send(());
             }) {
                 let mut state = state.lock().unwrap();
-                state.error = Some(format!("Can’t play this file. {error}"));
+                state.error = Some(t_with("native.state.chat.video.cantPlayThisFile", &[("error", &error)]));
                 state.playing = false;
                 let _ = notify.try_send(());
             }
@@ -70,10 +71,10 @@ pub fn stage(bytes: &[u8]) -> Result<TempPath> {
         "mp4" | "m4v" | "mov" | "webm" | "mkv" | "ogg" | "opus" | "m4a" | "mp3" | "wav" | "flac"
     ));
     if !media {
-        bail!("This file isn’t a supported media format.");
+        bail!(t("native.state.chat.video.thisFileIsntSupportedMedia"));
     }
-    let mut file = tempfile::NamedTempFile::new().context("Couldn’t create a temporary video file.")?;
-    file.write_all(bytes).context("Couldn’t prepare the video file.")?;
+    let mut file = tempfile::NamedTempFile::new().context(t("native.state.chat.video.couldntCreateTemporaryVideoFile"))?;
+    file.write_all(bytes).context(t("native.state.chat.video.couldntPrepareVideoFile"))?;
     Ok(file.into_temp_path())
 }
 
@@ -93,7 +94,7 @@ fn matroska(bytes: &[u8]) -> bool {
 }
 
 fn play_file(file: &TempPath, commands: mpsc::Receiver<Control>, publish: impl FnMut(&VideoState)) -> Result<()> {
-    gst::init().context("GStreamer couldn’t start.")?;
+    gst::init().context(t("native.state.chat.video.gstreamerCouldntStart"))?;
     let uri = gst::glib::filename_to_uri(file, None)?;
     let caps = gst::Caps::builder("video/x-raw")
         .field("format", "BGRA")
@@ -112,14 +113,14 @@ fn play_file(file: &TempPath, commands: mpsc::Receiver<Control>, publish: impl F
         .property("uri", uri)
         .property("video-sink", &sink)
         .build()
-        .context("GStreamer’s playback plug-ins are missing.")?;
+        .context(t("native.state.chat.video.gstreamersPlaybackPlugInsAre"))?;
     let result = play(&player, &sink, commands, publish);
     let _ = player.set_state(gst::State::Null);
     result
 }
 
 fn play(player: &gst::Element, sink: &AppSink, commands: mpsc::Receiver<Control>, mut publish: impl FnMut(&VideoState)) -> Result<()> {
-    let bus = player.bus().ok_or_else(|| anyhow!("The player couldn’t start."))?;
+    let bus = player.bus().ok_or_else(|| anyhow!(t("native.state.chat.video.playerCouldntStart")))?;
     player.set_state(gst::State::Playing)?;
     let mut state = VideoState { playing: true, ..VideoState::default() };
     publish(&state);
@@ -198,22 +199,22 @@ fn play(player: &gst::Element, sink: &AppSink, commands: mpsc::Receiver<Control>
 }
 
 fn render_image(sample: &gst::Sample) -> Result<Arc<RenderImage>> {
-    let caps = sample.caps().ok_or_else(|| anyhow!("The video frame has no format."))?;
+    let caps = sample.caps().ok_or_else(|| anyhow!(t("native.state.chat.video.videoFrameHasNoFormat")))?;
     let info = gst_video::VideoInfo::from_caps(caps)?;
-    let buffer = sample.buffer().ok_or_else(|| anyhow!("The video frame is empty."))?;
+    let buffer = sample.buffer().ok_or_else(|| anyhow!(t("native.state.chat.video.videoFrameIsEmpty")))?;
     let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)?;
     let stride = usize::try_from(frame.plane_stride()[0])?;
     let width = info.width() as usize * 4;
     let height = info.height() as usize;
     if stride < width {
-        bail!("The video frame has an invalid row stride.");
+        bail!(t("native.state.chat.video.videoFrameHasInvalidRow"));
     }
     let plane = frame.plane_data(0)?;
     let mut pixels = Vec::with_capacity(width * height);
     for row in plane.chunks(stride).take(height) {
-        pixels.extend_from_slice(row.get(..width).ok_or_else(|| anyhow!("The video frame is incomplete."))?);
+        pixels.extend_from_slice(row.get(..width).ok_or_else(|| anyhow!(t("native.state.chat.video.videoFrameIsIncomplete")))?);
     }
     let pixels = image::RgbaImage::from_raw(info.width(), info.height(), pixels)
-        .ok_or_else(|| anyhow!("The video frame is incomplete."))?;
+        .ok_or_else(|| anyhow!(t("native.state.chat.video.videoFrameIsIncomplete")))?;
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }

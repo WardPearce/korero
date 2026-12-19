@@ -10,6 +10,7 @@ mod lightbox;
 mod media;
 mod message_menu;
 
+use crate::i18n::{t, t_with};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, Window};
 
 use crate::app::{KoreroApp, Modal, RoomView};
@@ -45,22 +46,22 @@ impl KoreroApp {
         let live = self.live.is_some();
 
         let join = if in_room {
-            ui::button_with("leave-voice", Variant::Outline, Some("phone-off"), "Leave voice").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
+            ui::button_with("leave-voice", Variant::Outline, Some("phone-off"), t("native.chat.leaveVoice")).on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx)))
         } else {
-            ui::button_with("join-voice", Variant::Outline, Some("headphones"), "Join voice").on_click(cx.listener(move |this, _, _, cx| this.join_voice(id, None, cx)))
+            ui::button_with("join-voice", Variant::Outline, Some("headphones"), t("native.chat.joinVoice")).on_click(cx.listener(move |this, _, _, cx| this.join_voice(id, None, cx)))
         };
 
         let header = ui::workspace_header()
             .child(ui::heading_icon("message-circle"))
             .child(
-                ui::header_title(Some("Channel chat"), channel.name.clone()).child(
+                ui::header_title(Some(t("native.chat.channelChat")), channel.name.clone()).child(
                     div().truncate().text_size(text_small()).text_color(muted_foreground()).child(channel.description.clone()),
                 ),
             )
             .when(live, |header| header.child(self.chat_header_actions(cx)))
             .when(!live, |header| header.child(ui::icon_button("chat-search", "search")).child(ui::icon_button("chat-pins", "pin")))
             .when(self.can_edit_channel(id), |header| header.child(
-                crate::components::IconButton::new("chat-edit", "pencil").tooltip("Edit channel")
+                crate::components::IconButton::new("chat-edit", "pencil").tooltip(t("native.chat.editChannel"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_channel_settings(id, cx))),
             ))
             .child(join);
@@ -90,7 +91,7 @@ impl KoreroApp {
                     .text_size(text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui::icon("megaphone", 15., accent()))
-                    .child(div().flex_1().child("Message of the day"))
+                    .child(div().flex_1().child(t("server.motd.label")))
                     .when(!live, |row| row.child(ui::icon("chevron-down", 16., muted_foreground()))),
             )
             .child(
@@ -106,7 +107,7 @@ impl KoreroApp {
                 .child(header)
                 .when(!motd_text.is_empty(), |room| room.child(motd));
             #[cfg(feature = "screen-share")]
-            let content = content.when(in_room, |room| room.children(self.screen_viewer(_window, cx)));
+            let content = content.when(in_room, |room| room.children(self.camera_strip(cx)).children(self.screen_viewer(_window, cx)));
             return div()
                 .relative()
                 .overflow_hidden()
@@ -116,7 +117,7 @@ impl KoreroApp {
         }
 
         let log = self.demo_message_log(false, cx);
-        let composer = composer(&format!("Message #{}", channel.name), true);
+        let composer = composer(&t_with("chat.composer.placeholder", &[("name", &channel.name)]), true);
 
         div()
             .flex()
@@ -141,9 +142,9 @@ impl KoreroApp {
             .gap(px(8.))
             .child(ui::logo(140.))
             .child(ui::hint_text(if self.live.as_ref().is_some_and(|l| l.servers.is_empty()) {
-                "Connect to a server to get started."
+                t("native.chat.connectToServerToGet")
             } else {
-                "Select a channel."
+                t("native.chat.selectChannel")
             }))
     }
 
@@ -151,7 +152,7 @@ impl KoreroApp {
     fn no_server_room(&self, cx: &mut Context<Self>) -> Div {
         let header = ui::workspace_header()
             .child(ui::heading_icon("message-circle"))
-            .child(ui::header_title(Some("Channel chat"), "Chats"));
+            .child(ui::header_title(Some(t("native.chat.channelChat")), t("chat.view.chats")));
         let empty = div()
             .flex()
             .flex_col()
@@ -168,12 +169,12 @@ impl KoreroApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(div().font_weight(FontWeight::BOLD).child("No server connected"))
-                    .child(div().text_color(muted_foreground()).child("Connect to a server to see its channels and messages.")),
+                    .child(div().font_weight(FontWeight::BOLD).child(t("chat.view.noServer")))
+                    .child(div().text_color(muted_foreground()).child(t("chat.view.noServerHint"))),
             )
             .child(
                 ui::button("room-connect", Variant::Outline, Size::Default)
-                    .child("Connect to a server")
+                    .child(t("connect.title"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             );
         div()
@@ -182,7 +183,7 @@ impl KoreroApp {
             .size_full()
             .child(header)
             .child(empty)
-            .child(composer("Join a channel to send a message", false))
+            .child(composer(t("chat.composer.joinChannel"), false))
     }
 
     fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -191,14 +192,14 @@ impl KoreroApp {
         let actions = self.contact_menu(index, blocked, cx);
         let tools = div().flex().flex_none().items_center().gap(space::SM)
             .children(self.contact_poke_button(contact.name, contact.online, blocked, cx))
-            .child(IconButton::new("dm-safety", "lock-keyhole").tooltip("Safety code")
+            .child(IconButton::new("dm-safety", "lock-keyhole").tooltip(t("dm.conversation.safetyCode"))
                 .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SafetyCode, cx))))
             .child(ContextMenu::new("demo-dm-actions").open_on_click(true).menu(actions)
-                .child(IconButton::new("dm-actions-open", "ellipsis").tooltip("Conversation actions")));
+                .child(IconButton::new("dm-actions-open", "ellipsis").tooltip(t("native.chat.conversationActions"))));
         let status = if blocked {
-            Some(format!("You blocked {}. Unblock them to exchange messages.", contact.name))
+            Some(t_with("dm.contacts.blockedHint", &[("name", &contact.name)]))
         } else if !contact.online {
-            Some("This contact is offline. The server delivers your messages when they next connect.".into())
+            Some(t("dm.conversation.offlineQueued").into())
         } else {
             None
         };
@@ -209,7 +210,7 @@ impl KoreroApp {
             .when(!blocked, |body| body.child(self.demo_message_log(true, cx)))
             .when_some(status, |body, status| body.child(ui::hint_text(status).px(ui_gap()).py(space::XS)))
             .child(div().flex_none().min_h(text_small() * 1.5))
-            .child(composer("Write a direct message", !blocked))
+            .child(composer(t("chat.composer.directPlaceholder"), !blocked))
     }
 
     fn demo_message_log(&self, direct: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -217,9 +218,9 @@ impl KoreroApp {
         let rows = messages.iter().enumerate().map(|(index, message)| {
             let grouped = index > 0 && messages[index - 1].author == message.author && message.reply_to.is_none() && !message.pinned;
             let menu = Menu::new()
-                .when(!message.text.trim().is_empty(), |menu| menu.item(message_menu::copy_text("Copy text", message.text)))
+                .when(!message.text.trim().is_empty(), |menu| menu.item(message_menu::copy_text(t("chat.message.copyText"), message.text)))
                 .when(!direct || message.author == "Ward", |menu| menu.separator()
-                    .item(MenuItem::new("Delete message", cx.listener(move |app, _, _, cx| {
+                    .item(MenuItem::new(t("chat.message.delete"), cx.listener(move |app, _, _, cx| {
                         app.open_modal(Modal::DeleteDemoMessage { index, direct }, cx);
                     })).icon("trash-2").destructive()));
             ContextMenu::new(("demo-message", index)).child(chat_message(message, grouped)).menu(menu)
@@ -228,7 +229,7 @@ impl KoreroApp {
             .id(if direct { "dm-log" } else { "chat-log" })
             .flex().flex_col().flex_1().min_h_0().overflow_y_scroll()
             .when(!direct, |log| log.py(px(8.)).child(div().flex().justify_center().py(px(8.)).child(
-                ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child("Load older messages"),
+                ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child(t("dm.conversation.loadOlder")),
             )))
             .children(rows)
     }
@@ -282,7 +283,7 @@ fn chat_message(message: &Message, grouped: bool) -> Div {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(accent())
                     .child(ui::icon("pin", 11., accent()))
-                    .child("Pinned"),
+                    .child(t("chat.message.pinned")),
             )
         })
         .child(div().text_size(text_caption()).text_color(muted_foreground()).child(message.time));

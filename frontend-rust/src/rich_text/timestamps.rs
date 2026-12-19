@@ -1,21 +1,22 @@
 //! `<t:unix:style>` timestamp tokens (`chat-timestamps.ts`): written by the composer's timestamp
 //! picker and shown to each reader in their own time zone.
 
+use crate::i18n::{t, t_with};
 use std::ops::Range;
 
 use chrono::{DateTime, Local, TimeZone};
 
 use super::doc::{Atom, BlockKind, Marks, RichDoc};
 
-/// Display styles, in the picker's order, with their descriptions.
+/// Display styles, in the picker's order, with their descriptions' translation keys.
 pub const STYLES: [(char, &str); 7] = [
-    ('t', "Short time"),
-    ('T', "Long time"),
-    ('d', "Short date"),
-    ('D', "Long date"),
-    ('f', "Short date and time"),
-    ('F', "Long date and time"),
-    ('R', "Relative time"),
+    ('t', "chat.timestamp.styles.shortTime"),
+    ('T', "chat.timestamp.styles.longTime"),
+    ('d', "chat.timestamp.styles.shortDate"),
+    ('D', "chat.timestamp.styles.longDate"),
+    ('f', "chat.timestamp.styles.shortDateTime"),
+    ('F', "chat.timestamp.styles.longDateTime"),
+    ('R', "native.richText.timestamps.relativeTime"),
 ];
 
 const DEFAULT_STYLE: char = 'f';
@@ -101,29 +102,29 @@ fn relative(delta: i64) -> String {
         if value == 1 { one.to_owned() } else { format!("{value} {unit}") }
     };
     let phrase = if seconds < 45. {
-        "a few seconds".to_owned()
+        t("native.richText.timestamps.fewSeconds").to_owned()
     } else if seconds < 90. {
-        "a minute".to_owned()
+        t("native.richText.timestamps.minute").to_owned()
     } else if minutes < 45. {
-        amount(minutes, "a minute", "minutes")
+        amount(minutes, t("native.richText.timestamps.minute"), "minutes")
     } else if minutes < 90. {
-        "an hour".to_owned()
+        t("native.richText.timestamps.hour").to_owned()
     } else if hours < 22. {
-        amount(hours, "an hour", "hours")
+        amount(hours, t("native.richText.timestamps.hour"), "hours")
     } else if hours < 36. {
-        "a day".to_owned()
+        t("native.richText.timestamps.day").to_owned()
     } else if days < 26. {
-        amount(days, "a day", "days")
+        amount(days, t("native.richText.timestamps.day"), "days")
     } else if days < 46. {
-        "a month".to_owned()
+        t("native.richText.timestamps.month").to_owned()
     } else if days < 320. {
-        amount(days / 30.4, "a month", "months")
+        amount(days / 30.4, t("native.richText.timestamps.month"), "months")
     } else if days < 548. {
-        "a year".to_owned()
+        t("native.richText.timestamps.year").to_owned()
     } else {
-        amount(days / 365., "a year", "years")
+        amount(days / 365., t("native.richText.timestamps.year"), "years")
     };
-    if delta > 0 { format!("in {phrase}") } else { format!("{phrase} ago") }
+    if delta > 0 { t_with("native.richText.timestamps.in", &[("phrase", &phrase)]) } else { t_with("native.richText.timestamps.ago", &[("phrase", &phrase)]) }
 }
 
 /// Replaces tokens outside code with their formatted time, as [`Atom::Timestamp`]s, moving

@@ -1,5 +1,6 @@
 //! The live contact conversation and per-server route menu.
 
+use crate::i18n::{t, t_with};
 use gpui::{div, list, prelude::*, px, AnyElement, Context, Div, ExternalPaths, Focusable, FontWeight, SharedString, Window};
 
 use crate::app::{KoreroApp, RoomView};
@@ -14,7 +15,7 @@ use super::live::{chat_time, formatting_toolbar};
 impl KoreroApp {
     pub(super) fn direct_header(&self, name: impl Into<SharedString>, tools: Div, cx: &mut Context<Self>) -> Div {
         ui::workspace_header()
-            .child(IconButton::new("dm-back", "arrow-left").tooltip("Back to server")
+            .child(IconButton::new("dm-back", "arrow-left").tooltip(t("native.chat.direct.backToServer"))
                 .on_click(cx.listener(|app, _, _, cx| app.show_room(RoomView::Chat, cx))))
             .child(div().flex_1().min_w_0().truncate().text_size(text_heading()).child(name.into()))
             .child(tools)
@@ -28,7 +29,7 @@ impl KoreroApp {
         let count = self.contact_addresses(&active).len();
         let block_target = active.clone();
         let blocked = contact.blocked;
-        let actions = Menu::new().item(MenuItem::new(if blocked { "Unblock" } else { "Block" },
+        let actions = Menu::new().item(MenuItem::new(if blocked { t("native.chat.direct.unblock") } else { t("native.chat.direct.block") },
             cx.listener(move |app, _, _, cx| app.block_direct_contact(&block_target, !blocked, cx))).icon("ban"));
         let tools = div().flex().flex_none().items_center().gap(space::SM)
             .when_some(primary_route, |tools, address| {
@@ -36,14 +37,14 @@ impl KoreroApp {
                 let verified = safety.is_some_and(|(_, verified)| verified);
                 tools.children(self.direct_poke_button(&address, &contact.name, cx))
                     .child(IconButton::new("dm-safety", "lock-keyhole")
-                        .tooltip(if verified { "Safety code verified" } else { "Safety code" })
+                        .tooltip(if verified { t("native.chat.direct.safetyCodeVerified") } else { t("dm.conversation.safetyCode") })
                         .when(verified, |button| button.icon_color(success()))
                         .disabled(safety.is_none())
                         .on_click(cx.listener(move |app, _, _, cx| app.show_direct_safety(address.clone(), cx))))
             })
             .when(count > 1, |tools| tools.child(self.direct_route_menu(&active, destinations.first(), cx)))
             .child(ContextMenu::new("dm-actions").open_on_click(true).menu(actions)
-                .child(IconButton::new("dm-actions-open", "ellipsis").tooltip("Conversation actions")));
+                .child(IconButton::new("dm-actions-open", "ellipsis").tooltip(t("native.chat.direct.conversationActions"))));
         let header = self.direct_header(contact.name.clone(), tools, cx);
 
         let local_history = self.sync_direct_rows(&active);
@@ -54,13 +55,13 @@ impl KoreroApp {
         }).flex_1().min_h_0().min_w_0();
         let (older, busy, history_error) = self.direct_history_status(&active);
         let status = if blocked {
-            Some(format!("You blocked {}. Unblock them to exchange messages.", contact.name))
+            Some(t_with("dm.contacts.blockedHint", &[("name", &contact.name)]))
         } else if let Some(error) = self.direct_peer_status(&active) {
             Some(error)
         } else if destinations.is_empty() {
-            Some("No connected server can deliver a message to this contact right now.".into())
+            Some(t("native.chat.direct.noConnectedServerCanDeliver").into())
         } else if destinations.first().is_some_and(|destination| !self.peer_online(destination)) {
-            Some("This contact is offline. The server delivers your messages when they next connect.".into())
+            Some(t("dm.conversation.offlineQueued").into())
         } else {
             None
         };
@@ -77,7 +78,7 @@ impl KoreroApp {
                 })))
             })
             .when(room.rows.is_empty(), |body| body.child(div().flex_1().flex().flex_col().items_center().justify_center().gap(space::MD)
-                .when(!busy, |empty| empty.child(ui::icon("lock-keyhole", 23., info())).child(ui::hint_text("No messages yet.")))))
+                .when(!busy, |empty| empty.child(ui::icon("lock-keyhole", 23., info())).child(ui::hint_text(t("dm.conversation.empty"))))))
             .when(!room.rows.is_empty(), |body| body.child(timeline))
             .when(!room.rows.is_empty() && (local_history || older && !busy && history_error.is_none()), |body| {
                 let app = cx.weak_entity();
@@ -100,7 +101,7 @@ impl KoreroApp {
             .when_some(self.direct.error.clone(), |body, error| body.child(div().px(ui_gap()).child(ui::form_error(error))))
             .when_some(status, |body, status| body.child(ui::hint_text(status).px(ui_gap()).py(space::XS)))
             .child(div().flex_none().min_h(text_small() * 1.5).px(ui_gap())
-                .when(self.direct_typing(&active), |row| row.child(ui::hint_text(format!("{} is typing…", contact.name)).truncate())))
+                .when(self.direct_typing(&active), |row| row.child(ui::hint_text(t_with("chat.typing.one", &[("name", &contact.name)])).truncate())))
             .child(self.live_direct_composer(&active, cx));
         div().size_full().child(body)
     }
@@ -109,17 +110,17 @@ impl KoreroApp {
         let mut menu = Menu::new();
         for (route, online, available) in self.direct_routes(active) {
             let name = self.direct_server_name(&route.origin);
-            let status = if Some(&route) == destination { "Delivery route" }
-                else if available && online { "Online" }
-                else if available { "Queues messages" }
-                else { "Unavailable" };
+            let status = if Some(&route) == destination { t("native.chat.direct.deliveryRoute") }
+                else if available && online { t("chat.mentionCard.online") }
+                else if available { t("native.chat.direct.queuesMessages") }
+                else { t("native.chat.direct.unavailable") };
             let available = self.direct_safety(&route).is_some();
             menu = menu.item(MenuItem::new(format!("{name} · {status}"),
                 cx.listener(move |app, _, _, cx| app.show_direct_safety(route.clone(), cx)))
                 .icon("shield-check").disabled(!available));
         }
         ContextMenu::new("dm-routes").open_on_click(true).menu(menu)
-            .child(IconButton::new("dm-route-button", "cable").tooltip("Contact routes"))
+            .child(IconButton::new("dm-route-button", "cable").tooltip(t("native.chat.direct.contactRoutes")))
     }
 
     fn live_direct_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -133,7 +134,7 @@ impl KoreroApp {
         let Some(entry) = self.direct_entry(address, reference).cloned() else { return div().into_any_element() };
         let own = reference.sender_id == address.owner;
         let name = if own { self.account_name().to_string() }
-            else { self.contact(address).map_or_else(|| "Contact".into(), |contact| contact.name) };
+            else { self.contact(address).map_or_else(|| t("native.chat.direct.contact").into(), |contact| contact.name) };
         let can_edit = self.direct_editable(address, &entry);
         let compact = self.prefs.density == Density::Compact;
         let grouped = self.checks.contains("chat.group") && index.checked_sub(1).and_then(|previous| room.rows.get(previous))
@@ -152,18 +153,18 @@ impl KoreroApp {
         let text = crate::rich_text::view::message(&entry.content.text, entry.content.html.as_deref(), self.prefs.clock.twenty_four()).selectable(selection);
         let copy = text.selected_text(cx).unwrap_or_else(|| entry.content.text.clone());
         let mut menu = Menu::new().when(!copy.is_empty(), |menu| {
-            menu.item(MenuItem::new("Copy message", cx.listener(move |_, _, _, cx| {
+            menu.item(MenuItem::new(t("native.chat.direct.copyMessage"), cx.listener(move |_, _, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
             })).icon("copy"))
         });
         if can_edit {
             let (edit_address, edit) = (address.clone(), entry.clone());
             let (delete_address, delete) = (address.clone(), entry.clone());
-            menu = menu.when(entry.content.sticker_id.is_none(), |menu| menu.item(MenuItem::new("Edit", cx.listener(move |app, _, window, cx| {
+            menu = menu.when(entry.content.sticker_id.is_none(), |menu| menu.item(MenuItem::new(t("common.edit"), cx.listener(move |app, _, window, cx| {
                 app.direct_edit(edit_address.clone(), edit.clone(), cx);
                 if let Some(room) = &app.direct.composer { window.focus(&room.editor.read(cx).focus_handle(cx), cx); }
             })).icon("pencil")))
-                .item(MenuItem::new("Delete", cx.listener(move |app, _, _, cx| app.confirm_direct_delete(delete_address.clone(), delete.clone(), cx)))
+                .item(MenuItem::new(t("common.delete"), cx.listener(move |app, _, _, cx| app.confirm_direct_delete(delete_address.clone(), delete.clone(), cx)))
                     .icon("trash-2").destructive());
         }
 
@@ -187,8 +188,8 @@ impl KoreroApp {
                     .when(self.checks.contains("chat.timestamps"), |row| row.child(ui::hint_text(time).text_size(text_caption())))
                     .when(self.contact_addresses(address).len() > 1, |row| row.child(ui::hint_text(self.direct_server_name(&address.origin)).text_size(text_caption())))))
                 .when(!entry.content.text.is_empty(), |row| row.child(text))
-                .when(entry.content.sticker_id.is_some() && entry.content.text.is_empty(), |row| row.child(ui::hint_text("Sticker")))
-                .when(entry.edited_at.is_some(), |row| row.child(ui::hint_text("Edited")))
+                .when(entry.content.sticker_id.is_some() && entry.content.text.is_empty(), |row| row.child(ui::hint_text(t("chat.sticker"))))
+                .when(entry.edited_at.is_some(), |row| row.child(ui::hint_text(t("native.chat.direct.edited"))))
                 .children(embeds)
                 .children(attachments))
             .into_any_element()
@@ -196,8 +197,8 @@ impl KoreroApp {
 
     fn direct_poke_row(&self, address: &Address, reference: &PokeRef) -> AnyElement {
         let Some(poke) = self.direct_poke(address, reference) else { return div().into_any_element() };
-        let name = self.contact(address).map_or_else(|| "Contact".into(), |contact| contact.name);
-        let label = if reference.sent { format!("You poked {name}") } else { format!("{name} poked you") };
+        let name = self.contact(address).map_or_else(|| t("native.chat.direct.contact").into(), |contact| contact.name);
+        let label = if reference.sent { t_with("dm.conversation.youPoked", &[("name", &name)]) } else { t_with("dm.conversation.pokedYou", &[("name", &name)]) };
         let text = match &poke.message {
             Some(message) => format!("{label}: “{message}”"),
             None => label,
@@ -223,16 +224,16 @@ impl KoreroApp {
         let empty = editor.read(cx).doc().text().trim().is_empty()
             && room.editing.as_ref().map_or(room.files.is_empty(), |(_, entry)| entry.content.attachments.is_empty());
         let strip = editing.then(|| super::composer::strip(super::composer::Strip::Editing, Some(
-            Button::new("cancel-direct-edit").icon("x").tooltip("Cancel edit (Esc)").disabled(room.sending)
+            Button::new("cancel-direct-edit").icon("x").tooltip(t("chat.composer.cancelEditEsc")).disabled(room.sending)
                 .on_click(cx.listener(|app, _, _, cx| app.cancel_direct_edit(cx))),
         )));
         let actions = div().flex().items_center().gap(space::XS)
-            .when(!editing, |row| row.child(IconButton::new("attach-direct", "paperclip").tooltip("Attach encrypted files")
+            .when(!editing, |row| row.child(IconButton::new("attach-direct", "paperclip").tooltip(t("native.chat.direct.attachEncryptedFiles"))
                 .disabled(!can_attach).on_click(cx.listener(|app, _, _, cx| app.choose_direct_files(cx)))))
             .child(self.composer_emoji_picker(!enabled, cx))
             .child(self.timestamp_picker(!enabled, cx))
             .child(IconButton::new("send-direct", if editing { "check" } else { "send" }).primary()
-                .tooltip(if editing { "Save edit (Enter)" } else { "Send (Enter)" })
+                .tooltip(if editing { t("native.chat.direct.saveEditEnter") } else { t("native.chat.direct.sendEnter") })
                 .disabled(!enabled || empty).on_click(cx.listener(|app, _, _, cx| app.send_direct(cx))));
         let field = editor.clone();
         let area = super::composer::editor_area()
@@ -246,7 +247,7 @@ impl KoreroApp {
                     div().flex().items_center().gap(space::SM).max_w_full().pl(space::MD).rounded(radius_md()).border_1().border_color(border()).bg(theme::card())
                         .child(ui::icon("paperclip", 14., muted_foreground()))
                         .child(div().min_w_0().max_w(px(190.)).truncate().text_size(text_small()).child(file.name.clone()))
-                        .child(IconButton::new(("remove-direct-file", index), "x").ghost().tooltip("Remove attachment").disabled(room.sending)
+                        .child(IconButton::new(("remove-direct-file", index), "x").ghost().tooltip(t("chat.composer.removeAttachment")).disabled(room.sending)
                             .on_click(cx.listener(move |app, _, _, cx| app.drop_direct_file(index, cx))))
                 }))))
             .child(super::composer::card(strip, area, formatting_toolbar(&editor, !enabled, cx), actions, !enabled))

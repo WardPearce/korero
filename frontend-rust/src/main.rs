@@ -4,13 +4,18 @@
 //! `korero-client` crate; `state` connects it to the UI. Run with `--demo` (or `--view <page>`)
 //! to browse the screens with sample data and no network.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod components;
 mod appearance;
 mod appearance_page;
+mod autostart;
+mod call_window;
 mod data;
 mod emoji;
 mod global_keys;
+mod i18n;
 mod modals;
 mod rich_text;
 #[cfg(feature = "screen-share")]
@@ -19,6 +24,7 @@ mod settings;
 mod state;
 mod theme;
 mod ui;
+mod update;
 mod window_chrome;
 mod workspace;
 

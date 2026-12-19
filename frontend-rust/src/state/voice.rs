@@ -126,6 +126,8 @@ mod platform {
 
     use korero_client::{Event, SessionHandle, SessionView};
 
+    use crate::i18n::t;
+
     use super::super::audio_prefs::AudioPreferences;
     use super::{AudioDevice, PreviewState};
 
@@ -178,7 +180,7 @@ mod platform {
 
     impl MicrophonePreview {
         pub fn start(_: &AudioPreferences) -> Result<MicrophonePreview, String> {
-            Err("This build has no voice support.".into())
+            Err(t("native.state.voice.thisBuildHasNoVoice").into())
         }
         pub fn configure(&self, _: &AudioPreferences) {}
         pub fn set_talking(&self, _: bool) {}

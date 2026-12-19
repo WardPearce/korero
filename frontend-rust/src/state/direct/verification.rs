@@ -1,5 +1,6 @@
 //! Device proofs for linking routes and user-confirmed safety codes for an individual route.
 
+use crate::i18n::t;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -118,7 +119,7 @@ impl KoreroApp {
 
     pub(crate) fn direct_peer_status(&self, address: &Address) -> Option<String> {
         if self.direct.archive.route(address).is_some_and(|route| route.key_changed) {
-            return Some("This contact’s identity changed. Messages through this server are disabled.".into());
+            return Some(t("native.state.direct.verification.thisContactsIdentityChangedMessages").into());
         }
         self.direct.routes.get(address).and_then(|state| state.peer_error.clone())
     }
@@ -150,7 +151,7 @@ impl KoreroApp {
         let Some(address) = self.direct.safety_route.clone() else { return };
         let Some((code, false)) = self.direct_safety(&address) else { return };
         if !code_matches(&self.field_text(TextField::SafetyCode), code) {
-            self.direct.safety_error = Some("The codes don’t match. Check the code with your contact and try again.".into());
+            self.direct.safety_error = Some(t("native.state.direct.verification.codesDontMatchCheckCode").into());
             cx.notify();
             return;
         }

@@ -1,3 +1,4 @@
+use crate::i18n::{t, t_with};
 use gpui::{
     div, prelude::*, px, size, AnyWindowHandle, Bounds, Context, FocusHandle, KeyDownEvent, Subscription,
     TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions,
@@ -91,7 +92,7 @@ impl KoreroApp {
         let app = cx.weak_entity();
         let bounds = Bounds::centered(window.display(cx).map(|display| display.id()), size(px(960.), px(600.)), cx);
         let options = WindowOptions {
-            titlebar: Some(TitlebarOptions { title: Some("Screen shares".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some(t("screen.viewer.title").into()), ..Default::default() }),
             window_decorations: Some(WindowDecorations::Server),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(320.), px(240.))),
@@ -112,7 +113,7 @@ impl KoreroApp {
                     }
                     Err(error) => {
                         app.screen.popout = None;
-                        app.screen.issue = Some(format!("Couldn’t open the screen sharing window: {error}"));
+                        app.screen.issue = Some(t_with("native.screen.popout.couldntOpenScreenSharingWindow", &[("error", &error)]));
                     }
                 }
                 cx.notify();

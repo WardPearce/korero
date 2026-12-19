@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 aes-gcm = "0.10"
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 # ALTCHA v2 proof-of-work, solved before registering (`POST /api/v1/auth/work`).
 altcha = "1.1"
 base64 = "0.22"

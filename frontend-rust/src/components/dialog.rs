@@ -1,5 +1,6 @@
 //! `Modal.svelte`: a dialog over a dimmed backdrop.
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, relative, AnyElement, App, Div, Interactivity, IntoElement, MouseButton, SharedString, Stateful, Window};
@@ -82,7 +83,7 @@ impl RenderOnce for Dialog {
             .when_some(self.icon, |this, name| this.child(HeadingIcon::new(name)))
             .child(div().flex_1().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(self.title))
             .when_some(dismiss.clone(), |this, dismiss| {
-                this.child(IconButton::new("dialog-close", "x").tooltip("Close").on_click(move |_, window, cx| dismiss(window, cx)))
+                this.child(IconButton::new("dialog-close", "x").tooltip(t("native.components.dialog.close")).on_click(move |_, window, cx| dismiss(window, cx)))
             });
         let panel = div()
             .id("dialog")

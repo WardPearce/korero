@@ -1,3 +1,4 @@
+use crate::i18n::{t, t_with};
 use gpui::{div, prelude::*, px, Context, Div, FontWeight};
 use korero_client::administration::{query_path, AccountBadge, AccountPage, AccountRoles, AdminAccount, RoleDefinition};
 use korero_client::session::now_ms;
@@ -10,7 +11,7 @@ use crate::theme::{border, text_caption, ui_gap};
 use crate::ui;
 
 use super::super::admin::panel;
-use super::super::settings_support::{actions, changed, number, SettingsScope, BAN_LENGTHS, PERMISSIONS};
+use super::super::settings_support::{actions, changed, number, SettingsScope, BAN_LENGTHS, PERMISSIONS, permission_label};
 use super::monitoring::local_date;
 use super::{ServerEditor, ServerField};
 
@@ -18,13 +19,15 @@ const ACCOUNTS: &str = "/api/v1/admin/accounts";
 const ACCOUNT_ROLES: &str = "/api/v1/admin/accounts/roles";
 const ROLE_DEFINITION: &str = "/api/v1/admin/roles/definition";
 
-const USER_STATUS: &[(&str, Option<&str>)] = &[("Any status", None), ("Active", Some("active")), ("Banned", Some("banned"))];
+/// Translation keys for the status filter, with the value sent for each.
+const USER_STATUS: &[(&str, Option<&str>)] = &[("admin.anyStatus", None), ("admin.status.active", Some("active")), ("admin.banned", Some("banned"))];
+/// Translation keys for each role template's name, with its permissions.
 const ROLE_TEMPLATES: &[(&str, &[&str])] = &[
-    ("Listener", &["join"]),
-    ("Text only", &["join", "text"]),
-    ("Presenter", &["join", "speak", "shareScreen", "useCamera"]),
-    ("Channel manager", &["join", "speak", "text", "createChannels", "editChannels", "removeChannels", "move"]),
-    ("Invitation manager", &["join", "manageInvitations"]),
+    ("admin.templates.listener", &["join"]),
+    ("admin.templates.textOnly", &["join", "text"]),
+    ("admin.templates.presenter", &["join", "speak", "shareScreen", "useCamera"]),
+    ("admin.templates.channelManager", &["join", "speak", "text", "createChannels", "editChannels", "removeChannels", "move"]),
+    ("admin.templates.invitationManager", &["join", "manageInvitations"]),
 ];
 
 #[derive(Clone, Default)]
@@ -94,7 +97,7 @@ impl KoreroApp {
 
     fn role_name(&self, page: &AccountPage, id: &str) -> String {
         page.built_in_roles.iter().chain(&page.custom_roles).find(|role| role.id == id).map(|role| role.name.clone())
-            .or_else(|| self.focused_snapshot()?.role_name(id).map(str::to_owned)).unwrap_or_else(|| "Unknown role".into())
+            .or_else(|| self.focused_snapshot()?.role_name(id).map(str::to_owned)).unwrap_or_else(|| t("native.serverSettings.accounts.unknownRole").into())
     }
 
     fn change_account_role(&mut self, account_id: &str, role: &str, add: bool, cx: &mut Context<Self>) {
@@ -116,9 +119,9 @@ impl KoreroApp {
                 row.roles = Some(result.roles);
             }
             editor.action.notice = Some(if add {
-                format!("Added {role_name} to {}.", account.display_name)
+                t_with("native.serverSettings.accounts.addedTo", &[("roleName", &role_name), ("displayName", &account.display_name)])
             } else {
-                format!("Removed {role_name} from {}.", account.display_name)
+                t_with("native.serverSettings.accounts.removedFrom", &[("roleName", &role_name), ("displayName", &account.display_name)])
             });
         }, cx);
     }
@@ -137,7 +140,7 @@ impl KoreroApp {
                     row.badge = result.badge;
                 }
                 editor.accounts.user_edit = None;
-                editor.action.notice = Some(format!("Saved badge for {}.", account.display_name));
+                editor.action.notice = Some(t_with("native.serverSettings.accounts.savedBadgeFor", &[("displayName", &account.display_name)]));
             }, cx);
     }
 
@@ -160,7 +163,7 @@ impl KoreroApp {
                     row.banned_until = duration.map(|seconds| now_ms() + seconds as i64 * 1_000);
                 }
                 editor.accounts.user_edit = None;
-                editor.action.notice = Some(format!("{} {}.", if banned { "Banned" } else { "Unbanned" }, account.display_name));
+                editor.action.notice = Some(format!("{} {}.", if banned { t("admin.banned") } else { t("native.serverSettings.accounts.unbanned") }, account.display_name));
             }, cx);
     }
 
@@ -168,23 +171,23 @@ impl KoreroApp {
         let state = &editor.accounts;
         let busy = editor.action.busy();
         let search = div().flex().flex_wrap().items_center().gap(px(8.))
-            .child(div().flex_1().min_w(px(160.)).child(self.settings_input(ServerField::UserSearch.into(), "Search by name or account ID", busy, cx)))
-            .child(Button::new("search-users").label("Search").disabled(busy)
+            .child(div().flex_1().min_w(px(160.)).child(self.settings_input(ServerField::UserSearch.into(), t("native.serverSettings.accounts.searchByNameOrAccount"), busy, cx)))
+            .child(Button::new("search-users").label(t("native.serverSettings.accounts.search")).disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.apply_user_filters(cx))));
-        let root = panel("Users", "Assign roles, edit badges and manage bans.").child(search);
+        let root = panel(t("admin.tabs.users"), t("native.serverSettings.accounts.assignRolesEditBadgesAnd")).child(search);
         let Some(page) = &state.page else {
-            return root.child(Button::new("load-users").label("Load users").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.refresh_accounts(cx))));
+            return root.child(Button::new("load-users").label(t("admin.loadUsers")).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.refresh_accounts(cx))));
         };
         let role_ids: Vec<_> = std::iter::once(None).chain(if page.all_roles.is_empty() { &page.roles } else { &page.all_roles }.iter().cloned().map(Some)).collect();
         let selected_role = role_ids.iter().position(|id| id == &state.filters.role);
-        let role_select = Select::new("user-role-filter", role_ids.iter().map(|id| id.as_ref().map_or_else(|| "All roles".into(), |id| self.role_name(page, id))))
+        let role_select = Select::new("user-role-filter", role_ids.iter().map(|id| id.as_ref().map_or_else(|| t("admin.allRoles").into(), |id| self.role_name(page, id))))
             .selected(selected_role).disabled(busy).on_select(cx.listener(move |this, &index: &usize, _, cx| {
                 if let Some(editor) = &this.server_editor {
                     let filters = UserFilters { role: role_ids[index].clone(), search: this.field_text(ServerField::UserSearch.into()).trim().to_owned(), ..editor.accounts.filters.clone() };
                     this.load_accounts(Vec::new(), filters, cx);
                 }
             }));
-        let status = Select::new("user-status-filter", USER_STATUS.iter().map(|(label, _)| *label)).selected(Some(state.filters.status)).disabled(busy)
+        let status = Select::new("user-status-filter", USER_STATUS.iter().map(|(label, _)| t(label))).selected(Some(state.filters.status)).disabled(busy)
             .on_select(cx.listener(|this, &index, _, cx| {
                 if let Some(editor) = &this.server_editor {
                     let filters = UserFilters { status: index, search: this.field_text(ServerField::UserSearch.into()).trim().to_owned(), ..editor.accounts.filters.clone() };
@@ -195,26 +198,26 @@ impl KoreroApp {
             let mut cursors = state.cursors.clone();
             cursors.pop();
             let filters = state.filters.clone();
-            Button::new("users-previous").label("Previous").disabled(busy || state.cursors.is_empty())
+            Button::new("users-previous").label(t("common.previous")).disabled(busy || state.cursors.is_empty())
                 .on_click(cx.listener(move |this, _, _, cx| this.load_accounts(cursors.clone(), filters.clone(), cx)))
         };
         let next = {
             let mut cursors = state.cursors.clone();
             cursors.extend(page.next.clone());
             let filters = state.filters.clone();
-            Button::new("users-next").label("Next").disabled(busy || page.next.is_none())
+            Button::new("users-next").label(t("common.next")).disabled(busy || page.next.is_none())
                 .on_click(cx.listener(move |this, _, _, cx| this.load_accounts(cursors.clone(), filters.clone(), cx)))
         };
         root.child(div().flex().flex_wrap().gap(px(8.))
-            .child(ui::field("Role", role_select).w(px(180.)))
-            .child(ui::field("Status", status).w(px(160.)))
-            .child(Button::new("clear-user-filters").label("Clear filters").ghost().disabled(busy).self_end().on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::field(t("native.serverSettings.accounts.role"), role_select).w(px(180.)))
+            .child(ui::field(t("native.serverSettings.accounts.status"), status).w(px(160.)))
+            .child(Button::new("clear-user-filters").label(t("admin.clearFilters")).ghost().disabled(busy).self_end().on_click(cx.listener(|this, _, _, cx| {
                 this.form.remove(&ServerField::UserSearch.into());
                 this.load_accounts(Vec::new(), UserFilters::default(), cx);
             }))))
-            .when(page.accounts.is_empty(), |body| body.child(ui::hint_text("No users match these filters.")))
+            .when(page.accounts.is_empty(), |body| body.child(ui::hint_text(t("admin.noUsersMatch"))))
             .children(page.accounts.iter().map(|account| self.server_user_row(state, page, account, busy, cx)))
-            .child(actions().child(previous).child(ui::hint_text(format!("Page {}", state.cursors.len() + 1))).child(next))
+            .child(actions().child(previous).child(ui::hint_text(t_with("admin.page", &[("page", &(state.cursors.len() + 1))]))).child(next))
     }
 
     fn server_user_row(&self, state: &Accounts, page: &AccountPage, account: &AdminAccount, busy: bool, cx: &mut Context<Self>) -> Div {
@@ -225,32 +228,32 @@ impl KoreroApp {
             let removable = account.editable && page.roles.contains(role);
             let (account_id, role) = (id.clone(), role.clone());
             div().flex().items_center().gap(px(2.)).child(ui::badge(name.clone(), true))
-                .when(removable, |chip| chip.child(IconButton::new(format!("remove-{account_id}-{role}"), "x").small().tooltip(format!("Remove {name}"))
+                .when(removable, |chip| chip.child(IconButton::new(format!("remove-{account_id}-{role}"), "x").small().tooltip(t_with("admin.removeRole", &[("role", &name)]))
                     .disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.change_account_role(&account_id, &role, false, cx)))))
         });
         let addable: Vec<_> = page.roles.iter().filter(|role| account.editable && !account.held_roles().contains(role)).cloned().collect();
         let add_role = (!addable.is_empty()).then(|| {
             let account_id = id.clone();
             Select::new(format!("add-role-{id}"), addable.iter().map(|role| self.role_name(page, role)))
-                .value("Add role").disabled(busy).on_select(cx.listener(move |this, &index: &usize, _, cx| this.change_account_role(&account_id, addable[index].as_str(), true, cx)))
+                .value(t("admin.addRole")).disabled(busy).on_select(cx.listener(move |this, &index: &usize, _, cx| this.change_account_role(&account_id, addable[index].as_str(), true, cx)))
         });
         let badge_id = id.clone();
         let badge = account.badge.clone().unwrap_or_default();
         let ban_id = id.clone();
-        let ban_label = if account.banned { "Unban" } else { "Ban" };
+        let ban_label = if account.banned { t("admin.unban") } else { t("admin.ban") };
         let row = div().flex().flex_col().gap(px(8.)).pb(px(10.)).border_b_1().border_color(border())
             .child(div().flex().items_center().gap(px(8.))
                 .child(avatar)
                 .child(div().flex_1().min_w_0()
                     .child(div().flex().flex_wrap().items_center().gap(px(6.)).font_weight(FontWeight::SEMIBOLD).child(account.display_name.clone())
                         .children(account.badge.clone().map(|badge| ui::badge(badge, false)))
-                        .when(account.banned, |line| line.child(ui::badge(account.banned_until.map_or_else(|| "Banned".into(), |until| format!("Banned until {}", local_date(until))), false))))
+                        .when(account.banned, |line| line.child(ui::badge(account.banned_until.map_or_else(|| t("admin.banned").into(), |until| t_with("admin.bannedUntil", &[("date", &local_date(until))])), false))))
                     .child(ui::hint_text(id.clone()).text_size(text_caption()))))
             .child(div().flex().flex_wrap().items_center().gap(px(6.)).children(role_chips)
                 .children(add_role.map(|select| div().w(px(130.)).child(select))))
             .child(actions()
                 .when(account.badge_editable.unwrap_or(account.editable), |line| line.child(
-                    Button::new(format!("edit-badge-{id}")).small().label("Edit badge").disabled(busy)
+                    Button::new(format!("edit-badge-{id}")).small().label(t("admin.editBadge")).disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_field(ServerField::Badge.into(), badge.clone());
                             if let Some(editor) = &mut this.server_editor {
@@ -266,7 +269,7 @@ impl KoreroApp {
                             cx.notify();
                         }
                     })))));
-        let cancel = || Button::new(format!("cancel-user-edit-{id}")).label("Cancel").disabled(busy)
+        let cancel = || Button::new(format!("cancel-user-edit-{id}")).label(t("common.cancel")).disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(editor) = &mut this.server_editor {
                     editor.accounts.user_edit = None;
@@ -274,12 +277,12 @@ impl KoreroApp {
                 }
             }));
         match &state.user_edit {
-            Some(UserEdit::Badge(target)) if target == id => row.child(panel("Badge", "Clear the field to remove the badge.")
-                .child(self.settings_input(ServerField::Badge.into(), "Optional", busy, cx))
-                .child(actions().child(cancel()).child(Button::new("save-badge").primary().label("Save badge").disabled(busy)
+            Some(UserEdit::Badge(target)) if target == id => row.child(panel(t("native.serverSettings.accounts.badge"), t("native.serverSettings.accounts.clearFieldToRemoveBadge"))
+                .child(self.settings_input(ServerField::Badge.into(), t("common.optional"), busy, cx))
+                .child(actions().child(cancel()).child(Button::new("save-badge").primary().label(t("admin.saveBadge")).disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.save_server_badge(cx)))))),
-            Some(UserEdit::Ban(target, length)) if target == id => row.child(panel(if account.banned { "Unban this user?" } else { "Ban this user?" }, "")
-                .when(!account.banned, |form| form.child(ui::field("Ban duration", Select::new("ban-length", BAN_LENGTHS.iter().map(|(label, _)| *label))
+            Some(UserEdit::Ban(target, length)) if target == id => row.child(panel(if account.banned { t("native.serverSettings.accounts.unbanThisUser") } else { t("native.serverSettings.accounts.banThisUser") }, "")
+                .when(!account.banned, |form| form.child(ui::field(t("native.serverSettings.accounts.banDuration"), Select::new("ban-length", BAN_LENGTHS.iter().map(|(label, _)| t(label)))
                     .selected(Some(*length)).disabled(busy).on_select(cx.listener(|this, &index, _, cx| {
                         if let Some(UserEdit::Ban(_, length)) = this.server_editor.as_mut().and_then(|editor| editor.accounts.user_edit.as_mut()) {
                             *length = index;
@@ -315,7 +318,7 @@ impl KoreroApp {
         let mut body = Map::new();
         if original.is_none_or(|role| role.renamable) {
             if name.is_empty() {
-                return Err(Error::Protocol("Enter a role name.".into()));
+                return Err(Error::Protocol(t("native.serverSettings.accounts.enterRoleName").into()));
             }
             changed(&mut body, "name", original.map_or("", |role| role.name.as_str()), name);
             changed(&mut body, "badgeHidden", original.is_some_and(|role| role.badge_hidden), draft.badge_hidden);
@@ -330,8 +333,8 @@ impl KoreroApp {
             changed(&mut body, "mentionable", original.is_some_and(|role| role.mentionable), draft.mentionable);
         }
         if talk_power && original.is_none_or(|role| role.talk_power.is_some() && (role.editable || role.renamable)) {
-            let power = number(&self.field_text(ServerField::RoleTalkPower.into()), "Talk power", 0..=1_000)?
-                .ok_or_else(|| Error::Protocol("Enter a talk power value.".into()))?;
+            let power = number(&self.field_text(ServerField::RoleTalkPower.into()), t("admin.talkPower"), 0..=1_000)?
+                .ok_or_else(|| Error::Protocol(t("native.serverSettings.accounts.enterTalkPowerValue").into()))?;
             changed(&mut body, "talkPower", original.and_then(|role| role.talk_power).map(u64::from).unwrap_or(0), power);
         }
         Ok(body)
@@ -379,7 +382,7 @@ impl KoreroApp {
                     page.custom_roles.push(role.clone());
                 }
             }
-            editor.action.notice = Some(format!("{} {}.", if edit { "Saved" } else { "Created" }, role.name));
+            editor.action.notice = Some(format!("{} {}.", if edit { t("native.serverSettings.accounts.saved") } else { t("native.serverSettings.accounts.created") }, role.name));
         }, cx);
     }
 
@@ -398,27 +401,27 @@ impl KoreroApp {
                         account.roles = Some(roles);
                     }
                 }
-                editor.action.notice = Some("Role deleted.".into());
+                editor.action.notice = Some(t("native.serverSettings.accounts.roleDeleted").into());
             }, cx);
     }
 
     pub(super) fn server_roles(&self, editor: &ServerEditor, cx: &mut Context<Self>) -> Div {
         let busy = editor.action.busy();
         let Some(page) = &editor.accounts.page else {
-            return panel("Roles", "").child(Button::new("load-roles").label("Load roles").disabled(busy)
+            return panel(t("audit.categories.role"), "").child(Button::new("load-roles").label(t("admin.loadRoles")).disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_accounts(cx))));
         };
         if !page.can_define_roles {
-            return panel("Roles", "Assign existing roles from the Users tab.");
+            return panel(t("audit.categories.role"), t("native.serverSettings.accounts.assignExistingRolesFromUsers"));
         }
         if let Some(draft) = &editor.accounts.role_draft {
             return self.server_role_form(page, draft, busy, cx);
         }
         let term = self.field_text(ServerField::RoleSearch.into()).trim().to_lowercase();
         let roles = page.built_in_roles.iter().map(|role| (role, true)).chain(page.custom_roles.iter().map(|role| (role, false)));
-        let options: Vec<_> = std::iter::once((None, "Any permission")).chain(PERMISSIONS.iter().flat_map(|(_, group)| group.iter())
-            .filter(|(permission, _)| roles.clone().any(|(role, _)| role.permissions.iter().any(|held| held == permission)))
-            .map(|&(permission, label)| (Some(permission), label))).collect();
+        let options: Vec<_> = std::iter::once((None, t("admin.anyPermission"))).chain(PERMISSIONS.iter().flat_map(|(_, group)| group.iter())
+            .filter(|permission| roles.clone().any(|(role, _)| role.permissions.iter().any(|held| held == *permission)))
+            .map(|&permission| (Some(permission), permission_label(permission)))).collect();
         let selected = options.iter().position(|(id, _)| *id == editor.accounts.role_filter.as_deref());
         let filter = Select::new("role-permission-filter", options.iter().map(|(_, label)| *label)).selected(selected).disabled(busy)
             .on_select(cx.listener(move |this, &index: &usize, _, cx| {
@@ -429,13 +432,13 @@ impl KoreroApp {
             }));
         let visible: Vec<_> = roles.filter(|(role, _)| role.name.to_lowercase().contains(&term) && editor.accounts.role_filter.as_ref()
             .is_none_or(|permission| role.permissions.contains(permission))).collect();
-        panel("Roles", "Configure server-wide permissions and how role badges are shown.")
+        panel(t("audit.categories.role"), t("native.serverSettings.accounts.configureServerWidePermissionsAnd"))
             .child(div().flex().flex_wrap().gap(px(8.))
-                .child(div().flex_1().min_w(px(140.)).child(self.settings_input(ServerField::RoleSearch.into(), "Search roles", busy, cx)))
+                .child(div().flex_1().min_w(px(140.)).child(self.settings_input(ServerField::RoleSearch.into(), t("admin.searchRoles"), busy, cx)))
                 .child(div().w(px(190.)).child(filter))
-                .child(Button::new("create-server-role").label("Create role").icon("plus").disabled(busy)
+                .child(Button::new("create-server-role").label(t("admin.createRole")).icon("plus").disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.open_role_editor(None, cx)))))
-            .when(visible.is_empty(), |body| body.child(ui::hint_text("No roles match these filters.")))
+            .when(visible.is_empty(), |body| body.child(ui::hint_text(t("native.serverSettings.accounts.noRolesMatchTheseFilters"))))
             .children(visible.into_iter().map(|(role, built_in)| self.server_role_row(editor, page, role, built_in, cx)))
     }
 
@@ -447,26 +450,26 @@ impl KoreroApp {
         let mut editable_role = role.clone();
         editable_role.editable |= !built_in;
         let count = role.permissions.len();
-        let permissions = if count == 1 { "1 permission".into() } else { format!("{count} permissions") };
+        let permissions = if count == 1 { t("native.serverSettings.accounts.n1Permission").into() } else { t_with("native.serverSettings.accounts.permissions", &[("count", &count)]) };
         div().flex().flex_wrap().items_center().gap(px(8.)).pb(px(10.)).border_b_1().border_color(border())
             .child(div().flex_1().min_w_0()
                 .child(div().flex().flex_wrap().items_center().gap(px(6.)).font_weight(FontWeight::SEMIBOLD).child(role.name.clone())
-                    .child(ui::badge(if built_in { "Built-in" } else { "Custom" }, false))
-                    .when(page.default_role.as_ref() == Some(&role.id), |row| row.child(ui::badge("Default", true))))
+                    .child(ui::badge(if built_in { t("admin.builtIn") } else { t("admin.custom") }, false))
+                    .when(page.default_role.as_ref() == Some(&role.id), |row| row.child(ui::badge(t("admin.default"), true))))
                 .child(ui::hint_text(permissions)))
             .child(if confirming {
-                actions().child(Button::new(format!("cancel-role-delete-{id}")).small().label("Cancel").disabled(busy)
+                actions().child(Button::new(format!("cancel-role-delete-{id}")).small().label(t("common.cancel")).disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.server_editor.as_mut().unwrap().accounts.deleting_role = None;
                         cx.notify();
                     })))
-                    .child(Button::new(format!("confirm-role-delete-{id}")).small().destructive().label("Delete role").disabled(busy)
+                    .child(Button::new(format!("confirm-role-delete-{id}")).small().destructive().label(t("native.serverSettings.accounts.deleteRole")).disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.delete_server_role(id.clone(), cx))))
             } else {
                 actions().when(editable_role.editable || editable_role.renamable, |row| row.child(
-                    Button::new(format!("edit-role-{id}")).small().label(if editable_role.editable { "Edit" } else { "Rename" }).disabled(busy)
+                    Button::new(format!("edit-role-{id}")).small().label(if editable_role.editable { t("common.edit") } else { t("admin.rename") }).disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_role_editor(Some(editable_role.clone()), cx))),
-                )).when(deletable, |row| row.child(Button::new(format!("delete-role-{id}")).small().label("Delete").disabled(busy)
+                )).when(deletable, |row| row.child(Button::new(format!("delete-role-{id}")).small().label(t("common.delete")).disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.server_editor.as_mut().unwrap().accounts.deleting_role = Some(id.clone());
                         cx.notify();
@@ -476,13 +479,13 @@ impl KoreroApp {
 
     fn server_role_form(&self, page: &AccountPage, draft: &RoleDraft, busy: bool, cx: &mut Context<Self>) -> Div {
         let role = draft.original.as_ref();
-        let title = role.map_or_else(|| "Create role".into(), |role| format!("Edit {}", role.name));
+        let title = role.map_or_else(|| t("admin.createRole").into(), |role| t_with("admin.editRole", &[("name", &role.name)]));
         let renamable = role.is_none_or(|role| role.renamable);
         let editable = role.is_none_or(|role| role.editable);
         let default_role = role.is_some_and(|role| page.default_role.as_ref() == Some(&role.id));
-        let groups = PERMISSIONS.iter().filter_map(|(label, permissions)| {
-            let fields: Vec<_> = permissions.iter().filter(|(id, _)| page.assignable_permissions.iter().any(|permission| permission == id)).map(|&(id, label)| {
-                Checkbox::new(format!("role-grant-{id}"), label, draft.permissions.iter().any(|permission| permission == id))
+        let groups = PERMISSIONS.iter().filter_map(|(heading, permissions)| {
+            let fields: Vec<_> = permissions.iter().filter(|id| page.assignable_permissions.iter().any(|permission| permission == *id)).map(|&id| {
+                Checkbox::new(format!("role-grant-{id}"), permission_label(id), draft.permissions.iter().any(|permission| permission == id))
                     .disabled(busy || (default_role && !page.registration_permissions.iter().any(|permission| permission == id)))
                     .on_toggle(cx.listener(move |this, &checked, _, cx| {
                         if let Some(draft) = this.server_editor.as_mut().and_then(|editor| editor.accounts.role_draft.as_mut()) {
@@ -495,16 +498,17 @@ impl KoreroApp {
                         }
                     }))
             }).collect();
-            (!fields.is_empty()).then(|| panel(label, "").children(fields))
+            (!fields.is_empty()).then(|| panel(t(heading), "").children(fields))
         });
         let templates: Vec<_> = ROLE_TEMPLATES.iter().copied().filter(|(_, permissions)| {
             permissions.iter().all(|id| page.assignable_permissions.iter().any(|permission| permission == id))
         }).collect();
         panel(&title, "")
-            .when(role.is_none() && !templates.is_empty(), |form| form.child(ui::field("Start from a template", Select::new("role-template", templates.iter().map(|(name, _)| *name))
-                .value(draft.template.unwrap_or("Choose a template"))
+            .when(role.is_none() && !templates.is_empty(), |form| form.child(ui::field(t("admin.template"), Select::new("role-template", templates.iter().map(|(name, _)| t(name)))
+                .value(draft.template.unwrap_or(t("native.serverSettings.accounts.chooseTemplate")))
                 .disabled(busy).on_select(cx.listener(move |this, &index: &usize, _, cx| {
                     let (name, permissions) = templates[index];
+                    let name = t(name);
                     this.set_field(ServerField::RoleName.into(), name);
                     if let Some(draft) = this.server_editor.as_mut().and_then(|editor| editor.accounts.role_draft.as_mut()) {
                         draft.template = Some(name);
@@ -513,8 +517,8 @@ impl KoreroApp {
                     }
                 })))))
             .when(renamable, |form| form
-                .child(ui::field("Role name", self.settings_input(ServerField::RoleName.into(), "", busy, cx)))
-                .child(Checkbox::new("role-hide-badge", "Hide role badge", draft.badge_hidden).disabled(busy)
+                .child(ui::field(t("admin.roleName"), self.settings_input(ServerField::RoleName.into(), "", busy, cx)))
+                .child(Checkbox::new("role-hide-badge", t("native.serverSettings.accounts.hideRoleBadge"), draft.badge_hidden).disabled(busy)
                     .on_toggle(cx.listener(|this, &checked, _, cx| {
                         if let Some(draft) = this.server_editor.as_mut().and_then(|editor| editor.accounts.role_draft.as_mut()) {
                             draft.badge_hidden = checked;
@@ -522,11 +526,11 @@ impl KoreroApp {
                         }
                     }))))
             .when(talk_power_supported(page) && role.is_none_or(|role| role.talk_power.is_some()) && (editable || renamable), |form| form
-                .child(ui::field("Talk power", self.settings_input(ServerField::RoleTalkPower.into(), "0", busy, cx)))
-                .child(ui::hint_text("Members use the highest talk power among their roles, from 0 to 1000.")))
+                .child(ui::field(t("admin.talkPower"), self.settings_input(ServerField::RoleTalkPower.into(), "0", busy, cx)))
+                .child(ui::hint_text(t("native.serverSettings.accounts.membersUseHighestTalkPower"))))
             .when(editable, |form| form
-                .when(default_role, |form| form.child(ui::hint_text("The default role is limited to permissions suitable for new registrations.")))
-                .child(Checkbox::new("role-mentionable", "Allow role mentions", draft.mentionable).disabled(busy)
+                .when(default_role, |form| form.child(ui::hint_text(t("native.serverSettings.accounts.defaultRoleIsLimitedTo"))))
+                .child(Checkbox::new("role-mentionable", t("native.serverSettings.accounts.allowRoleMentions"), draft.mentionable).disabled(busy)
                     .on_toggle(cx.listener(|this, &checked, _, cx| {
                         if let Some(draft) = this.server_editor.as_mut().and_then(|editor| editor.accounts.role_draft.as_mut()) {
                             draft.mentionable = checked;
@@ -536,7 +540,7 @@ impl KoreroApp {
                 .child(div().flex().flex_col().gap(ui_gap()).children(groups)))
             .child(actions()
                 .when_some(role.filter(|_| editable).and_then(|role| role.default_permissions.clone()), |actions, defaults| {
-                    actions.child(Button::new("restore-role-defaults").label("Restore defaults").disabled(busy)
+                    actions.child(Button::new("restore-role-defaults").label(t("admin.restoreDefaults")).disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(draft) = this.server_editor.as_mut().and_then(|editor| editor.accounts.role_draft.as_mut()) {
                                 draft.permissions.clone_from(&defaults);
@@ -544,11 +548,11 @@ impl KoreroApp {
                             }
                         })))
                 })
-                .child(Button::new("cancel-role-edit").label("Cancel").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                .child(Button::new("cancel-role-edit").label(t("common.cancel")).disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                     this.server_editor.as_mut().unwrap().accounts.role_draft = None;
                     cx.notify();
                 })))
-                .child(Button::new("save-role").primary().label(if role.is_some() { "Save role" } else { "Create role" }).disabled(busy)
+                .child(Button::new("save-role").primary().label(if role.is_some() { t("admin.saveRole") } else { t("admin.createRole") }).disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.save_server_role(cx)))))
     }
 }

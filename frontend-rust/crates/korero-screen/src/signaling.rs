@@ -3,12 +3,14 @@ use korero_client::SessionHandle;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A screen-sharing room on a particular authenticated Korero connection.
+/// A screen-sharing or camera room on a particular authenticated Korero connection.
 #[derive(Clone)]
 pub struct Room {
     session: SessionHandle,
     generation: u64,
     channel: String,
+    /// Camera transports are separate from screen ones on the server, with their own limits.
+    camera: bool,
 }
 
 impl Room {
@@ -17,6 +19,15 @@ impl Room {
             session,
             generation,
             channel,
+            camera: false,
+        }
+    }
+
+    /// The camera room in the same channel: transports carry `videoSource: "camera"`.
+    pub fn camera(session: SessionHandle, generation: u64, channel: String) -> Self {
+        Self {
+            camera: true,
+            ..Self::new(session, generation, channel)
         }
     }
 
@@ -39,12 +50,11 @@ impl Room {
         // An abandoned caller still lets the create finish. Dropping its result closes the
         // transport even if the stop action arrived before the server sent back the ID.
         tokio::spawn(async move {
-            let options = room
-                .request(
-                    "media.transport.create",
-                    json!({ "direction": direction, "kind": "video" }),
-                )
-                .await?;
+            let mut payload = json!({ "direction": direction, "kind": "video" });
+            if room.camera {
+                payload["videoSource"] = json!("camera");
+            }
+            let options = room.request("media.transport.create", payload).await?;
             Ok(Transport {
                 room,
                 runtime: tokio::runtime::Handle::current(),

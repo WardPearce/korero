@@ -5,6 +5,7 @@
 //! place of a string. Typed text takes the marks at the caret, or those toggled on with the
 //! toolbar since the caret last moved.
 
+use crate::i18n::t;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -644,23 +645,23 @@ impl RichEditor {
         let editable = !self.disabled;
         let (marks, _) = self.active_formats();
         let mut menu = Menu::new()
-            .item(MenuItem::new("Cut", cx.listener(|editor, _, window, cx| editor.cut(&Cut, window, cx))).disabled(!selected || !editable))
-            .item(MenuItem::new("Copy", cx.listener(|editor, _, window, cx| editor.copy(&Copy, window, cx))).icon("copy").disabled(!selected))
-            .item(MenuItem::new("Paste", cx.listener(|editor, _, window, cx| editor.paste(&Paste, window, cx))).disabled(!editable))
-            .item(MenuItem::new("Select all", cx.listener(|editor, _, window, cx| editor.select_all(&SelectAll, window, cx))).disabled(self.doc.is_empty()));
+            .item(MenuItem::new(t("native.richText.editor.cut"), cx.listener(|editor, _, window, cx| editor.cut(&Cut, window, cx))).disabled(!selected || !editable))
+            .item(MenuItem::new(t("native.richText.editor.copy"), cx.listener(|editor, _, window, cx| editor.copy(&Copy, window, cx))).icon("copy").disabled(!selected))
+            .item(MenuItem::new(t("native.richText.editor.paste"), cx.listener(|editor, _, window, cx| editor.paste(&Paste, window, cx))).disabled(!editable))
+            .item(MenuItem::new(t("native.richText.editor.selectAll"), cx.listener(|editor, _, window, cx| editor.select_all(&SelectAll, window, cx))).disabled(self.doc.is_empty()));
         if selected && editable {
             menu = menu.separator();
             for (label, icon, mark) in [
-                ("Bold", "bold", Marks::BOLD),
-                ("Italic", "italic", Marks::ITALIC),
-                ("Underline", "underline", Marks::UNDERLINE),
-                ("Strikethrough", "strikethrough", Marks::STRIKE),
-                ("Inline code", "code", Marks::CODE),
+                (t("native.richText.editor.bold"), "bold", Marks::BOLD),
+                (t("native.richText.editor.italic"), "italic", Marks::ITALIC),
+                (t("native.richText.editor.underline"), "underline", Marks::UNDERLINE),
+                (t("native.richText.editor.strikethrough"), "strikethrough", Marks::STRIKE),
+                (t("native.richText.editor.inlineCode"), "code", Marks::CODE),
             ] {
                 menu = menu.item(MenuItem::new(label, cx.listener(move |editor, _, _, cx| editor.toggle_mark(mark, cx)))
                     .icon(icon).checked(marks.contains(mark)));
             }
-            menu = menu.item(MenuItem::new("Clear formatting", cx.listener(|editor, _, _, cx| {
+            menu = menu.item(MenuItem::new(t("native.richText.editor.clearFormatting"), cx.listener(|editor, _, _, cx| {
                 if !editor.disabled {
                     editor.doc.clear_marks(editor.selected.clone());
                     cx.emit(EditorEvent::Changed);

@@ -1,5 +1,6 @@
 //! Live channel creation, editing and per-role overrides (`ChannelForm.svelte`).
 
+use crate::i18n::{t, t_with};
 use std::collections::{BTreeMap, HashSet};
 
 use gpui::{div, prelude::*, px, Context, Div, IntoElement, SharedString};
@@ -14,7 +15,7 @@ use crate::theme::{border, muted_foreground, text_small, ui_gap};
 use crate::ui;
 
 use super::admin::{panel, scroll_workspace};
-use super::settings_support::{actions, bitrate_select, changed, image_url, number, SettingsAction, SettingsScope, PERMISSIONS};
+use super::settings_support::{actions, bitrate_select, changed, image_url, number, SettingsAction, SettingsScope, PERMISSIONS, permission_label};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ChannelField {
@@ -235,11 +236,11 @@ impl KoreroApp {
     }
 
     fn parent_options(&self, editing: Option<&str>) -> Vec<(Option<String>, SharedString)> {
-        let mut options = vec![(None, "Top level".into())];
+        let mut options = vec![(None, t("channelForm.topLevel").into())];
         let Some(snapshot) = self.focused_snapshot() else { return options };
         let temporary: HashSet<_> = snapshot.channels.iter().filter(|channel| channel.temporary).map(|channel| channel.id.as_str()).collect();
         let mut depths = vec![None; self.channels.len()];
-        let mut labels = HashSet::from(["Top level".to_owned()]);
+        let mut labels = HashSet::from([t("channelForm.topLevel").to_owned()]);
         for channel in &self.channels {
             let Some(remote) = channel.remote_id.as_ref() else { continue };
             if temporary.contains(remote.as_str()) || Some(remote.as_str()) == editing {
@@ -269,7 +270,7 @@ impl KoreroApp {
         let name = self.field_text(ChannelField::Name.into());
         let name = name.trim();
         if name.is_empty() {
-            return Err(Error::Protocol("Enter a channel name.".into()));
+            return Err(Error::Protocol(t("native.channelSettings.enterChannelName").into()));
         }
         let description = self.field_text(ChannelField::Description.into());
         let mut body = Map::new();
@@ -278,12 +279,12 @@ impl KoreroApp {
         if controls.parent {
             let original = saved.and_then(|channel| channel.parent_id.as_ref());
             if editor.parent.as_ref() != original && !self.parent_options(editor.channel_id()).iter().any(|(id, _)| id == &editor.parent) {
-                return Err(Error::Protocol("Choose an available parent channel.".into()));
+                return Err(Error::Protocol(t("native.channelSettings.chooseAvailableParentChannel").into()));
             }
             changed(&mut body, "parentId", original, editor.parent.as_ref());
         }
         if controls.access {
-            let capacity = number(&self.field_text(ChannelField::Capacity.into()), "Capacity", 1..=1_024)?;
+            let capacity = number(&self.field_text(ChannelField::Capacity.into()), t("channelForm.capacity"), 1..=1_024)?;
             changed(&mut body, "capacity", saved.and_then(|channel| channel.capacity).map(u64::from), capacity);
             let password = self.field_text(ChannelField::Password.into());
             if editor.remove_password {
@@ -293,7 +294,7 @@ impl KoreroApp {
             }
         }
         if controls.talk_power {
-            let power = number(&self.field_text(ChannelField::TalkPower.into()), "Needed talk power", 0..=1_000)?.unwrap_or(0);
+            let power = number(&self.field_text(ChannelField::TalkPower.into()), t("channelForm.neededTalkPower"), 0..=1_000)?.unwrap_or(0);
             changed(&mut body, "neededTalkPower", saved.and_then(|channel| channel.needed_talk_power).map(u64::from).unwrap_or(0), power);
         }
         if controls.bitrate {
@@ -322,7 +323,7 @@ impl KoreroApp {
             self.focused_snapshot().and_then(|snapshot| snapshot.channel(id)).is_some_and(|channel| channel.can_edit == Some(true))
         });
         if !online || !allowed {
-            let message = if online { "You no longer have permission to save this channel." } else { "Reconnect to this server to save the channel." };
+            let message = if online { t("native.channelSettings.youNoLongerHavePermission") } else { t("channelForm.reconnect") };
             self.settings_error(SettingsScope::Channel, message, cx);
             return;
         }
@@ -345,7 +346,7 @@ impl KoreroApp {
             let saved = if updates {
                 let kind = if creating { "channel.create" } else { "channel.edit" };
                 let result = session.request_on(generation, kind, Value::Object(body)).await?;
-                let saved: ChannelSaved = serde_json::from_value(result).map_err(|error| Error::Protocol(format!("Couldn’t read the channel update ({error}).")))?;
+                let saved: ChannelSaved = serde_json::from_value(result).map_err(|error| Error::Protocol(t_with("native.channelSettings.couldntReadChannelUpdate", &[("error", &error)])))?;
                 saved.state.channel(&saved.channel_id).cloned()
             } else {
                 None
@@ -433,8 +434,8 @@ impl KoreroApp {
             .size_full()
             .child(ui::workspace_header()
                 .child(ui::heading_icon("settings-2"))
-                .child(ui::header_title(title, "Channel settings"))
-                .child(IconButton::new("channel-close", "x").tooltip("Back to chat")
+                .child(ui::header_title(title, t("native.channelSettings.channelSettings")))
+                .child(IconButton::new("channel-close", "x").tooltip(t("native.channelSettings.backToChat"))
                     .disabled(editor.is_some_and(|editor| editor.action.busy()))
                     .on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx)))))
             .child(scroll_workspace("channel-form").child(self.live_channel_form(false, cx)))
@@ -457,7 +458,7 @@ impl KoreroApp {
             .flex_col()
             .gap(ui_gap())
             .when(controls.permissions, |form| form.child(div().flex().gap(px(8.)).children([
-                (ChannelTab::Overview, "Overview"), (ChannelTab::Roles, "Roles"),
+                (ChannelTab::Overview, t("channelForm.overview")), (ChannelTab::Roles, t("channelForm.roles")),
             ].map(|(tab, label)| {
                 Button::new(format!("channel-tab-{label}")).label(label).selected(channel_tab == tab).disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -469,16 +470,16 @@ impl KoreroApp {
                     }))
             }))))
             .children(editor.action.feedback())
-            .when(offline, |form| form.child(ui::hint_text("Reconnect to this server to save the channel.")))
+            .when(offline, |form| form.child(ui::hint_text(t("channelForm.reconnect"))))
             .child(content)
             .child(actions()
-                .when(can_delete, |row| row.child(Button::new("channel-delete").destructive().icon("trash-2").label("Delete channel").disabled(disabled)
+                .when(can_delete, |row| row.child(Button::new("channel-delete").destructive().icon("trash-2").label(t("native.channelSettings.deleteChannel")).disabled(disabled)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let RoomView::ChannelSettings(index) = this.room_view {
                             this.open_delete_channel(index, cx);
                         }
                     }))))
-                .child(Button::new("channel-save").primary().label(if busy { "Working…" } else if create { "Create channel" } else { "Save changes" })
+                .child(Button::new("channel-save").primary().label(if busy { t("native.channelSettings.working") } else if create { t("channelForm.create") } else { t("common.saveChanges") })
                     .disabled(disabled || self.field_text(ChannelField::Name.into()).trim().is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.save_channel_settings(cx)))))
     }
@@ -486,13 +487,13 @@ impl KoreroApp {
     fn channel_overview(&self, editor: &ChannelEditor, controls: &ChannelControls, disabled: bool, cx: &mut Context<Self>) -> Div {
         let protected = editor.saved.as_ref().is_some_and(|channel| channel.password_required);
         let name = self.settings_input(ChannelField::Name.into(), "", disabled, cx);
-        let description = self.settings_textarea(ChannelField::Description.into(), "Optional", disabled, cx);
+        let description = self.settings_textarea(ChannelField::Description.into(), t("common.optional"), disabled, cx);
         div()
             .flex()
             .flex_col()
             .gap(ui_gap())
-            .child(ui::field("Channel name", name))
-            .child(ui::field("Description", description))
+            .child(ui::field(t("channelForm.name"), name))
+            .child(ui::field(t("channelForm.description"), description))
             .when(controls.parent, |form| {
                 let options = self.parent_options(editor.channel_id());
                 let selected = options.iter().position(|(id, _)| id == &editor.parent);
@@ -500,9 +501,9 @@ impl KoreroApp {
                     .selected(selected)
                     .disabled(disabled);
                 if selected.is_none() {
-                    select = select.value("Current parent unavailable");
+                    select = select.value(t("channelForm.parentUnavailable"));
                 }
-                form.child(ui::field("Parent channel", select.on_select(cx.listener(move |this, &index: &usize, _, cx| {
+                form.child(ui::field(t("channelForm.parent"), select.on_select(cx.listener(move |this, &index: &usize, _, cx| {
                     if let Some(editor) = &mut this.channel_editor {
                         editor.parent.clone_from(&options[index].0);
                         cx.notify();
@@ -510,12 +511,12 @@ impl KoreroApp {
                 }))))
             })
             .when(controls.access, |form| {
-                form.child(ui::field("Capacity", self.settings_input(ChannelField::Capacity.into(), "Server default", disabled, cx)))
-                    .child(ui::field(if protected { "New password" } else { "Channel password" }, self.settings_input(
-                        ChannelField::Password.into(), if protected { "Leave blank to keep current password" } else { "Optional" },
+                form.child(ui::field(t("channelForm.capacity"), self.settings_input(ChannelField::Capacity.into(), t("channelForm.serverDefault"), disabled, cx)))
+                    .child(ui::field(if protected { t("channelForm.newPassword") } else { t("channelForm.password") }, self.settings_input(
+                        ChannelField::Password.into(), if protected { t("channelForm.keepPassword") } else { t("common.optional") },
                         disabled || editor.remove_password, cx,
                     )))
-                    .when(protected, |form| form.child(Checkbox::new("remove-channel-password", "Remove channel password", editor.remove_password)
+                    .when(protected, |form| form.child(Checkbox::new("remove-channel-password", t("channelForm.removePassword"), editor.remove_password)
                         .disabled(disabled).on_toggle(cx.listener(|this, &checked, _, cx| {
                             if let Some(editor) = &mut this.channel_editor {
                                 editor.remove_password = checked;
@@ -527,10 +528,10 @@ impl KoreroApp {
                         }))))
             })
             .when(controls.talk_power, |form| form
-                .child(ui::field("Needed talk power", self.settings_input(ChannelField::TalkPower.into(), "0", disabled, cx)))
-                .child(ui::hint_text("Members need at least this much talk power to speak here. Set to 0 to use normal voice permissions.")))
-            .when(controls.bitrate, |form| form.child(ui::field("Voice bitrate", bitrate_select(
-                "channel-bitrate", "Server default", self.focused_snapshot().and_then(|snapshot| snapshot.target_audio_bitrate),
+                .child(ui::field(t("channelForm.neededTalkPower"), self.settings_input(ChannelField::TalkPower.into(), "0", disabled, cx)))
+                .child(ui::hint_text(t("native.channelSettings.membersNeedAtLeastThis"))))
+            .when(controls.bitrate, |form| form.child(ui::field(t("channelForm.bitrate"), bitrate_select(
+                "channel-bitrate", t("channelForm.serverDefault"), self.focused_snapshot().and_then(|snapshot| snapshot.target_audio_bitrate),
                 editor.saved.as_ref().and_then(|channel| channel.audio_bitrate), editor.bitrate, disabled,
                 |app, bitrate| {
                     if let Some(editor) = &mut app.channel_editor {
@@ -540,8 +541,8 @@ impl KoreroApp {
             ))))
             .when(controls.emoji, |form| form.child(self.channel_emoji(disabled, cx)))
             .when(controls.background, |form| form
-                .child(ui::field("Background image URL", self.settings_input(ChannelField::Background.into(), "https://example.com/channel.jpg", disabled, cx)))
-                .when(editor.saved.is_some(), |form| form.child(ui::hint_text("Clear the URL to remove the background."))))
+                .child(ui::field(t("channelForm.background"), self.settings_input(ChannelField::Background.into(), "https://example.com/channel.jpg", disabled, cx)))
+                .when(editor.saved.is_some(), |form| form.child(ui::hint_text(t("channelForm.backgroundClear")))))
     }
 
     fn channel_emoji(&self, disabled: bool, cx: &mut Context<Self>) -> Div {
@@ -550,18 +551,18 @@ impl KoreroApp {
         let app = cx.weak_entity();
         let trigger = Button::new("choose-channel-emoji").selected(picking).disabled(disabled)
             .map(|button| if emoji.is_empty() {
-                button.label("Choose emoji").icon("smile")
+                button.label(t("native.channelSettings.chooseEmoji")).icon("smile")
             } else {
-                button.tooltip("Change emoji").child(ui::emoji(&emoji, 18.))
+                button.tooltip(t("native.channelSettings.changeEmoji")).child(ui::emoji(&emoji, 18.))
             })
             .on_click(cx.listener(|this, _, _, cx| this.toggle_emoji_picker(EmojiTarget::ChannelIcon, cx)));
-        ui::field("Channel emoji", div().flex().gap(px(6.)).items_center()
+        ui::field(t("channelForm.emoji"), div().flex().gap(px(6.)).items_center()
             .child(Popover::new("channel-emoji-popover", trigger)
                 .side(Side::BelowStart)
                 .width(px(super::chat::emoji_picker::WIDTH))
                 .content((picking && !disabled).then(|| self.emoji_picker_panel(cx)))
                 .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); }))
-            .when(!emoji.is_empty(), |row| row.child(IconButton::new("clear-channel-emoji", "x").tooltip("Remove emoji").disabled(disabled)
+            .when(!emoji.is_empty(), |row| row.child(IconButton::new("clear-channel-emoji", "x").tooltip(t("native.channelSettings.removeEmoji")).disabled(disabled)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.form.remove(&ChannelField::Emoji.into());
                     cx.notify();
@@ -577,13 +578,13 @@ impl KoreroApp {
     }
 
     fn channel_permissions(&self, editor: &ChannelEditor, disabled: bool, cx: &mut Context<Self>) -> Div {
-        let form = div().flex().flex_col().gap(px(8.)).child(ui::hint_text("Choose what each role can do in this channel. Subchannels inherit these choices."));
+        let form = div().flex().flex_col().gap(px(8.)).child(ui::hint_text(t("native.channelSettings.chooseWhatEachRoleCan")));
         let Some(permissions) = &editor.permissions else {
-            return form.child(Button::new("load-channel-roles").label(if editor.action.busy() { "Loading role permissions…" } else { "Load role permissions" })
+            return form.child(Button::new("load-channel-roles").label(if editor.action.busy() { t("channelPermissions.loading") } else { t("native.channelSettings.loadRolePermissions") })
                 .disabled(disabled).on_click(cx.listener(|this, _, _, cx| this.load_channel_permissions(cx))));
         };
         let Some(role) = permissions.table.roles.iter().find(|role| Some(&role.id) == permissions.selected.as_ref()) else {
-            return form.child(ui::hint_text("There are no roles below yours to configure."));
+            return form.child(ui::hint_text(t("channelPermissions.noRoles")));
         };
         let role_picker = div().flex().flex_wrap().gap(px(6.)).children(permissions.table.roles.iter().map(|entry| {
             let id = entry.id.clone();
@@ -601,7 +602,7 @@ impl KoreroApp {
         let resettable = role.permissions.iter().any(|(permission, grant)| {
             permissions.table.editable.contains(permission) && permissions.value(&role.id, permission, grant.allow).is_some()
         });
-        let reset = Button::new("channel-role-reset").label("Reset to defaults").small().disabled(disabled || !resettable).on_click(cx.listener(move |this, _, _, cx| {
+        let reset = Button::new("channel-role-reset").label(t("channelPermissions.reset")).small().disabled(disabled || !resettable).on_click(cx.listener(move |this, _, _, cx| {
             if let Some(permissions) = this.channel_editor.as_mut().and_then(|editor| editor.permissions.as_mut()) {
                 for permission in permissions.table.editable.clone() {
                     permissions.choose(&role_id, &permission, None);
@@ -610,15 +611,16 @@ impl KoreroApp {
             }
         }));
         let sections = PERMISSIONS.iter().filter_map(|(heading, group)| {
-            let rows: Vec<_> = group.iter().filter_map(|&(permission, label)| {
+            let rows: Vec<_> = group.iter().filter_map(|&permission| {
+                let label = permission_label(permission);
                 let grant = role.permissions.get(permission)?;
                 let value = permissions.value(&role.id, permission, grant.allow);
                 let editable = permissions.table.editable.iter().any(|item| item == permission);
                 let inherited = grant.inherited;
                 let row = div().flex().flex_wrap().gap(px(8.)).items_center().py(px(6.)).border_b_1().border_color(border())
                     .child(div().flex_1().text_size(text_small()).child(label)
-                        .child(ui::hint_text(if !editable { "You need this permission to change it" } else if value.is_none() { "Inherited" } else { "Override" })))
-                    .child(actions().children([(true, "Enabled"), (false, "Disabled")].map(|(enabled, label)| {
+                        .child(ui::hint_text(if !editable { t("channelPermissions.needPermission") } else if value.is_none() { t("native.channelSettings.inherited") } else { t("native.channelSettings.override") })))
+                    .child(actions().children([(true, t("common.enabled")), (false, t("common.disabled"))].map(|(enabled, label)| {
                         let role_id = role.id.clone();
                         Button::new(format!("channel-grant-{permission}-{label}")).small().label(label).selected(value.unwrap_or(inherited) == enabled)
                             .disabled(disabled || !editable).on_click(cx.listener(move |this, _, _, cx| {
@@ -631,7 +633,7 @@ impl KoreroApp {
                 Some(row)
             }).collect();
             (!rows.is_empty()).then(|| div().flex().flex_col()
-                .child(div().text_size(text_small()).text_color(muted_foreground()).child(*heading)).children(rows))
+                .child(div().text_size(text_small()).text_color(muted_foreground()).child(t(heading))).children(rows))
         });
         form.child(role_picker).child(panel(&role.name, "").child(actions().child(reset)).children(sections))
     }

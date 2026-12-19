@@ -1,6 +1,7 @@
 //! The full-window image viewer (`MediaViewer.svelte`): one image, or every image of a message as
 //! a gallery, with zoom and pan.
 
+use crate::i18n::t_with;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -99,7 +100,7 @@ impl Lightbox {
 
     /// The item's place in its gallery, such as "2 of 5"; none for a single image.
     pub fn position(&self) -> Option<String> {
-        (self.items.len() > 1).then(|| format!("{} of {}", self.index + 1, self.items.len()))
+        (self.items.len() > 1).then(|| t_with("chat.embed.position", &[("index", &(self.index + 1)), ("count", &self.items.len())]))
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {

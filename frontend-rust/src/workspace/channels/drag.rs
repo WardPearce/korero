@@ -25,7 +25,8 @@ enum ChannelDrop<'a> {
     MoveMember(&'a str),
 }
 
-struct DragLabel(SharedString);
+/// The floating label under the pointer while a row is dragged.
+pub(in crate::workspace) struct DragLabel(pub SharedString);
 
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

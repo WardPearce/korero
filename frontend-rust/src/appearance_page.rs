@@ -1,6 +1,7 @@
 //! Settings → Appearance (`routes/settings/appearance/+page.svelte`): themes, frosted glass,
 //! window title bar, and the custom theme editor with import and export.
 
+use crate::i18n::{t, t_with};
 use std::path::PathBuf;
 
 use gpui::{
@@ -27,11 +28,12 @@ const SWATCHES: [usize; 7] = [
     color::INFO,
 ];
 
+/// Each status colour and its label's translation key.
 const STATUSES: [(usize, &str); 4] = [
-    (color::SUCCESS, "Success"),
-    (color::DANGER, "Danger"),
-    (color::WARNING, "Warning"),
-    (color::INFO, "Info"),
+    (color::SUCCESS, "appearance.colors.success"),
+    (color::DANGER, "appearance.colors.danger"),
+    (color::WARNING, "appearance.colors.warning"),
+    (color::INFO, "appearance.colors.info"),
 ];
 
 impl KoreroApp {
@@ -43,11 +45,11 @@ impl KoreroApp {
         self.preview_in_app = false;
         let message = if self.appearance.follow_system {
             let mode = if theme.dark { "dark" } else { "light" };
-            format!("{} set as your {mode} mode theme.", theme.name)
+            t_with("native.appearancePage.setAsYourModeTheme", &[("name", &theme.name), ("mode", &mode)])
         } else {
-            format!("{} applied.", theme.name)
+            t_with("settings.appearance.applied", &[("name", &theme.name)])
         };
-        self.update_appearance(Some(message), |appearance| appearance.select(&theme), cx);
+        self.update_appearance(Some(message), move |appearance| appearance.select(&theme), cx);
     }
 
     fn open_editor(&mut self, editor: ThemeEditor, cx: &mut Context<Self>) {
@@ -60,7 +62,7 @@ impl KoreroApp {
     /// "Create theme" starts from a copy of the theme on screen.
     fn create_theme(&mut self, cx: &mut Context<Self>) {
         let mut draft = self.appearance.theme_for(self.system_dark).clone();
-        draft.name = format!("My {}", draft.name).chars().take(MAX_NAME_LENGTH).collect();
+        draft.name = t_with("settings.appearance.copyName", &[("name", &draft.name)]).chars().take(MAX_NAME_LENGTH).collect();
         self.open_editor(ThemeEditor::new(&draft, None), cx);
     }
 
@@ -89,16 +91,16 @@ impl KoreroApp {
         theme.name = theme.name.trim().to_string();
         let colors_valid = editor.hex.iter().all(|hex| parse_hex(&with_hash(hex)).is_some());
         if theme.name.is_empty() || !colors_valid {
-            self.appearance_status = Some(Status::Error("Enter a theme name and valid appearance values.".into()));
+            self.appearance_status = Some(Status::Error(t("settings.appearance.invalidTheme").into()));
             cx.notify();
             return;
         }
         theme.id = editor.editing_id.clone().unwrap_or_else(new_custom_id);
-        let message = format!("{} saved and applied.", theme.name);
+        let message = t_with("settings.appearance.saved", &[("name", &theme.name)]);
         self.theme_editor = None;
         self.preview_in_app = false;
         self.active_field = None;
-        self.update_appearance(Some(message), |appearance| appearance.save_custom(theme), cx);
+        self.update_appearance(Some(message), move |appearance| appearance.save_custom(theme.clone()), cx);
     }
 
     /// Delete the custom theme open in the editor (after the confirmation dialog).
@@ -106,7 +108,7 @@ impl KoreroApp {
         let Some(id) = self.theme_editor.take().and_then(|editor| editor.editing_id) else { return };
         self.preview_in_app = false;
         self.active_field = None;
-        self.update_appearance(Some("Theme deleted.".into()), |appearance| appearance.delete_custom(&id), cx);
+        self.update_appearance(Some(t("settings.appearance.deleted").into()), move |appearance| appearance.delete_custom(&id), cx);
     }
 
     fn import_theme(&mut self, cx: &mut Context<Self>) {
@@ -114,7 +116,7 @@ impl KoreroApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(t("settings.appearance.import").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = paths.await;
@@ -130,7 +132,7 @@ impl KoreroApp {
                     }
                 }
                 Ok(Err(error)) => {
-                    this.appearance_status = Some(Status::Error(format!("Couldn’t open a file picker: {error}")));
+                    this.appearance_status = Some(Status::Error(t_with("native.appearancePage.couldntOpenFilePicker", &[("error", &error)])));
                     cx.notify();
                 }
                 _ => {}
@@ -149,10 +151,10 @@ impl KoreroApp {
             this.update(cx, |this, cx| {
                 this.appearance_status = match result {
                     Ok(Ok(Some(path))) => match appearance::export_theme(&theme, &path) {
-                        Ok(()) => Some(Status::Info(format!("Exported {} to {}.", theme.name, path.display()))),
-                        Err(_) => Some(Status::Error("Could not export the theme.".into())),
+                        Ok(()) => Some(Status::Info(t_with("native.appearancePage.exportedTo", &[("name", &theme.name), ("path", &path.display())]))),
+                        Err(_) => Some(Status::Error(t("settings.appearance.exportError").into())),
                     },
-                    Ok(Err(error)) => Some(Status::Error(format!("Couldn’t open a file picker: {error}"))),
+                    Ok(Err(error)) => Some(Status::Error(t_with("native.appearancePage.couldntOpenFilePicker", &[("error", &error)]))),
                     _ => return,
                 };
                 cx.notify();
@@ -244,12 +246,12 @@ impl KoreroApp {
             .flex()
             .gap(px(8.))
             .child(
-                ui::button_with("theme-import", Variant::Outline, Some("upload"), "Import")
+                ui::button_with("theme-import", Variant::Outline, Some("upload"), t("settings.appearance.import"))
                     .when(editing, |this| this.opacity(0.5))
                     .when(!editing, |this| this.on_click(cx.listener(|this, _, _, cx| this.import_theme(cx)))),
             )
             .child(
-                ui::button_with("theme-create", Variant::Default, Some("plus"), "Create theme")
+                ui::button_with("theme-create", Variant::Default, Some("plus"), t("settings.appearance.createTheme"))
                     .when(editing, |this| this.opacity(0.5))
                     .when(!editing, |this| this.on_click(cx.listener(|this, _, _, cx| this.create_theme(cx)))),
             )
@@ -264,14 +266,14 @@ impl KoreroApp {
                 self.appearance.custom.clone().into_iter().map(|theme| self.theme_tile(theme, cx).into_any_element()).collect();
             cards.push(
                 ui::card()
-                    .child(ui::card_title("My themes"))
+                    .child(ui::card_title(t("settings.appearance.myThemes")))
                     .child(div().flex().flex_wrap().gap(px(12.)).children(tiles))
                     .into_any_element(),
             );
         }
         cards.push(self.built_in_gallery(cx).into_any_element());
 
-        crate::components::Page::new("palette", "Appearance").id("appearance-content").action(actions).children(cards)
+        crate::components::Page::new("palette", t("settings.appearance.title")).id("appearance-content").action(actions).children(cards)
     }
 
     fn current_theme_card(&mut self, custom_title_bar: bool, cx: &mut Context<Self>) -> Div {
@@ -298,7 +300,7 @@ impl KoreroApp {
             .gap(px(10.))
             .flex_1()
             .min_w(px(240.))
-            .child(div().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).text_color(muted_foreground()).child("Current theme"))
+            .child(div().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).text_color(muted_foreground()).child(t("settings.appearance.currentTheme")))
             .child(div().text_size(text_body() * 2.).font_weight(FontWeight::SEMIBOLD).line_height(relative(1.1)).child(shown.name.clone()))
             .child(
                 div()
@@ -306,32 +308,34 @@ impl KoreroApp {
                     .flex_wrap()
                     .gap(px(8.))
                     .child(
-                        ui::button_with("theme-customize", Variant::Outline, Some("pencil"), if custom { "Edit theme" } else { "Customize" })
+                        ui::button_with("theme-customize", Variant::Outline, Some("pencil"), if custom { t("settings.appearance.editTheme") } else { t("settings.appearance.customize") })
                             .when(editing, |this| this.opacity(0.5))
                             .when(!editing, |this| this.on_click(cx.listener(|this, _, _, cx| this.customize_theme(cx)))),
                     )
                     .child(
-                        ui::button_with("theme-export", Variant::Ghost, Some("download"), "Export")
+                        ui::button_with("theme-export", Variant::Ghost, Some("download"), t("settings.appearance.export"))
                             .on_click(cx.listener(|this, _, _, cx| this.export_theme(cx))),
                     ),
             )
-            .child(ui::checkbox("follow-system", "Match device light or dark mode", following).on_click(cx.listener(
+            .child(ui::checkbox("follow-system", t("settings.appearance.followSystem"), following).on_click(cx.listener(
                 |this, _, _, cx| {
                     let system_dark = this.system_dark;
-                    this.update_appearance(None, |appearance| appearance.set_follow_system(!appearance.follow_system, system_dark), cx);
+                    let follow = !this.appearance.follow_system;
+                    this.update_appearance(None, move |appearance| appearance.set_follow_system(follow, system_dark), cx);
                 },
             )))
-            .child(ui::checkbox("frosted-glass", "Frosted glass", glass).on_click(cx.listener(|this, _, _, cx| {
-                this.update_appearance(None, |appearance| appearance.glassmorphism = !appearance.glassmorphism, cx);
+            .child(ui::checkbox("frosted-glass", t("settings.appearance.frostedGlass"), glass).on_click(cx.listener(|this, _, _, cx| {
+                let enabled = !this.appearance.glassmorphism;
+                this.update_appearance(None, move |appearance| appearance.glassmorphism = enabled, cx);
             })))
             .when(glass, |this| {
-                this.child(div().w(px(288.)).max_w_full().child(self.slider_control(SliderKind::GlassIntensity, "Glass strength", cx)))
+                this.child(div().w(px(288.)).max_w_full().child(self.slider_control(SliderKind::GlassIntensity, t("settings.appearance.glassIntensity"), cx)))
             })
             .when(window_chrome::SUPPORTS_TITLE_BAR_PREFERENCE, |this| {
-                this.child(ui::checkbox("native-title-bar", "Use native title bar", native_title_bar).on_click(cx.listener(
+                this.child(ui::checkbox("native-title-bar", t("settings.appearance.nativeTitleBar"), native_title_bar).on_click(cx.listener(
                     |this, _, window, cx| {
                         let native = !this.appearance.native_title_bar;
-                        this.update_appearance(None, |appearance| appearance.native_title_bar = native, cx);
+                        this.update_appearance(None, move |appearance| appearance.native_title_bar = native, cx);
                         window_chrome::apply_preference(window, native, cx);
                     },
                 )))
@@ -370,7 +374,7 @@ impl KoreroApp {
             _ => None,
         };
 
-        let scheme = segmented([("Dark", draft.dark), ("Light", !draft.dark)].into_iter().enumerate().map(|(index, (label, pressed))| {
+        let scheme = segmented([(t("settings.appearance.filters.dark"), draft.dark), (t("settings.appearance.filters.light"), !draft.dark)].into_iter().enumerate().map(|(index, (label, pressed))| {
             segment(("theme-scheme", index), label, pressed)
                 .flex_1()
                 .on_click(cx.listener(move |this, _, _, cx| this.edit_draft(cx, |draft| draft.dark = index == 0)))
@@ -386,7 +390,8 @@ impl KoreroApp {
         let colors: Vec<AnyElement> = COLOR_FIELDS
             .iter()
             .enumerate()
-            .map(|(index, (_, label))| {
+            .map(|(index, key)| {
+                let label = t(&format!("appearance.colors.{key}"));
                 let field = TextField::ThemeColor(index);
                 div()
                     .flex()
@@ -421,7 +426,7 @@ impl KoreroApp {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(div().text_size(text_small()).child(*label))
+                            .child(div().text_size(text_small()).child(label))
                             .child(self.text_field(field, ("theme-hex", index), &hex[index], cx).h(px(28.))),
                     )
                     .into_any_element()
@@ -434,24 +439,24 @@ impl KoreroApp {
             .gap(px(16.))
             .flex_1()
             .min_w(px(300.))
-            .child(ui::field("Theme name", self.text_field(TextField::ThemeName, "theme-name", &draft.name, cx)))
+            .child(ui::field(t("settings.appearance.themeName"), self.text_field(TextField::ThemeName, "theme-name", &draft.name, cx)))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(12.))
                     .gap_y(px(16.))
-                    .child(option(150.).child(ui::field("Color scheme", scheme)))
-                    .child(option(290.).child(ui::field("Density", density)))
-                    .child(option(150.).child(self.slider_control(SliderKind::ThemeRadius, "Corner radius", cx)))
-                    .child(option(150.).child(self.slider_control(SliderKind::ThemeTextSize, "Text size", cx))),
+                    .child(option(150.).child(ui::field(t("settings.appearance.colorScheme"), scheme)))
+                    .child(option(290.).child(ui::field(t("settings.appearance.densityLabel"), density)))
+                    .child(option(150.).child(self.slider_control(SliderKind::ThemeRadius, t("settings.appearance.cornerRadius"), cx)))
+                    .child(option(150.).child(self.slider_control(SliderKind::ThemeTextSize, t("settings.appearance.textSize"), cx))),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Colors"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(t("settings.appearance.colors")))
                     .child(div().flex().flex_wrap().gap(px(10.)).children(colors)),
             );
 
@@ -461,14 +466,14 @@ impl KoreroApp {
             .gap(px(12.))
             .flex_1()
             .min_w(px(300.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Live preview"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("settings.appearance.livePreview")))
             .child(channel_preview(&draft, true, glass))
-            .child(ui::checkbox("preview-in-app", "Preview in app", self.preview_in_app).on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::checkbox("preview-in-app", t("settings.appearance.previewInApp"), self.preview_in_app).on_click(cx.listener(|this, _, _, cx| {
                 this.preview_in_app = !this.preview_in_app;
                 cx.notify();
             })))
             .when(readability(&draft) < MIN_CONTRAST, |this| {
-                this.child(ui::form_error("Some text colors have low contrast against the selected surfaces."))
+                this.child(ui::form_error(t("settings.appearance.lowContrast")))
             });
 
         let footer = div()
@@ -481,16 +486,16 @@ impl KoreroApp {
             .border_color(border())
             .when(editing_id.is_some(), |this| {
                 this.child(
-                    ui::button_with("theme-delete", Variant::Destructive, None, "Delete theme")
+                    ui::button_with("theme-delete", Variant::Destructive, None, t("settings.appearance.deleteTheme"))
                         .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::DeleteTheme, cx))),
                 )
             })
             .child(div().flex_1())
-            .child(ui::button_with("theme-cancel", Variant::Outline, None, "Cancel").on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))))
-            .child(ui::button_with("theme-save", Variant::Default, None, "Save theme").on_click(cx.listener(|this, _, _, cx| this.save_theme(cx))));
+            .child(ui::button_with("theme-cancel", Variant::Outline, None, t("common.cancel")).on_click(cx.listener(|this, _, _, cx| this.close_editor(cx))))
+            .child(ui::button_with("theme-save", Variant::Default, None, t("settings.appearance.saveTheme")).on_click(cx.listener(|this, _, _, cx| this.save_theme(cx))));
 
         ui::card()
-            .child(ui::card_title(if editing_id.is_some() { "Edit theme" } else { "Create a custom theme" }))
+            .child(ui::card_title(if editing_id.is_some() { t("settings.appearance.editTheme") } else { t("settings.appearance.createCustom") }))
             .child(div().flex().flex_wrap().items_start().gap(px(18.)).child(fields).child(preview))
             .when_some(error, |this, error| this.child(ui::form_error(error)))
             .child(footer)
@@ -505,10 +510,10 @@ impl KoreroApp {
             ThemeFilter::Playful => PLAYFUL.iter().filter_map(|id| built_in_by_id(id)).cloned().collect(),
         };
         let filters = [
-            (ThemeFilter::All, "All"),
-            (ThemeFilter::Dark, "Dark"),
-            (ThemeFilter::Light, "Light"),
-            (ThemeFilter::Playful, "Playful"),
+            (ThemeFilter::All, t("settings.appearance.filters.all")),
+            (ThemeFilter::Dark, t("settings.appearance.filters.dark")),
+            (ThemeFilter::Light, t("settings.appearance.filters.light")),
+            (ThemeFilter::Playful, t("settings.appearance.filters.playful")),
         ];
         let tiles: Vec<AnyElement> = themes.into_iter().map(|theme| self.theme_tile(theme, cx).into_any_element()).collect();
 
@@ -520,7 +525,7 @@ impl KoreroApp {
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(ui::card_title("Built-in themes"))
+                    .child(ui::card_title(t("settings.appearance.builtIn")))
                     .child(segmented(filters.into_iter().enumerate().map(|(index, (value, label))| {
                         segment(("theme-filter", index), label, filter == value).on_click(cx.listener(move |this, _, _, cx| {
                             this.theme_filter = value;
@@ -760,7 +765,7 @@ fn channel_preview(theme: &Theme, statuses: bool, glass: bool) -> Div {
         .border_color(c(color::BORDER))
         .bg(panel)
         .child(header().child(div().font_weight(FontWeight::BOLD).text_size(size(14.)).child("Korero")))
-        .child(div().flex().flex_col().gap(px(5.)).p(px(8.)).child(row("General", true)).child(row("Lounge", false)));
+        .child(div().flex().flex_col().gap(px(5.)).p(px(8.)).child(row(t("settings.appearance.sampleGeneral"), true)).child(row(t("settings.appearance.sampleLounge"), false)));
 
     let message = div()
         .flex()
@@ -795,10 +800,11 @@ fn channel_preview(theme: &Theme, statuses: bool, glass: bool) -> Div {
                         .child(div().font_weight(FontWeight::BOLD).child("Moana"))
                         .child(div().text_size(size(10.)).text_color(c(color::MUTED_TEXT)).child("10:42 am")),
                 )
-                .child("See you in voice."),
+                .child(t("settings.appearance.sampleMessage")),
         );
 
-    let status_row = div().flex().flex_wrap().gap(px(5.)).px(px(gap)).children(STATUSES.iter().map(|&(index, label)| {
+    let status_row = div().flex().flex_wrap().gap(px(5.)).px(px(gap)).children(STATUSES.iter().map(|&(index, key)| {
+        let label = t(key);
         div()
             .flex()
             .items_center()
@@ -833,7 +839,7 @@ fn channel_preview(theme: &Theme, statuses: bool, glass: bool) -> Div {
                 .border_1()
                 .border_color(c(color::INPUT))
                 .text_color(c(color::MUTED_TEXT))
-                .child(div().truncate().child("Message General")),
+                .child(div().truncate().child(t("settings.appearance.sampleComposer"))),
         )
         .child(ui::icon("smile", 15., c(color::MUTED_TEXT)))
         .child(
@@ -873,8 +879,8 @@ fn channel_preview(theme: &Theme, statuses: bool, glass: bool) -> Div {
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(div().text_size(size(10.)).text_color(c(color::MUTED_TEXT)).child("Channel chat"))
-                        .child(div().font_weight(FontWeight::BOLD).text_size(size(14.)).child("General")),
+                        .child(div().text_size(size(10.)).text_color(c(color::MUTED_TEXT)).child(t("settings.appearance.sampleChannelChat")))
+                        .child(div().font_weight(FontWeight::BOLD).text_size(size(14.)).child(t("settings.appearance.sampleGeneral"))),
                 ),
         )
         .child(

@@ -5,10 +5,12 @@
 //! entity with `this.update`, which also re-renders. The UI never changes voice state by itself:
 //! toggles send a request and wait for the server's snapshot.
 
+use crate::i18n::{t, t_with};
 use std::collections::HashSet;
 
 use futures::{FutureExt, StreamExt};
 use gpui::{Context, SharedString};
+use korero_client::hosted::BookmarkPassword;
 use korero_client::{
     authenticate, authenticate_with_progress, parse_address, probe, Error, ErrorCode, IdentityAction, Origin, Phase, PresenceUpdate, Registration, Session, SessionEvent, ServerHttp, Trust, WorkState,
 };
@@ -17,15 +19,17 @@ use super::runtime::{run, runtime};
 use super::direct::{Address, LoggedPoke, PokeRef};
 use super::notifications::{events::{self, Incoming}, preferences::Sound};
 use super::voice::{Voice, VoiceMode, VoiceSettings, VoiceStatus};
-use super::store::{SavedServer, StoredSession};
+use super::hosted::ProfileEdit;
+use super::store::{KnownServer, SavedServer, StoredSession};
 use super::{channels_from_snapshot, ConnectFlow, ConnectStep, Discovery, LiveServer, DEVICE_NAME};
 use crate::app::{KoreroApp, Modal, RoomView, TextField};
 
 /// What an identity request produced, for deciding the next step.
 enum SignInOutcome {
-    Done(korero_client::SignedIn),
+    Done(korero_client::SignedIn, Option<String>),
     /// The server needs more from the user; the connect dialog shows the access step.
     NeedsAccess(Option<String>),
+    WrongPassword(Option<String>),
 }
 
 impl KoreroApp {
@@ -39,139 +43,6 @@ impl KoreroApp {
 
     pub fn set_field(&mut self, field: TextField, value: impl Into<String>) {
         self.form.insert(field, value.into());
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Local identity
-    // ---------------------------------------------------------------------------------------
-
-    /// `AccountSetup`'s "Continue without an account": use the stored identity, or set one up.
-    pub fn continue_without_account(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live.as_mut() else { return self.close_modal(cx) };
-        live.identity_error = None;
-        if live.identity_ready() {
-            return self.close_modal(cx);
-        }
-        self.prompt_identity(cx);
-    }
-
-    /// Opens whichever dialog the identity still needs: sign in when there is no key, or the
-    /// local identity dialog to choose a username for the stored key.
-    pub fn prompt_identity(&mut self, cx: &mut Context<Self>) {
-        if self.live.as_ref().is_some_and(|live| live.identity.is_some()) {
-            self.active_field = Some(TextField::DisplayName);
-            self.open_modal(Modal::LocalIdentity, cx);
-        } else {
-            self.modal = Some(Modal::SignIn);
-            cx.notify();
-        }
-    }
-
-    /// Hosted accounts and device linking need the account provider API, which the native
-    /// client doesn't speak yet.
-    pub fn hosted_unavailable(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.as_mut() {
-            live.identity_error = Some("Hosted accounts aren’t available in the native client yet. Continue without an account.".into());
-            cx.notify();
-        }
-    }
-
-    pub fn device_link_unavailable(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.as_mut() {
-            live.identity_error = Some("Linking from another device isn’t available in the native client yet.".into());
-            cx.notify();
-        }
-    }
-
-    /// Picks the `.identity` file for "Use an identity backup".
-    pub fn choose_identity_backup(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
-            let contents = std::fs::metadata(&path)
-                .ok()
-                .filter(|m| m.len() <= 4096)
-                .and_then(|_| std::fs::read_to_string(&path).ok());
-            let _ = this.update(cx, |app, cx| {
-                let live = app.live_mut();
-                match contents {
-                    Some(text) => {
-                        live.backup_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                        live.identity_error = None;
-                        app.form.insert(TextField::IdentityBackup, text.trim().to_owned());
-                    }
-                    None => live.identity_error = Some("Couldn’t read that identity backup.".into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// `LocalIdentitySetup`: saves a new identity, or one restored from a backup, with the
-    /// username the dialog asked for.
-    pub fn submit_local_identity(&mut self, cx: &mut Context<Self>) {
-        let name = self.field_text(TextField::DisplayName).trim().to_owned();
-        let importing = self.checks.contains("identity.useBackup");
-        let blob = self.field_text(TextField::IdentityBackup);
-        let passphrase = self.field_text(TextField::IdentityPassphrase);
-        let Some(live) = self.live.as_mut() else { return };
-        if live.identity_busy {
-            return;
-        }
-        // Keeps the stored key when only the username is missing, so existing server accounts
-        // still recognise this device.
-        let existing = if importing { None } else { live.identity.clone() };
-        let error = if !super::valid_username(&name) {
-            Some("Choose a username of 4 to 32 characters.")
-        } else if importing && blob.is_empty() {
-            Some("Choose an identity backup.")
-        } else if importing && passphrase.chars().count() < 12 {
-            Some("The backup passphrase has at least 12 characters.")
-        } else {
-            None
-        };
-        if let Some(error) = error {
-            live.identity_error = Some(error.into());
-            cx.notify();
-            return;
-        }
-        live.identity_busy = true;
-        live.identity_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            // Restoring runs 600,000 PBKDF2 rounds: keep them off the UI thread.
-            let result = run(async move {
-                if let Some(identity) = existing {
-                    Ok(identity)
-                } else if importing {
-                    korero_client::Identity::import(&blob, &passphrase)
-                } else {
-                    Ok(korero_client::Identity::generate())
-                }
-            })
-            .await;
-            let _ = this.update(cx, |app, cx| {
-                let live = app.live_mut();
-                live.identity_busy = false;
-                match result.map_err(|e| e.to_string()).and_then(|identity| live.store.save_identity(&identity).map(|_| identity)) {
-                    Ok(identity) => {
-                        live.identity = Some(identity);
-                        live.profile.username = name;
-                        live.backup_name = None;
-                        live.identity_error = live.save_profile().err();
-                        app.form.remove(&TextField::IdentityBackup);
-                        app.form.remove(&TextField::IdentityPassphrase);
-                        app.modal = None;
-                        app.open_direct_archive();
-                    }
-                    Err(error) => live.identity_error = Some(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -225,7 +96,8 @@ impl KoreroApp {
         let live = self.live_mut();
         live.connect.busy = true;
         live.connect.error = None;
-        let previous = live.index_of(&address.origin).map(|i| live.servers[i].saved.trust);
+        let previous = live.profile.known_servers.get(&address.origin).map(|server| server.trust)
+            .or_else(|| live.index_of(&address.origin).map(|i| live.servers[i].saved.trust));
         cx.notify();
         let origin = address.origin.clone();
         cx.spawn(async move |this, cx| {
@@ -293,13 +165,13 @@ impl KoreroApp {
                     // credentials must not be offered to it.
                     if let Some(index) = live.index_of(discovery.http.origin()) {
                         if live.servers[index].saved.server_id != discovery.info.server_id {
-                            live.store.forget_session(discovery.http.origin());
+                            live.forget_server_session(discovery.http.origin());
                         }
                     }
                     live.connect.discovery = Some(discovery.clone());
+                    live.connect.busy = false;
                     if discovery.info.setup_required {
                         live.connect.step = ConnectStep::Access;
-                        live.connect.busy = false;
                         cx.notify();
                     } else {
                         app.connect_sign_in(cx);
@@ -312,18 +184,18 @@ impl KoreroApp {
 
     /// Step 3: submitting the access form, or continuing after discovery.
     pub fn connect_sign_in(&mut self, cx: &mut Context<Self>) {
-        let live = self.live_mut();
+        let token = self.field_text(TextField::SetupToken).trim().to_owned();
+        let entered = Some(self.field_text(TextField::ServerPassword)).filter(|p| !p.is_empty());
+        let invitation = Some(self.field_text(TextField::InvitationCode).trim().to_owned()).filter(|c| !c.is_empty());
+        let Some(live) = self.live.as_mut().filter(|live| !live.connect.busy) else { return };
         let Some(discovery) = live.connect.discovery.clone() else { return };
         let Some(identity) = live.identity.clone() else { return };
-        let username = live.profile.username.clone();
+        let username = live.username().to_owned();
+        let password = entered.or_else(|| live.bookmark_password(discovery.http.origin(), &discovery.info.server_id));
         live.connect.busy = true;
         live.connect.error = None;
+        let prompted = matches!(live.connect.step, ConnectStep::Access);
         cx.notify();
-        let token = self.field_text(TextField::SetupToken).trim().to_owned();
-        let password = Some(self.field_text(TextField::ServerPassword)).filter(|p| !p.is_empty());
-        let invitation = Some(self.field_text(TextField::InvitationCode).trim().to_owned()).filter(|c| !c.is_empty());
-        let connect = &self.live_mut().connect;
-        let prompted = matches!(connect.step, ConnectStep::Access);
         let (work_tx, mut work_rx) = futures::channel::mpsc::unbounded();
         cx.spawn(async move |this, cx| {
             // Ends once sign-in drops the sender.
@@ -356,20 +228,46 @@ impl KoreroApp {
         match outcome {
             Err(error) => self.connect_failed(error, cx),
             Ok(SignInOutcome::NeedsAccess(message)) => {
-                let connect = &mut self.live_mut().connect;
-                connect.busy = false;
-                connect.error = message;
-                connect.step = ConnectStep::Access;
-                if let Some(discovery) = &connect.discovery {
-                    connect.invitation_required = discovery.info.registration != Registration::Open;
-                }
-                cx.notify();
+                let invitation_required = self.live_mut().connect.discovery.as_ref()
+                    .is_some_and(|discovery| discovery.info.registration != Registration::Open);
+                self.connect_needs_access(message, invitation_required, cx);
             }
-            Ok(SignInOutcome::Done(signed_in)) => self.connect_finished(signed_in, cx),
+            Ok(SignInOutcome::WrongPassword(password)) => {
+                if let Some(password) = &password {
+                    self.forget_rejected_bookmark_password(password, cx);
+                }
+                let message = if password.is_none() { t("app.enterPassword") } else { t("native.state.live.thatServerPasswordIsntRight") };
+                self.connect_needs_access(Some(message.into()), false, cx);
+            }
+            Ok(SignInOutcome::Done(signed_in, password)) => self.connect_finished(signed_in, password, cx),
         }
     }
 
-    fn connect_finished(&mut self, signed_in: korero_client::SignedIn, cx: &mut Context<Self>) {
+    fn connect_needs_access(&mut self, message: Option<String>, invitation_required: bool, cx: &mut Context<Self>) {
+        let connect = &mut self.live_mut().connect;
+        connect.busy = false;
+        connect.error = message;
+        connect.step = ConnectStep::Access;
+        connect.invitation_required = invitation_required;
+        cx.notify();
+    }
+
+    fn forget_rejected_bookmark_password(&mut self, password: &str, cx: &mut Context<Self>) {
+        let live = self.live_mut();
+        let Some(discovery) = &live.connect.discovery else { return };
+        let origin = discovery.http.origin().clone();
+        let server_id = discovery.info.server_id.clone();
+        if live.bookmark_password(&origin, &server_id).as_deref() != Some(password) {
+            return;
+        }
+        if live.hosted.is_some() {
+            self.edit_hosted_profile(ProfileEdit::ForgetPassword(BookmarkPassword { origin, server_id, password: password.into() }), cx);
+        } else {
+            live.store.forget_bookmark_password(&origin);
+        }
+    }
+
+    fn connect_finished(&mut self, signed_in: korero_client::SignedIn, password: Option<String>, cx: &mut Context<Self>) {
         let live = self.live_mut();
         let Some(discovery) = live.connect.discovery.take() else { return };
         let origin = discovery.http.origin().clone();
@@ -381,15 +279,26 @@ impl KoreroApp {
             password_required: discovery.info.password_required,
             auto_connect: live.index_of(&origin).map_or(true, |index| live.servers[index].saved.auto_connect),
         };
-        let remember = live.connect.remember;
+        let previous = live.index_of(&origin);
+        let remember = live.connect.remember || previous.is_some_and(|index| live.servers[index].remembered);
+        let hosted = live.hosted.is_some();
         let stored = StoredSession { server_id: saved.server_id.clone(), credentials: signed_in.credentials.clone() };
         let mut problems = Vec::new();
         if remember {
-            if let Err(error) = live.store.save_session(&origin, &stored) {
+            if let Err(error) = live.save_server_session(&origin, &stored) {
+                problems.push(error);
+            }
+            live.profile.known_servers.insert(origin.clone(), KnownServer { server_id: saved.server_id.clone(), trust: saved.trust });
+        }
+        let password = password.map(|password| BookmarkPassword { origin: origin.clone(), server_id: saved.server_id.clone(), password })
+            .filter(BookmarkPassword::is_valid);
+        if let Some(entry) = password.as_ref().filter(|_| !hosted) {
+            if let Err(error) = live.store.save_bookmark_password(entry) {
                 problems.push(error);
             }
         }
-        let index = match live.index_of(&origin) {
+        let bookmark = saved.bookmark();
+        let index = match previous {
             Some(index) => {
                 let server = &mut live.servers[index];
                 server.saved = saved;
@@ -412,6 +321,9 @@ impl KoreroApp {
         self.modal = None;
         self.start_session(index, stored, cx);
         self.focus_server(index, cx);
+        if remember && hosted {
+            self.edit_hosted_profile(ProfileEdit::SaveServer(bookmark, password), cx);
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -420,17 +332,80 @@ impl KoreroApp {
 
     pub(crate) fn restore_saved_servers(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_ref().filter(|live| live.identity_ready()) else { return };
-        let sessions: Vec<_> = live.servers.iter().enumerate().filter_map(|(index, server)| {
-            if !server.saved.auto_connect { return None }
-            let stored = live.store.session(&server.saved.origin).filter(|stored| stored.server_id == server.saved.server_id)?;
-            Some((index, stored))
-        }).collect();
-        if let Some((first, _)) = sessions.first() {
-            self.focused_server = *first;
+        let saved: Vec<_> = live.servers.iter().enumerate()
+            .filter(|(_, server)| server.remembered && server.saved.auto_connect && !server.active())
+            .map(|(index, server)| (index, live.stored_session(&server.saved)))
+            .collect();
+        if !self.focused_live().is_some_and(LiveServer::active) {
+            if let Some((first, _)) = saved.first() {
+                self.focused_server = *first;
+            }
         }
-        for (index, stored) in sessions {
-            self.start_session(index, stored, cx);
+        for (index, stored) in saved {
+            if let Some(stored) = stored {
+                self.start_session(index, stored, cx);
+            } else {
+                self.sign_in_to_bookmark(index, cx);
+            }
         }
+    }
+
+    /// A bookmark on a new device has no server session. Discover its ID over trusted TLS
+    /// and try the existing identity before asking the user for access or a certificate decision.
+    fn sign_in_to_bookmark(&mut self, index: usize, cx: &mut Context<Self>) {
+        let live = self.live_mut();
+        let Some(identity) = live.identity.clone() else { return };
+        let saved = live.servers[index].saved.clone();
+        let origin = saved.origin;
+        let target = origin.clone();
+        let passwords = live.bookmark_passwords(&origin);
+        live.servers[index].connecting = Some(cx.spawn(async move |this, cx| {
+            let result = run(async move {
+                let http = ServerHttp::new(target, saved.trust)?;
+                let info = http.server_info().await?;
+                if !info.supports_current_protocol() {
+                    return Err(Error::ServerOutdated);
+                }
+                if info.setup_required {
+                    return Err(Error::Protocol(t("native.state.live.selectThisServerToFinish").into()));
+                }
+                let password = if info.password_required {
+                    Some(passwords.into_iter().find(|entry| entry.server_id == info.server_id)
+                        .ok_or_else(|| Error::Protocol(t("native.state.live.selectThisServerToEnter").into()))?.password)
+                } else {
+                    None
+                };
+                let signed_in = authenticate(&http, &info.server_id, &identity, DEVICE_NAME, &IdentityAction::Login { password }).await?;
+                Ok((info, signed_in.credentials))
+            }).await;
+            let _ = this.update(cx, |app, cx| {
+                let live = app.live_mut();
+                let Some(index) = live.index_of(&origin) else { return };
+                let server = &mut live.servers[index];
+                server.connecting = None;
+                match result {
+                    Ok((info, credentials)) => {
+                        let stored = StoredSession { server_id: info.server_id.clone(), credentials };
+                        server.saved.server_id.clone_from(&info.server_id);
+                        let trust = server.saved.trust;
+                        server.info = Some(info);
+                        if server.remembered {
+                            live.profile.known_servers.insert(origin.clone(), KnownServer { server_id: stored.server_id.clone(), trust });
+                            live.notice = live.save_server_session(&origin, &stored).and_then(|_| live.save_profile()).err();
+                        }
+                        app.start_session(index, stored, cx);
+                    }
+                    Err(error) => {
+                        server.error = Some(match error {
+                            Error::Trust(_) => t("native.state.live.selectThisServerToCheck").into(),
+                            error if error.is_code(ErrorCode::NotFound) => t("native.state.live.selectThisServerToFinish2").into(),
+                            error => error.to_string(),
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn start_session(&mut self, index: usize, stored: StoredSession, cx: &mut Context<Self>) {
@@ -557,7 +532,7 @@ impl KoreroApp {
             SessionEvent::View(view) => {
                 if view.failure == Some(korero_client::Failure::SignInRequired) {
                     // The device credentials are dead; the next connect signs in afresh.
-                    live.store.forget_session(origin);
+                    live.forget_server_session(origin);
                 }
                 let server = &mut live.servers[index];
                 let cues = events::voice_changes(server.view.as_ref(), &view);
@@ -574,13 +549,14 @@ impl KoreroApp {
                 }
                 #[cfg(feature = "screen-share")]
                 self.sync_screens(cx);
+                self.sync_call_window(cx);
                 cx.notify();
             }
             SessionEvent::Credentials(credentials) => {
                 let server = &live.servers[index];
                 if server.remembered {
                     let stored = StoredSession { server_id: server.saved.server_id.clone(), credentials };
-                    if let Err(error) = live.store.save_session(origin, &stored) {
+                    if let Err(error) = live.save_server_session(origin, &stored) {
                         live.notice = Some(error);
                         cx.notify();
                     }
@@ -647,7 +623,7 @@ impl KoreroApp {
             if let Some(server) = live.servers.get(index) {
                 if !server.active() {
                     let origin = server.saved.origin.clone();
-                    match live.store.session(&origin).filter(|s| s.server_id == server.saved.server_id) {
+                    match live.stored_session(&server.saved) {
                         Some(stored) => self.start_session(index, stored, cx),
                         None => {
                             // No usable credentials: go through sign-in, which reuses the trust decision.
@@ -679,6 +655,7 @@ impl KoreroApp {
         let Some(server) = live.servers.get_mut(index) else { return };
         let origin = server.saved.origin.clone();
         let was_online = server.snapshot().is_some();
+        server.connecting = None;
         let voice = server.voice.take();
         server.voice_status = None;
         if let Some(session) = server.session.take() {
@@ -716,25 +693,42 @@ impl KoreroApp {
     pub fn remove_server(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(live) = self.live.as_mut() else { return };
         let Some(server) = live.servers.get_mut(index) else { return };
-        server.remembered = false;
         let origin = server.saved.origin.clone();
-        let server_id = server.saved.server_id.clone();
-        live.store.forget_session(&origin);
-        live.profile.member_volumes.remove(&server_id);
+        if let Some(hosted) = live.hosted.as_ref().filter(|_| server.remembered) {
+            if !hosted.removing(&origin) {
+                self.disconnect_server(index, cx);
+                self.edit_hosted_profile(ProfileEdit::RemoveServer(origin), cx);
+            }
+            return;
+        }
+        server.remembered = false;
+        if live.hosted.is_none() {
+            live.store.forget_bookmark_password(&origin);
+        }
         if self.voice_server() == Some(index) {
             self.voice_channel = None;
         }
+        self.forget_server_data(&origin, cx);
         // Not remembered any more, so disconnecting drops it from the list.
         self.disconnect_server(index, cx);
-        self.forget_server_chat(&origin);
-        self.forget_server_direct(&origin);
-        self.forget_pokes(&origin);
-        let live = self.live.as_mut().unwrap();
-        if let Err(error) = live.save_profile() {
-            live.notice = Some(format!("Couldn’t save the server list: {error}"));
-        }
         if self.modal == Some(Modal::RemoveServer(index)) {
             self.modal = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn forget_server_data(&mut self, origin: &Origin, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else { return };
+        live.forget_server_session(origin);
+        if let Some(index) = live.index_of(origin) {
+            live.profile.member_volumes.remove(&live.servers[index].saved.server_id);
+        }
+        self.forget_server_chat(origin);
+        self.forget_server_direct(origin);
+        self.forget_pokes(origin);
+        let live = self.live.as_mut().unwrap();
+        if let Err(error) = live.save_profile() {
+            live.notice = Some(t_with("native.state.live.couldntSaveServerList", &[("error", &error)]));
         }
         cx.notify();
     }
@@ -744,8 +738,11 @@ impl KoreroApp {
         let Some(live) = self.live.as_mut() else { return };
         let Some(server) = live.servers.get_mut(index) else { return };
         server.saved.auto_connect = enabled;
-        if let Err(error) = live.save_profile() {
-            live.notice = Some(format!("Couldn’t save the server list: {error}"));
+        let origin = server.saved.origin.clone();
+        if live.hosted.is_some() {
+            self.edit_hosted_profile(ProfileEdit::AutoConnect(origin, enabled), cx);
+        } else if let Err(error) = live.save_profile() {
+            live.notice = Some(t_with("native.state.live.couldntSaveServerList", &[("error", &error)]));
         }
         cx.notify();
     }
@@ -761,7 +758,11 @@ impl KoreroApp {
         let servers: Vec<_> = self
             .live
             .as_mut()
-            .map(|live| live.servers.iter_mut().filter_map(|s| Some((s.session.take()?, s.voice.take()))).collect())
+            .map(|live| live.servers.iter_mut().filter_map(|s| {
+                s.connecting = None;
+                s.events = None;
+                Some((s.session.take()?, s.voice.take()))
+            }).collect())
             .unwrap_or_default();
         run(async move {
             for (session, voice) in servers {
@@ -895,14 +896,21 @@ impl KoreroApp {
     }
 
     pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        let focused = self.focused_server;
+        self.leave_voice_on(focused, cx);
+    }
+
+    /// Leaves the voice channel on the server at `index`.
+    pub fn leave_voice_on(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.live.is_none() {
             self.voice_channel = None;
+            self.sync_call_window(cx);
             cx.notify();
             return;
         }
-        let Some(session) = self.focused_session() else { return };
+        let Some(session) = self.live.as_ref().and_then(|live| live.servers.get(index)).and_then(|server| server.session.clone()) else { return };
         #[cfg(feature = "screen-share")]
-        if self.voice_server() == Some(self.focused_server) {
+        if self.voice_server() == Some(index) {
             self.clear_screens(cx);
         }
         cx.spawn(async move |this, cx| {
@@ -927,7 +935,13 @@ impl KoreroApp {
             cx.notify();
             return;
         }
-        let Some(session) = self.focused_session() else { return };
+        let focused = self.focused_server;
+        self.send_presence_on(focused, update, cx);
+    }
+
+    /// Sends a presence change to the server at `index`, which may not be the focused one.
+    pub fn send_presence_on(&mut self, index: usize, update: PresenceUpdate, cx: &mut Context<Self>) {
+        let Some(session) = self.live.as_ref().and_then(|live| live.servers.get(index)).and_then(|server| server.session.clone()) else { return };
         cx.spawn(async move |this, cx| {
             let result = run(async move { session.set_presence(update).await }).await;
             let _ = this.update(cx, |app, cx| app.report(result, cx));
@@ -955,6 +969,42 @@ impl KoreroApp {
         self.modal = None;
     }
 
+    /// Whether the focused server's channel needs talk power this connection lacks.
+    pub fn cannot_talk(&self) -> bool {
+        self.focused_snapshot().and_then(|s| s.me()).is_some_and(|me| me.can_talk == Some(false))
+    }
+
+    /// Whether this connection has a talk request waiting for a moderator.
+    pub fn talk_requested(&self) -> bool {
+        self.focused_snapshot().and_then(|s| s.me()).is_some_and(|me| me.talk_request.is_some())
+    }
+
+    /// Asks to talk (`talk.request`), or withdraws the request (`talk.cancelRequest`).
+    pub fn request_talk(&mut self, message: Option<String>, cancel: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.focused_session() else { return };
+        cx.spawn(async move |this, cx| {
+            let result = run(async move {
+                if cancel { session.cancel_talk_request().await } else { session.request_talk(message.as_deref()).await }
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                let sent = result.is_ok();
+                app.report(result, cx);
+                if sent && app.modal == Some(Modal::TalkRequest) {
+                    app.modal = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Sends the talk request dialog's message.
+    pub fn send_talk_request_form(&mut self, cx: &mut Context<Self>) {
+        let message = self.field_text(TextField::TalkMessage);
+        self.request_talk(Some(message), false, cx);
+    }
+
     /// Goes AFK (or stays AFK) showing `message`; empty clears it.
     pub fn go_afk_with(&mut self, message: &str, cx: &mut Context<Self>) {
         let message: String = message.trim().chars().take(120).collect();
@@ -972,7 +1022,7 @@ impl KoreroApp {
     /// The focused server's voice problem, if any, for the channel pane.
     pub fn voice_error(&self) -> Option<String> {
         if !super::voice::AVAILABLE {
-            return self.focused_snapshot()?.channel_id.as_ref().map(|_| "This build has no voice support, so channels are silent.".into());
+            return self.focused_snapshot()?.channel_id.as_ref().map(|_| t("native.state.live.thisBuildHasNoVoice").into());
         }
         let status = self.focused_live()?.voice_status.as_ref()?;
         status.error.clone().filter(|_| status.mode == VoiceMode::Error)
@@ -985,7 +1035,7 @@ impl KoreroApp {
             Some(live) => self
                 .focused_snapshot()
                 .map(|s| s.account.display_name.clone())
-                .unwrap_or_else(|| if live.profile.username.is_empty() { "Not signed in".into() } else { live.profile.username.clone() })
+                .unwrap_or_else(|| if live.identity.is_none() || live.username().is_empty() { t("native.state.live.notSignedIn").into() } else { live.username().into() })
                 .into(),
         }
     }
@@ -1012,7 +1062,7 @@ impl KoreroApp {
     pub fn server_name(&self) -> SharedString {
         match &self.live {
             None => SharedString::new_static(crate::data::SERVERS.get(self.focused_server).map_or("", |s| s.0)),
-            Some(live) => live.servers.get(self.focused_server).map_or_else(|| "No server".into(), |s| s.saved.name.clone().into()),
+            Some(live) => live.servers.get(self.focused_server).map_or_else(|| t("native.state.live.noServer").into(), |s| s.saved.name.clone().into()),
         }
     }
 
@@ -1024,7 +1074,9 @@ impl KoreroApp {
 
     /// The focused session's phase, for the channel pane's empty states.
     pub fn focused_phase(&self) -> Option<Phase> {
-        self.focused_live().and_then(|s| s.view.as_ref()).map(|v| v.phase)
+        self.focused_live().and_then(|server| {
+            if server.connecting.is_some() { Some(Phase::Connecting) } else { server.view.as_ref().map(|view| view.phase) }
+        })
     }
 }
 
@@ -1043,22 +1095,22 @@ async fn sign_in(
     let http = &discovery.http;
     let accepts_token = info.setup_required || info.owner_recovery;
     if accepts_token && !token.is_empty() {
+        let password = if info.password_required { password } else { None };
         let action = IdentityAction::Bootstrap { display_name: username.to_owned(), token: token.to_owned(), password: password.clone() };
         return match authenticate(http, &info.server_id, identity, DEVICE_NAME, &action).await {
-            Ok(signed_in) => Ok(SignInOutcome::Done(signed_in)),
-            Err(error) if error.is_code(ErrorCode::NotFound) => Err(Error::Protocol("This setup token has expired or was already used. Ask the host for a new one.".into())),
+            Ok(signed_in) => Ok(SignInOutcome::Done(signed_in, password)),
+            Err(error) if error.is_code(ErrorCode::NotFound) => Err(Error::Protocol(t("app.setupTokenUnavailable").into())),
             Err(error) if error.is_code(ErrorCode::AuthFailed) => {
-                Ok(SignInOutcome::NeedsAccess(Some("Check the server setup token and server password, then try again.".into())))
+                Ok(SignInOutcome::NeedsAccess(Some(t("app.checkSetupToken").into())))
             }
             Err(error) => Err(error),
         };
     }
     let login_password = if info.password_required { password.clone() } else { None };
     match authenticate(http, &info.server_id, identity, DEVICE_NAME, &IdentityAction::Login { password: login_password.clone() }).await {
-        Ok(signed_in) => return Ok(SignInOutcome::Done(signed_in)),
+        Ok(signed_in) => return Ok(SignInOutcome::Done(signed_in, login_password)),
         Err(error) if error.is_code(ErrorCode::AuthFailed) && info.password_required => {
-            let message = if login_password.is_none() { "Enter the server password to connect." } else { "That server password isn’t right." };
-            return Ok(SignInOutcome::NeedsAccess(Some(message.into())));
+            return Ok(SignInOutcome::WrongPassword(login_password));
         }
         Err(error) if !error.is_code(ErrorCode::NotFound) => return Err(error),
         Err(_) => {}
@@ -1070,7 +1122,7 @@ async fn sign_in(
         return Ok(SignInOutcome::NeedsAccess(None));
     }
     if info.registration == Registration::Disabled {
-        return Err(Error::Protocol("This server has closed registration for new identities.".into()));
+        return Err(Error::Protocol(t("app.registrationClosed").into()));
     }
     let needs_invitation = info.registration != Registration::Open && invitation.is_none();
     let needs_password = info.password_required && password.is_none() && (!info.invitation_password_bypass || invitation.is_none());
@@ -1078,11 +1130,11 @@ async fn sign_in(
         return Ok(SignInOutcome::NeedsAccess(None));
     }
     let register_password = if info.password_required && (invitation.is_none() || !info.invitation_password_bypass) { password } else { None };
-    let action = IdentityAction::Register { display_name: username.to_owned(), invitation: invitation.clone(), password: register_password };
+    let action = IdentityAction::Register { display_name: username.to_owned(), invitation: invitation.clone(), password: register_password.clone() };
     match authenticate_with_progress(http, &info.server_id, identity, DEVICE_NAME, &action, on_work).await {
-        Ok(signed_in) => Ok(SignInOutcome::Done(signed_in)),
+        Ok(signed_in) => Ok(SignInOutcome::Done(signed_in, register_password)),
         Err(error) if error.is_code(ErrorCode::AuthFailed) => {
-            let message = if invitation.is_some() { "This invitation is invalid, expired, or out of uses." } else { "Check the server password and try again." };
+            let message = if invitation.is_some() { t("app.invitationInvalid") } else { t("native.state.live.checkServerPasswordAndTry") };
             Ok(SignInOutcome::NeedsAccess(Some(message.into())))
         }
         Err(error) => Err(error),

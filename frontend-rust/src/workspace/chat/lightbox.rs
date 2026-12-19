@@ -1,5 +1,6 @@
 //! The full-window image viewer and the grid a message's images are shown in.
 
+use crate::i18n::{t, t_with};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -56,22 +57,22 @@ impl Lightbox {
             .when_some(self.position(), |bar, position| bar.child(
                 div().flex_none().text_size(text_small()).text_color(muted_foreground()).child(position)))
             .when(image, |bar| bar
-                .child(IconButton::new("lightbox-zoom-out", "zoom-out").ghost().tooltip("Zoom out").disabled(self.scale <= MIN_SCALE)
+                .child(IconButton::new("lightbox-zoom-out", "zoom-out").ghost().tooltip(t("chat.embed.zoomOut")).disabled(self.scale <= MIN_SCALE)
                     .on_click(cx.listener(|lightbox, _, _, cx| lightbox.zoom_to(lightbox.scale / 1.25, Point::default(), cx))))
                 .child(div().min_w(px(44.)).text_center().text_size(text_small()).text_color(muted_foreground())
                     .child(format!("{}%", (self.scale * 100.).round())))
-                .child(IconButton::new("lightbox-zoom-in", "zoom-in").ghost().tooltip("Zoom in").disabled(self.scale >= MAX_SCALE)
+                .child(IconButton::new("lightbox-zoom-in", "zoom-in").ghost().tooltip(t("chat.embed.zoomIn")).disabled(self.scale >= MAX_SCALE)
                     .on_click(cx.listener(|lightbox, _, _, cx| lightbox.zoom_to(lightbox.scale * 1.25, Point::default(), cx))))
-                .child(IconButton::new("lightbox-reset", "rotate-ccw").ghost().tooltip("Reset zoom").disabled(self.scale == 1.)
+                .child(IconButton::new("lightbox-reset", "rotate-ccw").ghost().tooltip(t("chat.embed.resetZoom")).disabled(self.scale == 1.)
                     .on_click(cx.listener(|lightbox, _, _, cx| lightbox.reset(cx)))))
             .map(|bar| match current {
-                Some(LightboxItem::Attachment(_)) => bar.child(IconButton::new("lightbox-save", "download").ghost().tooltip("Download")
+                Some(LightboxItem::Attachment(_)) => bar.child(IconButton::new("lightbox-save", "download").ghost().tooltip(t("native.chat.lightbox.download"))
                     .on_click(cx.listener(|lightbox, _, _, cx| lightbox.save(cx)))),
                 Some(LightboxItem::Linked { url, .. }) => bar.child(IconButton::new("lightbox-original", "external-link").ghost()
-                    .tooltip("Open original").on_click(move |_, _, cx| cx.open_url(&url))),
+                    .tooltip(t("chat.embed.openOriginal")).on_click(move |_, _, cx| cx.open_url(&url))),
                 None => bar,
             })
-            .child(IconButton::new("lightbox-close", "x").ghost().tooltip("Close")
+            .child(IconButton::new("lightbox-close", "x").ghost().tooltip(t("native.chat.lightbox.close"))
                 .on_click(cx.listener(|lightbox, _, _, cx| lightbox.close(cx))))
     }
 
@@ -93,7 +94,7 @@ impl Lightbox {
             Some(Slide::Failed(error)) => div().size_full().flex().items_center().justify_center()
                 .child(div().max_w(px(420.)).text_center().text_color(muted_foreground()).child(error.clone())).into_any_element(),
             _ => div().size_full().flex().items_center().justify_center()
-                .child(ui::hint_text("Loading image…")).into_any_element(),
+                .child(ui::hint_text(t("native.chat.lightbox.loadingImage"))).into_any_element(),
         };
         let cursor = if self.drag.is_some() && self.scale > 1. {
             CursorStyle::ClosedHand
@@ -174,8 +175,8 @@ impl Render for Lightbox {
             .child(self.stage(window, cx))
             .child(self.toolbar(cx))
             .when(gallery, |el| el
-                .child(step_button("lightbox-previous", "chevron-left", "Previous", true, cx))
-                .child(step_button("lightbox-next", "chevron-right", "Next", false, cx)))
+                .child(step_button("lightbox-previous", "chevron-left", t("chat.embed.previous"), true, cx))
+                .child(step_button("lightbox-next", "chevron-right", t("chat.embed.next"), false, cx)))
     }
 }
 
@@ -202,7 +203,7 @@ impl KoreroApp {
         let key = files.first().map(|file| format!("{}-{}", file.id.message_id, file.id.index)).unwrap_or_default();
         let items: Vec<LightboxItem> = files.iter().cloned().map(LightboxItem::Attachment).collect();
         if !self.checks.contains("chat.preview") {
-            let label = format!("Show {} images", files.len());
+            let label = t_with("native.chat.lightbox.showImages", &[("count", &files.len())]);
             return Button::new(SharedString::from(format!("show-gallery-{key}"))).small().ghost().icon("image").label(label)
                 .on_click(cx.listener(move |app, _, _, cx| app.open_chat_lightbox(items.clone(), 0, cx)))
                 .into_any_element();

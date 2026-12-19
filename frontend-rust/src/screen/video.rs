@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::sync::Arc;
 
 use gpui::{img, prelude::*, AnyElement, Context, Entity, ObjectFit, Render, RenderImage, Subscription, Task, Window};
@@ -90,6 +91,6 @@ fn waiting() -> AnyElement {
         .items_center()
         .justify_center()
         .text_color(gpui::white())
-        .child("Opening stream…")
+        .child(t("native.screen.video.openingStream"))
         .into_any_element()
 }

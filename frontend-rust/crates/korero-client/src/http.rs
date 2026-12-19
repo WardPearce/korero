@@ -16,6 +16,19 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// Attachments travel as base64 JSON and may need longer than other requests.
 pub const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(120);
 
+pub(crate) fn trusted_client(trust: Trust, timeout: Duration) -> Result<reqwest::Client> {
+    let tls = client_config(trust)?;
+    reqwest::Client::builder()
+        .tls_backend_preconfigured((*tls).clone())
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(timeout)
+        .connect_timeout(timeout)
+        .user_agent(concat!("korero-native/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| Error::Trust(format!("Could not prepare the TLS connection: {e}")))
+}
+
 /// HTTP access to one server. Cloning shares the connection pool.
 #[derive(Clone)]
 pub struct ServerHttp {
@@ -32,16 +45,7 @@ impl std::fmt::Debug for ServerHttp {
 
 impl ServerHttp {
     pub fn new(origin: Origin, trust: Trust) -> Result<Self> {
-        let tls = client_config(trust)?;
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured((*tls).clone())
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .timeout(REQUEST_TIMEOUT)
-            .connect_timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("korero-native/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Error::Trust(format!("Could not prepare the TLS connection: {e}")))?;
+        let client = trusted_client(trust, REQUEST_TIMEOUT)?;
         Ok(ServerHttp { origin, trust, client })
     }
 

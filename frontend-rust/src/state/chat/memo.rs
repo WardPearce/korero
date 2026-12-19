@@ -1,6 +1,7 @@
 //! Records a voice memo as Ogg Opus at 32 kbit/s, the format and bitrate the web client records
 //! (`voice-memo.ts`), from the microphone chosen in Audio settings or else the system default.
 
+use crate::i18n::{t, t_with};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context as _, Result};
@@ -19,9 +20,9 @@ impl Recording {
     /// Opens `input`, an Audio settings microphone choice (empty for the system default), and
     /// starts recording. Blocks while devices are listed, so call it off the UI thread.
     pub fn start(input: &str) -> Result<Self> {
-        gst::init().context("GStreamer couldn’t start.")?;
+        gst::init().context(t("native.state.chat.memo.gstreamerCouldntStart"))?;
         let make = |name: &str| gst::ElementFactory::make(name).build()
-            .with_context(|| format!("GStreamer’s {name} plug-in is missing."));
+            .with_context(|| t_with("native.state.chat.memo.gstreamersPlugInIsMissing", &[("name", &name)]));
         let source = match chosen_microphone(input) {
             Some(source) => source,
             None => make("autoaudiosrc")?,
@@ -32,7 +33,7 @@ impl Recording {
             .property("caps", gst::Caps::builder("audio/x-raw").field("channels", 1i32).field("rate", 48_000i32).build())
             .build()?;
         let encoder = gst::ElementFactory::make("opusenc").property("bitrate", BITS_PER_SECOND as i32).build()
-            .context("GStreamer’s Opus encoder is missing.")?;
+            .context(t("native.state.chat.memo.gstreamersOpusEncoderIsMissing"))?;
         let muxer = make("oggmux")?;
         let data = Arc::new(Mutex::new(Vec::new()));
         let collected = data.clone();
@@ -49,17 +50,17 @@ impl Recording {
         let elements = [&source, &convert, &resample, &caps, &encoder, &muxer, sink.upcast_ref()];
         pipeline.add_many(elements)?;
         gst::Element::link_many(elements)?;
-        pipeline.set_state(gst::State::Playing).context("The microphone couldn’t be opened.")?;
+        pipeline.set_state(gst::State::Playing).context(t("native.state.chat.memo.microphoneCouldntBeOpened"))?;
         Ok(Self { pipeline, data })
     }
 
     /// Stops recording and returns the finished file. Blocks until the encoder has flushed.
     pub fn finish(self) -> Result<Vec<u8>, String> {
         self.pipeline.send_event(gst::event::Eos::new());
-        let bus = self.pipeline.bus().ok_or("The recording couldn’t be finished.")?;
+        let bus = self.pipeline.bus().ok_or(t("native.state.chat.memo.recordingCouldntBeFinished"))?;
         let outcome = loop {
             let Some(message) = bus.timed_pop(gst::ClockTime::from_seconds(5)) else {
-                break Err(anyhow!("The recording took too long to finish."));
+                break Err(anyhow!(t("native.state.chat.memo.recordingTookTooLongTo")));
             };
             match message.view() {
                 gst::MessageView::Eos(_) => break Ok(()),
@@ -71,7 +72,7 @@ impl Recording {
         outcome.map_err(|error| error.to_string())?;
         let data = std::mem::take(&mut *self.data.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         if data.is_empty() {
-            return Err("The microphone recorded nothing.".into());
+            return Err(t("native.state.chat.memo.microphoneRecordedNothing").into());
         }
         Ok(data)
     }

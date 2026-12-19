@@ -9,6 +9,7 @@
 //!
 //! The listener runs on its own thread and reports the full set of held DOM codes on every change.
 
+use crate::i18n::{t, t_with};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,7 +36,7 @@ pub fn supported() -> bool {
 /// listener stops (the X server went away). Fails if the platform or server can't do it.
 pub fn start(changes: UnboundedSender<HashSet<String>>) -> Result<GlobalKeys, String> {
     if !supported() {
-        return Err("System-wide shortcuts aren’t supported here.".into());
+        return Err(t("native.globalKeys.systemWideShortcutsArentSupported").into());
     }
     let stop = Arc::new(AtomicBool::new(false));
     platform::spawn(changes, stop.clone())?;
@@ -53,14 +54,14 @@ mod platform {
     use x11rb::protocol::Event;
 
     pub fn spawn(changes: UnboundedSender<HashSet<String>>, stop: Arc<AtomicBool>) -> Result<(), String> {
-        let (connection, screen) = x11rb::connect(None).map_err(|error| format!("Couldn’t connect to the X server: {error}"))?;
+        let (connection, screen) = x11rb::connect(None).map_err(|error| t_with("native.globalKeys.couldntConnectToXServer", &[("error", &error)]))?;
         let version = connection
             .xinput_xi_query_version(2, 0)
             .map_err(|error| error.to_string())?
             .reply()
-            .map_err(|_| "The X server does not support XInput 2.".to_string())?;
+            .map_err(|_| t("native.globalKeys.xServerDoesNotSupport").to_string())?;
         if version.major_version < 2 {
-            return Err("The X server does not support XInput 2.".into());
+            return Err(t("native.globalKeys.xServerDoesNotSupport").into());
         }
         let root = connection.setup().roots[screen].root;
         let mask = XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_KEY_RELEASE | XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_BUTTON_RELEASE;
@@ -68,7 +69,7 @@ mod platform {
             .xinput_xi_select_events(root, &[EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![mask] }])
             .map_err(|error| error.to_string())?
             .check()
-            .map_err(|error| format!("Couldn’t listen for keys: {error:?}"))?;
+            .map_err(|error| t_with("native.globalKeys.couldntListenForKeys", &[("error", &format!("{:?}", error))]))?;
         connection.flush().map_err(|error| error.to_string())?;
         // Make sure the window is usable before reporting success.
         connection.get_input_focus().map_err(|error| error.to_string())?.reply().map_err(|error| error.to_string())?;
@@ -154,6 +155,6 @@ mod platform {
     use super::*;
 
     pub fn spawn(_: UnboundedSender<HashSet<String>>, _: Arc<AtomicBool>) -> Result<(), String> {
-        Err("System-wide shortcuts aren’t supported here.".into())
+        Err(t("native.globalKeys.systemWideShortcutsArentSupported").into())
     }
 }

@@ -5,6 +5,7 @@ mod archive;
 mod compose;
 mod verification;
 
+use crate::i18n::{t, t_with};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -275,7 +276,7 @@ impl KoreroApp {
         match self.direct.archive.save() {
             Ok(()) => true,
             Err(error) => {
-                self.direct.error = Some(format!("Couldn’t save direct messages on this device. {error}"));
+                self.direct.error = Some(t_with("native.state.direct.couldntSaveDirectMessagesOn", &[("error", &error)]));
                 false
             }
         }
@@ -409,7 +410,7 @@ impl KoreroApp {
                 continue;
             }
             let Ok(text) = resolved.conversation.decrypt(&packet) else {
-                self.direct.error = Some("A direct message could not be verified or decrypted.".into());
+                self.direct.error = Some(t("native.state.direct.directMessageCouldNotBe").into());
                 continue;
             };
             let content = DirectContent::decode(text);

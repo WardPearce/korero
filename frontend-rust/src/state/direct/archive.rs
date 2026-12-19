@@ -1,5 +1,6 @@
 //! Local direct messages and poke history, scoped to the device identity and server account.
 
+use crate::i18n::t;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -167,7 +168,7 @@ impl Archive {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = self.path.as_deref().ok_or("No direct message archive is available.")?;
+        let path = self.path.as_deref().ok_or(t("native.state.direct.archive.noDirectMessageArchiveIs"))?;
         let contents = serde_json::to_string(&self.routes).map_err(|error| error.to_string())?;
         write_private(path, &contents)
     }

@@ -1,11 +1,16 @@
 //! `ServerRail.svelte` and `ContactsPane.svelte`: the left-most column.
 
-use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
+use crate::i18n::t;
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{canvas, div, prelude::*, px, App, Bounds, Context, CursorStyle, FontWeight, IntoElement, Pixels, SharedString, Window};
 
 use crate::app::{KoreroApp, Modal, Route, RoomView, TextField};
 use crate::components::{icon, logo, Button, ContextMenu, CountBadge, Menu, MenuItem, SectionLabel, StatusDot};
 use crate::data::CONTACTS;
 use crate::theme::{self, *};
+
+use super::channels::DragLabel;
 
 impl KoreroApp {
     /// `ServerContextMenu`: connection info, server settings, auto-connect and removal.
@@ -15,12 +20,12 @@ impl KoreroApp {
         let admin = self.can_administer_server(index);
         Menu::new()
             .when(live.is_some(), |menu| {
-                menu.item(MenuItem::new("Connection info", cx.listener(move |this, _, _, cx| this.open_modal(Modal::ConnectionInfo(index), cx))).icon("cable"))
+                menu.item(MenuItem::new(t("app.connectionInfo"), cx.listener(move |this, _, _, cx| this.open_modal(Modal::ConnectionInfo(index), cx))).icon("cable"))
             })
             .when(admin && connected, |menu| {
                 menu.item(
                     MenuItem::new(
-                        "Server settings",
+                        t("app.serverSettings"),
                         cx.listener(move |this, _, _, cx| {
                             if this.live.is_some() && this.focused_server != index {
                                 this.focus_server(index, cx);
@@ -35,26 +40,36 @@ impl KoreroApp {
             .when_some(auto_connect, |menu, enabled| {
                 menu.item(
                     MenuItem::new(
-                        if enabled { "Disable auto-connect" } else { "Enable auto-connect" },
+                        if enabled { t("app.disableAutoConnect") } else { t("app.enableAutoConnect") },
                         cx.listener(move |this, _, _, cx| this.set_auto_connect(index, !enabled, cx)),
                     )
                     .icon("power"),
                 )
             })
             .when(connected, |menu| {
-                menu.item(MenuItem::new("Disconnect", cx.listener(move |this, _, _, cx| this.disconnect_server(index, cx))).icon("arrow-down-left"))
+                menu.item(MenuItem::new(t("native.rail.disconnect"), cx.listener(move |this, _, _, cx| this.disconnect_server(index, cx))).icon("arrow-down-left"))
+            })
+            .when(live.is_some_and(|live| live.servers.len() > 1), |menu| {
+                let order = self.rail_order();
+                let position = order.iter().position(|&i| i == index);
+                let (first, last) = (position == Some(0), position == Some(order.len() - 1));
+                menu.separator()
+                    .item(MenuItem::new(t("native.rail.moveUp"), cx.listener(move |this, _, _, cx| this.nudge_server(index, false, cx))).icon("arrow-up").disabled(first))
+                    .item(MenuItem::new(t("native.rail.moveDown"), cx.listener(move |this, _, _, cx| this.nudge_server(index, true, cx))).icon("arrow-down").disabled(last))
             })
             .separator()
             .when(live.is_some(), |menu| {
-                menu.item(MenuItem::new("Remove server", cx.listener(move |this, _, _, cx| this.open_modal(Modal::RemoveServer(index), cx))).icon("trash-2").destructive())
+                menu.item(MenuItem::new(t("app.removeServer"), cx.listener(move |this, _, _, cx| this.open_modal(Modal::RemoveServer(index), cx))).icon("trash-2").destructive())
             })
     }
 
     pub fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.server_rows();
-        let servers: Vec<_> = rows
+        let mut rows: Vec<_> = self.server_rows().into_iter().map(Some).collect();
+        let reorderable = self.live.is_some() && rows.len() > 1;
+        let servers: Vec<_> = self
+            .rail_order()
             .into_iter()
-            .enumerate()
+            .filter_map(|index| Some((index, rows.get_mut(index)?.take()?)))
             .map(|(index, server)| {
                 let focused = index == self.focused_server;
                 let body = div()
@@ -95,6 +110,7 @@ impl KoreroApp {
                     .border_1()
                     .bg(field())
                     .child(body);
+                let row = if reorderable { self.server_drag_row(row, index, server.name.clone(), cx) } else { row };
                 if server.connected {
                     // `.active-server`: the server button plus a disconnect button.
                     row.border_color(if focused { foreground() } else { input() }).child(
@@ -132,13 +148,13 @@ impl KoreroApp {
             .child(
                 Button::new("rail-connect")
                     .icon("plus")
-                    .label("Connect to server")
+                    .label(t("rail.connect"))
                     .w_full()
                     .justify_start()
                     .px(space::MD)
                     .on_click(cx.listener(|this, _, _, cx| this.open_connect(None, cx))),
             )
-            .child(div().flex().flex_col().gap(space::XS).mt(space::XXL).child(SectionLabel::new("Servers")).children(servers))
+            .child(div().flex().flex_col().gap(space::XS).mt(space::XXL).child(SectionLabel::new(t("rail.servers"))).children(servers))
             .when(self.live.is_none(), |top| top.child(self.render_contacts(cx)))
             .when(self.live.is_some(), |top| top.child(self.render_live_contacts(cx)));
 
@@ -187,7 +203,7 @@ impl KoreroApp {
                                 .text_size(text_caption())
                                 .text_color(muted_foreground())
                                 .child(StatusDot::new(online))
-                                .child(if online { "Online" } else { "Offline" }),
+                                .child(if online { t("native.rail.online") } else { t("app.status.offline") }),
                         ),
                 )
                 .child(icon("sliders-horizontal", 18., muted_foreground())),
@@ -197,10 +213,10 @@ impl KoreroApp {
     /// `ContactActions`: direct message, close and block.
     pub(super) fn contact_menu(&self, index: usize, blocked: bool, cx: &mut Context<Self>) -> Menu {
         Menu::new()
-            .item(MenuItem::new("Direct message", cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx))).icon("message-circle"))
+            .item(MenuItem::new(t("native.rail.directMessage"), cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx))).icon("message-circle"))
             .item(
                 MenuItem::new(
-                    "Close",
+                    t("native.rail.close"),
                     cx.listener(move |this, _, _, cx| {
                         this.closed_contacts.insert(index);
                         if this.room_view == RoomView::Contact(index) {
@@ -214,7 +230,7 @@ impl KoreroApp {
             .separator()
             .item({
                 let item = MenuItem::new(
-                    if blocked { "Unblock" } else { "Block" },
+                    if blocked { t("native.rail.unblock") } else { t("native.rail.block") },
                     cx.listener(move |this, _, _, cx| {
                         if !this.toggled_blocks.remove(&index) {
                             this.toggled_blocks.insert(index);
@@ -247,7 +263,7 @@ impl KoreroApp {
                 cx.notify();
             }))
             .child(icon("user-round", 16., muted_foreground()))
-            .child(div().flex_1().truncate().child("Contacts"))
+            .child(div().flex_1().truncate().child(t("native.rail.contacts")))
             .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., muted_foreground()))
     }
 
@@ -312,7 +328,7 @@ impl KoreroApp {
                             .cursor_text()
                             .hover(|s| s.bg(control_hover()))
                             .child(icon("search", 14., muted_foreground()))
-                            .child("Search DMs"),
+                            .child(t("native.rail.searchDms")),
                     ),
                 )
                 .child(
@@ -329,11 +345,11 @@ impl KoreroApp {
             let (open, close, block) = (address.clone(), address.clone(), address.clone());
             let current = self.direct_selected(&address);
             let blocked = contact.blocked;
-            let block_item = MenuItem::new(if blocked { "Unblock" } else { "Block" },
+            let block_item = MenuItem::new(if blocked { t("native.rail.unblock") } else { t("native.rail.block") },
                 cx.listener(move |app, _, _, cx| app.block_direct_contact(&block, !blocked, cx))).icon("ban");
             let menu = Menu::new()
-                .item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| app.open_direct_contact(open.clone(), cx))).icon("message-circle"))
-                .item(MenuItem::new("Close", cx.listener(move |app, _, _, cx| app.close_direct_contact(&close, cx))).icon("x"))
+                .item(MenuItem::new(t("native.rail.directMessage"), cx.listener(move |app, _, _, cx| app.open_direct_contact(open.clone(), cx))).icon("message-circle"))
+                .item(MenuItem::new(t("native.rail.close"), cx.listener(move |app, _, _, cx| app.close_direct_contact(&close, cx))).icon("x"))
                 .separator().item(if blocked { block_item } else { block_item.destructive() });
             ContextMenu::new(("live-contact", index)).menu(menu)
                 .flex().items_center().gap(space::SM).min_h(px(36.)).p(space::SM).rounded(radius_sm())
@@ -349,13 +365,13 @@ impl KoreroApp {
             .child(self.contact_summary(cx))
             .when(self.contacts_open, |body| body.child(
                 div().p(space::SM).border_t_1().border_color(border()).flex().flex_col().gap(space::XS)
-                    .child(self.form_input(TextField::DirectSearch, "live-contact-search", "Search DMs", cx)
+                    .child(self.form_input(TextField::DirectSearch, "live-contact-search", t("native.rail.searchDms"), cx)
                         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|app, _, _, cx| {
                             app.direct.search_open = true;
                             cx.notify();
                         })))
                     .when(self.direct.search_open && !self.field_text(TextField::DirectSearch).trim().is_empty(), |body| {
-                        body.when(results.is_empty(), |body| body.child(crate::ui::hint_text("No matching messages.")))
+                        body.when(results.is_empty(), |body| body.child(crate::ui::hint_text(t("native.rail.noMatchingMessages"))))
                             .children(results.into_iter().enumerate().map(|(index, (address, reference, name, text))| {
                                 div().id(("direct-search-result", index)).p(space::XS).rounded(radius_md()).cursor_pointer()
                                     .hover(|row| row.bg(control_hover())).text_size(text_small())
@@ -366,5 +382,45 @@ impl KoreroApp {
                     })
                     .children(rows),
             ))
+    }
+}
+
+/// A server row being dragged to a new place in the rail.
+struct ServerDrag(usize);
+
+impl KoreroApp {
+    /// Lets the rail row be dragged onto another server, landing before or after it by which
+    /// half the pointer is over (`ServerRail.svelte`'s hold and drag).
+    fn server_drag_row(&self, row: ContextMenu, index: usize, name: SharedString, cx: &mut Context<Self>) -> ContextMenu {
+        let area = Rc::new(Cell::new(Bounds::default()));
+        let (measured, hover_area) = (area.clone(), area.clone());
+        let color = primary();
+        let after = |area: &Cell<Bounds<Pixels>>, window: &Window| {
+            let bounds = area.get();
+            window.mouse_position().y - bounds.top() >= bounds.size.height / 2.
+        };
+        row.relative()
+            .cursor(CursorStyle::OpenHand)
+            .on_drag(ServerDrag(index), move |_, _, _, cx: &mut App| cx.new(|_| DragLabel(name.clone())))
+            .child(
+                div()
+                    .id(("rail-drop", index))
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius_md())
+                    .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
+                    .drag_over(move |style, drag: &ServerDrag, window, _| {
+                        if drag.0 == index {
+                            style
+                        } else if after(&hover_area, window) {
+                            style.border_b_2().border_color(color)
+                        } else {
+                            style.border_t_2().border_color(color)
+                        }
+                    })
+                    .on_drop(cx.listener(move |app, drag: &ServerDrag, window, cx| {
+                        app.reorder_server(drag.0, index, after(&area, window), cx);
+                    })),
+            )
     }
 }

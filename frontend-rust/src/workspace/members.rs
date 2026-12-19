@@ -1,5 +1,6 @@
 //! The person menu used by voice rows and chat authors.
 
+use crate::i18n::{t, t_with};
 use std::time::Duration;
 
 use gpui::{div, prelude::*, AnyElement, Context, SharedString, Task};
@@ -155,11 +156,11 @@ impl KoreroApp {
             })).icon(icon).disabled(busy)
         };
 
-        let mut menu = roles_menu(person.roles().iter().map(|id| snapshot.role_name(id).unwrap_or("Unknown role")));
+        let mut menu = roles_menu(person.roles().iter().map(|id| snapshot.role_name(id).unwrap_or(t("native.members.unknownRole"))));
         let origin = &server.saved.origin;
         if !person.own() && snapshot.direct_messages.is_some() {
             let recipient = target.clone();
-            menu = menu.item(MenuItem::new("Direct message", cx.listener(move |app, _, _, cx| {
+            menu = menu.item(MenuItem::new(t("member.directMessage"), cx.listener(move |app, _, _, cx| {
                 app.open_direct_peer(&recipient.origin, &recipient.account, &recipient.name, cx);
             })).icon("message-circle"));
         }
@@ -168,24 +169,24 @@ impl KoreroApp {
                 let wait = self.poke_cooldown(origin);
                 let quick = self.poke_target(origin, account, name);
                 let with_message = quick.clone();
-                menu = menu.item(MenuItem::new(if wait > 0 { format!("Poke (wait {wait}s)") } else { "Poke".into() }, cx.listener(move |app, _, _, cx| {
+                menu = menu.item(MenuItem::new(if wait > 0 { t_with("member.pokeWait", &[("seconds", &wait)]) } else { t("member.poke").into() }, cx.listener(move |app, _, _, cx| {
                     if let Some(target) = quick.clone() {
                         app.quick_poke(target, cx);
                     }
                 })).icon("bell-ring").disabled(wait > 0))
-                    .item(MenuItem::new("Poke with message…", cx.listener(move |app, _, _, cx| {
+                    .item(MenuItem::new(t("member.pokeWithMessage"), cx.listener(move |app, _, _, cx| {
                         if let Some(target) = with_message.clone() {
                             app.show_poke_dialog(target, cx);
                         }
                     })).icon("bell-ring").disabled(wait > 0));
             }
-            PokeAvailability::Offline => menu = menu.item(MenuItem::inert("Poke (offline)").icon("bell-ring")),
+            PokeAvailability::Offline => menu = menu.item(MenuItem::inert(t("member.pokeOffline")).icon("bell-ring")),
             PokeAvailability::Unavailable => {}
         }
         if !person.own() && !server.saved.server_id.is_empty() && snapshot.poke_max_length.unwrap_or_default() > 0 {
             let peer = MutedPoker { server_id: server.saved.server_id.clone(), account_id: account.to_owned(), display_name: name.to_owned() };
             let muted = self.pokes_muted(&peer.server_id, account);
-            menu = menu.item(MenuItem::new(if muted { "Unmute pokes" } else { "Mute pokes" }, cx.listener(move |app, _, _, cx| {
+            menu = menu.item(MenuItem::new(if muted { t("member.unmutePokes") } else { t("member.mutePokes") }, cx.listener(move |app, _, _, cx| {
                 if muted {
                     app.unmute_pokes(&peer.server_id, &peer.account_id, cx);
                 } else {
@@ -194,20 +195,20 @@ impl KoreroApp {
             })).icon("bell-off"));
         }
         if person.own() {
-            menu = menu.item(dialog_item("Change display name", "pencil", DialogKind::Name));
+            menu = menu.item(dialog_item(t("member.nameTitle"), "pencil", DialogKind::Name));
         } else if crate::state::voice::AVAILABLE {
             let target = target.clone();
-            menu = menu.item(MenuItem::new("Volume", cx.listener(move |app, _, _, cx| {
+            menu = menu.item(MenuItem::new(t("member.volume"), cx.listener(move |app, _, _, cx| {
                 if app.member_target(&target).is_some() {
                     app.open_member_volume(target.account.clone(), target.name.clone(), cx);
                 }
             })).icon("volume-2"));
         }
         if person.voice.is_some() {
-            menu = menu.item(dialog_item("Connection info", "info", DialogKind::Info));
+            menu = menu.item(dialog_item(t("member.connectionInfo"), "info", DialogKind::Info));
         }
         if person.can_badge() {
-            let label = if person.badge().is_some() { "Edit badge" } else { "Set badge" };
+            let label = if person.badge().is_some() { t("native.members.editBadge") } else { t("native.members.setBadge") };
             menu = menu.separator().item(dialog_item(label, "pencil", DialogKind::Badge));
         }
         if person.outranked() && !person.roles().is_empty() && !snapshot.assignable_roles.is_empty() {
@@ -215,52 +216,52 @@ impl KoreroApp {
             for role in &snapshot.assignable_roles {
                 let held = person.roles().contains(role);
                 roles = roles.item(request_item(
-                    snapshot.role_name(role).unwrap_or("Unknown role").to_owned(),
+                    snapshot.role_name(role).unwrap_or(t("native.members.unknownRole")).to_owned(),
                     "shield-check",
                     if held { "role.remove" } else { "role.add" },
                     json!({ "accountId": account, "role": role }),
                 ).checked(held).keep_open());
             }
-            menu = menu.separator().submenu("Manage roles", roles);
+            menu = menu.separator().submenu(t("native.members.manageRoles"), roles);
         }
         let mut moderation = Menu::new();
         if let Some((channel, member)) = person.voice.filter(|_| person.outranked()) {
             let connection = &member.connection_id;
             if channel.can_mute == Some(true) {
                 moderation = moderation.item(request_item(
-                    if member.admin_muted { "Server unmute" } else { "Server mute" }.into(), "mic-off", "moderation.mute",
+                    if member.admin_muted { t("member.serverUnmute") } else { t("member.serverMute") }.into(), "mic-off", "moderation.mute",
                     json!({ "connectionId": connection, "muted": !member.admin_muted }),
                 )).item(request_item(
-                    if member.admin_deafened { "Server undeafen" } else { "Server deafen" }.into(), "headphone-off", "moderation.deafen",
+                    if member.admin_deafened { t("member.serverUndeafen") } else { t("member.serverDeafen") }.into(), "headphone-off", "moderation.deafen",
                     json!({ "connectionId": connection, "deafened": !member.admin_deafened }),
                 ));
                 if !member.afk {
-                    moderation = moderation.item(request_item("Mark AFK".into(), "clock", "moderation.afk", json!({ "connectionId": connection })));
+                    moderation = moderation.item(request_item(t("native.members.markAfk").into(), "clock", "moderation.afk", json!({ "connectionId": connection })));
                 }
             }
             if channel.can_grant_talk == Some(true) {
                 if member.talk_granted.is_some() {
-                    moderation = moderation.item(request_item("Revoke talk power".into(), "megaphone", "talk.revoke", json!({ "connectionId": connection })));
+                    moderation = moderation.item(request_item(t("member.revokeTalk").into(), "megaphone", "talk.revoke", json!({ "connectionId": connection })));
                 } else if member.can_talk == Some(false) {
                     let mut durations = Menu::new();
-                    for (label, seconds) in [("Until they leave", None), ("5 minutes", Some(300)), ("15 minutes", Some(900)), ("1 hour", Some(3600))] {
+                    for (label, seconds) in [(t("member.grantTalkUntilLeave"), None), (t("native.members.n5Minutes"), Some(300)), (t("native.members.n15Minutes"), Some(900)), (t("native.members.n1Hour"), Some(3600))] {
                         durations = durations.item(request_item(label.into(), "megaphone", "talk.grant",
                             json!({ "connectionId": connection, "expiresInSeconds": seconds })));
                     }
-                    moderation = moderation.submenu("Grant talk power", durations);
+                    moderation = moderation.submenu(t("member.grantTalk"), durations);
                 }
                 if member.talk_request.is_some() {
-                    moderation = moderation.item(request_item("Dismiss talk request".into(), "hand", "talk.dismissRequest", json!({ "connectionId": connection })));
+                    moderation = moderation.item(request_item(t("native.members.dismissTalkRequest").into(), "hand", "talk.dismissRequest", json!({ "connectionId": connection })));
                 }
             }
         }
         if person.can_kick() {
-            moderation = moderation.item(dialog_item("Kick from server", "log-out", DialogKind::Kick));
+            moderation = moderation.item(dialog_item(t("native.members.kickFromServer"), "log-out", DialogKind::Kick));
         }
         if person.can_ban() {
-            moderation = moderation.item(dialog_item("Ban from server", "ban", DialogKind::Ban).destructive());
+            moderation = moderation.item(dialog_item(t("native.members.banFromServer"), "ban", DialogKind::Ban).destructive());
         }
-        menu.group("Moderation", moderation)
+        menu.group(t("member.moderation"), moderation)
     }
 
     fn member_target<'a>(&'a self, target: &'a Target) -> Option<Person<'a>> {
@@ -311,7 +312,7 @@ impl KoreroApp {
     fn refresh_member_connection(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.members.dialog.as_ref().filter(|dialog| dialog.kind == DialogKind::Info) else { return };
         if self.member_target(&dialog.target).is_none() {
-            self.settings_error(SettingsScope::Member, "This connection is no longer available.", cx);
+            self.settings_error(SettingsScope::Member, t("native.members.thisConnectionIsNoLonger"), cx);
             return;
         }
         let Some(connection) = &dialog.target.connection else { return };
@@ -331,7 +332,7 @@ impl KoreroApp {
         }
         let target = dialog.target.clone();
         if self.member_target(&target).is_none_or(|person| !dialog.kind.allowed(&person)) {
-            self.settings_error(SettingsScope::Member, "This action is no longer available.", cx);
+            self.settings_error(SettingsScope::Member, t("native.members.thisActionIsNoLonger"), cx);
             return;
         }
         let Some(dialog) = &self.members.dialog else { return };
@@ -339,7 +340,7 @@ impl KoreroApp {
             DialogKind::Name => {
                 let name = self.field_text(TextField::MemberName).trim().to_owned();
                 if name.is_empty() {
-                    self.settings_error(SettingsScope::Member, "Enter a display name.", cx);
+                    self.settings_error(SettingsScope::Member, t("native.members.enterDisplayName"), cx);
                     return;
                 }
                 self.run_settings(SettingsScope::Member, move |session, _| async move {
@@ -382,26 +383,26 @@ impl KoreroApp {
     }
 
     pub(crate) fn member_action_dialog(&self, cx: &mut Context<Self>) -> (Option<&'static str>, String, Option<String>, AnyElement) {
-        let Some(dialog) = &self.members.dialog else { return (None, "Member actions".into(), None, div().into_any_element()) };
+        let Some(dialog) = &self.members.dialog else { return (None, t("native.members.memberActions").into(), None, div().into_any_element()) };
         let name = &dialog.target.name;
         let (title, description, submit) = match dialog.kind {
-            DialogKind::Name => ("Change display name".into(), "Use a different name on this server.", "Save name"),
-            DialogKind::Badge => (format!("Badge for {name}"), "Leave the badge empty to remove it.", "Save badge"),
-            DialogKind::Kick => (format!("Kick {name}?"), "This disconnects them from the server.", "Kick"),
-            DialogKind::Ban => (format!("Ban {name}?"), "This disconnects them and prevents them from rejoining until the ban expires.", "Ban"),
-            DialogKind::Info => ("Connection info".into(), "", ""),
+            DialogKind::Name => (t("member.nameTitle").into(), t("native.members.useDifferentNameOnThis"), t("member.saveName")),
+            DialogKind::Badge => (t_with("member.badgeTitle", &[("name", &name)]), t("native.members.leaveBadgeEmptyToRemove"), t("member.saveBadge")),
+            DialogKind::Kick => (t_with("member.kickTitle", &[("name", &name)]), t("native.members.thisDisconnectsThemFromServer"), t("member.kick")),
+            DialogKind::Ban => (t_with("member.banTitle", &[("name", &name)]), t("native.members.thisDisconnectsThemAndPrevents"), t("member.ban")),
+            DialogKind::Info => (t("member.connectionInfo").into(), "", ""),
         };
         let busy = self.members.action.busy();
         let mut body = div().flex().flex_col().gap(space::LG);
         if let Some(field) = dialog.kind.field() {
             let label = match dialog.kind {
-                DialogKind::Name => "Display name",
-                _ => "Badge",
+                DialogKind::Name => t("member.displayName"),
+                _ => t("member.badge"),
             };
             body = body.child(Field::new(label, self.settings_input(field, "", busy, cx)));
         }
         if dialog.kind == DialogKind::Ban {
-            body = body.child(Field::new("Expires after", Select::new("member-ban-length", BAN_LENGTHS.iter().map(|(label, _)| *label))
+            body = body.child(Field::new(t("member.expiresAfter"), Select::new("member-ban-length", BAN_LENGTHS.iter().map(|(label, _)| t(label)))
                 .selected(Some(dialog.ban_length)).disabled(busy).on_select(cx.listener(|app, index: &usize, _, cx| {
                     if let Some(dialog) = &mut app.members.dialog {
                         dialog.ban_length = *index;
@@ -412,23 +413,23 @@ impl KoreroApp {
         if dialog.kind == DialogKind::Info {
             if let Some(details) = &dialog.connection {
                 let seconds = details.connected_seconds;
-                let elapsed = if seconds >= 3600 { format!("{} h {} min {} s", seconds / 3600, seconds / 60 % 60, seconds % 60) }
-                    else { format!("{} min {} s", seconds / 60, seconds % 60) };
+                let elapsed = if seconds >= 3600 { t_with("native.members.hMinS", &[("hours", &(seconds / 3600)), ("minutes", &(seconds / 60 % 60)), ("seconds", &(seconds % 60))]) }
+                    else { t_with("native.members.minS", &[("minutes", &(seconds / 60)), ("seconds", &(seconds % 60))]) };
                 body = body.children([
-                    ("Server address", dialog.target.origin.to_string()),
-                    ("Member", details.display_name.clone()),
-                    ("Channel", details.channel_name.clone().unwrap_or_else(|| "No voice channel".into())),
-                    ("Connected for", elapsed),
-                    ("Latency", details.latency_ms.map_or_else(|| "Unavailable".into(), |ms| format!("{ms:.0} ms"))),
+                    (t("native.members.serverAddress"), dialog.target.origin.to_string()),
+                    (t("native.members.member"), details.display_name.clone()),
+                    (t("native.members.channel"), details.channel_name.clone().unwrap_or_else(|| t("native.members.noVoiceChannel").into())),
+                    (t("native.members.connectedFor"), elapsed),
+                    (t("native.members.latency"), details.latency_ms.map_or_else(|| t("native.members.unavailable").into(), |ms| format!("{ms:.0} ms"))),
                 ].map(|(label, value)| div().flex().flex_col().gap(space::XS).text_size(text_small()).child(Hint::new(label)).child(value)));
             } else if self.members.action.error.is_none() {
-                body = body.child(Hint::new("Loading connection info…"));
+                body = body.child(Hint::new(t("native.members.loadingConnectionInfo")));
             }
         }
         let info = dialog.kind == DialogKind::Info;
         let destructive = matches!(dialog.kind, DialogKind::Ban | DialogKind::Kick);
         let body = body.children(self.members.action.feedback()).child(DialogActions::new()
-            .child(Button::new("member-cancel").label(if info { "Done" } else { "Cancel" }).disabled(busy && !info)
+            .child(Button::new("member-cancel").label(if info { t("common.done") } else { t("common.cancel") }).disabled(busy && !info)
                 .on_click(cx.listener(|app, _, _, cx| app.close_modal(cx))))
             .when(!info, |row| row.child(Button::new("member-submit").primary().label(submit).disabled(busy)
                 .when(destructive, Button::destructive).on_click(cx.listener(|app, _, _, cx| app.submit_member_dialog(cx))))));
@@ -438,7 +439,7 @@ impl KoreroApp {
 
 pub(super) fn roles_menu<'a>(roles: impl IntoIterator<Item = &'a str>) -> Menu {
     let badges = roles.into_iter().map(|role| ui::badge(SharedString::from(role.to_owned()), true)).collect::<Vec<_>>();
-    Menu::new().when(!badges.is_empty(), |menu| menu.heading("Roles")
+    Menu::new().when(!badges.is_empty(), |menu| menu.heading(t("member.roles"))
         .custom(div().flex().flex_wrap().gap(space::XS).children(badges)).separator())
 }
 

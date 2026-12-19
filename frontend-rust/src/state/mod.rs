@@ -12,23 +12,28 @@ pub mod chat;
 pub mod direct;
 pub mod custom_emoji;
 pub mod keys;
+pub mod hosted;
 pub mod identity;
 pub mod live;
 pub mod notifications;
 pub mod picture;
 pub mod prefs;
 pub mod runtime;
+pub mod server_order;
 pub mod shortcuts;
 pub mod store;
 pub mod voice;
 
-use std::collections::HashMap;
+use crate::i18n::t;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{SharedString, Task};
-use korero_client::{CertificateContact, Fingerprint, Identity, Phase, ServerHttp, ServerInfo, SessionHandle, SessionView, Snapshot};
+use korero_client::hosted::{AccountPreferences, Bookmark, BookmarkPassword, HostedSession};
+use korero_client::{CertificateContact, Fingerprint, Identity, Origin, Phase, ServerHttp, ServerInfo, SessionHandle, SessionView, Snapshot, Trust};
+use uuid::Uuid;
 
 use crate::data::{Channel, Member};
-use store::{Profile, SavedServer, Store};
+use store::{IdentityMode, Profile, SavedServer, Store, StoredSession};
 
 /// The device name sent with sign-ins, shown in each server's session list.
 pub const DEVICE_NAME: &str = "Korero.chat Native";
@@ -40,6 +45,8 @@ pub struct LiveServer {
     /// only for this run.
     pub remembered: bool,
     pub session: Option<SessionHandle>,
+    /// Signing in to a saved server from an identity, before a session exists.
+    pub connecting: Option<Task<()>>,
     pub view: Option<SessionView>,
     pub info: Option<ServerInfo>,
     /// Why the last attempt to start a session failed, before a session existed.
@@ -54,7 +61,7 @@ pub struct LiveServer {
 
 impl LiveServer {
     pub fn new(saved: SavedServer, remembered: bool) -> Self {
-        LiveServer { saved, remembered, session: None, view: None, info: None, error: None, events: None, voice: None, voice_status: None, emojis: Default::default() }
+        LiveServer { saved, remembered, session: None, connecting: None, view: None, info: None, error: None, events: None, voice: None, voice_status: None, emojis: Default::default() }
     }
 
     pub fn snapshot(&self) -> Option<&Snapshot> {
@@ -63,28 +70,31 @@ impl LiveServer {
 
     /// True while a session exists and hasn't given up.
     pub fn active(&self) -> bool {
-        self.session.is_some() && !matches!(self.view.as_ref().map(|v| v.phase), Some(Phase::Failed | Phase::Closed))
+        self.connecting.is_some() || (self.session.is_some() && !matches!(self.view.as_ref().map(|v| v.phase), Some(Phase::Failed | Phase::Closed)))
     }
 
     /// True when the server has never connected this run, or was disconnected without an
     /// error: nothing worth showing under its name.
     pub fn idle(&self) -> bool {
-        self.error.is_none() && (self.session.is_none() || self.view.as_ref().is_some_and(|v| v.phase == Phase::Closed))
+        self.connecting.is_none() && self.error.is_none() && (self.session.is_none() || self.view.as_ref().is_some_and(|v| v.phase == Phase::Closed))
     }
 
     pub fn status(&self) -> Option<SharedString> {
+        if self.connecting.is_some() {
+            return Some(t("native.state.connecting").into());
+        }
         if let Some(error) = &self.error {
             return Some(error.clone().into());
         }
         match &self.view {
-            _ if self.session.is_none() => Some("Select to connect".into()),
-            None => Some("Connecting…".into()),
+            _ if self.session.is_none() => Some(t("native.state.selectToConnect").into()),
+            None => Some(t("native.state.connecting").into()),
             Some(view) => match view.phase {
                 Phase::Online => view.error.clone().map(Into::into),
-                Phase::Connecting => Some("Connecting…".into()),
-                Phase::Reconnecting => Some("Reconnecting…".into()),
-                Phase::Failed => Some(view.error.clone().unwrap_or_else(|| "Disconnected".into()).into()),
-                Phase::Closed => Some("Select to connect".into()),
+                Phase::Connecting => Some(t("native.state.connecting").into()),
+                Phase::Reconnecting => Some(t("native.state.reconnecting").into()),
+                Phase::Failed => Some(view.error.clone().unwrap_or_else(|| t("native.state.disconnected").into()).into()),
+                Phase::Closed => Some(t("native.state.selectToConnect").into()),
             },
         }
     }
@@ -121,7 +131,7 @@ impl ConnectFlow {
     /// The submit button's label while busy, as the web client's `connect.connecting` /
     /// `connect.verifying`.
     pub fn busy_label(&self) -> &'static str {
-        if self.verifying { "Running security check…" } else { "Connecting…" }
+        if self.verifying { t("native.state.runningSecurityCheck") } else { t("native.state.connecting") }
     }
 }
 
@@ -135,6 +145,7 @@ pub struct Live {
     pub store: Store,
     pub profile: Profile,
     pub identity: Option<Identity>,
+    pub hosted: Option<hosted::HostedProfile>,
     pub servers: Vec<LiveServer>,
     pub connect: ConnectFlow,
     /// The last error from an action like joining a channel, shown until the next action.
@@ -151,18 +162,46 @@ impl Live {
     pub fn load() -> Live {
         let store = Store::open();
         let profile = store.load_profile();
-        let (identity, identity_error) = match store.identity() {
-            Ok(identity) => (identity, None),
-            Err(error) => (None, Some(error)),
+        let mut live = Live {
+            store, profile, identity: None, hosted: None, servers: Vec::new(), connect: Default::default(),
+            notice: None, identity_busy: false, identity_error: None, backup_name: None, account: Default::default(),
         };
-        let servers = profile.servers.iter().cloned().map(|saved| LiveServer::new(saved, true)).collect();
-        Live { store, profile, identity, servers, connect: ConnectFlow::default(), notice: None, identity_busy: false, identity_error, backup_name: None, account: Default::default() }
+        match live.store.identity_mode() {
+            Ok(IdentityMode::Hosted { cache, account }) => match live.store.restore_hosted(cache, account) {
+                Ok(session) => live.use_hosted(cache, session),
+                Err(error) => live.identity_error = Some(error),
+            },
+            Ok(IdentityMode::Local) => match live.store.identity() {
+                Ok(Some(identity)) => live.use_local(identity),
+                Ok(None) => {}
+                Err(error) => live.identity_error = Some(error),
+            },
+            Ok(IdentityMode::SignedOut) => {}
+            Err(error) => live.identity_error = Some(error),
+        }
+        live
+    }
+
+    pub fn use_local(&mut self, identity: Identity) {
+        self.identity = Some(identity);
+        self.hosted = None;
+        self.servers = self.profile.servers.iter().cloned().map(|saved| LiveServer::new(saved, true)).collect();
+    }
+
+    pub fn use_hosted(&mut self, cache: Uuid, session: HostedSession) {
+        self.identity = Some(session.identity);
+        self.apply_bookmarks(&session.preferences.servers);
+        self.hosted = Some(hosted::HostedProfile::new(cache, session.account, session.preferences));
+    }
+
+    pub fn username(&self) -> &str {
+        if let Some(hosted) = &self.hosted { hosted.account.username() } else { &self.profile.username }
     }
 
     /// Whether the stored identity has the username a new server account starts with. A profile
     /// can lose it while the key stays in the credential store, and servers reject an empty name.
     pub fn identity_ready(&self) -> bool {
-        self.identity.is_some() && valid_username(&self.profile.username)
+        self.identity.is_some() && valid_username(self.username())
     }
 
     pub fn index_of(&self, origin: &korero_client::Origin) -> Option<usize> {
@@ -171,14 +210,93 @@ impl Live {
 
     /// Writes the remembered servers to the profile.
     pub fn save_profile(&mut self) -> Result<(), String> {
-        self.profile.servers = self.servers.iter().filter(|s| s.remembered).map(|s| s.saved.clone()).collect();
+        if self.hosted.is_none() && self.identity.is_some() {
+            self.profile.servers = self.servers.iter().filter(|s| s.remembered).map(|s| s.saved.clone()).collect();
+        }
         self.store.save_profile(&self.profile)
+    }
+
+    pub fn local_preferences(&self) -> AccountPreferences {
+        AccountPreferences {
+            servers: self.profile.servers.iter().map(SavedServer::bookmark).collect(),
+            server_passwords: Some(self.profile.servers.iter()
+                .filter_map(|server| self.store.bookmark_password(&server.origin))
+                .filter(BookmarkPassword::is_valid)
+                .collect()),
+            appearance: None,
+        }
+    }
+
+    pub fn saved_server(&self, bookmark: Bookmark) -> SavedServer {
+        let known = self.profile.known_servers.get(&bookmark.origin);
+        let local = self.profile.servers.iter().find(|server| server.origin == bookmark.origin);
+        SavedServer {
+            origin: bookmark.origin, name: bookmark.name, password_required: bookmark.password_required,
+            auto_connect: bookmark.auto_connect,
+            server_id: known.map(|server| server.server_id.clone()).or_else(|| local.map(|s| s.server_id.clone())).unwrap_or_default(),
+            trust: known.map(|server| server.trust).or_else(|| local.map(|s| s.trust)).unwrap_or(Trust::Public),
+        }
+    }
+
+    pub fn bookmark_password(&self, origin: &Origin, server_id: &str) -> Option<String> {
+        self.bookmark_passwords(origin).into_iter().find(|entry| entry.server_id == server_id).map(|entry| entry.password)
+    }
+
+    pub fn bookmark_passwords(&self, origin: &Origin) -> Vec<BookmarkPassword> {
+        if let Some(hosted) = &self.hosted {
+            return hosted.passwords(origin);
+        }
+        self.store.bookmark_password(origin).into_iter().collect()
+    }
+
+    pub fn stored_session(&self, server: &SavedServer) -> Option<StoredSession> {
+        let key = self.identity.as_ref()?.public_key();
+        self.store.session(&server.origin, &key).filter(|session| session.server_id == server.server_id)
+    }
+
+    pub fn save_server_session(&self, origin: &Origin, session: &StoredSession) -> Result<(), String> {
+        if let Some(identity) = &self.identity {
+            self.store.save_session(origin, &identity.public_key(), session)?;
+        }
+        Ok(())
+    }
+
+    pub fn forget_server_session(&self, origin: &Origin) {
+        if let Some(identity) = &self.identity {
+            self.store.forget_session(origin, &identity.public_key());
+        }
+    }
+
+    pub fn apply_bookmarks(&mut self, bookmarks: &[Bookmark]) {
+        let by_origin: HashMap<_, _> = bookmarks.iter().map(|bookmark| (&bookmark.origin, bookmark)).collect();
+        self.servers.retain_mut(|server| {
+            if let Some(bookmark) = by_origin.get(&server.saved.origin) {
+                server.saved.name = bookmark.name.clone();
+                server.saved.password_required = bookmark.password_required;
+                server.saved.auto_connect = bookmark.auto_connect;
+                server.remembered = true;
+            } else if server.remembered {
+                server.remembered = false;
+                return server.active();
+            }
+            true
+        });
+        let existing: HashSet<_> = self.servers.iter().map(|server| &server.saved.origin).collect();
+        let missing: Vec<_> = bookmarks.iter().filter(|bookmark| !existing.contains(&bookmark.origin))
+            .map(|bookmark| LiveServer::new(self.saved_server(bookmark.clone()), true)).collect();
+        self.servers.extend(missing);
     }
 }
 
 /// The server's display name rule for new accounts: 4 to 32 characters.
 pub fn valid_username(name: &str) -> bool {
     (4..=32).contains(&name.chars().count())
+        && !name.trim().is_empty()
+        && !name.chars().any(|ch| matches!(ch,
+            '\u{0000}'..='\u{001f}' | '\u{007f}' | '\u{00ad}' | '\u{061c}' | '\u{180e}'
+            | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        ))
 }
 
 /// Built-in role IDs, fixed across servers (`frontend/src/lib/roles.ts`).
@@ -191,7 +309,7 @@ fn displayed_role(snapshot: &Snapshot, member: &korero_client::Member) -> Option
     member.held_roles().iter()
         .filter(|id| id.as_str() != GUEST_ROLE && id.as_str() != MEMBER_ROLE)
         .find(|id| !snapshot.roles.iter().any(|role| &role.id == *id && role.badge_hidden))
-        .map(|id| snapshot.role_name(id).unwrap_or("Unknown role").to_owned().into())
+        .map(|id| snapshot.role_name(id).unwrap_or(t("native.state.unknownRole")).to_owned().into())
 }
 
 fn member_view(snapshot: &Snapshot, member: &korero_client::Member) -> Member {

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use gpui::{prelude::FluentBuilder, ClipboardItem, Context, Window};
 use korero_client::chat::Message;
 use serde_json::json;
@@ -20,12 +21,12 @@ pub(super) enum MessageAction {
 impl MessageAction {
     pub(super) fn label(self, message: &Message) -> &'static str {
         match self {
-            Self::Reply => "Reply",
-            Self::React => "Add reaction",
-            Self::Edit => "Edit message",
-            Self::Pin if message.pinned_at.is_some() => "Unpin message",
-            Self::Pin => "Pin message",
-            Self::Delete => "Delete message",
+            Self::Reply => t("chat.message.reply"),
+            Self::React => t("chat.message.addReaction"),
+            Self::Edit => t("chat.message.edit"),
+            Self::Pin if message.pinned_at.is_some() => t("chat.message.unpin"),
+            Self::Pin => t("chat.message.pin"),
+            Self::Delete => t("chat.message.delete"),
         }
     }
 
@@ -65,8 +66,8 @@ impl KoreroApp {
 
     pub(super) fn chat_message_menu(&self, serial: u64, message: &Message, selected: Option<String>, name: &str, cx: &mut Context<Self>) -> Menu {
         let mut menu = Menu::new()
-            .when_some(selected, |menu, text| menu.item(copy_text("Copy selection", text)))
-            .when(!message.text.trim().is_empty(), |menu| menu.item(copy_text("Copy text", message.text.clone())))
+            .when_some(selected, |menu, text| menu.item(copy_text(t("native.chat.messageMenu.copySelection"), text)))
+            .when(!message.text.trim().is_empty(), |menu| menu.item(copy_text(t("chat.message.copyText"), message.text.clone())))
             .separator();
         let acting = self.chat.room.as_ref().is_some_and(|room| room.acting);
         for action in self.message_actions(message) {
@@ -78,10 +79,10 @@ impl KoreroApp {
         }
         if self.can_read_messages_aloud() && !message.text.trim().is_empty() {
             let (name, text) = (name.to_owned(), message.text.clone());
-            menu = menu.separator().item(MenuItem::new("Read aloud", cx.listener(move |app, _, _, cx| {
+            menu = menu.separator().item(MenuItem::new(t("chat.message.readAloud"), cx.listener(move |app, _, _, cx| {
                 app.read_message_aloud(&name, &text, cx);
             })).icon("volume-2"))
-                .item(MenuItem::new("Stop reading", cx.listener(|app, _, _, _| app.stop_speech())).icon("square"));
+                .item(MenuItem::new(t("chat.message.stopReading"), cx.listener(|app, _, _, _| app.stop_speech())).icon("square"));
         }
         menu
     }

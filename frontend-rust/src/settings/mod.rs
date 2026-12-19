@@ -9,6 +9,7 @@ mod notifications;
 mod screen_sharing;
 mod shortcuts;
 
+use crate::i18n::{t, t_with};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString, Stateful};
 
 use crate::app::{KoreroApp, Route, SettingsPage};
@@ -16,17 +17,18 @@ use crate::components::{icon, Field, Select};
 use crate::state::prefs::{Choice, Preferences};
 use crate::theme::*;
 
+/// Each page, its label's translation key and its icon.
 const NAV: &[(SettingsPage, &str, &str)] = &[
-    (SettingsPage::General, "General", "settings"),
-    (SettingsPage::Appearance, "Appearance", "palette"),
-    (SettingsPage::Chat, "Chat", "message-circle"),
-    (SettingsPage::Audio, "Audio", "headphones"),
-    (SettingsPage::ScreenSharing, "Screen sharing", "monitor-up"),
-    (SettingsPage::Shortcuts, "Shortcuts", "keyboard"),
-    (SettingsPage::Account, "Account", "user-round"),
-    (SettingsPage::Notifications, "Notifications", "bell"),
-    (SettingsPage::Speech, "Speech", "audio-lines"),
-    (SettingsPage::Update, "Update", "arrow-down-to-line"),
+    (SettingsPage::General, "settings.nav.general", "settings"),
+    (SettingsPage::Appearance, "settings.nav.appearance", "palette"),
+    (SettingsPage::Chat, "settings.nav.chat", "message-circle"),
+    (SettingsPage::Audio, "settings.nav.audio", "headphones"),
+    (SettingsPage::ScreenSharing, "settings.nav.screenSharing", "monitor-up"),
+    (SettingsPage::Shortcuts, "settings.nav.shortcuts", "keyboard"),
+    (SettingsPage::Account, "settings.nav.account", "user-round"),
+    (SettingsPage::Notifications, "settings.nav.notifications", "bell"),
+    (SettingsPage::Speech, "settings.nav.speech", "audio-lines"),
+    (SettingsPage::Update, "settings.nav.update", "arrow-down-to-line"),
 ];
 
 const GITHUB_URL: &str = "https://github.com/WardPearce/korero";
@@ -70,12 +72,12 @@ impl KoreroApp {
             .bg(muted())
             .border_r_1()
             .border_color(border())
-            .child(nav_link("settings-back", "arrow-left", "Back", false, true).on_click(cx.listener(|this, _, _, cx| this.go(Route::Workspace, cx))))
-            .children(NAV.iter().map(|&(target, label, icon)| {
-                nav_link(SharedString::from(format!("nav-{label}")), icon, label, target == page, false)
+            .child(nav_link("settings-back", "arrow-left", t("settings.nav.back"), false, true).on_click(cx.listener(|this, _, _, cx| this.go(Route::Workspace, cx))))
+            .children(NAV.iter().map(|&(target, key, icon)| {
+                nav_link(SharedString::from(format!("nav-{key}")), icon, t(key), target == page, false)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Route::Settings(target), cx)))
             }))
-            .child(nav_link("nav-github", "github", "GitHub", false, false).on_click(|_, _, cx| cx.open_url(GITHUB_URL)));
+            .child(nav_link("nav-github", "github", t("settings.nav.github"), false, false).on_click(|_, _, cx| cx.open_url(GITHUB_URL)));
 
         let pane: AnyElement = match page {
             SettingsPage::General => self.general_page(cx).into_any_element(),
@@ -104,10 +106,11 @@ impl KoreroApp {
     /// Changes the device preferences and saves them.
     pub fn update_prefs(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
         edit(&mut self.prefs);
+        crate::i18n::set_language(self.prefs.language);
         if let Some(live) = self.live.as_mut() {
             live.profile.preferences = self.prefs.clone();
             if let Err(error) = live.save_profile() {
-                live.notice = Some(format!("Couldn’t save your settings: {error}"));
+                live.notice = Some(t_with("native.settings.couldntSaveYourSettings", &[("error", &error)]));
             }
         }
         cx.notify();

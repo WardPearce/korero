@@ -1,3 +1,4 @@
+use crate::i18n::{t, t_with};
 use chrono::{DateTime, Local, Utc};
 use gpui::{div, prelude::*, px, Context, Div, FontWeight};
 use korero_client::administration::{query_path, AuditPage, ServerMetrics, StorageBudget};
@@ -12,11 +13,12 @@ use super::super::admin::panel;
 use super::super::settings_support::{actions, SettingsScope};
 use super::{ServerEditor, ServerField};
 
+/// Translation keys for the category filter, with the prefix sent for each.
 const AUDIT_CATEGORIES: &[(&str, Option<&str>)] = &[
-    ("All categories", None), ("Accounts", Some("account")), ("Connections", Some("connection")),
-    ("Voice", Some("voice")), ("Channels", Some("channel")), ("Roles", Some("role")),
-    ("Moderation", Some("moderation")), ("Invitations", Some("invitation")), ("Server", Some("server")),
-    ("Messages", Some("message")),
+    ("audit.categories.all", None), ("audit.categories.account", Some("account")), ("audit.categories.connection", Some("connection")),
+    ("audit.categories.voice", Some("voice")), ("audit.categories.channel", Some("channel")), ("audit.categories.role", Some("role")),
+    ("audit.categories.moderation", Some("moderation")), ("audit.categories.invitation", Some("invitation")), ("audit.categories.server", Some("server")),
+    ("audit.categories.message", Some("message")),
 ];
 
 #[derive(Clone, Default)]
@@ -45,8 +47,8 @@ impl KoreroApp {
         let action = &editor.metrics_action;
         let metrics = editor.monitoring.metrics.as_ref();
         let header = div().flex().flex_wrap().justify_between().items_center().gap(px(8.))
-            .child(ui::hint_text(metrics.map_or_else(|| "Server metrics".into(), |metrics| format!("Updated {} · refreshes every 5 seconds", local_date(metrics.sampled_at)))))
-            .child(Button::new("refresh-metrics").small().label(if action.busy() { "Refreshing…" } else { "Refresh" })
+            .child(ui::hint_text(metrics.map_or_else(|| t("metrics.label").into(), |metrics| t_with("native.serverSettings.monitoring.updatedRefreshesEvery5Seconds", &[("localDate", &local_date(metrics.sampled_at))]))))
+            .child(Button::new("refresh-metrics").small().label(if action.busy() { t("native.serverSettings.monitoring.refreshing") } else { t("common.refresh") })
                 .disabled(action.busy()).on_click(cx.listener(|this, _, _, cx| this.refresh_metrics(cx))));
         let content = div().flex().flex_col().gap(ui_gap()).child(header).children(action.feedback());
         let Some(metrics) = metrics else { return content };
@@ -54,20 +56,20 @@ impl KoreroApp {
         let bandwidth = &metrics.bandwidth;
         let storage = &metrics.storage;
         content
-            .child(panel("Connected users", "One account can be connected from several devices.")
-                .child(stats([("Users online", connections.users.to_string()), ("Connections", connections.connections.to_string()), ("Voice channels", connections.voice_channels.to_string())]))
-                .child(meter("Capacity", connections.connections.to_string(), connections.max_users.to_string(), ratio(connections.connections as f64, connections.max_users as f64))))
-            .child(panel("Bandwidth", "Live voice, camera and screen share traffic.")
-                .child(stats([("Inbound", bitrate(bandwidth.inbound_bitrate)), ("Outbound", bitrate(bandwidth.outbound_bitrate)), ("Media transports", bandwidth.transports.to_string())]))
-                .child(meter("Outbound capacity", bitrate(bandwidth.outbound_bitrate), bitrate(bandwidth.egress_limit), ratio(bandwidth.outbound_bitrate, bandwidth.egress_limit))))
-            .child(panel("Storage", &format!("Server database {}", bytes(storage.database.bytes)))
-                .child(storage_meter("Messages", &storage.messages))
-                .when(storage.attachments.enabled, |body| body.child(storage_meter("Attachments", &storage.attachments.budget)))
-                .child(storage_meter("Hosted accounts", &storage.hosted_accounts.budget))
-                .child(ui::hint_text(format!("{} of {} accounts · registration {}", storage.hosted_accounts.accounts, storage.hosted_accounts.account_limit, storage.hosted_accounts.registration)))
+            .child(panel(t("metrics.connectedUsers"), t("metrics.connectedUsersHint"))
+                .child(stats([(t("metrics.usersOnline"), connections.users.to_string()), (t("audit.categories.connection"), connections.connections.to_string()), (t("settings.notifications.appSounds.voice"), connections.voice_channels.to_string())]))
+                .child(meter(t("metrics.capacity"), connections.connections.to_string(), connections.max_users.to_string(), ratio(connections.connections as f64, connections.max_users as f64))))
+            .child(panel(t("metrics.bandwidth"), t("metrics.bandwidthHint"))
+                .child(stats([(t("metrics.inbound"), bitrate(bandwidth.inbound_bitrate)), (t("metrics.outbound"), bitrate(bandwidth.outbound_bitrate)), (t("metrics.transports"), bandwidth.transports.to_string())]))
+                .child(meter(t("metrics.outboundCapacity"), bitrate(bandwidth.outbound_bitrate), bitrate(bandwidth.egress_limit), ratio(bandwidth.outbound_bitrate, bandwidth.egress_limit))))
+            .child(panel(t("metrics.storage"), &t_with("native.serverSettings.monitoring.serverDatabase", &[("bytes", &bytes(storage.database.bytes))]))
+                .child(storage_meter(t("audit.categories.message"), &storage.messages))
+                .when(storage.attachments.enabled, |body| body.child(storage_meter(t("metrics.attachments"), &storage.attachments.budget)))
+                .child(storage_meter(t("metrics.hostedAccounts"), &storage.hosted_accounts.budget))
+                .child(ui::hint_text(t_with("native.serverSettings.monitoring.ofAccountsRegistration", &[("accounts", &storage.hosted_accounts.accounts), ("accountLimit", &storage.hosted_accounts.account_limit), ("registration", &storage.hosted_accounts.registration)])))
                 .when_some(storage.custom_emojis.as_ref(), |body, custom| body
-                    .child(storage_meter("Custom emojis and stickers", &custom.budget))
-                    .child(ui::hint_text(format!("{} of {} items", custom.count, custom.count_limit)))))
+                    .child(storage_meter(t("metrics.customEmojis"), &custom.budget))
+                    .child(ui::hint_text(t_with("admin.emojis.count", &[("used", &custom.count), ("limit", &custom.count_limit)])))))
     }
 
     pub(super) fn apply_audit_filters(&mut self, cx: &mut Context<Self>) {
@@ -103,19 +105,19 @@ impl KoreroApp {
         let busy = editor.action.busy();
         let state = &editor.monitoring;
         let form = div().flex().flex_wrap().gap(px(8.)).items_end()
-            .child(ui::field("Category", Select::new("audit-category", AUDIT_CATEGORIES.iter().map(|(label, _)| *label))
+            .child(ui::field(t("native.serverSettings.monitoring.category"), Select::new("audit-category", AUDIT_CATEGORIES.iter().map(|(label, _)| t(label)))
                 .selected(Some(state.draft_category)).disabled(busy)
                 .on_select(cx.listener(|this, &index, _, cx| {
                     this.server_editor.as_mut().unwrap().monitoring.draft_category = index;
                     cx.notify();
                 }))).w(px(155.)))
-            .child(ui::field("Actor account ID", self.settings_input(ServerField::AuditActor.into(), "Optional", busy, cx)).flex_1().min_w(px(160.)))
-            .child(Button::new("filter-audit").label("Apply filters").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.apply_audit_filters(cx))))
-            .child(Button::new("refresh-audit").label("Refresh").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.refresh_audit(cx))));
-        let log = panel("Audit log", "Recent administrative actions and connection events.").child(form);
+            .child(ui::field(t("audit.actorId"), self.settings_input(ServerField::AuditActor.into(), t("common.optional"), busy, cx)).flex_1().min_w(px(160.)))
+            .child(Button::new("filter-audit").label(t("audit.applyFilters")).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.apply_audit_filters(cx))))
+            .child(Button::new("refresh-audit").label(t("common.refresh")).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.refresh_audit(cx))));
+        let log = panel(t("audit.label"), t("native.serverSettings.monitoring.recentAdministrativeActionsAndConnection")).child(form);
         let Some(audit) = &state.audit else { return log };
         let rows = audit.events.iter().map(|event| {
-            let actor = event.actor_name.as_deref().or(event.actor_id.as_deref()).unwrap_or("Server");
+            let actor = event.actor_name.as_deref().or(event.actor_id.as_deref()).unwrap_or(t("audit.server"));
             let target = event.target_name.as_deref().or(event.target_id.as_deref());
             div().flex().flex_col().gap(px(4.)).pb(px(8.)).border_b_1().border_color(border())
                 .child(div().flex().flex_wrap().justify_between().gap(px(6.))
@@ -130,17 +132,17 @@ impl KoreroApp {
             let mut cursors = state.cursors.clone();
             if next { cursors.extend(audit.next) } else { cursors.pop(); }
             let filters = state.filters.clone();
-            Button::new(if next { "audit-older" } else { "audit-newer" }).label(if next { "Older" } else { "Newer" })
+            Button::new(if next { "audit-older" } else { "audit-newer" }).label(if next { t("audit.older") } else { t("audit.newer") })
                 .disabled(busy || if next { audit.next.is_none() } else { state.cursors.is_empty() })
                 .on_click(cx.listener(move |this, _, _, cx| this.load_audit(cursors.clone(), filters.clone(), cx)))
         };
-        log.when(audit.events.is_empty(), |body| body.child(ui::hint_text("No events match these filters.")))
+        log.when(audit.events.is_empty(), |body| body.child(ui::hint_text(t("native.serverSettings.monitoring.noEventsMatchTheseFilters"))))
             .children(rows).child(actions().child(page_button(false)).child(page_button(true)))
     }
 }
 
 pub(super) fn local_date(timestamp: i64) -> String {
-    DateTime::<Utc>::from_timestamp_millis(timestamp).map_or_else(|| "Unknown date".into(), |time| time.with_timezone(&Local).format("%d %b %Y %H:%M").to_string())
+    DateTime::<Utc>::from_timestamp_millis(timestamp).map_or_else(|| t("native.serverSettings.monitoring.unknownDate").into(), |time| time.with_timezone(&Local).format("%d %b %Y %H:%M").to_string())
 }
 
 pub(super) fn bytes(value: u64) -> String {
@@ -171,7 +173,7 @@ fn stats<const N: usize>(values: [(&'static str, String); N]) -> Div {
 
 fn meter(label: &str, used: String, limit: String, value: f32) -> Div {
     div().flex().flex_col().gap(px(4.)).text_size(text_small())
-        .child(div().flex().flex_wrap().justify_between().gap(px(6.)).child(label.to_owned()).child(ui::hint_text(format!("{used} of {limit}"))))
+        .child(div().flex().flex_wrap().justify_between().gap(px(6.)).child(label.to_owned()).child(ui::hint_text(t_with("metrics.usedOf", &[("used", &used), ("limit", &limit)]))))
         .child(Progress(value))
 }
 
@@ -199,19 +201,19 @@ fn detail(value: &Value) -> String {
         Value::Null => "—".into(),
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().map(detail).collect::<Vec<_>>().join(", "),
-        Value::Bool(value) => if *value { "Yes" } else { "No" }.into(),
+        Value::Bool(value) => if *value { t("common.yes") } else { t("common.no") }.into(),
         other => other.to_string(),
     }
 }
 
 fn audit_action(action: &str) -> String {
     match action {
-        "server.motd_changed" => "Changed the message of the day".into(),
-        "server.default_role_changed" => "Changed the default role".into(),
-        "server.voice_quality_changed" => "Changed the default voice quality".into(),
-        "server.afk_timeout_changed" => "Changed the AFK timeout".into(),
-        "moderation.ban" => "Banned a user".into(),
-        "moderation.unban" => "Unbanned a user".into(),
+        "server.motd_changed" => t("native.serverSettings.monitoring.changedMessageOfDay").into(),
+        "server.default_role_changed" => t("native.serverSettings.monitoring.changedDefaultRole").into(),
+        "server.voice_quality_changed" => t("native.serverSettings.monitoring.changedDefaultVoiceQuality").into(),
+        "server.afk_timeout_changed" => t("native.serverSettings.monitoring.changedAfkTimeout").into(),
+        "moderation.ban" => t("native.serverSettings.monitoring.bannedUser").into(),
+        "moderation.unban" => t("native.serverSettings.monitoring.unbannedUser").into(),
         other => words(other),
     }
 }

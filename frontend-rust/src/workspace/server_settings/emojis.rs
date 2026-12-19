@@ -1,3 +1,4 @@
+use crate::i18n::{t, t_with};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -67,14 +68,14 @@ fn suggest_name(path: &Path) -> String {
 }
 
 fn read_upload(path: &Path, limit: u64) -> Result<Vec<u8>> {
-    let mut input = std::fs::File::open(path).map_err(|error| Error::Protocol(format!("The selected image could not be opened ({error}).")))?;
+    let mut input = std::fs::File::open(path).map_err(|error| Error::Protocol(t_with("native.serverSettings.emojis.selectedImageCouldNotBe", &[("error", &error)])))?;
     let mut buffer = Vec::new();
-    (&mut input).take(limit + 1).read_to_end(&mut buffer).map_err(|error| Error::Protocol(format!("The selected image could not be read ({error}).")))?;
+    (&mut input).take(limit + 1).read_to_end(&mut buffer).map_err(|error| Error::Protocol(t_with("native.serverSettings.emojis.selectedImageCouldNotBe2", &[("error", &error)])))?;
     if buffer.len() as u64 > limit {
-        return Err(Error::Protocol(format!("This image exceeds the {} upload limit.", bytes(limit))));
+        return Err(Error::Protocol(t_with("native.serverSettings.emojis.thisImageExceedsUploadLimit", &[("bytes", &bytes(limit))])));
     }
     if !matches!(image::guess_format(&buffer), Ok(image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::WebP)) {
-        return Err(Error::Protocol("Choose a PNG, GIF or WebP image.".into()));
+        return Err(Error::Protocol(t("admin.emojis.typeInvalid").into()));
     }
     Ok(buffer)
 }
@@ -126,12 +127,12 @@ impl KoreroApp {
         if editor.emojis.picker.is_some() || editor.action.busy() { return; }
         let picker = Uuid::new_v4();
         editor.emojis.picker = Some(picker);
-        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose an image".into()) });
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("native.serverSettings.emojis.chooseImage").into()) });
         cx.spawn(async move |this, cx| {
             let file = match paths.await {
                 Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-                Ok(Err(error)) => Err(format!("Couldn’t open the file picker ({error}).")),
-                Err(_) => Err("Couldn’t open the file picker.".into()),
+                Ok(Err(error)) => Err(t_with("native.serverSettings.emojis.couldntOpenFilePicker", &[("error", &error)])),
+                Err(_) => Err(t("native.serverSettings.emojis.couldntOpenFilePicker2").into()),
             };
             let _ = this.update(cx, |app, cx| {
                 let Some(editor) = app.server_editor.as_mut().filter(|editor| editor.emojis.picker == Some(picker)) else { return };
@@ -159,7 +160,7 @@ impl KoreroApp {
         let Some(file) = editor.emojis.file.clone() else { return };
         let name = self.field_text(ServerField::EmojiName.into()).trim().to_owned();
         if !valid_name(&name) {
-            self.settings_error(SettingsScope::Server, "Use 2–32 lowercase letters, numbers or underscores for the name.", cx);
+            self.settings_error(SettingsScope::Server, t("native.serverSettings.emojis.use232LowercaseLetters"), cx);
             return;
         }
         let kind = editor.emojis.kind;
@@ -178,7 +179,7 @@ impl KoreroApp {
                 app.load_emoji_catalog(cx);
             } else {
                 editor.emojis.upsert(item);
-                editor.action.notice = Some("Image uploaded.".into());
+                editor.action.notice = Some(t("native.serverSettings.emojis.imageUploaded").into());
             }
         }, cx);
     }
@@ -187,17 +188,17 @@ impl KoreroApp {
         let Some(id) = self.server_editor.as_ref().and_then(|editor| editor.emojis.renaming.clone()) else { return };
         let name = self.field_text(ServerField::EmojiRename.into()).trim().to_owned();
         if !valid_name(&name) {
-            self.settings_error(SettingsScope::Server, "Use 2–32 lowercase letters, numbers or underscores for the name.", cx);
+            self.settings_error(SettingsScope::Server, t("native.serverSettings.emojis.use232LowercaseLetters"), cx);
             return;
         }
         self.run_settings(SettingsScope::Server, move |session, generation| async move {
             let response = session.request_on(generation, "emoji.rename", json!({ "id": id, "name": name })).await?;
-            serde_json::from_value(response).map_err(|error| Error::Protocol(format!("Couldn’t read the emoji update ({error}).")))
+            serde_json::from_value(response).map_err(|error| Error::Protocol(t_with("native.serverSettings.emojis.couldntReadEmojiUpdate", &[("error", &error)])))
         }, |app, item, _| {
             let editor = app.server_editor.as_mut().unwrap();
             editor.emojis.upsert(item);
             editor.emojis.renaming = None;
-            editor.action.notice = Some("Name saved.".into());
+            editor.action.notice = Some(t("native.serverSettings.emojis.nameSaved").into());
         }, cx);
     }
 
@@ -208,7 +209,7 @@ impl KoreroApp {
         }, move |app, _: Value, _| {
             let editor = app.server_editor.as_mut().unwrap();
             editor.emojis.remove(&id);
-            editor.action.notice = Some("Image deleted.".into());
+            editor.action.notice = Some(t("native.serverSettings.emojis.imageDeleted").into());
         }, cx);
     }
 
@@ -216,7 +217,7 @@ impl KoreroApp {
         self.run_settings(SettingsScope::Server, move |session, _| async move {
             let bytes = session.custom_emoji_image(&item.id, item.size).await?;
             let image = super::super::artwork::bounded_image(&bytes, 512)
-                .ok_or_else(|| Error::Protocol("Couldn’t decode the emoji image.".into()))?;
+                .ok_or_else(|| Error::Protocol(t("native.serverSettings.emojis.couldntDecodeEmojiImage").into()))?;
             Ok((item.id, image))
         }, |app, image, _| app.server_editor.as_mut().unwrap().emojis.preview = Some(image), cx);
     }
@@ -227,47 +228,47 @@ impl KoreroApp {
         let limit = self.focused_live().and_then(|server| server.info.as_ref()?.custom_emoji_limits);
         let kinds = [EmojiKind::Emoji, EmojiKind::Sticker];
         let filename = state.file.as_ref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned());
-        let upload = panel("Upload an emoji or sticker", "Choose a PNG, GIF or WebP image.")
+        let upload = panel(t("native.serverSettings.emojis.uploadEmojiOrSticker"), t("admin.emojis.typeInvalid"))
             .child(div().flex().flex_wrap().gap(px(8.))
-                .child(ui::field("Image type", Select::new("emoji-upload-kind", ["Emoji", "Sticker"])
+                .child(ui::field(t("native.serverSettings.emojis.imageType"), Select::new("emoji-upload-kind", [t("admin.emojis.kindEmoji"), t("admin.emojis.kindSticker")])
                     .selected(kinds.iter().position(|kind| *kind == state.kind)).disabled(busy)
                     .on_select(cx.listener(move |this, &index, _, cx| {
                         this.server_editor.as_mut().unwrap().emojis.kind = kinds[index];
                         cx.notify();
                     }))).w(px(130.)))
-                .child(ui::field("Name", self.settings_input(ServerField::EmojiName.into(), "example_name", busy, cx)).flex_1().min_w(px(170.))))
+                .child(ui::field(t("admin.emojis.name"), self.settings_input(ServerField::EmojiName.into(), "example_name", busy, cx)).flex_1().min_w(px(170.))))
             .when_some(limit, |body, limit| body.child(ui::hint_text(if state.kind == EmojiKind::Emoji {
-                format!("Up to {} and {} × {} px", bytes(limit.emoji_bytes), limit.emoji_side, limit.emoji_side)
+                t_with("native.serverSettings.emojis.upToAndPx", &[("bytes", &bytes(limit.emoji_bytes)), ("emojiSide", &limit.emoji_side), ("emojiSide2", &limit.emoji_side)])
             } else {
-                format!("Up to {} and {} × {} px", bytes(limit.sticker_bytes), limit.sticker_side, limit.sticker_side)
+                t_with("native.serverSettings.emojis.upToAndPx2", &[("bytes", &bytes(limit.sticker_bytes)), ("stickerSide", &limit.sticker_side), ("stickerSide2", &limit.sticker_side)])
             })))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(Button::new("emoji-choose-file").label("Choose image").icon("image").disabled(busy || state.picker.is_some())
+                .child(Button::new("emoji-choose-file").label(t("settings.appearance.chooseImage")).icon("image").disabled(busy || state.picker.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.choose_emoji_file(cx))))
                 .children(filename.map(ui::hint_text))
-                .when(state.file.is_some(), |row| row.child(Button::new("emoji-clear-file").label("Remove file").ghost().small().disabled(busy)
+                .when(state.file.is_some(), |row| row.child(Button::new("emoji-clear-file").label(t("native.serverSettings.emojis.removeFile")).ghost().small().disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.server_editor.as_mut().unwrap().emojis.file = None;
                         cx.notify();
                     })))))
-            .child(actions().child(Button::new("upload-emoji").primary().label("Upload").disabled(busy || state.picker.is_some() || state.file.is_none())
+            .child(actions().child(Button::new("upload-emoji").primary().label(t("admin.emojis.upload")).disabled(busy || state.picker.is_some() || state.file.is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.upload_emoji(cx)))));
         let mut items: Vec<_> = state.catalog.iter().flatten().filter(|item| item.kind == state.view).collect();
         items.sort_by(|a, b| a.name.cmp(&b.name));
-        let library = panel("Emojis and stickers", "")
-            .child(div().flex().flex_wrap().gap(px(8.)).children([(EmojiKind::Emoji, "Emojis"), (EmojiKind::Sticker, "Stickers")].map(|(kind, label)| {
+        let library = panel(t("native.serverSettings.emojis.emojisAndStickers"), "")
+            .child(div().flex().flex_wrap().gap(px(8.)).children([(EmojiKind::Emoji, t("admin.emojis.emojis")), (EmojiKind::Sticker, t("chat.stickers"))].map(|(kind, label)| {
                 Button::new(format!("emoji-view-{label}")).label(label).selected(state.view == kind)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.server_editor.as_mut().unwrap().emojis.view = kind;
                         cx.notify();
                     }))
-            })).child(Button::new("refresh-emoji-catalog").small().label("Refresh").disabled(busy)
+            })).child(Button::new("refresh-emoji-catalog").small().label(t("common.refresh")).disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.load_emoji_catalog(cx)))))
             .when_some(limit.zip(state.catalog.as_ref()), |body, (limit, catalog)| {
                 let used = catalog.iter().fold(0_u64, |used, item| used.saturating_add(item.size));
-                body.child(ui::hint_text(format!("{} of {} items · {} of {}", catalog.len(), limit.count, bytes(used), bytes(limit.storage_bytes))))
+                body.child(ui::hint_text(t_with("native.serverSettings.emojis.ofItemsOf", &[("count", &catalog.len()), ("count2", &limit.count), ("bytes", &bytes(used)), ("bytes2", &bytes(limit.storage_bytes))])))
             })
-            .when(state.catalog.is_some() && items.is_empty(), |body| body.child(ui::hint_text(if state.view == EmojiKind::Emoji { "No custom emojis yet." } else { "No stickers yet." })))
+            .when(state.catalog.is_some() && items.is_empty(), |body| body.child(ui::hint_text(if state.view == EmojiKind::Emoji { t("admin.emojis.noEmojis") } else { t("admin.emojis.noStickers") })))
             .children(items.into_iter().map(|item| self.emoji_row(state, item, busy, cx)));
         div().flex().flex_col().gap(ui_gap()).child(upload).child(library)
     }
@@ -275,36 +276,36 @@ impl KoreroApp {
     fn emoji_row(&self, state: &EmojiEditor, item: &CustomEmoji, busy: bool, cx: &mut Context<Self>) -> Div {
         let id = &item.id;
         let label = if item.kind == EmojiKind::Emoji { format!(":{}:", item.name) } else { item.name.clone() };
-        let detail = format!("{} · {} × {} px{}", bytes(item.size), item.width, item.height, if item.animated { " · Animated" } else { "" });
+        let detail = t_with("native.serverSettings.emojis.px", &[("bytes", &bytes(item.size)), ("width", &item.width), ("height", &item.height), ("else", &if item.animated { t("native.serverSettings.emojis.animated") } else { "" })]);
         let preview = state.preview.as_ref().filter(|(preview, _)| preview == id);
         let row = div().flex().flex_wrap().items_center().gap(px(8.)).pb(px(8.)).border_b_1().border_color(border())
             .children(preview.map(|(_, image)| img(image.clone()).size(px(if item.kind == EmojiKind::Emoji { 40. } else { 76. }))))
             .child(div().flex_1().min_w_0().child(div().font_weight(FontWeight::SEMIBOLD).child(label)).child(ui::hint_text(detail)));
         if state.renaming.as_ref() == Some(id) {
-            return row.child(div().min_w(px(140.)).flex_1().child(self.settings_input(ServerField::EmojiRename.into(), "Name", busy, cx)))
+            return row.child(div().min_w(px(140.)).flex_1().child(self.settings_input(ServerField::EmojiRename.into(), t("admin.emojis.name"), busy, cx)))
                 .child(actions()
-                    .child(Button::new("cancel-emoji-rename").small().label("Cancel").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("cancel-emoji-rename").small().label(t("common.cancel")).disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                         this.server_editor.as_mut().unwrap().emojis.renaming = None;
                         cx.notify();
                     })))
-                    .child(Button::new("confirm-emoji-rename").small().primary().label("Save name").disabled(busy)
+                    .child(Button::new("confirm-emoji-rename").small().primary().label(t("settings.account.saveName")).disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.save_emoji_name(cx)))));
         }
         let delete_id = id.clone();
         if state.deleting.as_ref() == Some(id) {
             return row.child(actions()
-                .child(Button::new("cancel-emoji-delete").small().label("Cancel").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                .child(Button::new("cancel-emoji-delete").small().label(t("common.cancel")).disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                     this.server_editor.as_mut().unwrap().emojis.deleting = None;
                     cx.notify();
                 })))
-                .child(Button::new("confirm-emoji-delete").small().destructive().label("Delete image").disabled(busy)
+                .child(Button::new("confirm-emoji-delete").small().destructive().label(t("native.serverSettings.emojis.deleteImage")).disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| this.delete_emoji(delete_id.clone(), cx)))));
         }
         let rename_id = id.clone();
         let name = item.name.clone();
         let item = item.clone();
         row.child(actions()
-            .child(Button::new(format!("preview-emoji-{id}")).small().label(if preview.is_some() { "Hide preview" } else { "Preview" }).disabled(busy)
+            .child(Button::new(format!("preview-emoji-{id}")).small().label(if preview.is_some() { t("native.serverSettings.emojis.hidePreview") } else { t("settings.notifications.customSounds.preview") }).disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let state = &mut this.server_editor.as_mut().unwrap().emojis;
                     if state.preview.as_ref().is_some_and(|(id, _)| id == &item.id) {
@@ -314,14 +315,14 @@ impl KoreroApp {
                         this.preview_server_emoji(item.clone(), cx);
                     }
                 })))
-            .child(Button::new(format!("rename-emoji-{id}")).small().label("Rename").disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
+            .child(Button::new(format!("rename-emoji-{id}")).small().label(t("admin.rename")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
                 this.set_field(ServerField::EmojiRename.into(), name.clone());
                 let state = &mut this.server_editor.as_mut().unwrap().emojis;
                 state.deleting = None;
                 state.renaming = Some(rename_id.clone());
                 cx.notify();
             })))
-            .child(Button::new(format!("delete-emoji-{id}")).small().label("Delete").disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
+            .child(Button::new(format!("delete-emoji-{id}")).small().label(t("common.delete")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
                 let state = &mut this.server_editor.as_mut().unwrap().emojis;
                 state.renaming = None;
                 state.deleting = Some(delete_id.clone());

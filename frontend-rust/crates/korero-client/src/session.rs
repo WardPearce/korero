@@ -195,6 +195,21 @@ impl SessionHandle {
         self.call(|reply| Command::Presence { update, reply }).await
     }
 
+    /// Asks a moderator for permission to talk in a channel that needs talk power. An empty
+    /// message is left out.
+    pub async fn request_talk(&self, message: Option<&str>) -> Result<()> {
+        let payload = match message.map(str::trim).filter(|message| !message.is_empty()) {
+            Some(message) => json!({ "message": message }),
+            None => json!({}),
+        };
+        self.request("talk.request", payload).await.map(drop)
+    }
+
+    /// Withdraws this connection's pending talk request.
+    pub async fn cancel_talk_request(&self) -> Result<()> {
+        self.request("talk.cancelRequest", json!({})).await.map(drop)
+    }
+
     /// Retries immediately, for a session that failed or is waiting to reconnect.
     pub fn reconnect(&self) {
         let _ = self.commands.unbounded_send(Command::Reconnect);

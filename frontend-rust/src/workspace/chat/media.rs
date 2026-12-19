@@ -1,5 +1,6 @@
 //! Attachment cards and playback controls for channel chat.
 
+use crate::i18n::{t, t_with};
 use std::time::Duration;
 
 use gpui::{div, img, prelude::*, px, relative, Animation, AnimationExt, AnyElement, Context, Div, Hsla, Render, SharedString, Transformation, Window};
@@ -72,7 +73,7 @@ impl KoreroApp {
                 let label = file.info.name.clone();
                 let size = file_size(file.info.size);
                 Button::new(SharedString::from(format!("save-attachment-{}-{}", file.id.message_id, file.id.index)))
-                    .icon("download").max_w_full().tooltip(format!("Download · {size}"))
+                    .icon("download").max_w_full().tooltip(t_with("native.chat.media.download", &[("size", &size)]))
                     .child(div().min_w_0().truncate().child(label))
                     .on_click(cx.listener(move |app, _, _, cx| app.save_chat_attachment(file.clone(), cx)))
             })))
@@ -85,7 +86,7 @@ impl KoreroApp {
         }
         let open = file.clone();
         if !self.checks.contains("chat.preview") {
-            return Button::new(SharedString::from(format!("show-image-{key}"))).small().ghost().icon("image").label("Show image")
+            return Button::new(SharedString::from(format!("show-image-{key}"))).small().ghost().icon("image").label(t("chat.embed.showImage"))
                 .on_click(cx.listener(move |app, _, _, cx| app.open_chat_viewer(open.clone(), cx)))
                 .into_any_element();
         }
@@ -95,9 +96,9 @@ impl KoreroApp {
             .tooltip(crate::components::Tooltip::text(file.info.name.clone()))
             .child(match preview {
                 Some(PreviewImage::Ready(image)) => img(image).size_full().into_any_element(),
-                Some(PreviewImage::Loading) => ui::hint_text("Loading image…").into_any_element(),
+                Some(PreviewImage::Loading) => ui::hint_text(t("native.chat.media.loadingImage")).into_any_element(),
                 _ => div().flex().flex_col().items_center().gap(space::XS).child(ui::icon("image", 28., muted_foreground()))
-                    .child(ui::hint_text("Open image")).into_any_element(),
+                    .child(ui::hint_text(t("native.chat.media.openImage"))).into_any_element(),
             })
             .on_click(cx.listener(move |app, _, _, cx| app.open_chat_viewer(open.clone(), cx)))
             .into_any_element()
@@ -111,17 +112,17 @@ impl KoreroApp {
         let play_button = || div().flex().items_center().justify_center().size(px(54.)).rounded_full().bg(primary())
             .child(ui::icon("play", 22., primary_foreground()));
         if !cfg!(feature = "video") {
-            return frame.child(ui::hint_text("Download the video to play it.")).into_any_element();
+            return frame.child(ui::hint_text(t("native.chat.media.downloadVideoToPlayIt"))).into_any_element();
         }
         let Some(viewer) = self.inline_media(&file.id, cx) else {
-            return frame.cursor_pointer().tooltip(crate::components::Tooltip::text(format!("Play {}", file.info.name)))
+            return frame.cursor_pointer().tooltip(crate::components::Tooltip::text(t_with("chat.embed.playVideo", &[("name", &file.info.name)])))
                 .child(play_button())
                 .on_click(cx.listener(move |app, _, _, cx| app.play_chat_media(play.clone(), cx)))
                 .into_any_element();
         };
         let light = |text: String| div().px(space::LG).text_center().text_size(text_small()).text_color(gpui::white().opacity(0.8)).child(text);
         if viewer.loading {
-            return frame.child(light("Loading video…".into())).into_any_element();
+            return frame.child(light(t("native.chat.media.loadingVideo").into())).into_any_element();
         }
         #[cfg(feature = "video")]
         {
@@ -159,7 +160,7 @@ impl KoreroApp {
             .size(px(32.)).rounded_full().bg(primary())
             .map(|button| if failed { button.opacity(0.5) } else {
                 button.cursor_pointer().hover(|style| style.opacity(0.92))
-                    .tooltip(crate::components::Tooltip::text(format!("{} {}", if playing { "Pause" } else { "Play" }, file.info.name)))
+                    .tooltip(crate::components::Tooltip::text(format!("{} {}", if playing { t("native.chat.media.pause") } else { t("native.chat.media.play") }, file.info.name)))
                     .on_click(cx.listener(move |app, _, _, cx| app.play_chat_media(play.clone(), cx)))
             })
             .child(if loading {
@@ -168,7 +169,7 @@ impl KoreroApp {
                 ui::icon(if playing { "pause" } else { "play" }, 16., primary_foreground()).into_any_element()
             });
         let body: AnyElement = if failed {
-            div().flex_1().text_size(text_caption()).text_color(muted_foreground()).child("Could not play this recording").into_any_element()
+            div().flex_1().text_size(text_caption()).text_color(muted_foreground()).child(t("chat.embed.audioFailed")).into_any_element()
         } else {
             #[cfg(feature = "video")]
             {
@@ -215,14 +216,14 @@ impl KoreroApp {
             .bg(theme::black(0.55))
             // Clicks on the bar don't reach the video behind it.
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(icon_button(if video.playing { "pause" } else { "play" }, if video.playing { "Pause" } else { "Play" }, "video-toggle")
+            .child(icon_button(if video.playing { "pause" } else { "play" }, if video.playing { t("native.chat.media.pause") } else { t("native.chat.media.play") }, "video-toggle")
                 .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
                     app.control_chat_media(&toggle_id, Control::TogglePlayback, cx);
                 })))
             .child(self.seek_track(SharedString::from(format!("video-seek-{key}")), fraction(video.position, video.duration), seekable, light, id.clone(), cx))
             .child(div().flex_none().text_size(text_caption()).text_color(gpui::white().opacity(0.85)).child(time))
-            .child(icon_button(if video.muted { "volume-x" } else { "volume-2" }, if video.muted { "Unmute" } else { "Mute" }, "video-mute")
+            .child(icon_button(if video.muted { "volume-x" } else { "volume-2" }, if video.muted { t("native.chat.media.unmute") } else { t("native.chat.media.mute") }, "video-mute")
                 .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
                     app.control_chat_media(&mute_id, Control::ToggleMute, cx);
@@ -262,7 +263,7 @@ impl KoreroApp {
                 .child(ui::icon("paperclip", 14., muted_foreground()))
                 .child(div().min_w_0().max_w(px(190.)).truncate().text_size(text_small()).child(file.name.clone()))
                 .child(div().flex_none().text_size(text_caption()).text_color(muted_foreground()).child(file_size(file.size)))
-                .child(IconButton::new("remove-draft-file", "x").ghost().tooltip("Remove attachment").disabled(room.sending)
+                .child(IconButton::new("remove-draft-file", "x").ghost().tooltip(t("chat.composer.removeAttachment")).disabled(room.sending)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(room) = app.chat.room.as_mut().filter(|room| room.serial == serial && index < room.draft.files.len() && !room.sending) {
                             room.draft.files.remove(index);
@@ -278,7 +279,7 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let surface_height = (window.viewport_size().height * 0.62).min(px(660.));
         let body = div().flex().flex_col().gap(space::MD)
-            .when(self.loading, |body| body.child(ui::hint_text("Loading attachment…")))
+            .when(self.loading, |body| body.child(ui::hint_text(t("native.chat.media.loadingAttachment"))))
             .when_some(self.error.clone(), |body, error| body.child(ui::form_error(error)))
             .when_some(self.save_error.clone(), |body, error| body.child(ui::form_error(error)))
             .when_some(self.image.clone(), |body, image| body.child(
@@ -309,7 +310,7 @@ impl Viewer {
         let measure = bounds.clone();
         let elapsed = media_time(video.position.as_secs());
         let time = video.duration.map_or(elapsed.clone(), |duration| format!("{elapsed} / {}", media_time(duration.as_secs())));
-        let label = if video.ended { "Replay" } else if video.playing { "Pause" } else { "Play" };
+        let label = if video.ended { t("native.chat.media.replay") } else if video.playing { t("native.chat.media.pause") } else { t("native.chat.media.play") };
 
         div().flex().flex_col().gap(space::MD)
             .when_some(video.error.clone(), |body, error| body.child(ui::form_error(error)))
@@ -319,7 +320,7 @@ impl Viewer {
             ))
             .when(video.frame.is_none() && video.error.is_none() && self.file.kind() == MediaKind::Video, |body| {
                 body.child(div().flex().items_center().justify_center().h(px(160.)).bg(theme::field())
-                    .child(ui::hint_text("Preparing video…")))
+                    .child(ui::hint_text(t("native.chat.media.preparingVideo"))))
             })
             .child(
                 div().flex().items_center().gap(space::SM)
@@ -327,7 +328,7 @@ impl Viewer {
                         .on_click(cx.listener(|viewer, _, _, _| {
                             if let Some(player) = &viewer.player { player.control(Control::TogglePlayback); }
                         })))
-                    .child(Button::new("video-mute").small().label(if video.muted { "Unmute" } else { "Mute" }).disabled(video.error.is_some())
+                    .child(Button::new("video-mute").small().label(if video.muted { t("native.chat.media.unmute") } else { t("native.chat.media.mute") }).disabled(video.error.is_some())
                         .on_click(cx.listener(|viewer, _, _, _| {
                             if let Some(player) = &viewer.player { player.control(Control::ToggleMute); }
                         })))

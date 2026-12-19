@@ -54,7 +54,8 @@ pub async fn list_sources() -> Result<Vec<Source>> {
 pub struct Capture {
     pub(crate) frames: watch::Receiver<Option<gst::Sample>>,
     pub(crate) error: watch::Receiver<Option<String>>,
-    pub(crate) source: Source,
+    /// The screen or window; `None` for a camera, which has no audio to share.
+    pub(crate) source: Option<Source>,
     controls: watch::Sender<Controls>,
     preview: watch::Sender<bool>,
     device_source: gst::Element,
@@ -114,7 +115,10 @@ impl Capture {
     }
 
     pub(crate) async fn audio(&self) -> Result<native::Input> {
-        native::audio(&self.source.id).await
+        match &self.source {
+            Some(source) => native::audio(&source.id).await,
+            None => bail!("Cameras don't share audio"),
+        }
     }
 }
 
@@ -223,7 +227,7 @@ async fn start_source(source: Source, preview: FrameHandler, _modern: bool) -> R
     Ok(Arc::new(Capture {
         frames: first,
         error,
-        source,
+        source: Some(source),
         controls,
         preview: visibility,
         device_source: native_source,
@@ -269,4 +273,145 @@ pub fn capabilities() -> Result<Capabilities> {
             .filter(|codec| rtc && codec.can_decode())
             .collect(),
     })
+}
+
+/// A camera the system reports, for `open_camera`.
+#[derive(Clone)]
+pub struct Camera {
+    pub label: String,
+    /// `None` is the synthetic test pattern.
+    device: Option<gst::Device>,
+}
+
+impl Camera {
+    /// A moving test pattern, for testing camera sharing without hardware.
+    pub fn synthetic() -> Camera {
+        Camera { label: "Test pattern".into(), device: None }
+    }
+
+    /// Stable enough to remember the choice between launches: the device's path or name.
+    pub fn id(&self) -> String {
+        let Some(device) = &self.device else { return "synthetic".into() };
+        device
+            .properties()
+            .and_then(|properties| {
+                ["object.path", "api.v4l2.path", "device.path", "device.id"]
+                    .into_iter()
+                    .find_map(|key| properties.get::<String>(key).ok())
+            })
+            .unwrap_or_else(|| self.label.clone())
+    }
+}
+
+/// Lists the cameras GStreamer's device providers can open (PipeWire or V4L2 on Linux, Media
+/// Foundation on Windows, AVFoundation on macOS).
+pub fn list_cameras() -> Result<Vec<Camera>> {
+    init()?;
+    let monitor = gst::DeviceMonitor::new();
+    monitor.add_filter(Some("Video/Source"), None);
+    monitor.start().context("Couldn't look for cameras")?;
+    let devices = monitor.devices();
+    monitor.stop();
+    Ok(devices
+        .into_iter()
+        // Screen capture providers also report video sources.
+        .filter(|device| !device.has_classes("Source/Video/Screen") && !device.has_classes("Video/Source/Screen"))
+        .map(|device| Camera {
+            label: device.display_name().to_string(),
+            device: Some(device),
+        })
+        .collect())
+}
+
+/// Opens a camera for preview and publishing, like `open_source` does for screens.
+pub async fn open_camera(camera: Camera, preview: FrameHandler) -> Result<Arc<Capture>> {
+    init()?;
+    // Prefer at most 1080p at a usable frame rate; some cameras default to a huge, slow mode.
+    match start_camera(&camera, preview.clone(), true).await {
+        Ok(capture) => Ok(capture),
+        Err(error) => {
+            log::debug!("Camera {} rejected the preferred formats: {error:#}", camera.label);
+            start_camera(&camera, preview, false).await
+        }
+    }
+}
+
+/// Camera modes in order of preference: earlier structures win negotiation, so 720p to 1080p
+/// comes first, then 360p and up. Encoding scales down to the chosen resolution.
+fn camera_caps() -> gst::Caps {
+    let mut caps = gst::Caps::new_empty();
+    for (min, max) in [(720, 1080), (360, 719)] {
+        for media in ["video/x-raw", "image/jpeg"] {
+            caps.make_mut().append(
+                gst::Caps::builder(media)
+                    .field("height", gst::IntRange::new(min, max))
+                    .field("framerate", gst::FractionRange::new(gst::Fraction::new(15, 1), gst::Fraction::new(60, 1)))
+                    .build(),
+            );
+        }
+    }
+    caps
+}
+
+async fn start_camera(camera: &Camera, preview: FrameHandler, preferred: bool) -> Result<Arc<Capture>> {
+    let pipeline = Pipeline::new();
+    let mut bus = pipeline.errors();
+    let device = match &camera.device {
+        Some(device) => device.create_element(None).context("Couldn't open the camera")?,
+        None => gst::ElementFactory::make("videotestsrc")
+            .property("is-live", true)
+            .property_from_str("pattern", "ball")
+            .build()
+            .context("The test camera needs the videotestsrc plug-in")?,
+    };
+    // Cameras send raw frames or MJPEG; decodebin passes raw video through unchanged.
+    let decode = gst::parse::bin_from_description("decodebin ! videoconvert", true)
+        .context("Camera decoding needs the decodebin and videoconvert plug-ins")?;
+    let memory = filter(&gst::Caps::builder("video/x-raw").features(["memory:SystemMemory"]).build())?;
+    let (frames, mut first) = watch::channel(None);
+    let latest = sink(move |sample| {
+        frames.send_replace(Some(sample));
+    });
+    if preferred {
+        let modes = filter(&camera_caps())?;
+        chain(pipeline.gst(), &[&device, &modes, decode.upcast_ref(), &memory, latest.upcast_ref()])?;
+    } else {
+        chain(pipeline.gst(), &[&device, decode.upcast_ref(), &memory, latest.upcast_ref()])?;
+    }
+    let (errors, error) = watch::channel(None);
+    let (stop, mut stopping) = oneshot::channel();
+    // Encoding settings come from the publication; the camera keeps its own mode.
+    let (controls, _changes) = watch::channel(Controls { fps: 30, native_memory: false, height: None });
+    let (visibility, visible) = watch::channel(true);
+    pipeline.play().await?;
+    let preview = tokio::spawn(crate::video::preview(first.clone(), visible, device.clone(), preview));
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = &mut stopping => {}
+            error = failure(&mut bus) => {
+                errors.send_replace(Some(error.to_string()));
+            }
+        }
+        preview.abort();
+        pipeline.stop().await;
+    });
+    let mut starting_error = error.clone();
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(10), first.wait_for(Option::is_some)) => {
+            result.context("Timed out waiting for a frame from the camera")?
+                .context("The camera stopped before returning a frame")?;
+        }
+        result = starting_error.wait_for(Option::is_some) => {
+            bail!("{}", result.ok().and_then(|error| error.clone()).unwrap_or_else(|| "The camera stopped".into()));
+        }
+    }
+    Ok(Arc::new(Capture {
+        frames: first,
+        error,
+        source: None,
+        controls,
+        preview: visibility,
+        device_source: device,
+        _stop: stop,
+    }))
 }

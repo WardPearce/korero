@@ -3,6 +3,7 @@
 //! The active theme lives in thread-local state (GPUI renders on one thread). Every colour and size
 //! helper below reads it, so applying a theme and re-rendering restyles the whole app.
 
+use crate::i18n::t;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
@@ -30,22 +31,22 @@ pub mod color {
     pub const INFO: usize = 13;
 }
 
-/// `(JSON key, label)` for each colour, in [`color`] index order.
-pub const COLOR_FIELDS: [(&str, &str); 14] = [
-    ("background", "Workspace"),
-    ("panel", "Sidebars"),
-    ("surface", "Cards and menus"),
-    ("text", "Text"),
-    ("mutedText", "Secondary text"),
-    ("border", "Borders"),
-    ("input", "Field borders"),
-    ("primary", "Primary"),
-    ("secondary", "Secondary"),
-    ("accent", "Selection"),
-    ("success", "Success"),
-    ("danger", "Danger"),
-    ("warning", "Warning"),
-    ("info", "Info"),
+/// The JSON key of each colour, in [`color`] index order. `appearance.colors.<key>` labels it.
+pub const COLOR_FIELDS: [&str; 14] = [
+    "background",
+    "panel",
+    "surface",
+    "text",
+    "mutedText",
+    "border",
+    "input",
+    "primary",
+    "secondary",
+    "accent",
+    "success",
+    "danger",
+    "warning",
+    "info",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,9 +69,9 @@ impl Density {
 
     pub fn label(self) -> &'static str {
         match self {
-            Density::Compact => "Compact",
-            Density::Comfortable => "Comfortable",
-            Density::Spacious => "Spacious",
+            Density::Compact => t("settings.appearance.density.compact"),
+            Density::Comfortable => t("settings.appearance.density.comfortable"),
+            Density::Spacious => t("settings.appearance.density.spacious"),
         }
     }
 

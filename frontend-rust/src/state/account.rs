@@ -1,6 +1,7 @@
 //! The Account settings page in live mode (`routes/settings/+page.svelte` and
 //! `ServerSessions.svelte`): the focused server's display name and the account's sessions there.
 
+use crate::i18n::t;
 use gpui::{AppContext, Context, MouseButton, MouseMoveEvent, Pixels, Point};
 use korero_client::{AccountSession, Origin};
 
@@ -126,7 +127,7 @@ impl KoreroApp {
         page.picture_picking = true;
         page.picture_error = None;
         page.picture_status = None;
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose picture".into()) });
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("native.state.account.choosePicture").into()) });
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = match paths.await {
@@ -256,7 +257,7 @@ impl KoreroApp {
                     Ok((revision, preview)) => {
                         page.picture = preview;
                         page.picture_loaded = Some(revision);
-                        page.picture_status = Some(if removing { "Profile picture removed." } else { "Profile picture updated." }.into());
+                        page.picture_status = Some(if removing { t("native.state.account.profilePictureRemoved") } else { t("native.state.account.profilePictureUpdated") }.into());
                         if !removing && app.modal == Some(Modal::CropPicture) {
                             app.close_modal(cx);
                         }
@@ -329,7 +330,7 @@ impl KoreroApp {
                 page.saving = false;
                 match result {
                     Ok(account) => {
-                        page.status = Some("Display name updated.".into());
+                        page.status = Some(t("native.state.account.displayNameUpdated").into());
                         page.shown_name = account.display_name.clone();
                         app.form.insert(TextField::ProfileName, account.display_name);
                     }

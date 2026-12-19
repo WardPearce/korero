@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -7,9 +8,10 @@ pub const MAX_VOLUME: u32 = 200;
 pub const MIN_SPEED: f32 = 0.5;
 pub const MAX_SPEED: f32 = 2.;
 
-// The event names, labels and recorded Kokoro clips come from the web frontend.
+// The event names, recorded Kokoro clips and (through the locale) labels and phrases come from
+// the web frontend.
 macro_rules! sounds {
-    ($($variant:ident, $name:literal, $label:literal, $phrase:literal;)*) => {
+    ($($variant:ident, $name:literal;)*) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
         #[serde(rename_all = "camelCase")]
         pub enum Sound { $($variant,)* }
@@ -22,11 +24,11 @@ macro_rules! sounds {
             }
 
             pub fn label(self) -> &'static str {
-                match self { $(Self::$variant => $label,)* }
+                match self { $(Self::$variant => t(concat!("settings.notifications.customSounds.sounds.", $name)),)* }
             }
 
             pub fn phrase(self) -> &'static str {
-                match self { $(Self::$variant => $phrase,)* }
+                match self { $(Self::$variant => t(concat!("speech.events.", $name)),)* }
             }
 
             pub fn recording(self) -> &'static [u8] {
@@ -41,28 +43,28 @@ macro_rules! sounds {
 }
 
 sounds! {
-    Message, "message", "Channel message", "New channel message";
-    DirectMessage, "directMessage", "Direct message", "New direct message";
-    Mention, "mention", "Mention", "You were mentioned";
-    Poke, "poke", "Poke", "You've been poked";
-    Connect, "connect", "Back in your channel after a dropped connection", "Reconnected";
-    Disconnect, "disconnect", "Disconnected or left a channel", "Disconnected from server";
-    Channel, "channel", "Joined a channel", "Joined voice channel";
-    MemberJoined, "memberJoined", "Someone joined your channel", "User connected";
-    MemberLeft, "memberLeft", "Someone left your channel", "User disconnected";
-    Mute, "mute", "Mute", "Microphone muted";
-    Unmute, "unmute", "Unmute", "Microphone unmuted";
-    Deafen, "deafen", "Deafen", "Audio deafened";
-    Undeafen, "undeafen", "Undeafen", "Audio undeafened";
-    Afk, "afk", "Away", "You are away";
-    Back, "back", "Back from away", "You are back";
-    ScreenShareStart, "screenShareStart", "Screen share started", "Screen share started";
-    ScreenShareStop, "screenShareStop", "Screen share stopped", "Screen share stopped";
-    ScreenShareViewerJoined, "screenShareViewerJoined", "Someone started watching your screen share", "Someone started watching your screen share";
-    ScreenShareViewerLeft, "screenShareViewerLeft", "Someone stopped watching your screen share", "Someone stopped watching your screen share";
-    CameraStart, "cameraStart", "Camera started", "Camera started";
-    CameraStop, "cameraStop", "Camera stopped", "Camera stopped";
-    TalkRequest, "talkRequest", "Someone asked to talk", "Someone asked to talk";
+    Message, "message";
+    DirectMessage, "directMessage";
+    Mention, "mention";
+    Poke, "poke";
+    Connect, "connect";
+    Disconnect, "disconnect";
+    Channel, "channel";
+    MemberJoined, "memberJoined";
+    MemberLeft, "memberLeft";
+    Mute, "mute";
+    Unmute, "unmute";
+    Deafen, "deafen";
+    Undeafen, "undeafen";
+    Afk, "afk";
+    Back, "back";
+    ScreenShareStart, "screenShareStart";
+    ScreenShareStop, "screenShareStop";
+    ScreenShareViewerJoined, "screenShareViewerJoined";
+    ScreenShareViewerLeft, "screenShareViewerLeft";
+    CameraStart, "cameraStart";
+    CameraStop, "cameraStop";
+    TalkRequest, "talkRequest";
 }
 
 impl Sound {
@@ -119,10 +121,10 @@ impl SoundSource {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Spoken => "Spoken",
-            Self::BuiltIn => "Built-in sound",
-            Self::CustomTone => "Custom tone cue",
-            Self::File => "MP3 file",
+            Self::Spoken => t("native.state.notifications.preferences.spoken"),
+            Self::BuiltIn => t("native.state.notifications.preferences.builtInSound"),
+            Self::CustomTone => t("native.state.notifications.preferences.customToneCue"),
+            Self::File => t("native.state.notifications.preferences.mp3File"),
         }
     }
 }

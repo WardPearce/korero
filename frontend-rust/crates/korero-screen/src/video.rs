@@ -3,11 +3,9 @@ use std::sync::Arc;
 use anyhow::{ensure, Context, Result};
 use gst::prelude::*;
 use gst_video::prelude::*;
-#[cfg(not(target_os = "macos"))]
 use tokio::sync::watch;
 
 use crate::pipeline::{chain, element, filter, queue, sink};
-#[cfg(not(target_os = "macos"))]
 use crate::{
     pipeline::{failure, feed_video, share_context, source, Pipeline},
     surface::{self, Geometry},
@@ -80,7 +78,7 @@ fn bgra(sample: gst::Sample) -> Result<Frame> {
 
 /// Download only the latest preview frame, at most 15 times a second while visible.
 /// The capture and encoder can keep running while the preview is hidden or being rebuilt.
-#[cfg(not(target_os = "macos"))]
+/// macOS screen captures deliver their own preview surfaces; cameras use this everywhere.
 pub(crate) async fn preview(
     frames: watch::Receiver<Option<gst::Sample>>,
     mut visible: watch::Receiver<bool>,
@@ -95,7 +93,6 @@ pub(crate) async fn preview(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 async fn present(
     mut frames: watch::Receiver<Option<gst::Sample>>,
     device_source: &gst::Element,
@@ -134,7 +131,6 @@ async fn present(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 async fn run_preview(
     frames: watch::Receiver<Option<gst::Sample>>,
     device_source: &gst::Element,

@@ -9,6 +9,7 @@
 //! right modifiers; system-wide (X11 and Windows, see `crate::global_keys`) they come from raw key
 //! state, which can.
 
+use crate::i18n::t;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -397,10 +398,12 @@ pub enum Action {
     GoAfk,
     ReturnFromAfk,
     ToggleAfk,
+    /// Leaves the voice channel. The web client has no equivalent yet.
+    LeaveVoice,
 }
 
 impl Action {
-    pub const VOICE: [Action; 9] = [
+    pub const VOICE: [Action; 10] = [
         Action::Mute,
         Action::Unmute,
         Action::ToggleMute,
@@ -410,30 +413,33 @@ impl Action {
         Action::GoAfk,
         Action::ReturnFromAfk,
         Action::ToggleAfk,
+        Action::LeaveVoice,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Action::Talk => "Talk shortcut",
-            Action::Whisper => "Whisper shortcut",
-            Action::Mute => "Mute microphone",
-            Action::Unmute => "Unmute microphone",
-            Action::ToggleMute => "Toggle microphone mute",
-            Action::Deafen => "Deafen",
-            Action::Undeafen => "Undeafen",
-            Action::ToggleDeafen => "Toggle deafen",
-            Action::GoAfk => "Go AFK",
-            Action::ReturnFromAfk => "Return from AFK",
-            Action::ToggleAfk => "Toggle AFK",
+            Action::Talk => t("shortcuts.talkShortcut"),
+            Action::Whisper => t("shortcuts.whisperShortcut"),
+            Action::Mute => t("shortcuts.actions.mute"),
+            Action::Unmute => t("shortcuts.actions.unmute"),
+            Action::ToggleMute => t("shortcuts.actions.toggleMute"),
+            Action::Deafen => t("shortcuts.actions.deafen"),
+            Action::Undeafen => t("shortcuts.actions.undeafen"),
+            Action::ToggleDeafen => t("shortcuts.actions.toggleDeafen"),
+            Action::GoAfk => t("shortcuts.actions.goAfk"),
+            Action::ReturnFromAfk => t("shortcuts.actions.returnFromAfk"),
+            Action::ToggleAfk => t("shortcuts.actions.toggleAfk"),
+            Action::LeaveVoice => t("native.shortcuts.actions.leaveVoice"),
         }
     }
 
-    /// The Voice controls card's groups.
-    pub fn groups() -> [(&'static str, [Action; 3]); 3] {
+    /// The Voice controls card's groups: icon, title and actions.
+    pub fn groups() -> [(&'static str, &'static str, &'static [Action]); 4] {
         [
-            ("Microphone", [Action::Mute, Action::Unmute, Action::ToggleMute]),
-            ("Playback", [Action::Deafen, Action::Undeafen, Action::ToggleDeafen]),
-            ("Away status", [Action::GoAfk, Action::ReturnFromAfk, Action::ToggleAfk]),
+            ("mic", t("shortcuts.groups.microphone"), &[Action::Mute, Action::Unmute, Action::ToggleMute]),
+            ("headphones", t("shortcuts.groups.playback"), &[Action::Deafen, Action::Undeafen, Action::ToggleDeafen]),
+            ("moon", t("shortcuts.groups.away"), &[Action::GoAfk, Action::ReturnFromAfk, Action::ToggleAfk]),
+            ("phone-off", t("native.shortcuts.groups.channel"), &[Action::LeaveVoice]),
         ]
     }
 }

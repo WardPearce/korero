@@ -11,13 +11,15 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 
 `cargo run` starts the **live** client. It talks to real Korero.chat servers:
 
-- a local identity (Ed25519 key in the OS credential store), created or restored from a backup;
+- local identities and hosted accounts, including encrypted identity backups and device links;
 - connecting by address or invitation link, with certificate pinning and approval;
 - owner setup, login and registration (server password, invitation code);
 - saved servers and device sessions that resume on relaunch;
 - the channel tree, members, roles, presence and online counts from the server;
 - channel chat with live messages, older history, replies, edits, deletion, reactions, pins,
   search and typing indicators;
+- direct messages: end-to-end encrypted conversations with contacts, delivered through any
+  server you share, with safety-code verification, blocking and pokes;
 - chat files via the picker, drag and drop or clipboard, with inline PNG, JPEG, WebP and GIF
   previews, a larger image viewer, audio and video playback, and downloads;
 - voice: joining and leaving channels (including password-protected ones), sending and hearing
@@ -34,16 +36,15 @@ runs a call from session events. See [`docs/native-client.md`](docs/native-clien
 - per-person volume (right-click a member in your voice channel), saved per server;
 - Notifications settings with spoken or tone presets, per-event sounds, a volume control, custom
   phrases and cues, MP3 files, and background system alerts for pokes, mentions and direct messages;
-- Account settings: display name and signed-in sessions, with revoke;
+- Account settings: hosted account conversion, provider transfer, recovery codes, server display name and signed-in sessions;
 - Channel creation, editing, deletion and per-role permissions.
 - Server preferences, banners, users and roles, metrics, the audit log, invitations, and custom
   emojis and stickers.
 - select all, copy and cut in text fields;
 - automatic reconnection that restores your channel and presence.
 
-**Not implemented yet in live mode:** direct messages, hosted accounts and device linking,
-leave and whisper shortcuts, game audio, the Identity page (still sample data) and the other
-settings pages' effects. These show a notice or keep their static UI.
+**Not implemented yet in live mode:** direct messages, leave and whisper shortcuts,
+game audio and the other settings pages' effects. These show a notice or keep their static UI.
 
 `cargo run -- --demo` shows every screen with the sample data in `src/data.rs` and no server connection.
 Open a page or dialog directly with `--view` (implies demo mode):
@@ -59,11 +60,24 @@ Views: `chat`, `dm`, `server-settings`, `admin-users`, `admin-roles`, `admin-met
 
 `KORERO_GPUI_PROFILE=<name>` keeps a separate profile (saved servers, identity and sessions), so
 two clients can run side by side. If no OS credential store is reachable, secrets go to an
-owner-only `secrets.json` in the profile directory and the identity dialog says so.
+owner-only `secrets.json` in the profile directory.
 
 `KORERO_GPUI_AUDIO=synthetic` replaces the microphone with a 440 Hz test tone and plays nothing,
 for testing voice without audio hardware. The tone is steady, so noise suppression removes most
 of it. Turn noise suppression off to see the speaking indicator on other clients.
+
+### Hosted accounts
+
+At sign-in, use `account.korero.chat` or enter another HTTPS account provider. A hosted
+account syncs your identity, server bookmarks, saved server passwords and appearance with
+the Svelte client. Both clients encrypt the same profile format with keys derived on the
+device. See [Authentication](../docs/authentication.md) for provider configuration and recovery.
+
+In **Settings → Account**, choose **Convert to a hosted account** or **Transfer to another
+provider** to carry the existing identity, bookmarks and appearance to the destination.
+**Export identity** saves an encrypted `korero.identity` file that either client can import.
+**Show link code** displays a QR code for another device. On the native client, **Link from
+another device** accepts a QR image or copied device link and the separate link code.
 
 ### Notification audio and speech
 

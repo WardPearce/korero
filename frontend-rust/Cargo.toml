@@ -26,6 +26,7 @@ korero-screen = { path = "crates/korero-screen", optional = true }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
 linkify = "0.10"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -35,23 +36,27 @@ tar = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 ureq = "2.12"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 url = "2"
 unicode-segmentation = "1"
 # Twemoji, embedded as 72px PNGs (about 4 MB) so every emoji draws on the first frame.
 twemoji-assets = { version = "1.5", default-features = false, features = ["png"] }
 # Decodes those PNGs and profile pictures into GPUI images; the same version GPUI uses.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+qrcodegen = "1.8"
+quircs = "0.10"
 emojis = "0.9.1"
 realfft = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # System-wide shortcuts through raw XInput 2 events (src/global_keys.rs). GPUI already uses x11rb.
 x11rb = { version = "0.13", features = ["xinput"] }
+# The call window asks X11 window managers to keep it above other windows.
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc")))'.dependencies]
 korero-voice = { path = "crates/korero-voice", optional = true }
