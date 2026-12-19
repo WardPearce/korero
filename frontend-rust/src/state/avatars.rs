@@ -23,10 +23,10 @@ pub struct Picture {
 pub type Pictures = HashMap<(String, String), Picture>;
 
 impl KoreroApp {
-    /// The focused server's picture of `account_id`, fetching it when it's new or has changed.
+    /// The server's picture of `account_id`, fetching it when it's new or has changed.
     /// `None` when the account has no picture, before it loads, or when it can't be loaded.
-    pub fn profile_picture(&self, account_id: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        let server = self.focused_live()?;
+    fn profile_picture(&self, index: usize, account_id: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let server = self.live.as_ref()?.servers.get(index)?;
         let snapshot = server.snapshot()?;
         let revision = if account_id == snapshot.account.id {
             snapshot.account.avatar_id.clone()
@@ -67,7 +67,12 @@ impl KoreroApp {
 
     /// An avatar for someone on the focused server, with their profile picture when they have one.
     pub fn account_avatar(&self, name: &str, account_id: Option<&str>, size: f32, cx: &mut Context<Self>) -> Avatar {
-        let image = account_id.and_then(|account| self.profile_picture(account, cx));
+        self.account_avatar_on(self.focused_server, name, account_id, size, cx)
+    }
+
+    /// An avatar for someone on the given server, even when another server is focused.
+    pub(crate) fn account_avatar_on(&self, index: usize, name: &str, account_id: Option<&str>, size: f32, cx: &mut Context<Self>) -> Avatar {
+        let image = account_id.and_then(|account| self.profile_picture(index, account, cx));
         Avatar::new(name.to_owned()).size(size).image(image)
     }
 }

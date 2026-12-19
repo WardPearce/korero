@@ -1,21 +1,18 @@
 //! The pop-out call window, the desktop counterpart of `CallPictureInPicture.svelte`: a small
-//! window that stays above other apps with the channel, who is speaking, and mute, deafen and
-//! leave controls. It follows the server you're in voice on, even when another one is focused.
+//! window that stays above other apps with the call roster and mute, deafen and leave controls.
+//! It follows the server you're in voice on, even when another one is focused.
 
 use crate::i18n::{t, t_with};
 use gpui::{
     div, prelude::*, px, size, AnyElement, AnyWindowHandle, Bounds, Context, FontWeight, SharedString, Subscription, WeakEntity,
     Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
 };
-use korero_client::PresenceUpdate;
+use korero_client::{PresenceUpdate, Snapshot};
 
 use crate::app::KoreroApp;
 use crate::components::Tooltip;
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
-
-/// Speakers shown before the rest collapse into "+n".
-const MAX_SHOWN: usize = 4;
 
 #[derive(Default)]
 pub struct CallWindowUi {
@@ -30,15 +27,52 @@ impl CallWindowUi {
 }
 
 /// What the window shows, read from the voice server's snapshot (or the demo data).
-struct Call {
+struct Call<'a> {
     /// The live server's index; `None` in demo mode.
     server: Option<usize>,
     channel: SharedString,
     muted: bool,
     deafened: bool,
-    members: usize,
-    /// Display name, account (for the picture) and whether it's you.
-    speakers: Vec<(SharedString, Option<String>, bool)>,
+    participants: Vec<CallParticipant<'a>>,
+}
+
+struct CallParticipant<'a> {
+    name: &'a str,
+    account_id: Option<&'a str>,
+    own: bool,
+    speaking: bool,
+}
+
+impl<'a> Call<'a> {
+    fn from_snapshot(server: usize, snapshot: &'a Snapshot, transmitting: bool) -> Option<Self> {
+        let channel_id = snapshot.channel_id.as_deref()?;
+        let me = snapshot.me();
+        let own = CallParticipant {
+            name: me.map_or(snapshot.account.display_name.as_str(), |member| member.display_name.as_str()),
+            account_id: Some(&snapshot.account.id),
+            own: true,
+            speaking: transmitting,
+        };
+        // The channel tree can carry activity from before this client joined.
+        let tree = snapshot.channel_members.as_ref().and_then(|all| all.get(channel_id));
+        let peers = snapshot.members.iter()
+            .filter(|member| member.connection_id != snapshot.connection_id)
+            .map(|member| CallParticipant {
+                name: &member.display_name,
+                account_id: Some(&member.account_id),
+                own: false,
+                speaking: member.speaking || tree.is_some_and(|members| {
+                    members.iter().any(|entry| entry.connection_id == member.connection_id && entry.speaking)
+                }),
+            });
+        Some(Self {
+            server: Some(server),
+            channel: snapshot.channel(channel_id).map_or_else(|| t("call.pip.voice").into(), |channel| channel.name.clone().into()),
+            muted: me.is_some_and(|me| me.muted || me.admin_muted || me.can_talk == Some(false)),
+            deafened: me.is_some_and(|me| me.deafened || me.admin_deafened),
+            participants: std::iter::once(own).chain(peers).collect(),
+        })
+    }
 }
 
 struct CallWindow {
@@ -95,45 +129,37 @@ impl Render for CallWindow {
 }
 
 impl KoreroApp {
-    fn call(&self) -> Option<Call> {
+    fn call(&self) -> Option<Call<'_>> {
         let Some(live) = &self.live else {
             let channel = self.channels.get(self.voice_channel?)?;
+            let name = "Ward";
+            let own = CallParticipant {
+                name,
+                account_id: None,
+                own: true,
+                speaking: channel.members.iter().any(|member| member.name.as_ref() == name && member.speaking),
+            };
+            let peers = channel.members.iter()
+                .filter(|member| member.name.as_ref() != name)
+                .map(|member| CallParticipant {
+                    name: &member.name,
+                    account_id: None,
+                    own: false,
+                    speaking: member.speaking,
+                });
             return Some(Call {
                 server: None,
                 channel: channel.name.clone(),
                 muted: self.muted,
                 deafened: self.deafened,
-                members: channel.members.len(),
-                speakers: channel.members.iter().filter(|m| m.speaking).map(|m| (m.name.clone(), None, false)).collect(),
+                participants: std::iter::once(own).chain(peers).collect(),
             });
         };
         let index = self.voice_server()?;
         let server = live.servers.get(index)?;
         let snapshot = server.snapshot()?;
-        let channel_id = snapshot.channel_id.as_deref()?;
-        let me = snapshot.me();
-        // Others' speaking comes from the server, in either copy of the roster; ours from the
-        // local microphone (`memberSpeaking`).
-        let tree = snapshot.channel_members.as_ref().and_then(|all| all.get(channel_id));
         let transmitting = server.voice_status.as_ref().is_some_and(|status| status.transmitting);
-        let pictures = index == self.focused_server;
-        let speakers = snapshot.members.iter().filter(|member| {
-            if member.connection_id == snapshot.connection_id {
-                transmitting
-            } else {
-                member.speaking || tree.is_some_and(|tree| tree.iter().any(|t| t.connection_id == member.connection_id && t.speaking))
-            }
-        });
-        Some(Call {
-            server: Some(index),
-            channel: snapshot.channel(channel_id).map_or_else(|| t("call.pip.voice").into(), |channel| channel.name.clone().into()),
-            muted: me.is_some_and(|me| me.muted || me.admin_muted || me.can_talk == Some(false)),
-            deafened: me.is_some_and(|me| me.deafened || me.admin_deafened),
-            members: snapshot.members.len(),
-            speakers: speakers
-                .map(|member| (member.display_name.clone().into(), pictures.then(|| member.account_id.clone()), member.connection_id == snapshot.connection_id))
-                .collect(),
-        })
+        Call::from_snapshot(index, snapshot, transmitting)
     }
 
     /// Opens the call window, or brings it forward if it's open.
@@ -228,6 +254,7 @@ impl KoreroApp {
             return div().p(space::LG).child(ui::hint_text(t("native.callWindow.youLeftVoiceChannel"))).into_any_element();
         };
         let server = call.server;
+        let avatar_server = server.unwrap_or(self.focused_server);
         let (muted, deafened) = (call.muted, call.deafened);
         let control = |id: &'static str, icon: &'static str, label: &'static str, active: bool| {
             ui::button(id, Variant::Outline, Size::Icon)
@@ -238,40 +265,40 @@ impl KoreroApp {
 
         let header = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(space::SM)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(call.channel.clone()))
             .when(deafened, |row| row.child(ui::icon("headphone-off", 14., muted_foreground())))
             .when(muted && !deafened, |row| row.child(ui::icon("mic-off", 14., muted_foreground())));
 
-        let body = if call.speakers.is_empty() {
-            let quiet = if call.members == 1 { t("native.callWindow.justYouInChannel").to_owned() } else { t_with("native.callWindow.peopleInChannel", &[("members", &call.members)]) };
-            div().flex_1().flex().items_center().justify_center().child(ui::hint_text(quiet)).into_any_element()
-        } else {
-            let more = call.speakers.len().saturating_sub(MAX_SHOWN);
-            div()
-                .flex_1()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_center()
-                .gap(space::MD)
-                .children(call.speakers.iter().take(MAX_SHOWN).map(|(name, account, own)| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(space::XXS)
-                        .max_w(px(64.))
-                        .child(self.account_avatar(name, account.as_deref(), 36., cx).speaking(true))
-                        .child(div().max_w(px(64.)).truncate().text_size(text_caption()).child(if *own { SharedString::from(t("common.you")) } else { name.clone() }))
-                }))
-                .when(more > 0, |row| row.child(div().text_size(text_small()).text_color(muted_foreground()).child(format!("+{more}"))))
-                .into_any_element()
-        };
+        let roster = div()
+            .w_full()
+            .min_h(gpui::relative(1.))
+            .flex()
+            .flex_wrap()
+            .content_center()
+            .justify_center()
+            .gap(space::MD)
+            .children(call.participants.iter().map(|participant| {
+                let avatar = self.account_avatar_on(avatar_server, participant.name, participant.account_id, 36., cx)
+                    .speaking(participant.speaking);
+                let label = if participant.own { t("common.you") } else { participant.name };
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .items_center()
+                    .w(px(56.))
+                    .gap(space::XXS)
+                    .child(avatar)
+                    .child(div().w_full().truncate().text_center().text_size(text_caption()).line_height(gpui::relative(1.)).child(SharedString::from(label)))
+            }));
+        let body = div().id("call-participants").flex_1().min_h_0().overflow_y_scroll().child(roster);
 
         let controls = div()
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .gap(space::SM)
