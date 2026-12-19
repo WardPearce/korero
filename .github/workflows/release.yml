@@ -20,6 +20,9 @@ jobs:
   desktop:
     uses: ./.github/workflows/release-desktop.yml
 
+  native:
+    uses: ./.github/workflows/frontend-rust-desktop.yml
+
   server:
     uses: ./.github/workflows/release-server.yml
 
@@ -87,7 +90,7 @@ jobs:
             "$DOCKERHUB_IMAGE:$TAG-arm64"
 
   publish:
-    needs: [android, desktop, server, docker]
+    needs: [android, desktop, native, server, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,13 +101,13 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{android,desktop-linux-x64,desktop-osx-arm64,desktop-win-x64,server-linux-amd64,server-linux-arm64}"
+          pattern: "{android,desktop-linux-x64,desktop-osx-arm64,desktop-win-x64,native-desktop-linux-x64,native-desktop-windows-x64,server-linux-amd64,server-linux-arm64}"
           path: release-assets
 
       - name: Validate release assets
         run: |
           set -euo pipefail
-          for artifact in android desktop-linux-x64 desktop-osx-arm64 desktop-win-x64 server-linux-amd64 server-linux-arm64; do
+          for artifact in android desktop-linux-x64 desktop-osx-arm64 desktop-win-x64 native-desktop-linux-x64 native-desktop-windows-x64 server-linux-amd64 server-linux-arm64; do
             if [ ! -d "release-assets/$artifact" ] || [ -z "$(find "release-assets/$artifact" -type f -print -quit)" ]; then
               echo "::error::Missing or empty release artifact: $artifact"
               exit 1
@@ -116,6 +119,8 @@ jobs:
               release-assets/desktop-linux-x64/*.deb|release-assets/desktop-linux-x64/*.rpm|release-assets/desktop-linux-x64/*.AppImage|release-assets/desktop-linux-x64/*.zip|release-assets/desktop-linux-x64/*.blockmap|release-assets/desktop-linux-x64/*.yml|\
               release-assets/desktop-osx-arm64/*.dmg|release-assets/desktop-osx-arm64/*.zip|release-assets/desktop-osx-arm64/*.blockmap|release-assets/desktop-osx-arm64/*.yml|\
               release-assets/desktop-win-x64/*.exe|release-assets/desktop-win-x64/*.7z|release-assets/desktop-win-x64/*.zip|release-assets/desktop-win-x64/*.blockmap|release-assets/desktop-win-x64/*.yml|\
+              release-assets/native-desktop-linux-x64/korero-gpui*.deb|release-assets/native-desktop-linux-x64/korero-gpui*.rpm|release-assets/native-desktop-linux-x64/korero-gpui*.AppImage|\
+              release-assets/native-desktop-windows-x64/korero-gpui*.exe|release-assets/native-desktop-windows-x64/korero-gpui*.zip|\
               release-assets/server-linux-amd64/voice-server-linux-amd64|release-assets/server-linux-arm64/voice-server-linux-arm64) ;;
               *) echo "::error::Unexpected release asset: $asset"; exit 1 ;;
             esac

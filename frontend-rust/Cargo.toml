@@ -1,0 +1,84 @@
+[package]
+name = "korero-gpui"
+version = "0.1.0"
+edition = "2021"
+description = "Native Korero.chat desktop client built with GPUI"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+members = [".", "crates/korero-client", "crates/korero-media", "crates/korero-screen", "crates/korero-voice"]
+resolver = "2"
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+anyhow = "1"
+bzip2 = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
+gst = { package = "gstreamer", version = "0.25", optional = true }
+gst-app = { package = "gstreamer-app", version = "0.25", optional = true }
+gst-video = { package = "gstreamer-video", version = "0.25", optional = true }
+infer = { version = "0.22", optional = true }
+korero-client = { path = "crates/korero-client" }
+korero-screen = { path = "crates/korero-screen", optional = true }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
+linkify = "0.10"
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Kokoro in 1.13 can pronounce names and custom words through its bundled phonemizer.
+sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }
+tar = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+ureq = "2.12"
+uuid = { version = "1", features = ["serde", "v4"] }
+url = "2"
+unicode-segmentation = "1"
+# Twemoji, embedded as 72px PNGs (about 4 MB) so every emoji draws on the first frame.
+twemoji-assets = { version = "1.5", default-features = false, features = ["png"] }
+# Decodes those PNGs and profile pictures into GPUI images; the same version GPUI uses.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+qrcodegen = "1.8"
+quircs = "0.10"
+emojis = "0.9.1"
+realfft = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# System-wide shortcuts through raw XInput 2 events (src/global_keys.rs). GPUI already uses x11rb.
+x11rb = { version = "0.13", features = ["xinput"] }
+# The call window asks X11 window managers to keep it above other windows.
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", all(windows, target_arch = "x86_64", target_env = "msvc")))'.dependencies]
+korero-voice = { path = "crates/korero-voice", optional = true }
+
+[features]
+default = ["voice", "screen-share", "video"]
+# Native voice through libmediasoupclient. See README.md for the platform build dependencies.
+# Without it the client still connects and joins channels, but sends and plays no audio.
+voice = ["dep:korero-voice"]
+screen-share = ["dep:korero-screen"]
+# Local attachment playback. Downloads and image previews also work without this feature.
+video = ["dep:gst", "dep:gst-app", "dep:gst-video", "dep:infer"]
+
+# Identity exports use 600,000 PBKDF2 rounds; unoptimized that takes seconds.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+
+# GPUI rebuilds and lays out the whole window every frame; unoptimized, that runs at ~15 fps
+# (choppy scrolling, laggy theme switches). Optimize dependencies but keep our code debuggable.
+[profile.dev.package."*"]
+opt-level = 2
