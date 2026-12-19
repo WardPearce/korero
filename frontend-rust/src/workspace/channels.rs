@@ -1,5 +1,7 @@
 //! `ChannelPane.svelte`, `ChannelMember.svelte` and `VoiceToolbar.svelte`.
 
+mod drag;
+
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, SharedString};
 use korero_client::{Channel, Snapshot};
 use serde_json::{json, Value};
@@ -48,6 +50,11 @@ impl Placement {
         }
         if source.can_reparent != Some(true) {
             return false;
+        }
+        if let Some(previous) = source.parent_id.as_deref() {
+            if snapshot.channel(previous).is_none_or(|channel| channel.can_edit != Some(true)) {
+                return false;
+            }
         }
         let Some(parent) = parent else { return true };
         let Some(parent) = snapshot.channel(parent) else { return false };
@@ -335,7 +342,7 @@ impl KoreroApp {
                 )
             });
 
-        row = row.child(expander).child(target);
+        row = self.channel_drag_row(row.child(expander).child(target), id, cx);
 
         let menu_id = match (self.focused_live(), &channel.remote_id) {
             (Some(server), Some(id)) => format!("channel-actions-{}-{id}", server.saved.origin),
@@ -485,7 +492,7 @@ impl KoreroApp {
                 })
         };
         let menu_id = member.connection_id.as_ref().map_or_else(|| format!("member-menu-{channel}-{index}"), |id| format!("member-menu-{id}"));
-        ContextMenu::new(menu_id)
+        let row = ContextMenu::new(menu_id)
             .open_on_click(true)
             .menu(menu)
             .flex()
@@ -500,7 +507,8 @@ impl KoreroApp {
             .hover(|s| s.bg(control_hover()))
             .child(self.account_avatar(&member.name, member.account_id.as_deref(), 32., cx).speaking(member.speaking).afk(member.afk.is_some()))
             .child(details)
-            .when(!states.is_empty(), |this| this.child(div().flex().flex_none().gap(px(4.)).children(states)))
+            .when(!states.is_empty(), |this| this.child(div().flex().flex_none().gap(px(4.)).children(states)));
+        self.member_drag_row(row, channel, member)
     }
 
     /// What the channel list shows when there are no channels to draw: no servers yet, or the
@@ -517,7 +525,7 @@ impl KoreroApp {
         div().pt(px(4.)).child(ui::hint_text(message))
     }
 
-    /// `VoiceToolbar.svelte`: mic, deafen, AFK and leave controls.
+    /// `VoiceToolbar.svelte`: mic, deafen and AFK controls.
     /// Shown whenever a server is focused; the presence controls are disabled until it's
     /// connected. The device dropdowns work regardless, like `QuickAudio`.
     pub fn voice_toolbar(&mut self, cx: &mut Context<Self>) -> Div {
@@ -615,9 +623,6 @@ impl KoreroApp {
             .border_color(border())
             .child(mic)
             .child(deafen)
-            .when(self.voice_channel.is_some(), |toolbar| {
-                toolbar.child(ui::icon_button("voice-leave", "phone-off").on_click(cx.listener(|this, _, _, cx| this.leave_voice(cx))))
-            })
             .child(afk)
     }
 

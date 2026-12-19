@@ -5,16 +5,6 @@ use gpui::{div, prelude::*, px, AnyElement, App, CursorStyle, Div, FontWeight, I
 use super::{HeadingIcon, WorkspaceHeader};
 use crate::theme::*;
 
-/// A column with a gap.
-pub fn v_stack(gap: gpui::Pixels) -> Div {
-    div().flex().flex_col().gap(gap)
-}
-
-/// A row with centred items and a gap.
-pub fn h_stack(gap: gpui::Pixels) -> Div {
-    div().flex().items_center().gap(gap)
-}
-
 /// `.pane-divider`: the 6px bar between panes.
 pub fn pane_divider() -> Div {
     div().w(px(6.)).h_full().flex_none().bg(border()).cursor(CursorStyle::ResizeLeftRight).hover(|s| s.bg(foreground()))

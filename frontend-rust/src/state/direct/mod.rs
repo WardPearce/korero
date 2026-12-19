@@ -17,7 +17,7 @@ use crate::app::{KoreroApp, RoomView, Route};
 use super::notifications::{events::{Alert, Incoming}, preferences::Sound};
 use super::runtime::run;
 
-pub(crate) use archive::{Address, Entry};
+pub(crate) use archive::{Address, Entry, LoggedPoke, PokeRef, TimelineKey};
 use archive::Archive;
 use compose::Composer;
 
@@ -136,7 +136,7 @@ impl KoreroApp {
         self.direct.connections.get(&online.origin).is_some_and(|state| state.connection_id == online.connection_id)
     }
 
-    fn direct_snapshot(&self, address: &Address) -> Option<&Snapshot> {
+    pub(crate) fn direct_snapshot(&self, address: &Address) -> Option<&Snapshot> {
         let live = self.live.as_ref()?;
         let server = &live.servers[live.index_of(&address.origin)?];
         let snapshot = server.snapshot()?;
@@ -249,7 +249,7 @@ impl KoreroApp {
         }
         if self.direct.active.as_ref() != Some(&contact.address) {
             self.direct.error = None;
-            self.open_direct_composer(&contact, cx);
+            self.open_direct_composer(cx);
         }
         self.direct.active = Some(contact.address);
         self.direct.search_open = false;
@@ -278,6 +278,13 @@ impl KoreroApp {
                 self.direct.error = Some(format!("Couldn’t save direct messages on this device. {error}"));
                 false
             }
+        }
+    }
+
+    pub(crate) fn record_direct_poke(&mut self, address: Address, name: String, poke: LoggedPoke, cx: &mut Context<Self>) {
+        if self.direct.archive.remember(address, name).record_poke(poke) {
+            self.save_direct_archive();
+            cx.notify();
         }
     }
 
@@ -594,13 +601,6 @@ impl KoreroApp {
         })
     }
 
-    pub(crate) fn direct_entries(&self, address: &Address) -> Vec<(&Address, &Entry)> {
-        let mut entries: Vec<_> = self.direct.archive.group(address).into_iter()
-            .flat_map(|route| route.messages.iter().map(|entry| (&route.address, entry))).collect();
-        entries.sort_by_key(|(address, entry)| (entry.created_at, &entry.reference.id, *address));
-        entries
-    }
-
     pub(crate) fn direct_search(&self, query: &str) -> Vec<(Address, MessageRef, String, String)> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -616,13 +616,15 @@ impl KoreroApp {
 
     pub(crate) fn show_direct_result(&mut self, address: Address, reference: &MessageRef, cx: &mut Context<Self>) {
         self.open_direct_contact(address.clone(), cx);
-        let count = self.direct_entries(&address).len();
+        let count = self.direct.archive.timeline(&address).len();
         if let Some(room) = &mut self.direct.composer {
             room.limit = room.limit.max(count);
         }
         self.sync_direct_rows(&address);
         if let Some(room) = &self.direct.composer {
-            if let Some(index) = room.rows.iter().position(|row| row.0 == address && &row.1 == reference) {
+            if let Some(index) = room.rows.iter().position(|(route, key)| {
+                *route == address && matches!(key, TimelineKey::Message(message) if message == reference)
+            }) {
                 room.list.scroll_to_reveal_item(index);
             }
         }

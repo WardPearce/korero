@@ -14,9 +14,6 @@ pub struct TextInput {
     base: Stateful<Div>,
     value: SharedString,
     placeholder: SharedString,
-    active: bool,
-    selected: bool,
-    leading: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
 
@@ -26,9 +23,6 @@ impl TextInput {
             base: div().id(id),
             value: SharedString::default(),
             placeholder: SharedString::default(),
-            active: false,
-            selected: false,
-            leading: None,
             children: Vec::new(),
         }
     }
@@ -40,22 +34,6 @@ impl TextInput {
 
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
-        self
-    }
-
-    pub fn active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// Something before the text, such as a search icon.
-    pub fn leading(mut self, element: impl IntoElement) -> Self {
-        self.leading = Some(element.into_any_element());
         self
     }
 }
@@ -80,8 +58,7 @@ impl InteractiveElement for TextInput {
 
 impl RenderOnce for TextInput {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (text, color) = if self.value.is_empty() && !self.active { (self.placeholder, muted_foreground()) } else { (self.value.clone(), foreground()) };
-        let active = self.active;
+        let (text, color) = if self.value.is_empty() { (self.placeholder, muted_foreground()) } else { (self.value, foreground()) };
         restyle(self.base, |base| {
             base.flex()
                 .items_center()
@@ -92,27 +69,19 @@ impl RenderOnce for TextInput {
                 .px(space::CONTROL_X)
                 .rounded(radius_lg())
                 .border_1()
-                .border_color(if active { primary() } else { theme::input() })
+                .border_color(theme::input())
                 .bg(theme::field())
                 .text_size(text_small())
                 .text_color(color)
                 .cursor_text()
         })
-        .children(self.leading)
         .child(
             div()
                 .flex()
                 .items_center()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .when(self.selected && !self.value.is_empty(), |this| this.rounded(px(2.)).bg(primary().opacity(0.35)))
-                        .child(text),
-                )
-                .when(active, |this| this.child(div().flex_none().w(px(1.5)).h(px(16.)).bg(foreground()))),
+                .child(div().min_w_0().truncate().child(text)),
         )
         .children(self.children)
     }

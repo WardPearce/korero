@@ -18,8 +18,12 @@ use crate::theme;
 
 const LIST_INDENT: Pixels = px(24.);
 const QUOTE_INDENT: Pixels = px(14.);
-const QUOTE_BAR: Pixels = px(3.);
+const QUOTE_BAR: Pixels = px(2.);
 const CODE_PAD: Pixels = px(8.);
+/// Above and below a code block, inside its background.
+const CODE_PAD_Y: Pixels = px(6.);
+/// Between blocks of different kinds, as `.rich-message > * + *` (`.35em`).
+const BLOCK_GAP: f32 = 0.35;
 
 /// Colors and fonts, read from the theme and the inherited text style when painting.
 #[derive(Clone)]
@@ -52,7 +56,7 @@ impl Style {
             muted: theme::muted_foreground(),
             link: theme::primary(),
             code_background: theme::mix(theme::foreground(), 0.10, theme::field()),
-            quote_bar: theme::muted_foreground().opacity(0.5),
+            quote_bar: theme::border(),
             chip: theme::primary().opacity(0.16),
         }
     }
@@ -86,8 +90,17 @@ pub struct LaidLine {
     custom: Vec<(Range<usize>, String)>,
 }
 
+/// A run of consecutive lines of one kind, drawn as one block: a code block's background or a
+/// quote's bar spans all its lines.
+struct Block {
+    kind: BlockKind,
+    top: Pixels,
+    bottom: Pixels,
+}
+
 pub struct Layout {
     pub lines: Vec<LaidLine>,
+    blocks: Vec<Block>,
     pub size: Size<Pixels>,
     pub width: Pixels,
     style: Style,
@@ -118,9 +131,25 @@ impl Layout {
             }
         }
         let mut lines = Vec::new();
+        let mut blocks: Vec<Block> = Vec::new();
         let mut y = Pixels::ZERO;
         let mut number = 0;
+        let gap = style.font_size * BLOCK_GAP;
         for line in doc.lines() {
+            let previous = blocks.last().map(|block| block.kind);
+            if previous != Some(line.kind) {
+                if let Some(previous) = previous {
+                    if previous == BlockKind::CodeBlock {
+                        y += CODE_PAD_Y;
+                    }
+                    blocks.last_mut().expect("a previous block").bottom = y;
+                    y += gap;
+                }
+                blocks.push(Block { kind: line.kind, top: y, bottom: y });
+                if line.kind == BlockKind::CodeBlock {
+                    y += CODE_PAD_Y;
+                }
+            }
             number = if line.kind == BlockKind::Ordered { number + 1 } else { 0 };
             let indent = indent(line.kind);
             let wrap = (width - indent - if line.kind == BlockKind::CodeBlock { CODE_PAD } else { Pixels::ZERO }).max(px(20.));
@@ -153,7 +182,13 @@ impl Layout {
             lines.push(LaidLine { range: line.range, kind: line.kind, number, origin: point(indent, y), height, shaped, emoji, custom });
             y += height;
         }
-        Self { lines, size: size(width, y), width, style: style.clone(), placeholder: false }
+        if let Some(last) = blocks.last_mut() {
+            if last.kind == BlockKind::CodeBlock {
+                y += CODE_PAD_Y;
+            }
+            last.bottom = y;
+        }
+        Self { lines, blocks, size: size(width, y), width, style: style.clone(), placeholder: false }
     }
 
     fn line_for(&self, offset: usize) -> &LaidLine {
@@ -183,8 +218,14 @@ impl Layout {
         if position.y < first.origin.y {
             return 0;
         }
-        let line = self.lines.iter().find(|line| position.y < line.origin.y + line.height)
-            .unwrap_or_else(|| self.lines.last().expect("a document has a line"));
+        // Between blocks, the nearer line.
+        let distance = |line: &&LaidLine| if position.y < line.origin.y {
+            line.origin.y - position.y
+        } else {
+            (position.y - (line.origin.y + line.height)).max(Pixels::ZERO)
+        };
+        let line = self.lines.iter().min_by(|a, b| distance(a).partial_cmp(&distance(b)).unwrap_or(std::cmp::Ordering::Equal))
+            .expect("a document has a line");
         let local = position - line.origin;
         let local = point(local.x, local.y.clamp(Pixels::ZERO, line.height - px(1.)));
         let index = match line.shaped.closest_index_for_position(local, self.style.line_height) {
@@ -247,15 +288,16 @@ impl Layout {
     pub fn paint(&self, origin: Point<Pixels>, selection: &[Bounds<Pixels>], selection_color: Hsla, window: &mut Window, cx: &mut App) {
         let style = &self.style;
         let line_height = style.line_height;
-        for line in &self.lines {
-            let top = origin + point(Pixels::ZERO, line.origin.y);
-            match line.kind {
+        for block in &self.blocks {
+            let top = origin + point(Pixels::ZERO, block.top);
+            let height = block.bottom - block.top;
+            match block.kind {
                 BlockKind::CodeBlock => window.paint_quad(fill(
-                    Bounds::new(top, size(self.width, line.height)), style.code_background,
-                )),
+                    Bounds::new(top, size(self.width, height)), style.code_background,
+                ).corner_radii(px(4.))),
                 BlockKind::Quote => window.paint_quad(fill(
-                    Bounds::new(top + point(px(2.), Pixels::ZERO), size(QUOTE_BAR, line.height)), style.quote_bar,
-                )),
+                    Bounds::new(top, size(QUOTE_BAR, height)), style.quote_bar,
+                ).corner_radii(px(1.))),
                 _ => {}
             }
         }

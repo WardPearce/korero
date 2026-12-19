@@ -6,7 +6,8 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Focusable, FontWeight, ScrollStrategy, SharedString, Window};
 use serde_json::json;
 
-use crate::app::{KoreroApp, TextField};
+use crate::app::{KoreroApp, RoomView, TextField};
+use crate::components::{IconButton, Popover, Side};
 use crate::emoji::{group_label, picker_rows, PickerRow};
 use crate::state::chat::EmojiTarget;
 use crate::theme::*;
@@ -18,12 +19,24 @@ pub(in crate::workspace) const WIDTH: f32 = 316.;
 const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "👀", "😮"];
 
 impl KoreroApp {
+    pub(super) fn composer_emoji_picker(&self, disabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.chat.emoji_picker == Some(EmojiTarget::Composer) && !disabled;
+        let app = cx.weak_entity();
+        Popover::new("composer-emoji-popover",
+            IconButton::new("composer-emoji", "smile").tooltip("Emoji").selected(open).disabled(disabled)
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_emoji_picker(EmojiTarget::Composer, cx))))
+            .side(Side::AboveEnd)
+            .width(px(WIDTH))
+            .content(open.then(|| self.emoji_picker_panel(cx)))
+            .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); })
+    }
+
     /// Opens the picker for `target`, or closes it when it's already open for it.
     pub(crate) fn toggle_emoji_picker(&mut self, target: EmojiTarget, cx: &mut Context<Self>) {
         if self.chat.emoji_picker.as_ref() == Some(&target) {
             self.chat.emoji_picker = None;
         } else {
-            let custom = target != EmojiTarget::ChannelIcon;
+            let custom = self.room_view != RoomView::LiveContact && target != EmojiTarget::ChannelIcon;
             self.chat.emoji_picker = Some(target);
             self.chat.compose.sticker_picker = false;
             self.chat.compose.timestamp = None;
@@ -53,8 +66,7 @@ impl KoreroApp {
         let Some(target) = self.chat.emoji_picker.clone() else { return };
         match target {
             EmojiTarget::Composer => {
-                if let Some(room) = &self.chat.room {
-                    let composer = room.composer.clone();
+                if let Some(composer) = self.message_editor() {
                     composer.update(cx, |composer, cx| composer.insert_text(emoji, cx));
                     window.focus(&composer.read(cx).focus_handle(cx), cx);
                 }
@@ -98,7 +110,8 @@ impl KoreroApp {
         .min_h_0()
         .px(space::SM);
 
-        let custom = (self.chat.emoji_picker != Some(EmojiTarget::ChannelIcon)).then(|| self.custom_emoji_section(&query, cx)).flatten();
+        let custom = (self.room_view != RoomView::LiveContact && self.chat.emoji_picker != Some(EmojiTarget::ChannelIcon))
+            .then(|| self.custom_emoji_section(&query, cx)).flatten();
         div().flex().flex_col().h(px(400.))
             .child(div().p(space::SM).child(self.form_input(TextField::EmojiSearch, "emoji-search", "Search emoji", cx)))
             .when_some(custom, |panel, custom| panel.child(custom))

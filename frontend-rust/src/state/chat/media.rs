@@ -132,7 +132,7 @@ impl AttachmentRef {
         self.kind() == MediaKind::Image && self.info.size <= INLINE_FILE_LIMIT
     }
 
-    async fn download(&self, connection: Option<&ChatConnection>) -> Result<Vec<u8>, String> {
+    pub(super) async fn download(&self, connection: Option<&ChatConnection>) -> Result<Vec<u8>, String> {
         let result = if let Some((rpc, file)) = &self.direct {
             rpc.download(&self.id.message_id, self.id.index, file).await
         } else {
@@ -217,8 +217,11 @@ pub(crate) fn decode_image(bytes: &[u8], max_width: u32, max_height: u32) -> Res
     Ok(picture::render_rgba(scaled.into_rgba8()))
 }
 
+/// An open attachment: an image or player in the media dialog, or a video or audio player
+/// shown in its message (`inline`). Only one is open at a time, so starting another stops it.
 pub struct Viewer {
     pub file: AttachmentRef,
+    pub inline: bool,
     pub image: Option<Arc<RenderImage>>,
     pub error: Option<String>,
     pub save_error: Option<String>,
@@ -230,6 +233,15 @@ pub struct Viewer {
     _task: Task<()>,
 }
 
+/// What a message shows of its playing attachment.
+pub struct InlineMedia {
+    pub loading: bool,
+    #[cfg_attr(not(feature = "video"), allow(dead_code))]
+    pub error: Option<String>,
+    #[cfg(feature = "video")]
+    pub video: VideoState,
+}
+
 enum Opened {
     Image(Arc<RenderImage>),
     #[cfg(feature = "video")]
@@ -237,7 +249,7 @@ enum Opened {
 }
 
 impl Viewer {
-    fn new(file: AttachmentRef, connection: Option<ChatConnection>, cx: &mut Context<Self>) -> Self {
+    fn new(file: AttachmentRef, connection: Option<ChatConnection>, inline: bool, cx: &mut Context<Self>) -> Self {
         let download = file.clone();
         let kind = file.kind();
         let prepared = run(async move {
@@ -257,7 +269,7 @@ impl Viewer {
             let _ = this.update(cx, |viewer, cx| viewer.opened(result, cx));
         });
         Self {
-            file, image: None, error: None, save_error: None, loading: true,
+            file, inline, image: None, error: None, save_error: None, loading: true,
             #[cfg(feature = "video")]
             video: VideoState::default(),
             #[cfg(feature = "video")]
@@ -440,12 +452,56 @@ impl KoreroApp {
     }
 
     pub(crate) fn open_chat_viewer(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
+        if file.kind() == MediaKind::Image {
+            return self.open_chat_lightbox(vec![super::lightbox::LightboxItem::Attachment(file)], 0, cx);
+        }
         let connection = self.chat.room.as_ref().map(|room| room.connection.clone());
         if file.direct.is_none() && connection.is_none() { return }
         self.close_chat_viewer(cx);
         self.active_field = None;
-        self.chat.viewer = Some(cx.new(|cx| Viewer::new(file, connection, cx)));
+        self.chat.viewer = Some(cx.new(|cx| Viewer::new(file, connection, false, cx)));
         self.open_modal(Modal::ChatMedia, cx);
+    }
+
+    /// Plays or pauses a video or audio attachment in its message, stopping any other.
+    pub(crate) fn play_chat_media(&mut self, file: AttachmentRef, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.chat.viewer.as_ref().filter(|viewer| viewer.read(cx).inline && viewer.read(cx).file.id == file.id) {
+            #[cfg(feature = "video")]
+            if let Some(player) = &viewer.read(cx).player {
+                player.control(video::Control::TogglePlayback);
+            }
+            let _ = viewer;
+            return;
+        }
+        let connection = self.chat.room.as_ref().map(|room| room.connection.clone());
+        if file.direct.is_none() && connection.is_none() { return }
+        self.close_chat_viewer(cx);
+        let viewer = cx.new(|cx| Viewer::new(file, connection, true, cx));
+        // The message draws the player, so redraw as it plays.
+        cx.observe(&viewer, |_, _, cx| cx.notify()).detach();
+        self.chat.viewer = Some(viewer);
+        cx.notify();
+    }
+
+    /// Sends a command to the inline player for `id`, if it is the open one.
+    #[cfg(feature = "video")]
+    pub(crate) fn control_chat_media(&mut self, id: &AttachmentId, control: video::Control, cx: &mut Context<Self>) {
+        if let Some(player) = self.chat.viewer.as_ref().map(|viewer| viewer.read(cx))
+            .filter(|viewer| viewer.inline && viewer.file.id == *id).and_then(|viewer| viewer.player.as_ref())
+        {
+            player.control(control);
+        }
+    }
+
+    /// The open inline player's state, when it is playing `id`.
+    pub(crate) fn inline_media(&self, id: &AttachmentId, cx: &gpui::App) -> Option<InlineMedia> {
+        let viewer = self.chat.viewer.as_ref().map(|viewer| viewer.read(cx)).filter(|viewer| viewer.inline && viewer.file.id == *id)?;
+        Some(InlineMedia {
+            loading: viewer.loading,
+            error: viewer.error.clone(),
+            #[cfg(feature = "video")]
+            video: viewer.video.clone(),
+        })
     }
 
     pub(crate) fn close_chat_viewer(&mut self, cx: &mut Context<Self>) {

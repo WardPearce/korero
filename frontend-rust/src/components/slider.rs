@@ -89,43 +89,6 @@ impl<F: Fn(&u32, &mut Window, &mut App) + 'static> RenderOnce for VolumeSlider<F
     }
 }
 
-/// The activation-level slider (`AudioLevel variant="threshold"`): cut off below the thumb,
-/// transmitting above it, with the live level drawn along the track while previewing.
-#[derive(IntoElement)]
-pub struct ThresholdSlider {
-    pub value: f32,
-    pub level: Option<f32>,
-}
-
-impl RenderOnce for ThresholdSlider {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let value = self.value.clamp(0., 1.);
-        div()
-            .relative()
-            .h(px(18.))
-            .w_full()
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(8.))
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(success().opacity(0.35))
-                    .border_1()
-                    .border_color(border())
-                    .child(div().absolute().left_0().top_0().bottom_0().w(relative(value)).bg(warning().opacity(0.45)))
-                    .when_some(self.level, |this, level| {
-                        let color = if level >= value { success() } else { warning() };
-                        this.child(div().absolute().left_0().top(px(1.)).bottom(px(1.)).w(relative(level.clamp(0., 1.))).rounded_full().bg(color))
-                    }),
-            )
-            .child(thumb(value))
-    }
-}
-
 /// `AudioMeter`: a live level, green while `active`.
 #[derive(IntoElement)]
 pub struct Meter {

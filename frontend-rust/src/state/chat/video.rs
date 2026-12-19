@@ -66,7 +66,7 @@ impl Player {
 
 pub fn stage(bytes: &[u8]) -> Result<TempPath> {
     // Only local media containers enter playbin. Playlist files can reference other URLs.
-    let media = infer::get(bytes).is_some_and(|kind| matches!(kind.extension(),
+    let media = matroska(bytes) || infer::get(bytes).is_some_and(|kind| matches!(kind.extension(),
         "mp4" | "m4v" | "mov" | "webm" | "mkv" | "ogg" | "opus" | "m4a" | "mp3" | "wav" | "flac"
     ));
     if !media {
@@ -75,6 +75,21 @@ pub fn stage(bytes: &[u8]) -> Result<TempPath> {
     let mut file = tempfile::NamedTempFile::new().context("Couldn’t create a temporary video file.")?;
     file.write_all(bytes).context("Couldn’t prepare the video file.")?;
     Ok(file.into_temp_path())
+}
+
+/// Whether `bytes` start with an EBML header whose DocType is WebM or Matroska. `infer` only
+/// knows the DocType without padding, but muxers such as GStreamer's `webmmux` write it
+/// null-terminated (`42 82 85 "webm\0"`).
+fn matroska(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(64)];
+    head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) && head.windows(3).enumerate().any(|(index, window)| {
+        window[..2] == [0x42, 0x82] && {
+            let size = usize::from(window[2] & 0x7f);
+            let doctype = head.get(index + 3..index + 3 + size).unwrap_or_default();
+            let doctype = doctype.strip_suffix(&[0]).unwrap_or(doctype);
+            window[2] & 0x80 != 0 && (doctype == b"webm" || doctype == b"matroska")
+        }
+    })
 }
 
 fn play_file(file: &TempPath, commands: mpsc::Receiver<Control>, publish: impl FnMut(&VideoState)) -> Result<()> {

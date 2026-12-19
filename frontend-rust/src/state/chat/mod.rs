@@ -1,6 +1,7 @@
 //! The selected channel's live timeline, composer and server subscription.
 
 pub(crate) mod compose;
+pub mod lightbox;
 mod media;
 #[cfg(feature = "video")]
 mod memo;
@@ -22,8 +23,10 @@ use crate::app::{KoreroApp, Modal, RoomView, Route, TextField};
 use crate::rich_text::{EditorEvent, RichDoc, RichEditor, SuggestionKey};
 use super::runtime::{run, runtime};
 
+#[cfg(feature = "video")]
+pub(crate) use media::AttachmentId;
 pub(crate) use media::{decode_image, AttachmentRef, DraftFile, MediaKind, PreviewImage, Viewer};
-pub(crate) use panel::{ChatPanel, PanelKind};
+pub(crate) use panel::{ChatPanel, PanelKind, MIN_SEARCH};
 
 const TYPING_INTERVAL: Duration = Duration::from_secs(3);
 const TYPING_LIFETIME: Duration = Duration::from_secs(6);
@@ -67,6 +70,8 @@ pub enum EmojiTarget {
 pub struct ChatUi {
     pub room: Option<RoomChat>,
     pub viewer: Option<gpui::Entity<Viewer>>,
+    /// The full-window image viewer and its event subscription.
+    pub lightbox: Option<(gpui::Entity<lightbox::Lightbox>, gpui::Subscription)>,
     pub emoji_picker: Option<EmojiTarget>,
     /// The emoji picker's grid scroll position, reset when it opens or its filter changes.
     pub emoji_scroll: gpui::UniformListScrollHandle,
@@ -162,8 +167,10 @@ impl RoomChat {
         }
     }
 
-    pub fn can_load_older(&self) -> bool {
-        self.older.is_some()
+    /// Whether scrolling near the top should fetch the next older page by itself. A failed page
+    /// waits for "Retry history" instead.
+    pub fn wants_older(&self) -> bool {
+        self.subscribed && self.history_loaded && self.older.is_some() && !self.history_loading && self.history_error.is_none()
     }
 
     pub fn ready(&self) -> bool {
@@ -388,6 +395,7 @@ impl KoreroApp {
 
     fn switch_chat(&mut self, target: Option<(ConnectionKey, ChatConnection, bool)>, cx: &mut Context<Self>) {
         self.close_chat_viewer(cx);
+        self.close_chat_lightbox(cx);
         if matches!(self.active_field, Some(TextField::ChatSearch | TextField::EmojiSearch)) {
             self.active_field = None;
             self.selected_all = None;
@@ -542,6 +550,7 @@ impl KoreroApp {
                 let changed = room.accept_push(event);
                 if let Some(id) = deleted {
                     room.media.remove_message(id, cx);
+                    self.close_chat_lightbox_for(id, cx);
                     if self.chat.viewer.as_ref().is_some_and(|viewer| viewer.read(cx).file.id.message_id == id) {
                         self.close_chat_viewer(cx);
                     }

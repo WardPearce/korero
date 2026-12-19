@@ -113,17 +113,6 @@ impl KoreroApp {
         cx.notify();
     }
 
-    /// A dropdown whose choice is kept for this run only, for settings the native client doesn't
-    /// act on yet.
-    pub fn choice_select(&self, id: SharedString, options: &'static [&'static str], default: usize, cx: &mut Context<Self>) -> Select {
-        let selected = self.choices.get(&id).copied().unwrap_or(default);
-        let key = id.clone();
-        Select::new(id, options.iter().copied()).selected(Some(selected)).on_select(cx.listener(move |this, index: &usize, _, cx| {
-            this.choices.insert(key.clone(), *index);
-            cx.notify();
-        }))
-    }
-
     /// A labelled dropdown bound to one preference.
     pub fn pref_select<C: Choice>(
         &self,

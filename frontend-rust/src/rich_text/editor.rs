@@ -95,7 +95,7 @@ pub enum EditorEvent {
     Cancel,
     /// The clipboard held files or images rather than text.
     PasteFiles(ClipboardItem),
-    /// The editor gained or lost keyboard focus; see [`RichEditor::focused`].
+    /// The editor gained or lost keyboard focus; see [`RichEditor::is_focused`].
     Focus,
 }
 
@@ -193,11 +193,6 @@ impl RichEditor {
 
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus_handle.is_focused(window)
-    }
-
-    /// Whether the editor had focus when it was last painted, for callers without a window.
-    pub fn focused(&self) -> bool {
-        self.focused
     }
 
     /// Inserts text at the caret, replacing the selection, as if typed.

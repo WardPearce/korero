@@ -1,4 +1,4 @@
-//! Local copies of verified direct messages, scoped to the device identity and server account.
+//! Local direct messages and poke history, scoped to the device identity and server account.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -9,6 +9,8 @@ use korero_client::{Identity, Origin};
 use serde::{Deserialize, Serialize};
 
 use crate::state::store::{write_private, Store};
+
+const MAX_POKES_PER_ROUTE: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
 pub(crate) struct Address {
@@ -26,6 +28,47 @@ pub(crate) struct Entry {
     pub content: DirectContent,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct PokeRef {
+    pub id: String,
+    pub sent: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct LoggedPoke {
+    #[serde(flatten)]
+    pub reference: PokeRef,
+    pub created_at: i64,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TimelineKey {
+    Message(MessageRef),
+    Poke(PokeRef),
+}
+
+pub(super) enum TimelineEntry<'a> {
+    Message(&'a Entry),
+    Poke(&'a LoggedPoke),
+}
+
+impl TimelineEntry<'_> {
+    pub fn key(&self) -> TimelineKey {
+        match self {
+            Self::Message(entry) => TimelineKey::Message(entry.reference.clone()),
+            Self::Poke(entry) => TimelineKey::Poke(entry.reference.clone()),
+        }
+    }
+
+    fn order(&self) -> (i64, bool, &str, bool) {
+        match self {
+            Self::Message(entry) => (entry.created_at, true, &entry.reference.id, false),
+            Self::Poke(entry) => (entry.created_at, false, &entry.reference.id, entry.reference.sent),
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub(crate) struct ContactRoute {
     pub address: Address,
@@ -39,6 +82,8 @@ pub(crate) struct ContactRoute {
     pub block_confirmed: bool,
     pub last_message_at: Option<i64>,
     pub messages: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pokes: Vec<LoggedPoke>,
     #[serde(skip)]
     deleted: HashSet<MessageRef>,
     #[serde(skip)]
@@ -50,7 +95,7 @@ impl ContactRoute {
         Self {
             address, name, public_key: None, safety_pin: None, proved: false, key_changed: false,
             closed: false, block: None, block_confirmed: false, last_message_at: None,
-            messages: Vec::new(), deleted: HashSet::new(), unread: 0,
+            messages: Vec::new(), pokes: Vec::new(), deleted: HashSet::new(), unread: 0,
         }
     }
 
@@ -92,6 +137,18 @@ impl ContactRoute {
     pub fn remove(&mut self, reference: MessageRef) {
         self.messages.retain(|entry| entry.reference != reference);
         self.deleted.insert(reference);
+    }
+
+    pub fn record_poke(&mut self, poke: LoggedPoke) -> bool {
+        if self.pokes.iter().any(|known| known.reference == poke.reference) {
+            return false;
+        }
+        self.closed = false;
+        self.last_message_at = self.last_message_at.max(Some(poke.created_at));
+        self.pokes.push(poke);
+        self.pokes.sort_by_key(|poke| poke.created_at);
+        self.pokes.drain(..self.pokes.len().saturating_sub(MAX_POKES_PER_ROUTE));
+        true
     }
 }
 
@@ -147,6 +204,16 @@ impl Archive {
             None => vec![route],
         }
     }
+
+    pub fn timeline(&self, address: &Address) -> Vec<(&Address, TimelineEntry<'_>)> {
+        let mut entries: Vec<_> = self.group(address).into_iter().flat_map(|route| {
+            route.messages.iter().map(TimelineEntry::Message)
+                .chain(route.pokes.iter().map(TimelineEntry::Poke))
+                .map(|entry| (&route.address, entry))
+        }).collect();
+        entries.sort_by(|(a, entry), (b, other)| entry.order().cmp(&other.order()).then_with(|| a.cmp(b)));
+        entries
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +242,47 @@ mod tests {
         route.remove(packet(None).reference);
         assert!(!route.record(&packet(Some(2)), DirectContent::decode("edited".into()), false));
         assert!(route.messages.is_empty());
+    }
+
+    #[test]
+    fn poke_history_survives_reload_and_merges_with_messages_only_on_its_route() {
+        let address = Address {
+            origin: korero_client::server_origin("test.example").unwrap(),
+            server: "server".into(), owner: "owner".into(), peer: "peer".into(),
+        };
+        let other = Address { origin: korero_client::server_origin("other.example").unwrap(), ..address.clone() };
+        let mut archive = Archive::default();
+        let route = archive.remember(address.clone(), "Contact".into());
+        route.record(&packet(None), DirectContent::decode("Before".into()), false);
+        let old_archive = serde_json::to_string(&archive.routes).unwrap();
+        assert!(!old_archive.contains("pokes"));
+        archive.routes = serde_json::from_str(&old_archive).unwrap();
+
+        let route = archive.route_mut(&address).unwrap();
+        let received = PokeRef { id: "received".into(), sent: false };
+        let sent = PokeRef { id: "sent".into(), sent: true };
+        let incoming_poke = || LoggedPoke {
+            reference: received.clone(), created_at: 2, message: Some("Check your messages".into()),
+        };
+        assert!(route.record_poke(incoming_poke()));
+        assert!(!route.record_poke(incoming_poke()));
+        let mut later_message = packet(None);
+        later_message.reference.id = "later".into();
+        later_message.created_at = Some(3);
+        route.record(&later_message, DirectContent::decode("After".into()), true);
+        assert!(route.record_poke(LoggedPoke { reference: sent.clone(), created_at: 4, message: None }));
+        assert_eq!(route.last_message_at, Some(4));
+        let saved = serde_json::to_string(&archive.routes).unwrap();
+        archive.routes = serde_json::from_str(&saved).unwrap();
+        archive.remember(other.clone(), "Contact".into());
+
+        let timeline: Vec<_> = archive.timeline(&address).into_iter().map(|(_, entry)| entry.key()).collect();
+        assert_eq!(timeline, [
+            TimelineKey::Message(packet(None).reference), TimelineKey::Poke(received),
+            TimelineKey::Message(later_message.reference), TimelineKey::Poke(sent),
+        ]);
+        assert_eq!(archive.route(&address).unwrap().pokes[0].message.as_deref(), Some("Check your messages"));
+        assert!(archive.timeline(&other).is_empty());
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! Session and UI state for screen sharing. Capture, WebRTC and rendering each have their own
 //! bounded update path, so a busy window never blocks a native media callback.
 
+mod popout;
 mod video;
 mod view;
 
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, Task, Window, WindowId};
 use korero_client::{Event, Origin, Phase, ScreenShare, Snapshot};
 use korero_screen::{
     Capture, FrameHandler, Options, Publication, Room, ShareStatus, Source, SourceKind, Watch, WatchSource,
@@ -97,6 +98,7 @@ enum Tile {
 struct Fullscreen {
     tile: Tile,
     owns_fullscreen: bool,
+    window: WindowId,
 }
 
 #[derive(Default)]
@@ -113,6 +115,8 @@ pub(crate) struct ScreenUi {
     fullscreen: Option<Fullscreen>,
     spotlight: Option<Tile>,
     hidden: BTreeSet<Tile>,
+    popout: Option<popout::Popout>,
+    main_active: bool,
     preview_hidden: bool,
 }
 
@@ -251,6 +255,7 @@ impl KoreroApp {
     }
 
     pub(crate) fn clear_screens(&mut self, cx: &mut Context<Self>) {
+        self.close_screen_popout(cx);
         self.screen.publishing.clear();
         self.screen.watching.clear();
         self.screen.receiver = None;
@@ -321,14 +326,14 @@ impl KoreroApp {
         draft.opening = Some(list.abort_handle());
         cx.spawn_in(window, async move |this, cx| {
             let result = list.await.map_err(anyhow::Error::from).and_then(|result| result);
-            let _ = this.update_in(cx, |app, window, cx| {
+            let _ = this.update_in(cx, |app, _, cx| {
                 let Some(draft) = app.screen.draft.as_mut().filter(|draft| draft.id == id) else {
                     return;
                 };
                 draft.opening = None;
                 match result {
                     Ok(mut sources) if sources.len() == 1 && sources[0].kind == SourceKind::Portal => {
-                        app.preview_source(sources.remove(0), window, cx);
+                        app.preview_source(sources.remove(0), cx);
                     }
                     Ok(sources) if !sources.is_empty() => draft.sources = sources,
                     Ok(_) => draft.error = Some("No screens or windows are available to share.".into()),
@@ -341,14 +346,14 @@ impl KoreroApp {
         cx.notify();
     }
 
-    fn preview_source(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+    fn preview_source(&mut self, source: Source, cx: &mut Context<Self>) {
         let Some(draft) = self.screen.draft.as_mut().filter(|draft| draft.opening.is_none()) else {
             return;
         };
         let id = draft.id;
         draft.sources.clear();
         draft.error = None;
-        let (video, frames) = Video::new(window, cx);
+        let (video, frames) = Video::new(cx);
         let label = source.label.clone();
         let kind = source.kind;
         let opening = runtime().spawn(korero_screen::open_source(source, frames));
@@ -502,7 +507,7 @@ impl KoreroApp {
             if !self.screen_snapshot().and_then(Snapshot::me).is_some_and(|member| member.can_receive()) {
                 return;
             }
-            let (view, frames) = Video::new(window, cx);
+            let (view, frames) = Video::new(cx);
             self.screen.watching.insert(
                 share.producer_id,
                 Watching {
@@ -626,9 +631,19 @@ impl KoreroApp {
     }
 
     pub(crate) fn update_screen_preview(&mut self, active: bool) {
-        self.screen.preview_hidden = !active && self.prefs.hide_preview_in_background;
+        self.screen.main_active = active;
+        self.refresh_screen_preview();
+    }
+
+    fn refresh_screen_preview(&mut self) {
+        let active = self.screen.main_active || self.screen.popout.as_ref().is_some_and(|popout| popout.active);
+        let hidden = !active && self.prefs.hide_preview_in_background;
+        if self.screen.preview_hidden == hidden {
+            return;
+        }
+        self.screen.preview_hidden = hidden;
         for entry in self.screen.publishing.values() {
-            entry.preview.capture.show_preview(!self.screen.preview_hidden);
+            entry.preview.capture.show_preview(!hidden);
         }
     }
 
@@ -650,12 +665,12 @@ impl KoreroApp {
         if owns_fullscreen {
             window.toggle_fullscreen();
         }
-        self.screen.fullscreen = Some(Fullscreen { tile, owns_fullscreen });
+        self.screen.fullscreen = Some(Fullscreen { tile, owns_fullscreen, window: window.window_handle().window_id() });
         cx.notify();
     }
 
     pub(crate) fn exit_screen_fullscreen(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(fullscreen) = self.screen.fullscreen.take() else {
+        let Some(fullscreen) = self.screen.fullscreen.take_if(|view| view.window == window.window_handle().window_id()) else {
             return false;
         };
         if fullscreen.owns_fullscreen && window.is_fullscreen() {

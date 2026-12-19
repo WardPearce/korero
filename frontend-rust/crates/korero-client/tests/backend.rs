@@ -326,18 +326,18 @@ async fn chat_messages_keep_their_formatting() {
 
     // The composer's `RichDoc::to_html` output: TipTap's shape, visible text matching `text`.
     let html = "<p>Hello <strong>bold</strong></p><ul><li><p>one</p></li></ul><pre><code>let x;\nlet y;</code></pre>";
-    let id = chat.send("Hello bold\none\nlet x;\nlet y;", Some(html), None, Vec::new()).await.unwrap();
+    let id = chat.send("Hello bold\none\nlet x;\nlet y;", Some(html), None, None, Vec::new()).await.unwrap();
     let history = chat.history(None, true).await.unwrap();
     let message = history.iter().find(|message| message.id == id).unwrap();
     assert_eq!(message.html.as_deref(), Some(html), "the server keeps markup whose text matches");
 
-    chat.edit(&id, "Hello italic", Some("<p>Hello <em>italic</em></p>")).await.unwrap();
+    chat.edit(&id, "Hello italic", Some("<p>Hello <em>italic</em></p>"), &korero_client::chat::Mentions::default()).await.unwrap();
     let history = chat.history(None, true).await.unwrap();
     let message = history.iter().find(|message| message.id == id).unwrap();
     assert_eq!(message.text, "Hello italic");
     assert_eq!(message.html.as_deref(), Some("<p>Hello <em>italic</em></p>"));
 
-    let plain = chat.send("no formatting", None, None, Vec::new()).await.unwrap();
+    let plain = chat.send("no formatting", None, None, None, Vec::new()).await.unwrap();
     let history = chat.history(None, true).await.unwrap();
     assert!(history.iter().find(|message| message.id == plain).unwrap().html.is_none());
     session.close().await;

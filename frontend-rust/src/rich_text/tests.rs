@@ -264,3 +264,12 @@ fn timestamps_render_outside_code() {
     assert!(!doc.text().contains("<t:0:d>") && doc.text().ends_with("<t:0>"));
     assert_eq!(links[0].0.end, doc.text().len());
 }
+
+#[test]
+fn html_joins_lines_in_a_row_with_breaks() {
+    let mut doc = doc("one\ntwo\n\nthree\nsaid\nagain");
+    doc.toggle_mark(0..3, Marks::BOLD);
+    doc.toggle_block(19..30, BlockKind::Quote);
+    assert_eq!(doc.to_html(), "<p><strong>one</strong><br>two<br><br>three</p><blockquote><p>said<br>again</p></blockquote>");
+    assert_eq!(parse(&doc.to_html()).doc, doc);
+}

@@ -48,11 +48,11 @@ async fn channel_chat_follows_history_and_transfers_ordered_attachments() {
     reader.follow(true).await.unwrap();
     assert!(reader.history(None, true).await.unwrap().is_empty());
 
-    let first = writer.send("Hello from native chat", None, None, vec![]).await.unwrap();
+    let first = writer.send("Hello from native chat", None, None, None, vec![]).await.unwrap();
     push(&mut bob_events, "message.created", &first).await;
     let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=").unwrap();
     let other = b"second file".to_vec();
-    let sent = writer.send("Two attachments", None, Some(&first), vec![
+    let sent = writer.send("Two attachments", None, Some(&first), None, vec![
         UploadFile { name: "pixel.png".into(), bytes: png.clone() },
         UploadFile { name: "second.txt".into(), bytes: other.clone() },
     ]).await.unwrap();
@@ -92,8 +92,8 @@ async fn channel_chat_follows_history_and_transfers_ordered_attachments() {
     let second_writer = chat(&alice, &alice_view, second);
     let second_reader = chat(&bob, &bob_view, second);
     second_reader.follow(true).await.unwrap();
-    let unobserved = writer.send("A message in the previous channel", None, None, vec![]).await.unwrap();
-    let observed = second_writer.send("A message in the active channel", None, None, vec![]).await.unwrap();
+    let unobserved = writer.send("A message in the previous channel", None, None, None, vec![]).await.unwrap();
+    let observed = second_writer.send("A message in the active channel", None, None, None, vec![]).await.unwrap();
     push(&mut bob_events, "message.created", &observed).await;
     assert!(!bob_events.events.iter().any(|(_, event)| event.kind == "message.created" && event.payload["id"] == unobserved));
 

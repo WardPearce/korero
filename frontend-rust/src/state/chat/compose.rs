@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui::{Context, RenderImage};
 use korero_client::chat::{LinkPreview, UploadFile};
+use korero_client::{Origin, SessionHandle};
 
 use super::decode_image;
 use crate::state::runtime::run;
@@ -98,17 +99,19 @@ pub enum ImageState {
 /// server's per-account concurrency limit (`PreviewRequests`).
 #[derive(Default)]
 pub struct Previews {
-    cards: HashMap<(String, String), PreviewState>,
-    card_order: VecDeque<(String, String)>,
-    images: HashMap<(String, String), ImageState>,
-    image_order: VecDeque<(String, String)>,
+    cards: HashMap<PreviewKey, PreviewState>,
+    card_order: VecDeque<PreviewKey>,
+    images: HashMap<PreviewKey, ImageState>,
+    image_order: VecDeque<PreviewKey>,
     /// Servers that turned link previews off; asked again after a restart.
-    disabled: HashSet<String>,
-    queued_cards: VecDeque<(String, String)>,
-    queued_images: VecDeque<(String, String)>,
+    disabled: HashSet<Origin>,
+    queued_cards: VecDeque<(PreviewKey, SessionHandle)>,
+    queued_images: VecDeque<(PreviewKey, SessionHandle)>,
     active_cards: usize,
     active_images: usize,
 }
+
+type PreviewKey = (Origin, String);
 
 impl KoreroApp {
     /// The candidates for the `@` query before the composer's caret, and the range they replace:
@@ -273,23 +276,29 @@ impl KoreroApp {
     pub(crate) fn insert_timestamp(&mut self, style: char, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let Some(seconds) = self.chat.compose.timestamp.as_ref().and_then(TimestampDraft::seconds) else { return };
         self.chat.compose.timestamp = None;
-        let Some(room) = &self.chat.room else { return };
-        let composer = room.composer.clone();
+        let Some(composer) = self.message_editor() else { return };
         let before = composer.read(cx).text_before_caret().1.chars().next_back();
         let text = timestamps::padded(&timestamps::token(seconds, style), before);
         composer.update(cx, |composer, cx| composer.insert_text(&text, cx));
         self.focus_composer(window, cx);
     }
 
-    /// The link card for `url` on the focused server, starting its request when needed.
+    fn preview_session(&self, origin: &Origin) -> Option<SessionHandle> {
+        let live = self.live.as_ref()?;
+        let server = &live.servers[live.index_of(origin)?];
+        server.snapshot()?;
+        server.session.clone()
+    }
+
+    /// The link card for `url` on its server, starting its request when needed.
     /// `None` while loading or when there is nothing to show.
-    pub(crate) fn link_preview(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<LinkPreview>> {
-        let origin = self.focused_live()?.saved.origin.to_string();
+    pub(crate) fn link_preview(&mut self, origin: &Origin, url: &str, cx: &mut Context<Self>) -> Option<Arc<LinkPreview>> {
+        let session = self.preview_session(origin)?;
         let previews = &mut self.chat.compose.previews;
-        if previews.disabled.contains(&origin) {
+        if previews.disabled.contains(origin) {
             return None;
         }
-        let key = (origin, url.to_owned());
+        let key = (origin.clone(), url.to_owned());
         match previews.cards.get(&key) {
             Some(PreviewState::Ready(preview)) => return preview.clone(),
             Some(PreviewState::Loading) => return None,
@@ -302,17 +311,17 @@ impl KoreroApp {
                 previews.cards.remove(&old);
             }
         }
-        previews.queued_cards.push_back(key);
+        previews.queued_cards.push_back((key, session));
         self.pump_previews(cx);
         None
     }
 
-    /// The image at `url`, fetched through the focused server and decoded, starting the request
+    /// The image at `url`, fetched through its server and decoded, starting the request
     /// when needed. `Err(())` when it can't be loaded.
-    pub(crate) fn preview_image(&mut self, url: &str, cx: &mut Context<Self>) -> Result<Option<Arc<RenderImage>>, ()> {
-        let Some(origin) = self.focused_live().map(|server| server.saved.origin.to_string()) else { return Err(()) };
+    pub(crate) fn preview_image(&mut self, origin: &Origin, url: &str, cx: &mut Context<Self>) -> Result<Option<Arc<RenderImage>>, ()> {
+        let session = self.preview_session(origin).ok_or(())?;
         let previews = &mut self.chat.compose.previews;
-        let key = (origin, url.to_owned());
+        let key = (origin.clone(), url.to_owned());
         match previews.images.get(&key) {
             Some(ImageState::Ready(image)) => return Ok(Some(image.clone())),
             Some(ImageState::Loading) => return Ok(None),
@@ -333,24 +342,20 @@ impl KoreroApp {
         for image in evicted {
             cx.drop_image(image, None);
         }
-        previews.queued_images.push_back(key);
+        previews.queued_images.push_back((key, session));
         self.pump_previews(cx);
         Ok(None)
     }
 
-    /// Starts queued preview requests up to the per-server limits.
+    /// Starts queued requests through the sessions that supplied the messages.
     fn pump_previews(&mut self, cx: &mut Context<Self>) {
-        let Some(server) = self.focused_live() else { return };
-        let origin = server.saved.origin.to_string();
-        let Some(connection) = self.chat.room.as_ref().map(|room| room.connection.clone()) else { return };
         let previews = &mut self.chat.compose.previews;
         while previews.active_cards < PREVIEWS_AT_ONCE {
-            let Some(index) = previews.queued_cards.iter().position(|(queued, _)| *queued == origin) else { break };
-            let Some(key) = previews.queued_cards.remove(index) else { break };
+            let Some((key, session)) = previews.queued_cards.pop_front() else { break };
+            if !previews.cards.contains_key(&key) || previews.disabled.contains(&key.0) { continue }
             previews.active_cards += 1;
-            let connection = connection.clone();
             let url = key.1.clone();
-            let request = run(async move { connection.link_preview(&url).await });
+            let request = run(async move { session.link_preview(&url).await });
             cx.spawn(async move |this, cx| {
                 let result = request.await;
                 let _ = this.update(cx, |app, cx| {
@@ -374,13 +379,12 @@ impl KoreroApp {
         }
         let previews = &mut self.chat.compose.previews;
         while previews.active_images < IMAGES_AT_ONCE {
-            let Some(index) = previews.queued_images.iter().position(|(queued, _)| *queued == origin) else { break };
-            let Some(key) = previews.queued_images.remove(index) else { break };
+            let Some((key, session)) = previews.queued_images.pop_front() else { break };
+            if !previews.images.contains_key(&key) { continue }
             previews.active_images += 1;
-            let connection = connection.clone();
             let url = key.1.clone();
             let request = run(async move {
-                let bytes = connection.link_preview_image(&url).await.map_err(|error| error.to_string())?;
+                let bytes = session.link_preview_image(&url).await.map_err(|error| error.to_string())?;
                 tokio::task::spawn_blocking(move || decode_image(&bytes, PREVIEW_IMAGE_SIDE, PREVIEW_IMAGE_SIDE)).await.map_err(|error| error.to_string())?
             });
             cx.spawn(async move |this, cx| {
@@ -420,6 +424,8 @@ pub mod memo {
         #[cfg(feature = "video")]
         pub recording: Option<super::super::memo::Recording>,
         pub started: Option<Instant>,
+        /// Counts presses, so a microphone that opens after its press ended is dropped.
+        pub press: u64,
         /// Set while a finished memo is being encoded and sent.
         pub sending: bool,
         pub notice: Option<String>,
@@ -448,21 +454,36 @@ impl KoreroApp {
     /// Starts recording a voice memo while the button is held.
     pub(crate) fn start_voice_memo(&mut self, cx: &mut Context<Self>) {
         let limit = memo::limit(self.chat_file_limit());
+        #[cfg(feature = "video")]
+        let input = self.audio.input.clone();
         let memo = &mut self.chat.compose.memo;
         if memo.started.is_some() || memo.sending {
             return;
         }
         memo.notice = None;
+        memo.press += 1;
         #[cfg(feature = "video")]
         {
-            match super::memo::Recording::start() {
-                Ok(recording) => memo.recording = Some(recording),
-                Err(error) => {
-                    memo.notice = Some(format!("Couldn’t open the microphone. {error}"));
+            // Listing devices and opening one can take a moment; the press is timed from now.
+            let press = memo.press;
+            cx.spawn(async move |this, cx| {
+                let opened = cx.background_executor().spawn(async move { super::memo::Recording::start(&input) }).await;
+                let _ = this.update(cx, |app, cx| {
+                    let memo = &mut app.chat.compose.memo;
+                    if memo.press != press || memo.started.is_none() {
+                        return; // Let go already; dropping the recording closes the microphone.
+                    }
+                    match opened {
+                        Ok(recording) => memo.recording = Some(recording),
+                        Err(error) => {
+                            memo.started = None;
+                            memo._tick = None;
+                            memo.notice = Some(format!("Couldn’t open the microphone. {error}"));
+                        }
+                    }
                     cx.notify();
-                    return;
-                }
-            }
+                });
+            }).detach();
         }
         memo.started = Some(Instant::now());
         memo._tick = Some(cx.spawn(async move |this, cx| loop {
@@ -497,7 +518,12 @@ impl KoreroApp {
         cx.notify();
         #[cfg(feature = "video")]
         {
-            let Some(recording) = recording else { return };
+            let Some(recording) = recording else {
+                if !cancel && !tap {
+                    self.chat.compose.memo.notice = Some("The microphone was still opening. Hold the button a little longer.".into());
+                }
+                return;
+            };
             if cancel || tap {
                 recording.cancel();
                 return;

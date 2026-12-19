@@ -14,7 +14,8 @@ use korero_client::{
 };
 
 use super::runtime::{run, runtime};
-use super::notifications::{events, preferences::Sound};
+use super::direct::{Address, LoggedPoke, PokeRef};
+use super::notifications::{events::{self, Incoming}, preferences::Sound};
 use super::voice::{Voice, VoiceMode, VoiceSettings, VoiceStatus};
 use super::store::{SavedServer, StoredSession};
 use super::{channels_from_snapshot, ConnectFlow, ConnectStep, Discovery, LiveServer, DEVICE_NAME};
@@ -592,11 +593,25 @@ impl KoreroApp {
                 }
                 let Some(snapshot) = server.snapshot().filter(|snapshot| snapshot.connection_id == connection_id) else { return };
                 let saved = server.saved.clone();
+                let poke_owner = (event.kind == "direct.poked").then(|| snapshot.account.id.clone());
                 if let Some(notification) = events::from_push(snapshot, &event).filter(|_| {
                     event.kind != "direct.created"
                         && (event.kind != "direct.poked" || !event.payload["senderId"].as_str().is_some_and(|id| self.blocks_direct_peer(origin, id)))
                 }) {
                     // The active generation check also excludes late pushes from a closed session.
+                    let poke_id = event.payload["id"].as_str().filter(|id| !id.is_empty());
+                    if let (Some(owner), Some(id), Incoming::Alert(alert)) = (poke_owner, poke_id, &notification) {
+                        if !self.pokes_muted(&saved.server_id, &alert.sender_id) {
+                            let address = Address {
+                                origin: origin.clone(), server: saved.server_id.clone(), owner, peer: alert.sender_id.clone(),
+                            };
+                            let poke = LoggedPoke {
+                                reference: PokeRef { id: id.to_owned(), sent: false },
+                                created_at: korero_client::session::now_ms(), message: alert.message.clone(),
+                            };
+                            self.record_direct_poke(address, alert.sender_name.clone(), poke, cx);
+                        }
+                    }
                     self.receive_notification(notification, &saved, cx);
                 }
                 if index == self.focused_server {

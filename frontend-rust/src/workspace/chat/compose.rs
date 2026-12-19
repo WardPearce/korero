@@ -8,11 +8,11 @@ use chrono::{Datelike, Duration as Days, NaiveDate};
 use gpui::{div, img, prelude::*, px, relative, AnyElement, Context, Div, FontWeight, MouseButton, ObjectFit, RenderImage, SharedString};
 use korero_client::administration::EmojiKind;
 use korero_client::chat::{LinkPreview, LinkPreviewPost};
+use korero_client::Origin;
 
 use crate::app::KoreroApp;
 use crate::components::{Button, IconButton, Popover, Select, Side, Tooltip};
 use crate::rich_text::timestamps;
-use crate::state::chat::compose::memo;
 use crate::state::custom_emoji;
 use crate::theme::{self, *};
 use crate::ui;
@@ -175,7 +175,7 @@ impl KoreroApp {
                     app.toggle_timestamp_picker(cx);
                 })))
             .side(Side::AboveEnd)
-            .width(px(500.))
+            .width(px(560.))
             .content(open.then(|| self.timestamp_panel(cx)))
             .on_close(move |_, cx| {
                 let _ = app.update(cx, |app, cx| {
@@ -259,11 +259,17 @@ impl KoreroApp {
         let memo = &self.chat.compose.memo;
         let recording = memo.started.is_some();
         let disabled = disabled || memo.sending;
-        Some(div().id("voice-memo").flex().items_center().justify_center().size(control_height()).rounded(radius_md())
-            .when(recording, |button| button.bg(theme::destructive()))
-            .when(!recording && !disabled, |button| button.hover(|style| style.bg(control_hover())))
+        // An outline icon button (`.icon-button`) that pulses red while held.
+        let button = div().id("voice-memo").flex().flex_none().items_center().justify_center().size(control_height())
+            .rounded(radius_lg()).border_1()
+            .map(|button| if recording {
+                button.border_color(theme::destructive())
+            } else {
+                button.border_color(theme::input()).bg(theme::field())
+            })
+            .when(!recording && !disabled, |button| button.cursor_pointer().hover(|style| style.bg(control_hover())))
             .when(disabled, |button| button.opacity(0.5))
-            .tooltip(Tooltip::text("Hold to record a voice memo"))
+            .when(!recording, |button| button.tooltip(Tooltip::text("Hold to record a voice memo")))
             .child(ui::icon("mic", 17., if recording { theme::primary_foreground() } else { foreground() }))
             .when(!disabled, |button| button
                 .on_mouse_down(MouseButton::Left, cx.listener(|app, _, _, cx| {
@@ -271,19 +277,17 @@ impl KoreroApp {
                     app.start_voice_memo(cx);
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, cx| app.finish_voice_memo(false, cx)))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, cx| app.finish_voice_memo(true, cx))))
-            .into_any_element())
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, cx| app.finish_voice_memo(true, cx))));
+        Some(if recording {
+            super::composer::pulse("voice-memo-pulse", button, |button, level| button.bg(theme::destructive().opacity(0.45 + 0.55 * level)))
+        } else {
+            button.into_any_element()
+        })
     }
 
-    /// The recording strip, or what happened to the last memo.
+    /// What happened to the last memo. The recording itself shows in the composer strip.
     pub(super) fn voice_memo_status(&self, cx: &mut Context<Self>) -> Option<Div> {
         let memo = &self.chat.compose.memo;
-        if let Some(started) = memo.started {
-            return Some(div().flex().items_center().gap(space::SM).px(space::MD).py(space::XS).rounded(radius_md()).bg(theme::card())
-                .child(div().size(px(8.)).rounded_full().bg(theme::destructive()))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(memo::clock(started.elapsed())))
-                .child(ui::hint_text("Recording · let go to send, or release away from the button to cancel").text_size(text_small())));
-        }
         if memo.sending {
             return Some(div().px(space::MD).child(ui::hint_text("Sending voice memo…").text_size(text_small())));
         }
@@ -297,7 +301,7 @@ impl KoreroApp {
     }
 
     /// Link embeds under a message, or a button that loads them when previews load on request.
-    pub(super) fn message_embeds(&mut self, message_id: &str, links: &[String], cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn message_embeds(&mut self, origin: &Origin, message_id: &str, links: &[String], cx: &mut Context<Self>) -> Option<AnyElement> {
         if links.is_empty() {
             return None;
         }
@@ -312,19 +316,19 @@ impl KoreroApp {
                 }))
                 .into_any_element());
         }
-        let embeds: Vec<_> = links.iter().enumerate().filter_map(|(index, url)| self.link_embed(message_id, index, url, cx)).collect();
+        let embeds: Vec<_> = links.iter().enumerate().filter_map(|(index, url)| self.link_embed(origin, message_id, index, url, cx)).collect();
         (!embeds.is_empty()).then(|| div().flex().flex_col().items_start().gap(space::SM).mt(space::XS).children(embeds).into_any_element())
     }
 
-    fn link_embed(&mut self, message_id: &str, index: usize, url: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn link_embed(&mut self, origin: &Origin, message_id: &str, index: usize, url: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let key = SharedString::from(format!("embed-{message_id}-{index}"));
         if let Some((id, _)) = youtube_video(url) {
-            let thumbnail = format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
-            let poster = self.preview_image(&thumbnail, cx).ok().flatten();
+            let thumbnail = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
+            let poster = self.preview_image(origin, &thumbnail, cx).ok().flatten();
             return Some(self.video_card(key, poster, "YouTube · opens in your browser", url, cx));
         }
         let direct = direct_media_kind(url);
-        let preview = if direct.is_none() { self.link_preview(url, cx) } else { None };
+        let preview = if direct.is_none() { self.link_preview(origin, url, cx) } else { None };
         let kind = direct.or_else(|| preview.as_ref().and_then(|preview| match preview.kind.as_str() {
             "image" => Some(MediaKind::Image),
             "video" => Some(MediaKind::Video),
@@ -333,15 +337,15 @@ impl KoreroApp {
         let media_url = preview.as_ref().map_or_else(|| url.to_owned(), |preview| preview.url.clone());
         match kind {
             Some(MediaKind::Image) => {
-                let image = self.preview_image(&media_url, cx).ok()?;
+                let image = self.preview_image(origin, &media_url, cx).ok()?;
                 Some(self.image_embed(key, image, url, cx))
             }
             Some(MediaKind::Video) => Some(self.video_card(key, None, "Video · opens in your browser", url, cx)),
             None => {
                 let preview = preview?;
                 match &preview.post {
-                    Some(post) if preview.kind == "post" => Some(self.post_card(key, post, url, cx)),
-                    _ => Some(self.link_card(key, &preview, url, cx)),
+                    Some(post) if preview.kind == "post" => Some(self.post_card(origin, key, post, url, cx)),
+                    _ => Some(self.link_card(origin, key, &preview, url, cx)),
                 }
             }
         }
@@ -349,12 +353,16 @@ impl KoreroApp {
 
     fn image_embed(&self, key: SharedString, image: Option<Arc<RenderImage>>, url: &str, cx: &mut Context<Self>) -> AnyElement {
         let url = url.to_owned();
+        let shown = image.clone();
         div().id(key).rounded(radius_md()).overflow_hidden().bg(theme::muted()).cursor_pointer()
             .child(match image {
                 Some(image) => fitted(&image, 416., 320.).into_any_element(),
                 None => div().w(px(240.)).h(px(140.)).into_any_element(),
             })
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+            .on_click(cx.listener(move |app, _, _, cx| match &shown {
+                Some(image) => app.open_linked_image(image.clone(), &url, cx),
+                None => cx.open_url(&url),
+            }))
             .into_any_element()
     }
 
@@ -373,11 +381,11 @@ impl KoreroApp {
             .into_any_element()
     }
 
-    fn link_card(&mut self, key: SharedString, preview: &LinkPreview, url: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn link_card(&mut self, origin: &Origin, key: SharedString, preview: &LinkPreview, url: &str, cx: &mut Context<Self>) -> AnyElement {
         let host = url::Url::parse(&preview.url).ok().and_then(|url| url.host_str().map(|host| host.trim_start_matches("www.").to_owned())).unwrap_or_default();
         let site = preview.site_name.clone().unwrap_or(host);
-        let icon = preview.icon.as_deref().and_then(|icon| self.preview_image(icon, cx).ok().flatten());
-        let image = preview.image.as_deref().and_then(|image| self.preview_image(image, cx).ok().flatten());
+        let icon = preview.icon.as_deref().and_then(|icon| self.preview_image(origin, icon, cx).ok().flatten());
+        let image = preview.image.as_deref().and_then(|image| self.preview_image(origin, image, cx).ok().flatten());
         let large = preview.large_image && image.is_some();
         let accent = preview.theme_color.as_deref().and_then(parse_color).unwrap_or_else(border);
         let published = preview.published_at.as_deref().and_then(published_seconds);
@@ -409,11 +417,11 @@ impl KoreroApp {
             .into_any_element()
     }
 
-    fn post_card(&mut self, key: SharedString, post: &LinkPreviewPost, url: &str, cx: &mut Context<Self>) -> AnyElement {
-        let avatar = post.author_avatar.as_deref().and_then(|avatar| self.preview_image(avatar, cx).ok().flatten());
+    fn post_card(&mut self, origin: &Origin, key: SharedString, post: &LinkPreviewPost, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        let avatar = post.author_avatar.as_deref().and_then(|avatar| self.preview_image(origin, avatar, cx).ok().flatten());
         let media: Vec<_> = post.media.iter().filter_map(|item| {
             let source = if item.kind == "image" { Some(item.url.as_str()) } else { item.thumbnail.as_deref() };
-            let image = self.preview_image(source?, cx).ok()?;
+            let image = self.preview_image(origin, source?, cx).ok()?;
             Some((item.url.clone(), item.kind != "image", image))
         }).collect();
         let published = post.published_at.as_deref().and_then(published_seconds);

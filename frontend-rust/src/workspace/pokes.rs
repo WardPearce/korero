@@ -13,6 +13,7 @@ use serde_json::json;
 use crate::app::{KoreroApp, Modal, RoomView, TextField};
 use crate::components::{icon, Button, DialogActions, Field, IconButton};
 use crate::data::CONTACTS;
+use crate::state::direct::{Address, LoggedPoke, PokeRef};
 use crate::state::notifications::preferences::MutedPoker;
 use crate::state::runtime::run;
 use crate::theme::{
@@ -230,15 +231,18 @@ impl KoreroApp {
             self.poke_failed(&target, too_fast_message(wait), from_dialog, cx);
             return;
         }
-        let connection = self.live.as_ref()
-            .and_then(|live| live.servers.iter().find(|server| server.saved.origin == target.origin))
-            .and_then(|server| {
-                let view = server.view.as_ref().filter(|view| view.phase == Phase::Online)?;
-                let snapshot = server.snapshot().filter(|snapshot| snapshot.connection_id == target.viewer)?;
-                (poke_availability(snapshot, &target.account) == PokeAvailability::Available)
-                    .then(|| Some((server.session.clone()?, view.generation)))?
-            });
-        let Some((session, generation)) = connection else {
+        let connection = self.live.as_ref().and_then(|live| {
+            let server = &live.servers[live.index_of(&target.origin)?];
+            let view = server.view.as_ref().filter(|view| view.phase == Phase::Online)?;
+            let snapshot = server.snapshot().filter(|snapshot| snapshot.connection_id == target.viewer
+                && poke_availability(snapshot, &target.account) == PokeAvailability::Available)?;
+            let address = Address {
+                origin: target.origin.clone(), server: server.saved.server_id.clone(),
+                owner: snapshot.account.id.clone(), peer: target.account.clone(),
+            };
+            Some((server.session.clone()?, view.generation, address, live.identity.as_ref()?.public_key()))
+        });
+        let Some((session, generation, address, identity)) = connection else {
             self.poke_failed(&target, format!("{} is offline. Send a direct message instead.", target.name), from_dialog, cx);
             return;
         };
@@ -258,6 +262,16 @@ impl KoreroApp {
                 app.pokes.sending.remove(&key);
                 match result {
                     Ok(_) => {
+                        if app.live.as_ref().is_some_and(|live| {
+                            live.identity.as_ref().is_some_and(|current| current.public_key() == identity)
+                                && live.servers.iter().any(|server| server.saved.origin == address.origin && server.saved.server_id == address.server)
+                        }) {
+                            let poke = LoggedPoke {
+                                reference: PokeRef { id: uuid::Uuid::new_v4().to_string(), sent: true },
+                                created_at: korero_client::session::now_ms(), message: text,
+                            };
+                            app.record_direct_poke(address, target.name.clone(), poke, cx);
+                        }
                         app.show_poke_status(StatusKind::Sent, format!("Poked {}", target.name), cx);
                         if from_dialog && app.modal == Some(Modal::Poke)
                             && app.pokes.dialog.as_ref().is_some_and(|dialog| dialog.target.key() == key) {
@@ -626,6 +640,27 @@ impl KoreroApp {
             .into_any_element()
     }
 
+    pub(super) fn direct_poke_button(&self, address: &Address, name: &str, cx: &mut Context<Self>) -> Option<Button> {
+        let snapshot = self.direct_snapshot(address)?;
+        let state = poke_availability(snapshot, &address.peer);
+        if state == PokeAvailability::Unavailable || self.contact_blocked(address) {
+            return None;
+        }
+        let wait = self.poke_cooldown(&address.origin);
+        let label = match state {
+            PokeAvailability::Offline => format!("{name} is offline, so they can’t be poked"),
+            _ if wait > 0 => format!("Poke again in {wait}s"),
+            _ => format!("Poke {name}"),
+        };
+        let target = self.poke_target(&address.origin, &address.peer, name);
+        Some(IconButton::new("dm-poke", "bell-ring").tooltip(label).disabled(wait > 0 || target.is_none())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(target) = target.clone() {
+                    app.show_poke_dialog(target, cx);
+                }
+            })))
+    }
+
     /// The bell in a direct conversation's header (`ContactConversation.svelte`). Direct messages
     /// are still demo conversations, so the contact is matched to a member of the focused server by name.
     pub(crate) fn contact_poke_button(&self, name: &'static str, online: bool, blocked: bool, cx: &mut Context<Self>) -> Option<Div> {
@@ -658,7 +693,7 @@ impl KoreroApp {
         };
         let target = origin.zip(account).and_then(|(origin, account)| self.poke_target(&origin, &account, name));
         let enabled = state == PokeAvailability::Available && wait == 0 && (target.is_some() || self.live.is_none());
-        Some(div().child(IconButton::new("dm-poke", "bell-ring").ghost().tooltip(label).disabled(!enabled)
+        Some(div().child(IconButton::new("dm-poke", "bell-ring").tooltip(label).disabled(!enabled)
             .on_click(cx.listener(move |app, _, _, cx| {
                 if let Some(target) = target.clone() {
                     app.show_poke_dialog(target, cx);

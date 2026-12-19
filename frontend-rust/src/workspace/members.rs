@@ -367,7 +367,7 @@ impl KoreroApp {
         }
     }
 
-    fn member_request(&mut self, kind: &'static str, payload: Value, close: bool, cx: &mut Context<Self>) {
+    pub(super) fn member_request(&mut self, kind: &'static str, payload: Value, close: bool, cx: &mut Context<Self>) {
         self.run_settings(SettingsScope::Member, move |session, generation| async move {
             session.request_on(generation, kind, payload).await
         }, move |app, _, cx| {

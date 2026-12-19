@@ -19,16 +19,16 @@ pub(super) struct Video {
 }
 
 impl Video {
-    pub fn new(window: &Window, cx: &mut gpui::App) -> (Entity<Self>, FrameHandler) {
+    pub fn new(cx: &mut gpui::App) -> (Entity<Self>, FrameHandler) {
         let (sender, mut frames) = watch::channel(None);
         let view = cx.new(|cx: &mut Context<Self>| {
-            let task = cx.spawn_in(window, async move |view, cx| {
+            let task = cx.spawn(async move |view, cx| {
                 while frames.changed().await.is_ok() {
                     let frame = frames.borrow_and_update().clone();
                     if view
-                        .update_in(cx, |video, window, cx| {
+                        .update(cx, |video, cx| {
                             if let Some(DisplayFrame::Image(image)) = video.frame.take() {
-                                cx.drop_image(image, Some(window));
+                                cx.drop_image(image, None);
                             }
                             video.frame = frame;
                             cx.notify();

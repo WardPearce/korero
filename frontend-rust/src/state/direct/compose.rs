@@ -15,7 +15,7 @@ use crate::rich_text::{EditorEvent, RichDoc, RichEditor};
 use crate::state::chat::{AttachmentRef, DraftFile};
 use crate::state::runtime::{run, runtime};
 
-use super::{Address, Contact, Entry};
+use super::{Address, Entry, LoggedPoke, PokeRef, TimelineKey};
 
 pub(crate) struct Composer {
     pub editor: Entity<RichEditor>,
@@ -23,7 +23,7 @@ pub(crate) struct Composer {
     pub files: Vec<DraftFile>,
     pub sending: bool,
     pub list: ListState,
-    pub rows: Vec<(Address, MessageRef)>,
+    pub rows: Vec<(Address, TimelineKey)>,
     pub limit: usize,
     pub editing: Option<(Address, Entry)>,
     original: Option<RichDoc>,
@@ -37,10 +37,12 @@ struct Prepared {
 }
 
 impl KoreroApp {
-    pub(super) fn open_direct_composer(&mut self, contact: &Contact, cx: &mut Context<Self>) {
+    pub(super) fn open_direct_composer(&mut self, cx: &mut Context<Self>) {
+        self.close_emoji_picker(cx);
+        self.chat.compose.timestamp = None;
         let editor = cx.new(|cx| {
             let mut editor = RichEditor::new(MAX_TEXT, cx);
-            editor.set_placeholder(format!("Message @{}", contact.name));
+            editor.set_placeholder("Write a direct message");
             editor
         });
         let events = cx.subscribe(&editor, |app, editor, event, cx| {
@@ -50,7 +52,7 @@ impl KoreroApp {
                 app.direct_editor_event(event, cx);
             }
         });
-        let list = ListState::new(0, ListAlignment::Bottom, px(240.));
+        let list = ListState::new(0, ListAlignment::Top, px(240.));
         list.set_follow_mode(FollowMode::Tail);
         self.direct.composer = Some(Composer {
             editor, _events: events, files: Vec::new(), sending: false, list, rows: Vec::new(), limit: 50,
@@ -385,14 +387,16 @@ impl KoreroApp {
 
     pub(crate) fn sync_direct_rows(&mut self, address: &Address) -> bool {
         let Some(room) = &self.direct.composer else { return false };
-        let entries = self.direct_entries(address);
+        let entries = self.direct.archive.timeline(address);
         let more = entries.len() > room.limit;
         let start = entries.len().saturating_sub(room.limit);
-        let rows: Vec<_> = entries[start..].iter().map(|(address, entry)| ((*address).clone(), entry.reference.clone())).collect();
+        let rows: Vec<_> = entries[start..].iter().map(|(address, entry)| ((*address).clone(), entry.key())).collect();
         let room = self.direct.composer.as_mut().unwrap();
         if rows != room.rows {
+            // Splice only the changed middle, so revealing older rows keeps the scroll position.
             let common = rows.iter().zip(&room.rows).take_while(|(a, b)| a == b).count();
-            room.list.splice(common..room.rows.len(), rows.len() - common);
+            let tail = rows[common..].iter().rev().zip(room.rows[common..].iter().rev()).take_while(|(a, b)| a == b).count();
+            room.list.splice(common..room.rows.len() - tail, rows.len() - common - tail);
             room.rows = rows;
         }
         more
@@ -400,5 +404,9 @@ impl KoreroApp {
 
     pub(crate) fn direct_entry(&self, address: &Address, reference: &MessageRef) -> Option<&Entry> {
         self.direct.archive.route(address)?.messages.iter().find(|entry| entry.reference == *reference)
+    }
+
+    pub(crate) fn direct_poke(&self, address: &Address, reference: &PokeRef) -> Option<&LoggedPoke> {
+        self.direct.archive.route(address)?.pokes.iter().find(|entry| entry.reference == *reference)
     }
 }

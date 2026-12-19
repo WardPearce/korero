@@ -1,7 +1,7 @@
 //! `Modal.svelte` and the dialogs built on it: connect, sign in, create/join/delete channel,
 //! AFK message and safety-code verification.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, IntoElement, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, IntoElement, MouseButton, SharedString};
 
 use crate::app::{KoreroApp, Modal, TextField};
 use crate::components::{Button, Dialog, DialogActions, Field, FormError, Hint, KeyDisplay, Select, TextArea, TextInput};
@@ -138,6 +138,12 @@ impl KoreroApp {
             ),
             Modal::LocalIdentity => self.local_identity_dialog(cx),
             Modal::RevokeSession => self.revoke_session_dialog(cx),
+            Modal::CropPicture => (
+                None,
+                "Crop profile picture".into(),
+                Some("Drag the image to position it and use Zoom to adjust the crop.".into()),
+                self.picture_crop_dialog(cx),
+            ),
             Modal::MemberVolume => self.member_volume_dialog(cx),
             Modal::MemberAction => self.member_action_dialog(cx),
             Modal::Poke => self.poke_dialog(cx),
@@ -190,6 +196,9 @@ impl KoreroApp {
             .icon(icon)
             .description(description)
             .when(dismissible, |this| this.on_dismiss(move |window, cx| close(&(), window, cx)))
+            .when(modal == Modal::CropPicture, |dialog| dialog
+                .on_mouse_move(cx.listener(|this, event, _, cx| this.drag_picture(event, cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.finish_picture_drag())))
             .child(body);
         #[cfg(feature = "screen-share")]
         let dialog = dialog.when(modal == Modal::ScreenShare, |dialog| {
@@ -235,6 +244,7 @@ impl KoreroApp {
             Modal::SignIn | Modal::LocalIdentity => false,
             Modal::Connect => !self.live.as_ref().is_some_and(|live| live.connect.busy),
             Modal::RevokeSession => !self.live.as_ref().is_some_and(|live| live.account.revoking),
+            Modal::CropPicture => !self.live.as_ref().is_some_and(|live| live.account.picture_busy),
             Modal::CreateChannel => !self.channel_editor.as_ref().is_some_and(|editor| editor.busy()),
             Modal::DeleteChannel(_) => !self.channel_delete.busy(),
             Modal::MemberAction => self.member_dialog_dismissible(),

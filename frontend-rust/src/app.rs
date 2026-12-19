@@ -111,6 +111,7 @@ pub enum Modal {
     LocalIdentity,
     /// Confirm revoking a session on the Account page.
     RevokeSession,
+    CropPicture,
     /// Someone's playback volume (`MemberMenu`'s volume slider).
     MemberVolume,
     MemberAction,
@@ -217,6 +218,7 @@ impl TextField {
 pub enum SliderKind {
     #[cfg(feature = "screen-share")]
     ScreenVolume,
+    PictureZoom,
     GlassIntensity,
     ThemeRadius,
     ThemeTextSize,
@@ -238,6 +240,7 @@ impl SliderKind {
         match self {
             #[cfg(feature = "screen-share")]
             SliderKind::ScreenVolume => (0., 100., 1.),
+            SliderKind::PictureZoom => (100., crate::state::picture::MAX_ZOOM as f32, 1.),
             SliderKind::GlassIntensity => (GLASS_MIN as f32, GLASS_MAX as f32, 5.),
             SliderKind::ThemeRadius => (0., 24., 1.),
             SliderKind::ThemeTextSize => (90., 130., 1.),
@@ -258,7 +261,7 @@ impl SliderKind {
         if self == SliderKind::ScreenVolume {
             return false;
         }
-        !matches!(self, SliderKind::GlassIntensity | SliderKind::ThemeRadius | SliderKind::ThemeTextSize | SliderKind::MemberVolume | SliderKind::NotificationVolume | SliderKind::SpeechSpeed)
+        !matches!(self, SliderKind::PictureZoom | SliderKind::GlassIntensity | SliderKind::ThemeRadius | SliderKind::ThemeTextSize | SliderKind::MemberVolume | SliderKind::NotificationVolume | SliderKind::SpeechSpeed)
     }
 }
 
@@ -368,7 +371,6 @@ pub struct KoreroApp {
     pub toggled_blocks: HashSet<usize>,
     /// The dropdown whose options are showing.
     pub open_select: Option<&'static str>,
-    pub select_bounds: HashMap<&'static str, Rc<Cell<Bounds<Pixels>>>>,
 }
 
 impl KoreroApp {
@@ -449,7 +451,6 @@ impl KoreroApp {
             closed_contacts: HashSet::new(),
             toggled_blocks: HashSet::new(),
             open_select: None,
-            select_bounds: HashMap::new(),
         };
         if !demo {
             let live = crate::state::Live::load();
@@ -590,6 +591,7 @@ impl KoreroApp {
         match kind {
             #[cfg(feature = "screen-share")]
             SliderKind::ScreenVolume => self.set_screen_volume(value as u32),
+            SliderKind::PictureZoom => self.set_picture_zoom(value as u32),
             SliderKind::GlassIntensity => self.appearance.glass_intensity = value as u8,
             SliderKind::ThemeRadius => {
                 if let Some(editor) = &mut self.theme_editor {
@@ -630,6 +632,7 @@ impl KoreroApp {
         match kind {
             #[cfg(feature = "screen-share")]
             SliderKind::ScreenVolume => percent(self.screen_volume()),
+            SliderKind::PictureZoom => percent(self.picture_zoom()),
             SliderKind::GlassIntensity => percent(self.appearance.glass_intensity as u32),
             SliderKind::ThemeRadius => {
                 let value = draft.map_or(0, |draft| draft.radius);
@@ -668,75 +671,6 @@ impl KoreroApp {
         }
     }
 
-    /// A dropdown's options: a trigger showing `value` and, while open, the options below it.
-    /// `choose` gets the chosen option's index. Disabled options show but can't be chosen.
-    pub fn dropdown(
-        &mut self,
-        id: &'static str,
-        value: impl Into<SharedString>,
-        options: Vec<(SharedString, bool)>,
-        choose: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let open = self.open_select == Some(id);
-        let bounds = self.select_bounds.entry(id).or_default().clone();
-        let measured = bounds.clone();
-        let trigger = ui::select(id, value)
-            .child(gpui::canvas(move |area, _, _| measured.set(area), |_, _, _, _| {}).absolute().size_full())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.open_select = if this.open_select == Some(id) { None } else { Some(id) };
-                    this.active_field = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            );
-        let choose = Rc::new(choose);
-        div().relative().w_full().min_w_0().child(trigger).when(open, |this| {
-            let area = bounds.get();
-            let list = div()
-                .id(SharedString::from(format!("{id}-options")))
-                .flex()
-                .flex_col()
-                .w(area.size.width)
-                .max_h(px(280.))
-                .overflow_y_scroll()
-                .p(px(4.))
-                .rounded(radius_lg())
-                .border_1()
-                .border_color(border())
-                .bg(popover())
-                .shadow(shadow_floating())
-                .occlude()
-                .children(options.into_iter().enumerate().map(|(index, (label, disabled))| {
-                    let choose = choose.clone();
-                    div()
-                        .id((SharedString::from(id), index))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(radius_md())
-                        .text_size(text_small())
-                        .when(disabled, |this| this.text_color(muted_foreground()))
-                        .when(!disabled, |this| this.cursor_pointer().hover(|s| s.bg(control_hover())))
-                        .child(label)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if !disabled {
-                                    this.open_select = None;
-                                    choose(this, index, cx);
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                }));
-            let position = gpui::point(area.origin.x, area.origin.y + area.size.height + px(4.));
-            this.child(gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(8.)).child(list)).with_priority(1))
-        })
-    }
-
     /// The text of a field that takes keyboard input.
     fn field_text_mut(&mut self, field: TextField) -> Option<&mut String> {
         if let TextField::SoundPhrase(sound) = field {
@@ -762,6 +696,13 @@ impl KoreroApp {
     /// paste, and select all with copy and cut. Enter submits the dialog the field belongs to.
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if keystroke.key == "escape" && self.modal == Some(Modal::CropPicture) {
+            if !self.live.as_ref().is_some_and(|live| live.account.picture_busy) {
+                self.close_modal(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         #[cfg(feature = "screen-share")]
         if keystroke.key == "escape" {
             if self.modal == Some(Modal::ScreenShare) {
@@ -793,6 +734,9 @@ impl KoreroApp {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                     if key == "x" {
                         self.replace_selection(field);
+                        if field == TextField::ChatSearch {
+                            self.queue_chat_search(cx);
+                        }
                     }
                 }
                 _ => {}
@@ -813,6 +757,9 @@ impl KoreroApp {
             if replaces {
                 self.replace_selection(field);
                 if keystroke.key == "backspace" {
+                    if field == TextField::ChatSearch {
+                        self.queue_chat_search(cx);
+                    }
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -857,6 +804,9 @@ impl KoreroApp {
             }
             if field == TextField::EmojiSearch {
                 self.chat.emoji_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+            }
+            if field == TextField::ChatSearch && !matches!(keystroke.key.as_str(), "escape" | "enter" | "tab") {
+                self.queue_chat_search(cx);
             }
             cx.stop_propagation();
             cx.notify();
@@ -995,6 +945,9 @@ impl KoreroApp {
     }
 
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
+        if modal != Modal::CropPicture && self.modal == Some(Modal::CropPicture) {
+            self.discard_picture_crop(cx);
+        }
         if modal != Modal::MemberAction && self.modal == Some(Modal::MemberAction) {
             self.clear_member_dialog();
         }
@@ -1025,6 +978,7 @@ impl KoreroApp {
         match self.modal.take() {
             #[cfg(feature = "screen-share")]
             Some(Modal::ScreenShare) => self.close_screen_setup(),
+            Some(Modal::CropPicture) => self.discard_picture_crop(cx),
             Some(Modal::CreateChannel) => self.clear_channel_editor(),
             Some(Modal::DeleteChannel(_)) => self.channel_delete = SettingsAction::default(),
             Some(Modal::MemberAction) => self.clear_member_dialog(),
@@ -1046,6 +1000,9 @@ impl KoreroApp {
     }
 
     pub fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if route != Route::Settings(SettingsPage::Account) && self.modal == Some(Modal::CropPicture) {
+            self.close_modal(cx);
+        }
         // Leaving the Audio page stops the microphone preview, as the web page does on unmount.
         if route != Route::Settings(SettingsPage::Audio) {
             self.stop_preview(cx);
@@ -1061,6 +1018,10 @@ impl KoreroApp {
 
     pub fn show_room(&mut self, view: RoomView, cx: &mut Context<Self>) {
         if self.room_view != view {
+            if self.room_view == RoomView::LiveContact {
+                self.close_emoji_picker(cx);
+                self.chat.compose.timestamp = None;
+            }
             if matches!(self.room_view, RoomView::ChannelSettings(_)) {
                 self.clear_channel_editor();
             }
@@ -1186,7 +1147,8 @@ impl Render for KoreroApp {
 
         let custom_title_bar = window_chrome::uses_custom_title_bar(window);
         let show_title_bar = custom_title_bar && !window.is_fullscreen();
-        let contact_open = matches!(self.room_view, RoomView::Contact(_)) && self.route == Route::Workspace;
+        let contact_open = matches!(self.room_view, RoomView::Contact(_) | RoomView::LiveContact)
+            && self.route == Route::Workspace;
 
         let shell = div()
             .flex()
@@ -1197,11 +1159,11 @@ impl Render for KoreroApp {
             .child(self.pane_divider(Pane::Rail, cx));
 
         let shell = match self.route {
-            Route::Workspace if contact_open => shell.child(self.render_room(cx)),
+            Route::Workspace if contact_open => shell.child(self.render_room(window, cx)),
             Route::Workspace => shell
                 .child(self.render_channel_pane(cx))
                 .child(self.pane_divider(Pane::Channel, cx))
-                .child(self.render_room(cx)),
+                .child(self.render_room(window, cx)),
             Route::Settings(page) => shell.child(self.render_settings(page, custom_title_bar, cx)),
         };
 
@@ -1218,7 +1180,7 @@ impl Render for KoreroApp {
             .track_focus(&self.focus)
             // Shortcuts come first, before text fields see the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.composer_focused = this.chat.room.as_ref().is_some_and(|room| room.composer.read(cx).is_focused(window));
+                this.composer_focused = this.message_editor().is_some_and(|editor| editor.read(cx).is_focused(window));
                 if this.shortcut_key_down(event, cx) {
                     cx.stop_propagation();
                 }
@@ -1251,7 +1213,8 @@ impl Render for KoreroApp {
         });
         let root = root.children(self.poke_overlays(cx));
         #[cfg(feature = "screen-share")]
-        let root = root.children(self.floating_screen_viewer(cx)).children(self.screen_fullscreen(window, cx));
+        let root = root.children(self.floating_screen_viewer(window, cx)).children(self.screen_fullscreen(window, cx));
         root.when_some(self.modal, |this, modal| this.child(self.render_modal(modal, cx)))
+            .when_some(self.chat_lightbox(), |this, lightbox| this.child(lightbox))
     }
 }

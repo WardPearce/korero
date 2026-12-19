@@ -1,12 +1,12 @@
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, Context, Div, ElementId, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, Div, Entity, FontWeight, Pixels, Window,
 };
 use korero_client::ScreenShare;
 use korero_screen::{ShareStatus, SourceKind};
 
 use crate::{
     app::{KoreroApp, RoomView, Route, SliderKind, TextField},
-    components::{Button, Checkbox, ContextMenu, DialogActions, Field, Hint, IconButton, Menu, MenuItem, Select, VolumeSlider},
+    components::{Button, Checkbox, ContextMenu, DialogActions, Field, Hint, Menu, MenuItem, Select, VolumeSlider},
     theme::*,
     ui,
 };
@@ -16,6 +16,36 @@ use super::{video::Video, Tile};
 const HEIGHTS: [Option<u32>; 6] = [None, Some(360), Some(480), Some(720), Some(1080), Some(1440)];
 const FPS: [u32; 4] = [5, 15, 30, 60];
 const AUDIO_BITRATES: [u32; 6] = [64, 96, 128, 192, 256, 320];
+const SHARE_GAP: Pixels = px(8.);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Viewer {
+    Inline,
+    Floating,
+    Popout,
+}
+
+#[derive(Clone, Copy)]
+enum TileLayout {
+    Grid(Pixels),
+    Thumbnail,
+    Fullscreen,
+}
+
+enum TileDisplay {
+    Video(Entity<Video>),
+    Message(&'static str),
+    Available(ScreenShare),
+}
+
+fn tile_button(id: &'static str, icon: &'static str) -> Button {
+    Button::new(id).small().ghost().w(sizes::CONTROL_SMALL).px_0().icon(icon).icon_color(muted_foreground())
+}
+
+fn share_columns(width: Pixels, tiles: usize) -> u16 {
+    let fitted = ((width + SHARE_GAP) / (px(272.) + SHARE_GAP)).floor() as u16;
+    fitted.max(1).min(u16::try_from(tiles).unwrap_or(u16::MAX).max(1))
+}
 
 fn selected<T: PartialEq>(values: &[T], value: &T) -> Option<usize> {
     values.iter().position(|entry| entry == value)
@@ -217,8 +247,8 @@ impl KoreroApp {
                                                 .child(ui::icon(icon, 28., muted_foreground())),
                                         )
                                         .child(div().truncate().text_size(text_small()).child(source.label.clone()))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.preview_source(source.clone(), window, cx)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.preview_source(source.clone(), cx)
                                         }))
                                 })),
                         )
@@ -236,112 +266,112 @@ impl KoreroApp {
             .into_any_element()
     }
 
-    pub(crate) fn screen_viewer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.screen_panel(false, cx)
+    pub(crate) fn screen_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let width = window.viewport_size().width - px(self.rail_width() + self.channel_width() + 2.);
+        self.screen_panel(Viewer::Inline, width, window, cx)
     }
 
-    pub(crate) fn floating_screen_viewer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn floating_screen_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let inline = self.route == Route::Workspace
             && self.room_view == RoomView::Chat
             && self.voice_channel == Some(self.selected_channel);
-        if inline || (self.screen.publishing.is_empty() && self.screen.watching.is_empty()) {
+        if inline || self.screen.popout.is_some() || (self.screen.publishing.is_empty() && self.screen.watching.is_empty()) {
             return None;
         }
-        self.screen_panel(true, cx)
+        let width = px(576.).min(window.viewport_size().width - space::LG * 2.);
+        self.screen_panel(Viewer::Floating, width, window, cx)
     }
 
-    fn screen_panel(&self, floating: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.screen.fullscreen.is_some() {
+    pub(super) fn screen_panel(&self, viewer: Viewer, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.screen.fullscreen.as_ref().is_some_and(|view| view.window == window.window_handle().window_id()) {
             return None;
         }
-        let shares = self
-            .screen_snapshot()
-            .and_then(|snapshot| snapshot.screens.as_ref())
-            .map_or(&[][..], Vec::as_slice);
-        let remote: Vec<_> = shares
-            .iter()
-            .filter(|share| {
-                self.screen
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.connection != share.connection_id)
-                    && (!floating || self.screen.watching.contains_key(&share.producer_id))
-            })
-            .collect();
-        if self.screen.publishing.is_empty() && remote.is_empty() && self.screen.issue.is_none() {
-            return None;
-        }
-        let tiles = self
-            .screen
-            .publishing
-            .keys()
-            .copied()
-            .map(|id| Tile::Own(id))
-            .chain(remote.iter().map(|share| Tile::Remote(share.producer_id.clone())))
+        let floating = viewer == Viewer::Floating;
+        let popped_out = viewer == Viewer::Popout;
+        let shares = self.screen_snapshot().and_then(|snapshot| snapshot.screens.as_ref()).map_or(&[][..], Vec::as_slice);
+        let remote = shares.iter().filter(|share| {
+            self.screen.scope.as_ref().is_some_and(|scope| scope.connection != share.connection_id)
+                && (!floating || self.screen.watching.contains_key(&share.producer_id))
+        });
+        let tiles = self.screen.publishing.keys().copied().map(Tile::Own)
+            .chain(remote.map(|share| Tile::Remote(share.producer_id.clone())))
             .collect::<Vec<_>>();
+        if tiles.is_empty() && self.screen.issue.is_none() && !popped_out {
+            return None;
+        }
         let has_hidden = tiles.iter().any(|tile| self.screen.hidden.contains(tile));
-        let visible = tiles.into_iter().filter(|tile| !self.screen.hidden.contains(tile)).collect::<Vec<_>>();
+        let visible: Vec<_> = tiles.into_iter().filter(|tile| !self.screen.hidden.contains(tile)).collect();
         let can_spotlight = !floating && visible.len() > 1;
         let spotlight = self.screen.spotlight.as_ref().filter(|tile| {
             can_spotlight && visible.contains(tile) && self.screen_tile_has_video(tile)
         });
+        let height = window.viewport_size().height;
+        let max_video_height = height * if popped_out { 0.72 } else { 0.32 };
+        let columns = share_columns(width - ui_gap() * 2., visible.len());
+        let inline_placeholder = !popped_out && self.screen.popout.is_some();
+        let header = div().flex().flex_none().items_center().gap(space::SM).px(ui_gap()).py(space::XS)
+            .child(div().flex_1().min_w_0().truncate().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child("Screen shares"))
+            .when(has_hidden && !inline_placeholder, |row| row.child(Button::new("show-hidden-screen-shares").small().ghost().label("Show hidden shares")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.screen.hidden.clear();
+                    cx.notify();
+                }))))
+            .when(spotlight.is_some() && !inline_placeholder, |row| row.child(Button::new("screen-back-to-grid").small().label("Back to grid")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.screen.spotlight = None;
+                    cx.notify();
+                }))))
+            .when(!popped_out && !inline_placeholder && (!self.screen.publishing.is_empty() || !self.screen.watching.is_empty()), |row| {
+                row.child(Button::new("pop-out-screen-shares").small().icon("external-link").label("Pop out")
+                    .tooltip("Open screen shares in a separate window")
+                    .on_click(cx.listener(|app, _, window, cx| app.pop_out_screen_shares(window, cx))))
+            })
+            .when(popped_out, |row| row.child(Button::new("return-screen-shares").small().label("Return to app")
+                .on_click(cx.listener(|app, _, _, cx| app.close_screen_popout(cx)))));
+
+        let body = div().id("screen-share-grid-scroll").flex().flex_col().min_h_0().gap(SHARE_GAP)
+            .px(ui_gap()).pb(SHARE_GAP).overflow_y_scroll();
+        let body = if inline_placeholder {
+            body.child(div().flex().items_center().flex_wrap().gap(space::SM)
+                .child(div().flex_1().min_w_0().child(Hint::new("Screen shares are open in a separate window.")))
+                .child(Button::new("focus-screen-shares").small().label("Show window")
+                    .on_click(cx.listener(|app, _, _, cx| app.focus_screen_popout(cx)))))
+        } else if let Some(spotlight) = spotlight {
+            body.children(self.screen_tile(spotlight, shares, TileLayout::Grid(height * if popped_out { 0.72 } else { 0.38 }), true, cx))
+                .child(div().id("screen-share-strip").flex().flex_none().gap(SHARE_GAP).overflow_x_scroll()
+                    .children(visible.iter().filter(|tile| *tile != spotlight)
+                        .filter_map(|tile| self.screen_tile(tile, shares, TileLayout::Thumbnail, true, cx))))
+        } else {
+            body.child(div().grid().grid_cols(columns).gap(SHARE_GAP).flex_none()
+                .children(visible.iter().filter_map(|tile| self.screen_tile(tile, shares, TileLayout::Grid(max_video_height), can_spotlight, cx))))
+                .when(popped_out && visible.is_empty() && !has_hidden, |body| body.child(Hint::new("No active screen shares.")))
+        };
         Some(
-            div()
-                .id("screen-shares")
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(space::SM)
-                .p(space::MD)
-                .max_h(relative(0.52))
-                .overflow_y_scroll()
-                .when(floating, |panel| {
-                    panel
-                        .absolute()
-                        .right(space::LG)
-                        .bottom(space::LG)
-                        .w(px(360.))
-                        .shadow(shadow_floating())
-                })
-                .when(!floating, |panel| panel.mx(px(8.)).mt(px(8.)))
-                .rounded(radius_md())
-                .border_1()
-                .border_color(border())
-                .bg(card())
-                .child(
-                    div().flex().items_center().justify_between().gap(space::SM)
-                        .child(div().text_size(text_heading()).font_weight(FontWeight::SEMIBOLD).child("Screen shares"))
-                        .when(has_hidden, |row| row.child(Button::new("show-hidden-screen-shares").small().ghost().label("Show hidden shares")
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.screen.hidden.clear();
-                                cx.notify();
-                            })))),
-                )
-                .when_some(spotlight, |panel, tile| panel.children(self.screen_tile(tile.clone(), shares, false, can_spotlight, cx)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(space::SM)
-                        .children(visible.into_iter().filter(|tile| Some(tile) != spotlight)
-                            .filter_map(|tile| self.screen_tile(tile, shares, false, can_spotlight, cx))),
-                )
+            div().id("screen-shares").flex().flex_col().flex_none().bg(background())
+                .when(!popped_out, |panel| panel.max_h(height * 0.52))
+                .when(floating, |panel| panel.absolute().right(space::LG).bottom(space::LG).w(width)
+                    .rounded(radius_md()).border_1().border_color(border()).shadow(shadow_floating()))
+                .when(viewer == Viewer::Inline, |panel| panel.border_b_1().border_color(border()))
+                .when(popped_out, |panel| panel.flex_1().min_h_0())
+                .child(header)
+                .child(body)
                 .when_some(self.screen.issue.clone(), |body, error| {
-                    body.child(ui::form_error(error))
+                    body.child(div().mx(ui_gap()).mb(SHARE_GAP).child(ui::form_error(error)))
                 })
                 .into_any_element(),
         )
     }
 
     pub(crate) fn screen_fullscreen(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let fullscreen = self.screen.fullscreen.as_ref()?;
+        let fullscreen = self.screen.fullscreen.as_ref().filter(|view| view.window == window.window_handle().window_id())?;
         let shares = self
             .screen_snapshot()
             .and_then(|snapshot| snapshot.screens.as_ref())
             .map_or(&[][..], Vec::as_slice);
-        let Some(tile) = self.screen_tile(fullscreen.tile.clone(), shares, true, false, cx) else {
-            cx.defer_in(window, |this, window, cx| {
-                this.exit_screen_fullscreen(window, cx);
+        let Some(tile) = self.screen_tile(&fullscreen.tile, shares, TileLayout::Fullscreen, false, cx) else {
+            let app = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = app.update(cx, |app, cx| app.exit_screen_fullscreen(window, cx));
             });
             return None;
         };
@@ -373,172 +403,141 @@ impl KoreroApp {
 
     fn screen_tile(
         &self,
-        tile: Tile,
+        tile: &Tile,
         shares: &[ScreenShare],
-        expanded: bool,
+        layout: TileLayout,
         can_spotlight: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (title, frame, state, viewers, trail, error) = match &tile {
+        let expanded = matches!(layout, TileLayout::Fullscreen);
+        let thumbnail = matches!(layout, TileLayout::Thumbnail);
+        let (title, display, viewers, stop, error) = match tile {
             Tile::Own(id) => {
                 let share = self.screen.publishing.get(id)?;
-                let active = match &share.status {
+                let (number, viewers) = match &share.status {
                     ShareStatus::Live { producer_id, .. } => {
-                        shares.iter().find(|entry| entry.producer_id == *producer_id)
+                        let entry = shares.iter().find(|entry| entry.producer_id == *producer_id);
+                        (entry.and_then(|entry| entry.screen_number).unwrap_or(1), Some(entry.map_or(0, |entry| entry.viewer_count)))
                     }
-                    _ => None,
+                    _ => (1, None),
                 };
-                let number = active.and_then(|entry| entry.screen_number).unwrap_or(1);
-                let title = if number > 1 {
-                    format!("Your screen {number}")
-                } else {
-                    "Your screen".into()
-                };
-                let connecting = matches!(share.status, ShareStatus::Connecting).then_some("Connecting screen share…");
+                let title = if number > 1 { format!("Your screen {number}") } else { "Your screen".into() };
                 let id = *id;
-                let stop = IconButton::new(("stop-screen-share", id), "square")
-                    .tooltip("Stop sharing")
+                let stop = tile_button("stop-screen-share", "square").tooltip("Stop sharing")
                     .on_click(cx.listener(move |this, _, window, cx| this.stop_screen_publication(id, window, cx)));
-                let video = (!self.screen.preview_hidden).then(|| share.preview.video.clone());
-                let state = if self.screen.preview_hidden {
-                    Some("Preview hidden while Korero isn’t in focus.")
+                let display = if self.screen.preview_hidden {
+                    if viewers.is_some() {
+                        TileDisplay::Message("Stream still running, hiding this to save resources")
+                    } else {
+                        TileDisplay::Message("Connecting screen share…")
+                    }
                 } else {
-                    connecting
+                    TileDisplay::Video(share.preview.video.clone())
                 };
-                (
-                    title,
-                    video,
-                    state,
-                    active.map(|entry| entry.viewer_count),
-                    stop.into_any_element(),
-                    None,
-                )
+                (title, display, viewers, Some(stop), None)
             }
             Tile::Remote(id) => {
-                let share = shares.iter().find(|share| &share.producer_id == id)?.clone();
-                let title = self.screen_title(&share);
-                let watching = self.screen.watching.get(id);
-                let video = watching.map(|entry| entry.view.clone());
-                if expanded && video.is_none() {
-                    return None;
-                }
-                let audio = if share.audio_producer_id.is_some() {
-                    watching.map(|entry| {
-                        let tile = tile.clone();
-                        IconButton::new(
-                            ElementId::Name(format!("screen-audio-{id}").into()),
-                            if entry.audio.muted { "volume-x" } else { "volume-2" },
-                        )
-                        .tooltip(if entry.audio.muted { "Unmute stream" } else { "Mute stream" })
-                        .on_click(cx.listener(move |this, _, _, cx| this.edit_screen_audio(&tile, |audio| audio.muted = !audio.muted, cx)))
-                    })
-                } else {
-                    None
+                let share = shares.iter().find(|share| &share.producer_id == id)?;
+                let (display, stop) = match self.screen.watching.get(id) {
+                    Some(watching) => {
+                        let share = share.clone();
+                        let stop = tile_button("stop-watching-screen", "x").tooltip("Stop watching")
+                            .on_click(cx.listener(move |this, _, window, cx| this.toggle_screen_watch(share.clone(), window, cx)));
+                        (TileDisplay::Video(watching.view.clone()), Some(stop))
+                    }
+                    None if expanded => return None,
+                    None => (TileDisplay::Available(share.clone()), None),
                 };
-                let disabled = !self
-                    .screen_snapshot()
-                    .and_then(|view| view.me())
-                    .is_some_and(|member| member.can_receive());
-                let button = Button::new(ElementId::Name(format!("watch-screen-{id}").into()))
-                    .small()
-                    .icon(if watching.is_some() { "x" } else { "monitor" })
-                    .label(if watching.is_some() { "Stop watching" } else { "Watch" })
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_screen_watch(share.clone(), window, cx)));
-                let trail = div().flex().items_center().gap(space::XS).children(audio).child(button);
-                (
-                    title,
-                    video,
-                    None,
-                    Some(shares.iter().find(|share| &share.producer_id == id)?.viewer_count),
-                    trail.into_any_element(),
-                    self.screen.stream_errors.get(id).cloned(),
-                )
+                (self.screen_title(share), display, Some(share.viewer_count), stop, self.screen.stream_errors.get(id).cloned())
             }
         };
-        let has_video = frame.is_some();
-        let fullscreen = if !expanded && has_video {
-            let button_id: SharedString = match &tile {
-                Tile::Own(id) => format!("screen-fullscreen-own-{id}").into(),
-                Tile::Remote(id) => format!("screen-fullscreen-{id}").into(),
-            };
-            Some(
-                IconButton::new(ElementId::Name(button_id), "maximize")
-                    .tooltip("Fullscreen")
-                    .on_click(cx.listener({
-                        let tile = tile.clone();
-                        move |this, _, window, cx| this.fullscreen_screen(tile.clone(), window, cx)
-                    })),
-            )
-        } else {
-            None
-        };
-        Some(
-            ContextMenu::new(match &tile {
-                Tile::Own(id) => format!("screen-menu-own-{id}"),
-                Tile::Remote(id) => format!("screen-menu-{id}"),
+        let has_video = matches!(display, TileDisplay::Video(_));
+        let audio = self.screen_tile_audio(tile);
+        let header = div().flex().flex_none().items_center().gap(space::XS).px(space::SM).min_h(px(34.))
+            .when_some(viewers, |row, _| row.child(div().flex_none().size(px(7.)).rounded_full().bg(destructive())))
+            .child(div().flex_1().min_w_0().truncate().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+            .when_some(viewers.filter(|_| !thumbnail), |row, count| row.child(
+                div().flex().flex_none().items_center().gap(space::XXS).text_size(text_caption()).text_color(muted_foreground())
+                    .child(ui::icon("users", 14., muted_foreground())).child(count.to_string()),
+            ))
+            .when(!expanded && !thumbnail, |row| {
+                let hide = tile.clone();
+                row.child(tile_button("hide-screen-share", "eye-off").tooltip("Hide share")
+                    .on_click(cx.listener(move |app, _, window, cx| app.hide_screen_tile(&hide, window, cx))))
             })
-                .menu(self.screen_tile_menu(tile, shares, expanded, can_spotlight && has_video, cx))
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(240.))
-                .min_h_0()
-                .rounded(radius_sm())
-                .border_1()
-                .border_color(border())
-                .bg(background())
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(space::XS)
-                        .px(space::SM)
-                        .py(space::XS)
-                        .when(viewers.is_some(), |row| {
-                            row.child(div().flex_none().size(px(7.)).rounded_full().bg(success()))
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(text_small())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .when_some(viewers, |row, count| {
-                            row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(space::XS)
-                                    .text_size(text_caption())
-                                    .text_color(muted_foreground())
-                                    .child(ui::icon("users", 14., muted_foreground()))
-                                    .child(count.to_string()),
-                            )
-                        })
-                        .children(fullscreen)
-                        .child(trail),
-                )
-                .when_some(frame, |tile, frame| {
-                    tile.child(
-                        stage(frame)
-                            .when(expanded, |video| video.flex_1().min_h_0())
-                            .when(!expanded, |video| video.aspect_ratio(16. / 9.).max_h(px(260.))),
-                    )
-                })
-                .when_some(state, |tile, state| {
-                    tile.child(div().p(space::SM).child(Hint::new(state)))
-                })
-                .when_some(error, |tile, error| {
-                    tile.child(div().p(space::SM).child(ui::form_error(error)))
-                })
-                .into_any_element(),
-        )
+            .when(!expanded && !thumbnail && has_video, |row| {
+                let focus = tile.clone();
+                row.child(tile_button("fullscreen-screen-share", "maximize").tooltip("Fullscreen")
+                    .on_click(cx.listener(move |app, _, window, cx| app.fullscreen_screen(focus.clone(), window, cx))))
+            })
+            .when_some(audio.filter(|_| !thumbnail), |row, audio| {
+                let tile = tile.clone();
+                row.child(tile_button("mute-screen-share", if audio.muted { "volume-x" } else { "volume-2" })
+                    .tooltip(if audio.muted { "Unmute stream" } else { "Mute stream" })
+                    .on_click(cx.listener(move |app, _, _, cx| app.edit_screen_audio(&tile, |audio| audio.muted = !audio.muted, cx))))
+            })
+            .when(!thumbnail, |row| row.children(stop));
+
+        let stage = div().id("screen-tile-stage").relative().w_full().overflow_hidden().bg(gpui::rgb(0x111111))
+            .map(|stage| match layout {
+                TileLayout::Grid(max_height) => stage.aspect_ratio(16. / 9.).max_h(max_height),
+                TileLayout::Thumbnail => stage.aspect_ratio(16. / 9.).max_h(px(104.)),
+                TileLayout::Fullscreen => stage.flex_1().min_h_0(),
+            });
+        let stage = match display {
+            TileDisplay::Video(video) => stage.child(div().absolute().inset_0().child(video))
+                .when(!expanded, |stage| {
+                    let tile = tile.clone();
+                    stage.cursor_pointer()
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            if can_spotlight {
+                                app.toggle_screen_spotlight(&tile, cx);
+                            } else {
+                                app.fullscreen_screen(tile.clone(), window, cx);
+                            }
+                        }))
+                }),
+            TileDisplay::Message(message) => stage.bg(gpui::rgb(0x1d1d1d)).child(
+                div().absolute().inset_0().flex().items_center().justify_center().p(space::SM)
+                    .text_center().text_size(text_small()).text_color(gpui::white().opacity(0.72)).child(message),
+            ),
+            TileDisplay::Available(share) => {
+                let can_watch = self.screen_snapshot().and_then(|view| view.me()).is_some_and(|member| member.can_receive());
+                stage.child(div().id("join-screen-share").absolute().inset_0().flex().flex_col().items_center().justify_center()
+                    .gap(space::SM).p(space::XS).bg(muted())
+                    .when(!can_watch, |button| button.opacity(0.55))
+                    .when(can_watch, |button| button.cursor_pointer().hover(|style| style.bg(control_hover()))
+                        .on_click(cx.listener(move |app, _, window, cx| app.toggle_screen_watch(share.clone(), window, cx))))
+                    .child(div().flex().flex_none().size(px(34.)).items_center().justify_center().rounded_full().border_1().border_color(input())
+                        .child(ui::icon("play", 16., primary())))
+                    .child(div().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child("Join stream"))
+                    .when(!thumbnail, |button| button.child(div().truncate().max_w_full().text_size(text_caption())
+                        .text_color(muted_foreground()).child(format!("Watch {title} live")))))
+            }
+        };
+        Some(ContextMenu::new(match tile {
+            Tile::Own(id) => format!("screen-menu-own-{id}"),
+            Tile::Remote(id) => format!("screen-menu-{id}"),
+        })
+            .menu(self.screen_tile_menu(tile.clone(), shares, expanded, can_spotlight && has_video, cx))
+            .flex().flex_col().min_w_0().min_h_0()
+            .when(thumbnail, |tile| tile.flex_none().w(px(176.)))
+            .when(expanded, |tile| tile.flex_1())
+            .rounded(radius_md()).border_1().border_color(border()).bg(card()).overflow_hidden()
+            .child(header).child(stage)
+            .when_some(error, |tile, error| tile.child(div().p(space::SM).child(ui::form_error(error))))
+            .into_any_element())
+    }
+
+    fn toggle_screen_spotlight(&mut self, tile: &Tile, cx: &mut Context<Self>) {
+        self.screen.spotlight = (self.screen.spotlight.as_ref() != Some(tile)).then(|| tile.clone());
+        cx.notify();
+    }
+
+    fn hide_screen_tile(&mut self, tile: &Tile, window: &Window, cx: &mut Context<Self>) {
+        self.screen.hidden.insert(tile.clone());
+        self.clear_screen_tile_focus(tile, window, cx);
+        cx.notify();
     }
 
     fn screen_tile_has_video(&self, tile: &Tile) -> bool {
@@ -574,8 +573,7 @@ impl KoreroApp {
                 let spotlight = self.screen.spotlight.as_ref() == Some(&tile);
                 let focus = tile.clone();
                 menu = menu.item(MenuItem::new(if spotlight { "Back to grid" } else { "Spotlight" }, cx.listener(move |app, _, _, cx| {
-                    app.screen.spotlight = (app.screen.spotlight.as_ref() != Some(&focus)).then(|| focus.clone());
-                    cx.notify();
+                    app.toggle_screen_spotlight(&focus, cx);
                 })).icon("maximize"));
             }
             if self.screen_tile_has_video(&tile) {
@@ -585,9 +583,7 @@ impl KoreroApp {
             }
             let hide = tile.clone();
             menu = menu.item(MenuItem::new("Hide share", cx.listener(move |app, _, window, cx| {
-                app.screen.hidden.insert(hide.clone());
-                app.clear_screen_tile_focus(&hide, window, cx);
-                cx.notify();
+                app.hide_screen_tile(&hide, window, cx);
             })).icon("eye-off")).separator();
         }
         match tile {
@@ -624,4 +620,18 @@ impl KoreroApp {
 
 fn stage(video: Entity<Video>) -> Div {
     div().w_full().overflow_hidden().bg(gpui::rgb(0x111111)).child(video)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_columns_fit_the_room_and_number_of_shares() {
+        assert_eq!(share_columns(px(1500.), 1), 1);
+        assert_eq!(share_columns(px(551.), 3), 1);
+        assert_eq!(share_columns(px(552.), 3), 2);
+        assert_eq!(share_columns(px(900.), 5), 3);
+        assert_eq!(share_columns(px(220.), 2), 1);
+    }
 }

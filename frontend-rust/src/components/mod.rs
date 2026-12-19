@@ -32,18 +32,18 @@ mod tooltip;
 
 pub use avatar::Avatar;
 pub use badge::{Badge, CountBadge, StatusDot};
-pub use button::{Button, IconButton, Size, Variant};
+pub use button::{Button, IconButton, Size};
 pub use card::{Card, CardTitle, FormError, FormStatus, Heading, Hint, KeyDisplay, Notice, SectionLabel, SettingsRow};
 pub use checkbox::Checkbox;
 pub use dialog::{Dialog, DialogActions};
-pub use header::{HeaderTitle, HeadingIcon, WorkspaceHeader};
-pub use icon::{emoji, icon, logo, Icon};
+pub use header::{HeadingIcon, WorkspaceHeader};
+pub use icon::{icon, logo};
 pub use input::{Field, TextArea, TextInput};
-pub use layout::{h_stack, pane_divider, v_stack, Page};
+pub use layout::{pane_divider, Page};
 pub use menu::{ContextMenu, Menu, MenuItem};
 pub use popover::{Popover, Side};
 pub use select::{Select, SelectOption};
-pub use slider::{live_dot, Meter, Progress, Slider, ThresholdSlider};
+pub use slider::{live_dot, Meter, Progress};
 pub(crate) use slider::VolumeSlider;
 pub use tooltip::Tooltip;
 

@@ -195,7 +195,7 @@ impl KoreroApp {
     }
 
     /// `ContactActions`: direct message, close and block.
-    fn contact_menu(&self, index: usize, blocked: bool, cx: &mut Context<Self>) -> Menu {
+    pub(super) fn contact_menu(&self, index: usize, blocked: bool, cx: &mut Context<Self>) -> Menu {
         Menu::new()
             .item(MenuItem::new("Direct message", cx.listener(move |this, _, _, cx| this.show_room(RoomView::Contact(index), cx))).icon("message-circle"))
             .item(

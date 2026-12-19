@@ -1,5 +1,7 @@
 //! Channel search, pins and context around a message outside the loaded timeline.
 
+use std::time::Duration;
+
 use gpui::{Context, ScrollHandle};
 use korero_client::chat::{HistoryCursor, Message, PinCursor, Preview};
 
@@ -14,7 +16,10 @@ pub struct ChatPanel {
     pub results: Vec<Preview>,
     pub context: Vec<Message>,
     pub selected: Option<String>,
+    /// The query the shown search results matched.
     pub query: String,
+    /// Whether a first page has arrived, so an empty list means "nothing found".
+    pub loaded: bool,
     pub busy: bool,
     pub error: Option<String>,
     pub has_more: bool,
@@ -24,13 +29,19 @@ pub struct ChatPanel {
     next: Option<Cursor>,
 }
 
+/// How long typing pauses before a search runs, as in `ChatView.svelte`.
+const SEARCH_DELAY: Duration = Duration::from_millis(250);
+
+/// Searches need at least this many characters.
+pub const MIN_SEARCH: usize = 3;
+
 #[derive(Clone)]
 enum Cursor { Search(HistoryCursor), Pins(PinCursor) }
 
 impl ChatPanel {
     fn new(kind: PanelKind) -> Self {
         Self {
-            kind, results: Vec::new(), context: Vec::new(), selected: None, query: String::new(),
+            kind, results: Vec::new(), context: Vec::new(), selected: None, query: String::new(), loaded: false,
             busy: false, error: None, has_more: false, scroll: ScrollHandle::new(), previous: None, next: None,
         }
     }
@@ -45,6 +56,7 @@ impl KoreroApp {
             return;
         }
         room.panel = Some(ChatPanel::new(kind));
+        self.form.remove(&TextField::ChatSearch);
         if kind == PanelKind::Pins {
             self.load_chat_panel(false, cx);
         }
@@ -60,7 +72,36 @@ impl KoreroApp {
             self.active_field = None;
             self.selected_all = None;
         }
+        self.form.remove(&TextField::ChatSearch);
         cx.notify();
+    }
+
+    /// Runs the search once typing pauses; too-short queries clear the results instead.
+    pub(crate) fn queue_chat_search(&mut self, cx: &mut Context<Self>) {
+        let searchable = self.field_text(TextField::ChatSearch).trim().chars().count() >= MIN_SEARCH;
+        let Some(room) = &mut self.chat.room else { return };
+        let Some(panel) = room.panel.as_mut().filter(|panel| panel.kind == PanelKind::Search) else { return };
+        room.panel_revision += 1;
+        panel.error = None;
+        if !searchable {
+            panel.results.clear();
+            panel.query.clear();
+            panel.loaded = false;
+            panel.busy = false;
+            panel.has_more = false;
+            panel.next = None;
+            return;
+        }
+        panel.busy = true;
+        let (serial, revision) = (room.serial, room.panel_revision);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.chat.room.as_ref().is_some_and(|room| room.serial == serial && room.panel_revision == revision) {
+                    app.load_chat_panel(false, cx);
+                }
+            });
+        }).detach();
     }
 
     pub(crate) fn load_chat_panel(&mut self, more: bool, cx: &mut Context<Self>) {
@@ -70,27 +111,20 @@ impl KoreroApp {
         if panel.kind == PanelKind::Context || more && (panel.busy || !panel.has_more) {
             return;
         }
-        let cursor = if more {
-            panel.next.clone()
+        let (cursor, query) = if more {
+            (panel.next.clone(), panel.query.clone())
         } else {
-            panel.results.clear();
-            panel.next = None;
-            panel.has_more = false;
-            panel.query = query;
-            None
+            (None, query)
         };
-        if panel.kind == PanelKind::Search && panel.query.chars().count() < 3 {
-            panel.busy = false;
-            panel.error = Some("Enter at least 3 characters to search.".into());
-            room.panel_revision += 1;
-            cx.notify();
+        if panel.kind == PanelKind::Search && query.chars().count() < MIN_SEARCH {
             return;
         }
         panel.busy = true;
         panel.error = None;
         room.panel_revision += 1;
         let (serial, revision, connection) = (room.serial, room.panel_revision, room.connection.clone());
-        let (kind, query) = (panel.kind, panel.query.clone());
+        let kind = panel.kind;
+        let searched = query.clone();
         let page = run(async move {
             if kind == PanelKind::Pins {
                 let before = match &cursor { Some(Cursor::Pins(cursor)) => Some(cursor), _ => None };
@@ -108,6 +142,11 @@ impl KoreroApp {
                 panel.busy = false;
                 match result {
                     Ok((messages, next)) => {
+                        if !more {
+                            panel.results.clear();
+                            panel.query = searched;
+                            panel.loaded = true;
+                        }
                         panel.results.extend(messages);
                         panel.has_more = next.is_some();
                         panel.next = next;

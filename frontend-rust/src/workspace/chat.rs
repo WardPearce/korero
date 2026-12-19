@@ -3,23 +3,25 @@
 
 pub(super) mod emoji_picker;
 mod compose;
+mod composer;
 mod live;
 mod direct;
+mod lightbox;
 mod media;
 mod message_menu;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, IntoElement, Window};
 
 use crate::app::{KoreroApp, Modal, RoomView};
-use crate::components::{ContextMenu, Menu, MenuItem};
+use crate::components::{ContextMenu, IconButton, Menu, MenuItem};
 use crate::data::{Message, CONTACTS};
 use crate::theme::{self, *};
 use crate::ui::{self, Size, Variant};
 
 impl KoreroApp {
-    pub fn render_room(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_room(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match self.room_view {
-            RoomView::Chat => self.chat_view(cx).into_any_element(),
+            RoomView::Chat => self.chat_view(window, cx).into_any_element(),
             RoomView::ServerSettings if self.live.is_some() => self.live_server_settings(cx).into_any_element(),
             RoomView::ServerSettings => self.demo_server_settings(cx).into_any_element(),
             RoomView::ChannelSettings(_) if self.live.is_some() => self.live_channel_settings(cx).into_any_element(),
@@ -31,7 +33,7 @@ impl KoreroApp {
         div().flex().flex_col().flex_1().min_w_0().h_full().child(body)
     }
 
-    fn chat_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn chat_view(&mut self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.server_connected() {
             return self.no_server_room(cx).into_any_element();
         }
@@ -104,7 +106,7 @@ impl KoreroApp {
                 .child(header)
                 .when(!motd_text.is_empty(), |room| room.child(motd));
             #[cfg(feature = "screen-share")]
-            let content = content.when(in_room, |room| room.children(self.screen_viewer(cx)));
+            let content = content.when(in_room, |room| room.children(self.screen_viewer(_window, cx)));
             return div()
                 .relative()
                 .overflow_hidden()
@@ -186,65 +188,28 @@ impl KoreroApp {
     fn contact_conversation(&mut self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let contact = &CONTACTS[index];
         let blocked = contact.blocked != self.toggled_blocks.contains(&index);
-        let header = ui::workspace_header()
-            .child(ui::icon_button("dm-back", "arrow-left").on_click(cx.listener(|this, _, _, cx| this.show_room(RoomView::Chat, cx))))
-            .child(ui::avatar(contact.name, 32., false, false))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_size(text_heading()).font_weight(FontWeight::SEMIBOLD).child(contact.name))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(text_caption())
-                            .text_color(muted_foreground())
-                            .child(ui::status_dot(contact.online))
-                            .child(if contact.online { "Online" } else { "Offline" })
-                            .child("·")
-                            .child(ui::icon("lock-keyhole", 12., success()))
-                            .child("End-to-end encrypted"),
-                    ),
-            )
+        let actions = self.contact_menu(index, blocked, cx);
+        let tools = div().flex().flex_none().items_center().gap(space::SM)
             .children(self.contact_poke_button(contact.name, contact.online, blocked, cx))
-            .child(
-                ui::button_with("dm-safety", Variant::Outline, Some("shield-check"), "Safety code")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SafetyCode, cx))),
-            )
-            .child(ui::button_with("dm-route", Variant::Outline, Some("server"), "via Kōrero Dev"));
-
-        let body: AnyElement = if blocked {
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .p(ui_gap())
-                .child(ui::notice(Some("ban"), format!("You blocked {}. Unblock them to exchange messages.", contact.name)))
-                .into_any_element()
+            .child(IconButton::new("dm-safety", "lock-keyhole").tooltip("Safety code")
+                .on_click(cx.listener(|this, _, _, cx| this.open_modal(Modal::SafetyCode, cx))))
+            .child(ContextMenu::new("demo-dm-actions").open_on_click(true).menu(actions)
+                .child(IconButton::new("dm-actions-open", "ellipsis").tooltip("Conversation actions")));
+        let status = if blocked {
+            Some(format!("You blocked {}. Unblock them to exchange messages.", contact.name))
+        } else if !contact.online {
+            Some("This contact is offline. The server delivers your messages when they next connect.".into())
         } else {
-            self.demo_message_log(true, cx).into_any_element()
+            None
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            .when(!contact.online && !blocked, |this| {
-                this.child(
-                    div().px(px(8.)).pt(px(8.)).child(ui::notice(
-                        Some("circle-alert"),
-                        "This contact is offline. The server delivers your messages when they next connect.",
-                    )),
-                )
-            })
-            .child(body)
-            .child(composer(&format!("Message @{}", contact.name), !blocked))
+        div().flex().flex_col().size_full()
+            .child(self.direct_header(contact.name, tools, cx))
+            .when(blocked, |body| body.child(div().flex_1()))
+            .when(!blocked, |body| body.child(self.demo_message_log(true, cx)))
+            .when_some(status, |body, status| body.child(ui::hint_text(status).px(ui_gap()).py(space::XS)))
+            .child(div().flex_none().min_h(text_small() * 1.5))
+            .child(composer("Write a direct message", !blocked))
     }
 
     fn demo_message_log(&self, direct: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -261,10 +226,10 @@ impl KoreroApp {
         });
         div()
             .id(if direct { "dm-log" } else { "chat-log" })
-            .flex().flex_col().flex_1().min_h_0().overflow_y_scroll().py(px(8.))
-            .child(div().flex().justify_center().py(px(8.)).child(
+            .flex().flex_col().flex_1().min_h_0().overflow_y_scroll()
+            .when(!direct, |log| log.py(px(8.)).child(div().flex().justify_center().py(px(8.)).child(
                 ui::button("older", Variant::Ghost, Size::Small).text_color(muted_foreground()).child("Load older messages"),
-            ))
+            )))
             .children(rows)
     }
 }
@@ -416,25 +381,22 @@ fn chat_message(message: &Message, grouped: bool) -> Div {
     row.child(div().flex().items_start().gap(px(10.)).child(avatar_column).child(content))
 }
 
-/// The demo composer: the live composer's card (`RichTextEditor.svelte`), without an editor.
+/// The demo composer: the live composer's card (`ChatComposer.svelte`), without an editor.
 pub fn composer(placeholder: &str, enabled: bool) -> impl IntoElement {
     let format = |icon: &'static str| div().flex().items_center().justify_center().size(px(28.)).rounded(radius_md())
         .child(ui::icon(icon, 15., muted_foreground()));
     let action = |id: &'static str, name: &'static str| ui::icon_button(id, name).when(!enabled, |this| this.opacity(0.5));
-    div().flex_none().px(ui_gap()).pb(ui_gap()).pt(px(4.)).child(
-        div().flex().flex_col().rounded(radius_lg()).border_1().border_color(theme::input()).bg(theme::field())
-            .when(!enabled, |card| card.opacity(0.75))
-            .child(div().px(px(10.)).py(px(8.)).min_h(control_height()).text_color(muted_foreground()).child(placeholder.to_owned()))
-            .child(
-                div().flex().items_center().justify_between().p(px(4.)).border_t_1().border_color(border())
-                    .child(div().flex().gap(px(2.)).children(
-                        ["bold", "italic", "underline", "strikethrough", "code", "square-code", "quote", "list", "list-ordered"].map(format),
-                    ))
-                    .child(div().flex().items_center().gap(px(4.))
-                        .child(action("compose-attach", "paperclip"))
-                        .child(action("compose-emoji", "smile"))
-                        .child(ui::button("compose-send", Variant::Default, Size::Icon).opacity(0.5)
-                            .child(ui::icon("send", 17., primary_foreground())))),
-            ),
-    )
+    div().flex_none().pt(px(8.)).child(composer::card(
+        None,
+        composer::editor_area().text_color(muted_foreground()).child(placeholder.to_owned()),
+        div().flex().gap(px(2.)).children(
+            ["bold", "italic", "underline", "strikethrough", "code", "square-code", "quote", "list", "list-ordered"].map(format),
+        ),
+        div().flex().items_center().gap(px(4.))
+            .child(action("compose-attach", "paperclip"))
+            .child(action("compose-emoji", "smile"))
+            .child(ui::button("compose-send", Variant::Default, Size::Icon).opacity(0.5)
+                .child(ui::icon("send", 17., primary_foreground()))),
+        !enabled,
+    ))
 }

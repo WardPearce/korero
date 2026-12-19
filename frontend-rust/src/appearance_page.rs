@@ -193,7 +193,11 @@ impl KoreroApp {
         let (value, shown) = self.slider_value(kind);
         let id = SharedString::from(format!("{kind:?}-slider"));
         let bounds = self.slider_bounds(kind);
-        let enabled = kind != SliderKind::SpeechSpeed || self.notifications.preferences.speech.enabled;
+        let enabled = match kind {
+            SliderKind::SpeechSpeed => self.notifications.preferences.speech.enabled,
+            SliderKind::PictureZoom => !self.live.as_ref().is_some_and(|live| live.account.picture_busy),
+            _ => true,
+        };
         let track = div()
             .id(id)
             .relative()

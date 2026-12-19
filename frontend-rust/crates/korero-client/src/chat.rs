@@ -196,32 +196,13 @@ impl ChatConnection {
     /// A link's card, fetched by the server. `None` when there is nothing to show; an error with
     /// status 404 means the server has link previews turned off.
     pub async fn link_preview(&self, url: &str) -> Result<Option<LinkPreview>> {
-        #[derive(Deserialize)]
-        struct Reply {
-            preview: Option<LinkPreview>,
-        }
-        let token = self.session.tokens().access_token().await?;
-        let path = crate::administration::query_path("/api/v1/chat/link-preview", &[("url", Some(url))]);
-        let reply: Reply = self.session.http().get(&path, Some(&token)).await?;
-        Ok(reply.preview)
+        self.session.link_preview(url).await
     }
 
     /// A link preview's image, fetched by the server so its host never sees this client.
     pub async fn link_preview_image(&self, url: &str) -> Result<Vec<u8>> {
-        #[derive(Deserialize)]
-        struct Image {
-            mime: String,
-            data: String,
-        }
-        let token = self.session.tokens().access_token().await?;
-        let path = crate::administration::query_path("/api/v1/chat/link-preview/image", &[("url", Some(url))]);
-        let image: Image = self.session.http().get_bounded(&path, &token, 12 * 1024 * 1024).await?;
-        if !matches!(image.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif") {
-            return Err(Error::Protocol("The preview image has an unsupported format.".into()));
-        }
-        STANDARD.decode(image.data).map_err(|_| Error::Protocol("The server sent an unreadable preview image.".into()))
+        self.session.link_preview_image(url).await
     }
-
     /// Replaces a message's text, markup and mentions. An empty mention set clears the old ones.
     pub async fn edit(&self, id: &str, text: &str, html: Option<&str>, mentions: &Mentions) -> Result<()> {
         let mut payload = json!({ "messageId": id, "text": text, "mentions": mentions });
@@ -254,6 +235,36 @@ impl ChatConnection {
     pub async fn request<T: DeserializeOwned>(&self, kind: &str, payload: Value) -> Result<T> {
         let value = self.session.request_on(self.generation, kind, payload).await?;
         serde_json::from_value(value).map_err(|e| Error::Protocol(format!("Unexpected response to {kind}: {e}")))
+    }
+}
+
+impl SessionHandle {
+    /// Gets a link card through the authenticated server without needing an open channel.
+    pub async fn link_preview(&self, url: &str) -> Result<Option<LinkPreview>> {
+        #[derive(Deserialize)]
+        struct Reply {
+            preview: Option<LinkPreview>,
+        }
+        let token = self.tokens().access_token().await?;
+        let path = crate::administration::query_path("/api/v1/chat/link-preview", &[("url", Some(url))]);
+        let reply: Reply = self.http().get(&path, Some(&token)).await?;
+        Ok(reply.preview)
+    }
+
+    /// A link preview's image, fetched by the server so its host never sees this client.
+    pub async fn link_preview_image(&self, url: &str) -> Result<Vec<u8>> {
+        #[derive(Deserialize)]
+        struct Image {
+            mime: String,
+            data: String,
+        }
+        let token = self.tokens().access_token().await?;
+        let path = crate::administration::query_path("/api/v1/chat/link-preview/image", &[("url", Some(url))]);
+        let image: Image = self.http().get_bounded(&path, &token, 12 * 1024 * 1024).await?;
+        if !matches!(image.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif") {
+            return Err(Error::Protocol("The preview image has an unsupported format.".into()));
+        }
+        STANDARD.decode(image.data).map_err(|_| Error::Protocol("The server sent an unreadable preview image.".into()))
     }
 }
 

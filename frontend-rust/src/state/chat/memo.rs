@@ -1,5 +1,5 @@
-//! Records a voice memo from the default microphone as Ogg Opus at 32 kbit/s, the format and
-//! bitrate the web client records (`voice-memo.ts`).
+//! Records a voice memo as Ogg Opus at 32 kbit/s, the format and bitrate the web client records
+//! (`voice-memo.ts`), from the microphone chosen in Audio settings or else the system default.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,11 +16,16 @@ pub struct Recording {
 }
 
 impl Recording {
-    pub fn start() -> Result<Self> {
+    /// Opens `input`, an Audio settings microphone choice (empty for the system default), and
+    /// starts recording. Blocks while devices are listed, so call it off the UI thread.
+    pub fn start(input: &str) -> Result<Self> {
         gst::init().context("GStreamer couldn’t start.")?;
         let make = |name: &str| gst::ElementFactory::make(name).build()
             .with_context(|| format!("GStreamer’s {name} plug-in is missing."));
-        let source = make("autoaudiosrc")?;
+        let source = match chosen_microphone(input) {
+            Some(source) => source,
+            None => make("autoaudiosrc")?,
+        };
         let convert = make("audioconvert")?;
         let resample = make("audioresample")?;
         let caps = gst::ElementFactory::make("capsfilter")
@@ -72,6 +77,26 @@ impl Recording {
     }
 
     pub fn cancel(self) {}
+}
+
+/// The capture element for the microphone saved as `input`: the device whose name matches, as
+/// voice lists them, or whose properties hold it (Windows saves the Core Audio endpoint ID).
+/// `None` for the system default, or when the device is gone, as voice does.
+fn chosen_microphone(input: &str) -> Option<gst::Element> {
+    if input.is_empty() {
+        return None;
+    }
+    let monitor = gst::DeviceMonitor::new();
+    monitor.add_filter(Some("Audio/Source"), None);
+    monitor.start().ok()?;
+    let devices = monitor.devices();
+    monitor.stop();
+    let holds_id = |device: &gst::Device| device.properties().is_some_and(|properties| {
+        properties.iter().any(|(_, value)| value.get::<&str>().is_ok_and(|value| value == input))
+    });
+    let device = devices.iter().find(|device| device.display_name() == input)
+        .or_else(|| devices.iter().find(|device| holds_id(device)))?;
+    device.create_element(None).ok()
 }
 
 impl Drop for Recording {

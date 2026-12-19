@@ -2,38 +2,138 @@
 //!
 //! Servers take a PNG of at most 192 pixels per side and 192 KiB (`docs/protocol.md`).
 
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::RenderImage;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 
 pub const MAX_SIDE: u32 = 192;
 pub const MAX_BYTES: usize = 192 * 1024;
 /// The largest file accepted before scaling, as in the web client.
 const MAX_FILE: u64 = 10 * 1024 * 1024;
+const PREVIEW_SIDE: u32 = 1536;
+pub const MAX_ZOOM: u32 = 400;
 
-/// Reads a PNG, JPEG or WebP file and turns it into an upload-ready PNG.
-pub fn prepare(path: &Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path).map_err(|_| "Couldn’t read that file.".to_string())?.len();
-    if size > MAX_FILE {
-        return Err("Choose a PNG, JPEG or WebP picture up to 10 MiB.".into());
-    }
-    let bytes = std::fs::read(path).map_err(|_| "Couldn’t read that file.".to_string())?;
-    let image = image::load_from_memory(&bytes).map_err(|_| "Choose a PNG, JPEG or WebP picture.".to_string())?;
-    encode_square(image)
+#[derive(Clone)]
+pub struct PictureCrop {
+    source: Arc<DynamicImage>,
+    pub preview: Arc<RenderImage>,
+    center: (f32, f32),
+    zoom: u32,
 }
 
-/// Crops to a centred square, scales down to [`MAX_SIDE`] and encodes as PNG, shrinking further
-/// if the file is still too large.
-pub fn encode_square(image: DynamicImage) -> Result<Vec<u8>, String> {
-    let side = image.width().min(image.height());
-    if side == 0 {
-        return Err("That picture is empty.".into());
+#[derive(Debug, PartialEq, Eq)]
+pub struct CropRegion {
+    pub x: u32,
+    pub y: u32,
+    pub side: u32,
+}
+
+impl PictureCrop {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let read_error = |_| "Couldn’t read that file.".to_owned();
+        let file = File::open(path).map_err(read_error)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(read_error)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err("Choose a PNG, JPEG or WebP picture up to 10 MiB.".into());
+        }
+        let image_error = |_| "Choose a PNG, JPEG or WebP picture.".to_owned();
+        let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().map_err(read_error)?;
+        if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) {
+            return Err("Choose a PNG, JPEG or WebP picture.".into());
+        }
+        let mut decoder = reader.into_decoder().map_err(image_error)?;
+        if image::Limits::default().max_alloc.is_some_and(|limit| decoder.total_bytes() > limit) {
+            return Err("That picture is too large to open.".into());
+        }
+        let orientation = decoder.orientation().map_err(image_error)?;
+        let mut image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
+        image.apply_orientation(orientation);
+        Self::new(image)
     }
-    let square = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side);
+
+    fn new(source: DynamicImage) -> Result<Self, String> {
+        let (width, height) = (source.width(), source.height());
+        if width == 0 || height == 0 {
+            return Err("That picture is empty.".into());
+        }
+        let pixels = if width.max(height) > PREVIEW_SIDE {
+            source.resize(PREVIEW_SIDE, PREVIEW_SIDE, FilterType::Triangle).into_rgba8()
+        } else {
+            source.to_rgba8()
+        };
+        Ok(Self {
+            source: Arc::new(source),
+            preview: render_rgba(pixels),
+            center: (width as f32 / 2., height as f32 / 2.),
+            zoom: 100,
+        })
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.source.width(), self.source.height())
+    }
+
+    pub fn zoom(&self) -> u32 {
+        self.zoom
+    }
+
+    pub fn set_zoom(&mut self, zoom: u32) {
+        self.zoom = zoom.clamp(100, MAX_ZOOM);
+        self.clamp_center();
+    }
+
+    /// Moves the picture by a fraction of the preview's width and height.
+    pub fn pan(&mut self, x: f32, y: f32) {
+        let side = self.side() as f32;
+        self.center.0 -= x * side;
+        self.center.1 -= y * side;
+        self.clamp_center();
+    }
+
+    pub fn reset(&mut self) {
+        let (width, height) = self.dimensions();
+        self.center = (width as f32 / 2., height as f32 / 2.);
+        self.zoom = 100;
+    }
+
+    fn side(&self) -> u32 {
+        let (width, height) = self.dimensions();
+        (width.min(height) as f32 * 100. / self.zoom as f32).round().max(1.) as u32
+    }
+
+    fn clamp_center(&mut self) {
+        let (width, height) = self.dimensions();
+        let half = self.side() as f32 / 2.;
+        self.center.0 = self.center.0.clamp(half, width as f32 - half);
+        self.center.1 = self.center.1.clamp(half, height as f32 - half);
+    }
+
+    /// Source pixel coordinates used by both the preview and the PNG encoder.
+    pub fn region(&self) -> CropRegion {
+        let side = self.side();
+        let half = side as f32 / 2.;
+        CropRegion {
+            x: (self.center.0 - half).floor() as u32,
+            y: (self.center.1 - half).floor() as u32,
+            side,
+        }
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        let CropRegion { x, y, side } = self.region();
+        encode_square(self.source.crop_imm(x, y, side, side))
+    }
+}
+
+/// Scales the selected square down to the upload limit.
+fn encode_square(square: DynamicImage) -> Result<Vec<u8>, String> {
+    let side = square.width();
     let mut target = side.min(MAX_SIDE);
     loop {
         let scaled = if target == side { square.clone() } else { square.resize_exact(target, target, FilterType::Lanczos3) };
@@ -69,7 +169,7 @@ mod tests {
     #[test]
     fn crops_and_scales_to_the_server_limit() {
         let image = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(640, 400, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])));
-        let png = encode_square(image).unwrap();
+        let png = PictureCrop::new(image).unwrap().encode().unwrap();
         assert!(png.len() <= MAX_BYTES);
         let decoded = image::load_from_memory(&png).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (MAX_SIDE, MAX_SIDE));
@@ -79,7 +179,26 @@ mod tests {
     #[test]
     fn keeps_small_pictures_small() {
         let image = DynamicImage::ImageRgba8(image::RgbaImage::new(64, 80));
-        let decoded = image::load_from_memory(&encode_square(image).unwrap()).unwrap();
+        let png = PictureCrop::new(image).unwrap().encode().unwrap();
+        let decoded = image::load_from_memory(&png).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (64, 64));
+    }
+
+    #[test]
+    fn uploads_the_zoomed_region_shown_after_dragging() {
+        let image = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(160, 80, |x, y| image::Rgba([x as u8, y as u8, 90, 255])));
+        let mut crop = PictureCrop::new(image).unwrap();
+        assert_eq!(crop.region(), CropRegion { x: 40, y: 0, side: 80 });
+        crop.set_zoom(200);
+        crop.pan(-3., 2.);
+        assert_eq!(crop.region(), CropRegion { x: 120, y: 0, side: 40 });
+        let decoded = image::load_from_memory(&crop.encode().unwrap()).unwrap().into_rgba8();
+        assert_eq!(decoded.dimensions(), (40, 40));
+        assert_eq!(*decoded.get_pixel(0, 0), image::Rgba([120, 0, 90, 255]));
+        assert_eq!(*decoded.get_pixel(39, 39), image::Rgba([159, 39, 90, 255]));
+        crop.set_zoom(100);
+        assert_eq!(crop.region(), CropRegion { x: 80, y: 0, side: 80 });
+        crop.reset();
+        assert_eq!(crop.region(), CropRegion { x: 40, y: 0, side: 80 });
     }
 }

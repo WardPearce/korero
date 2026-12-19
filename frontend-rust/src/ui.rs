@@ -49,7 +49,6 @@ pub enum Variant {
     Outline,
     Ghost,
     Destructive,
-    Link,
 }
 
 impl Variant {
@@ -58,7 +57,6 @@ impl Variant {
             Variant::Default => primary_foreground(),
             Variant::Outline | Variant::Ghost => foreground(),
             Variant::Destructive => destructive(),
-            Variant::Link => primary(),
         }
     }
 }
@@ -84,7 +82,6 @@ pub fn button(id: impl Into<ElementId>, variant: Variant, size: Size) -> Statefu
         Variant::Destructive => base
             .bg(destructive().opacity(0.2))
             .hover(|s| s.bg(destructive().opacity(0.3))),
-        Variant::Link => base.px(px(0.)).hover(|s| s.underline()),
     }
 }
 
@@ -136,11 +133,6 @@ pub fn toggle_button(id: impl Into<ElementId>, pressed: bool, label: impl Into<S
 /// `IconButton`: a square outline button holding one icon.
 pub fn icon_button(id: impl Into<ElementId>, name: &str) -> Stateful<Div> {
     button(id, Variant::Outline, Size::Icon).child(icon(name, 18., foreground()))
-}
-
-/// An icon button in its pressed state (`aria-pressed="true"`).
-pub fn icon_button_pressed(id: impl Into<ElementId>, name: &str, pressed: bool) -> Stateful<Div> {
-    icon_button(id, name).when(pressed, |this| this.border_color(primary()).bg(control_selected()))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -238,11 +230,6 @@ pub fn form_error(text: impl Into<SharedString>) -> Div {
                 .py(px(6.))
                 .child(text.into()),
         )
-}
-
-/// A password input: shows dots for the value, with the show/hide toggle `PasswordField` has.
-pub fn password_input(len: usize) -> Div {
-    input(&"•".repeat(len), "").child(icon("eye", 16., muted_foreground()))
 }
 
 /// A multi-line text area.
@@ -405,44 +392,6 @@ pub fn threshold_slider(value: f32, level: Option<f32>) -> Div {
         )
 }
 
-/// `AudioMeter`: the live microphone level, green while transmitting.
-pub fn meter(level: f32, active: bool) -> Div {
-    div()
-        .relative()
-        .h(px(8.))
-        .w_full()
-        .rounded_full()
-        .overflow_hidden()
-        .bg(muted())
-        .border_1()
-        .border_color(border())
-        .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(level.clamp(0., 1.))).bg(if active { success() } else { muted_foreground() }))
-}
-
-/// `.live-dot`: green while open, amber while cut off.
-pub fn live_dot(open: bool) -> Div {
-    div().flex_none().size(px(8.)).rounded_full().bg(if open { success() } else { warning() })
-}
-
-/// `SliderField`: label, current value and a slider.
-pub fn slider_field(label: impl Into<SharedString>, shown: impl Into<SharedString>, value: f32) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .w_full()
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .text_size(text_body())
-                .font_weight(FontWeight::MEDIUM)
-                .child(label.into())
-                .child(div().text_color(muted_foreground()).text_size(text_small()).child(shown.into())),
-        )
-        .child(slider(value))
-}
-
 /// A progress bar.
 pub fn progress(value: f32) -> Div {
     div()
@@ -479,70 +428,9 @@ pub fn card_title(text: impl Into<SharedString>) -> Div {
     div().text_size(text_title()).font_weight(FontWeight::SEMIBOLD).child(text.into())
 }
 
-/// A card title with a leading icon (audio and notification settings use these).
-pub fn card_title_icon(name: &str, text: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(icon(name, 16., foreground()))
-        .child(card_title(text))
-}
-
-/// `.settings-heading`: title plus hint.
-pub fn heading(title: impl Into<SharedString>, hint: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .flex_1()
-        .min_w(px(200.))
-        .child(card_title(title))
-        .child(hint_text(hint))
-}
-
-/// `.settings-row`: heading on the left, actions on the right, wrapping when narrow.
-pub fn settings_row(left: impl IntoElement, right: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(12.))
-        .child(left)
-        .child(right)
-}
-
 /// `.field-hint`
 pub fn hint_text(text: impl Into<SharedString>) -> Div {
     div().text_size(text_small()).text_color(muted_foreground()).child(text.into())
-}
-
-/// `.section-label`: small uppercase heading.
-pub fn section_label(text: &str) -> Div {
-    div()
-        .text_size(text_caption())
-        .font_weight(FontWeight::BOLD)
-        .text_color(muted_foreground())
-        .mb(px(6.))
-        .child(text.to_uppercase())
-}
-
-/// `.notice`: an info strip.
-pub fn notice(icon_name: Option<&str>, text: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(8.))
-        .rounded(radius_md())
-        .border_1()
-        .border_color(border())
-        .bg(muted())
-        .text_size(text_small())
-        .when_some(icon_name, |this, name| this.child(icon(name, 17., info())))
-        .child(text.into())
 }
 
 /// `.heading-icon` / `.dialog-icon`: a 34px tile holding an icon.
@@ -600,19 +488,6 @@ pub fn badge(text: impl Into<SharedString>, role: bool) -> Div {
         .child(text.into())
 }
 
-/// A key display box (`.key-display`), used for fingerprints and public keys.
-pub fn key_display(text: impl Into<SharedString>) -> Div {
-    div()
-        .p(px(8.))
-        .rounded(radius_md())
-        .border_1()
-        .border_color(border())
-        .bg(theme::field())
-        .font_family("monospace")
-        .text_size(text_small())
-        .child(text.into())
-}
-
 // ---------------------------------------------------------------------------------------------
 // Avatars
 // ---------------------------------------------------------------------------------------------
@@ -621,17 +496,5 @@ pub fn key_display(text: impl Into<SharedString>) -> Div {
 /// someone on a server, `KoreroApp::account_avatar` adds their profile picture.
 pub fn avatar(name: &str, size: f32, speaking: bool, afk: bool) -> crate::components::Avatar {
     crate::components::Avatar::new(name.to_owned()).size(size).speaking(speaking).afk(afk)
-}
-
-/// A small coloured status dot (`.connection-dot`).
-pub fn status_dot(online: bool) -> Div {
-    let color = if online { success() } else { muted_foreground() };
-    div()
-        .flex_none()
-        .size(px(7.))
-        .rounded_full()
-        .border_1()
-        .border_color(color)
-        .when(online, |this| this.bg(color))
 }
 

@@ -16,6 +16,8 @@ pub enum Variant {
     Default,
     #[default]
     Outline,
+    /// Filled with the secondary colour.
+    Secondary,
     Ghost,
     Destructive,
     Link,
@@ -25,6 +27,7 @@ impl Variant {
     pub fn foreground(self) -> Hsla {
         match self {
             Variant::Default => primary_foreground(),
+            Variant::Secondary => secondary_foreground(),
             Variant::Outline | Variant::Ghost => foreground(),
             Variant::Destructive => destructive(),
             Variant::Link => primary(),
@@ -93,6 +96,10 @@ impl Button {
 
     pub fn primary(self) -> Self {
         self.variant(Variant::Default)
+    }
+
+    pub fn secondary(self) -> Self {
+        self.variant(Variant::Secondary)
     }
 
     pub fn ghost(self) -> Self {
@@ -205,6 +212,7 @@ impl RenderOnce for Button {
             let base = match variant {
                 Variant::Default => base.bg(primary()),
                 Variant::Outline => base.border_color(theme::input()).bg(theme::field()),
+                Variant::Secondary => base.bg(secondary()),
                 Variant::Ghost => base,
                 Variant::Destructive => base.bg(destructive().opacity(0.2)),
                 Variant::Link => base.px(px(0.)),
@@ -215,7 +223,7 @@ impl RenderOnce for Button {
         element
             .when(!disabled, |this| {
                 this.cursor_pointer().hover(move |s| match variant {
-                    Variant::Default => s.opacity(0.92),
+                    Variant::Default | Variant::Secondary => s.opacity(0.92),
                     Variant::Outline | Variant::Ghost => s.bg(control_hover()),
                     Variant::Destructive => s.bg(destructive().opacity(0.3)),
                     Variant::Link => s.underline(),

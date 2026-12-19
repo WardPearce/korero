@@ -1,15 +1,15 @@
 //! Channel chat presentation using the workspace's existing controls and theme.
 
 use chrono::{DateTime, Local};
-use gpui::{div, list, prelude::*, px, AnyElement, Context, Div, ExternalPaths, Focusable, FontWeight, MouseButton, SharedString, Window};
-use korero_client::chat::{Message, MAX_FILES};
+use gpui::{canvas, div, list, prelude::*, px, AnyElement, App, Context, ListState, Div, ExternalPaths, Focusable, FontWeight, HighlightStyle, MouseButton, SharedString, StyledText, Window};
+use korero_client::chat::{Message, Preview, MAX_FILES};
 use serde_json::json;
 
-use crate::app::{KoreroApp, TextField};
+use crate::app::{KoreroApp, RoomView, TextField};
 use crate::components::{Button, ContextMenu, IconButton, Popover, Side};
 use crate::data::Channel;
 use crate::rich_text::{BlockKind, Marks};
-use crate::state::chat::{ChatPanel, EmojiTarget, PanelKind, RoomChat};
+use crate::state::chat::{ChatPanel, EmojiTarget, PanelKind, RoomChat, MIN_SEARCH};
 use crate::state::prefs::Density;
 use crate::theme::{self, *};
 use crate::ui;
@@ -42,6 +42,7 @@ impl KoreroApp {
                             }
                         })))
                     .content(search)
+                    .width(px(416.))
                     .on_close(close.clone()),
             ))
             .when(channel.message_pins, |row| row.child(
@@ -50,6 +51,7 @@ impl KoreroApp {
                         .selected(anchor == Some(PanelKind::Pins))
                         .on_click(cx.listener(|app, _, _, cx| app.toggle_chat_panel(PanelKind::Pins, cx))))
                     .content(pins)
+                    .width(px(416.))
                     .on_close(close),
             ))
     }
@@ -101,21 +103,9 @@ impl KoreroApp {
             .when_some(room.panel.as_ref().filter(|_| self.chat_panel_anchor().is_none()), |body, panel| {
                 body.child(div().flex_none().bg(theme::card()).border_b_1().border_color(border()).child(self.chat_panel_popover(panel, cx)))
             })
-            .when(room.can_load_older() || room.history_error.is_some() || room.history_loading, |body| {
-                let label = if room.history_loading {
-                    "Loading messages…"
-                } else if room.history_error.is_some() {
-                    "Retry history"
-                } else {
-                    "Load older messages"
-                };
-                body.child(
-                    div().flex_none().flex().flex_col().items_center().gap(space::XS).py(space::SM).px(ui_gap())
-                        .when_some(room.history_error.clone(), |bar, error| bar.child(ui::form_error(error)))
-                        .child(Button::new("chat-older").small().ghost().label(label)
-                            .disabled(room.history_loading)
-                            .on_click(cx.listener(|app, _, _, cx| app.load_chat_history(cx)))),
-                )
+            .when(!room.messages.is_empty() && (room.history_loading || room.history_error.is_some()), |body| {
+                body.child(older_status(room.history_loading, room.history_error.clone(), "chat-older",
+                    cx.listener(|app, _, _, cx| app.load_chat_history(cx))))
             })
             .map(|body| {
                 if room.messages.is_empty() {
@@ -125,6 +115,16 @@ impl KoreroApp {
                     body.child(timeline)
                 }
             })
+            .when(room.wants_older() && !room.messages.is_empty(), |body| body.child(load_older_near_top(room.list.clone(), {
+                let app = cx.weak_entity();
+                move |cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.chat.room.as_ref().is_some_and(|room| room.serial == serial && room.wants_older()) {
+                            app.load_chat_history(cx);
+                        }
+                    });
+                }
+            })))
             .when_some(room.typing_label(), |body, label| body.child(div().flex_none().px(ui_gap()).text_size(text_caption())
                 .text_color(muted_foreground()).child(label)))
             .when_some(room.error.clone(), |body, error| body.child(div().flex_none().px(ui_gap()).py(space::XS).child(ui::form_error(error))))
@@ -180,7 +180,8 @@ impl KoreroApp {
         let reaction_ids: Vec<_> = message.reactions.iter()
             .filter_map(|reaction| crate::state::custom_emoji::custom_reaction(&reaction.emoji).map(str::to_owned)).collect();
         self.load_custom_images(emoji_ids.iter().chain(&reaction_ids).map(String::as_str), cx);
-        let embeds = self.message_embeds(&message.id, &links, cx);
+        let origin = self.focused_live().map(|server| server.saved.origin.clone());
+        let embeds = origin.and_then(|origin| self.message_embeds(&origin, &message.id, &links, cx));
         let sticker = message.sticker_id.as_deref().map(|id| self.sticker_message(id, cx));
         let menu = self.chat_message_menu(serial, &message, text.as_ref().and_then(|text| text.selected_text(cx)), &name, cx);
         let body = div().flex().flex_col().flex_1().min_w_0().gap(space::XS)
@@ -265,13 +266,20 @@ impl KoreroApp {
         reactions
     }
 
+    pub(crate) fn message_editor(&self) -> Option<gpui::Entity<crate::rich_text::RichEditor>> {
+        if self.room_view == RoomView::LiveContact {
+            self.direct.composer.as_ref().map(|room| room.editor.clone())
+        } else {
+            self.chat.room.as_ref().map(|room| room.composer.clone())
+        }
+    }
+
     pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.active_field, Some(TextField::ChatSearch | TextField::EmojiSearch)) {
             self.active_field = None;
         }
         self.selected_all = None;
-        if let Some(room) = &self.chat.room {
-            let composer = room.composer.clone();
+        if let Some(composer) = self.message_editor() {
             window.focus(&composer.read(cx).focus_handle(cx), cx);
         }
         cx.stop_propagation();
@@ -298,42 +306,38 @@ impl KoreroApp {
             composer.set_disabled(disabled);
             composer.capture_navigation(suggesting);
         });
-        let focused = composer.read(cx).focused();
-        let hint = if editing {
-            Some("Editing message".into())
+        let strip = if let Some(started) = self.chat.compose.memo.started {
+            Some(super::composer::Strip::Recording(crate::state::chat::compose::memo::clock(started.elapsed())))
+        } else if editing {
+            Some(super::composer::Strip::Editing)
         } else {
-            room.draft.reply.as_ref().map(|reply| format!("Replying to {} · {}", reply.sender, reply.text))
+            room.draft.reply.as_ref().map(|reply| super::composer::Strip::Reply { name: reply.sender.clone(), text: reply.text.clone() })
         };
+        let recording = matches!(strip, Some(super::composer::Strip::Recording(_)));
+        let strip = strip.map(|kind| super::composer::strip(kind, (!recording).then(|| {
+            Button::new("cancel-compose-mode").icon("x").tooltip(if editing { "Cancel edit (Esc)" } else { "Cancel reply (Esc)" })
+                .disabled(room.sending).on_click(cx.listener(|app, _, _, cx| app.cancel_compose_mode(cx)))
+        })));
         let has_files = if let Some((id, _)) = &room.draft.edit {
             room.messages.iter().any(|message| message.id == *id && !message.attachments.is_empty())
         } else {
             !room.draft.files.is_empty()
         };
-        let picking = self.chat.emoji_picker == Some(EmojiTarget::Composer);
-        let app = cx.weak_entity();
-
         let formatting = formatting_toolbar(&composer, disabled, cx);
 
+        // The order of `ChatComposer.svelte`'s actions.
         let has_stickers = !self.custom_emojis_of(korero_client::administration::EmojiKind::Sticker).is_empty();
         let memo = (!editing && self.chat_can_attach()).then(|| self.voice_memo_button(disabled, cx)).flatten();
         let actions = div().flex().items_center().gap(space::XS)
-            .when(!editing, |row| row.child(IconButton::new("attach-chat-files", "paperclip").tooltip("Attach files")
+            .when(!editing, |row| row.child(IconButton::new("attach-chat-files", "paperclip").tooltip("Attach file")
                 .disabled(!can_attach).on_click(cx.listener(|app, _, window, cx| {
                     app.focus_composer(window, cx);
                     app.choose_chat_files(cx);
                 }))))
-            .when_some(memo, |row, memo| row.child(memo))
-            .child(self.timestamp_picker(disabled, cx))
+            .child(self.composer_emoji_picker(disabled, cx))
             .when(!editing && has_stickers, |row| row.child(self.sticker_picker(disabled, cx)))
-            .child(
-                Popover::new("composer-emoji-popover",
-                    IconButton::new("composer-emoji", "smile").tooltip("Emoji").selected(picking).disabled(disabled)
-                        .on_click(cx.listener(|app, _, _, cx| app.toggle_emoji_picker(EmojiTarget::Composer, cx))))
-                    .side(Side::AboveEnd)
-                    .width(px(super::emoji_picker::WIDTH))
-                    .content((picking && !disabled).then(|| self.emoji_picker_panel(cx)))
-                    .on_close(move |_, cx| { let _ = app.update(cx, |app, cx| app.close_emoji_picker(cx)); }),
-            )
+            .child(self.timestamp_picker(disabled, cx))
+            .when_some(memo, |row, memo| row.child(memo))
             .child(IconButton::new("send-chat", if editing { "check" } else { "send" }).primary()
                 .tooltip(if editing { "Save edit (Enter)" } else { "Send (Enter)" })
                 .disabled(disabled || input.text().trim().is_empty() && !has_files)
@@ -342,92 +346,118 @@ impl KoreroApp {
                     app.focus_composer(window, cx);
                 })));
 
-        div().flex_none().flex().flex_col().gap(space::SM).px(ui_gap()).pb(ui_gap()).pt(space::SM)
-            .when_some(hint, |composer, hint| composer.child(
-                div().flex().items_center().gap(space::XS).rounded(radius_md()).bg(theme::card()).pl(space::MD)
-                    .child(div().flex_1().truncate().text_size(text_small()).text_color(muted_foreground()).child(hint))
-                    .child(IconButton::new("cancel-compose-mode", "x").ghost().tooltip("Cancel (Esc)")
-                        .disabled(room.sending).on_click(cx.listener(|app, _, _, cx| app.cancel_compose_mode(cx)))),
-            ))
-            .when(!editing && !room.draft.files.is_empty(), |composer| composer.child(self.chat_draft_files(room, cx)))
-            .when_some(self.voice_memo_status(cx), |composer, status| composer.child(status))
-            .when_some(suggestions, |composer, suggestions| composer.child(suggestions))
-            .child(
-                div().id("channel-composer").flex().flex_col().min_w_0().rounded(radius_lg()).border_1()
-                    .border_color(if focused { primary() } else { theme::input() })
-                    .bg(theme::field())
-                    .when(disabled, |card| card.opacity(0.75))
-                    .child(
-                        div().min_h(control_height()).px(space::CONTROL_X).py(space::SM)
-                            .when(!disabled, |field| field.cursor_text().on_mouse_down(MouseButton::Left,
-                                cx.listener(|app, _, window, cx| app.focus_composer(window, cx))))
-                            .child(composer),
-                    )
-                    .child(div().flex().items_center().justify_between().gap(space::SM).p(space::XS)
-                        .border_t_1().border_color(border())
-                        .child(formatting)
-                        .child(actions)),
-            )
+        let editor = super::composer::editor_area()
+            .when(!disabled, |field| field.cursor_text().on_mouse_down(MouseButton::Left,
+                cx.listener(|app, _, window, cx| app.focus_composer(window, cx))))
+            .child(composer);
+        div().flex_none().flex().flex_col().gap(space::SM).pt(space::SM)
+            .when(!editing && !room.draft.files.is_empty(), |composer| composer.child(div().px(ui_gap()).child(self.chat_draft_files(room, cx))))
+            .when_some(self.voice_memo_status(cx), |composer, status| composer.child(div().px(ui_gap()).child(status)))
+            .when_some(suggestions, |composer, suggestions| composer.child(div().px(ui_gap()).child(suggestions)))
+            .child(super::composer::card(strip, editor, formatting, actions, disabled))
     }
 
-    /// Search, pinned messages or message context, shown in a popover under the header button.
+    /// Search, pinned messages or message context, shown in a popover under the header button,
+    /// laid out as `ChatView.svelte`'s `.pins-popover`.
     fn chat_panel_popover(&self, panel: &ChatPanel, cx: &mut Context<Self>) -> AnyElement {
-        let header = |icon: &'static str, title: &'static str| div().flex().items_center().gap(space::MD).px(space::LG).py(space::MD)
-            .border_b_1().border_color(border()).font_weight(FontWeight::SEMIBOLD)
-            .child(ui::icon(icon, 16., muted_foreground())).child(title);
-        let empty = |icon: Option<&'static str>, text: String| div().flex().flex_col().items_center().gap(space::MD).px(space::LG).py(px(24.))
-            .when_some(icon, |body, icon| body.child(ui::icon(icon, 28., muted_foreground())))
-            .child(ui::hint_text(text).text_center());
+        let header = || div().flex().flex_none().items_center().gap(space::MD).px(space::XL).py(space::LG).border_b_1().border_color(border());
+        let hint = |text: String| div().px(space::XL).py(px(24.)).text_center().text_color(muted_foreground()).child(text);
+        let empty = |icon: &'static str, text: String| div().flex().flex_col().items_center().gap(space::MD).px(space::XL).py(px(24.))
+            .text_center().text_color(muted_foreground())
+            .child(ui::icon(icon, 32., muted_foreground())).child(text);
         let top = match panel.kind {
-            PanelKind::Pins => header("pin", "Pinned Messages"),
+            PanelKind::Pins => header().child(ui::icon("pin", 18., foreground()))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Pinned Messages")),
             PanelKind::Search => {
                 let name = self.chat_channel().map(|(_, channel)| channel.name.clone()).unwrap_or_default();
-                div().flex().items_center().gap(space::MD).px(space::LG).py(space::MD).border_b_1().border_color(border())
-                    .child(ui::icon("search", 16., muted_foreground()))
-                    .child(self.form_input(TextField::ChatSearch, "search-channel-text", &format!("Search {name}"), cx).flex_1())
+                header().child(ui::icon("search", 18., foreground()))
+                    .child(self.form_input(TextField::ChatSearch, "search-channel-text", &format!("Search {name}"), cx).flex_1().min_w_0())
             }
             PanelKind::Context => div().flex().items_center().gap(space::SM).px(space::SM).py(space::XS).border_b_1().border_color(border())
                 .when(panel.previous.is_some(), |row| row.child(IconButton::new("chat-panel-back", "arrow-left").ghost().tooltip("Back")
                     .on_click(cx.listener(|app, _, _, cx| app.chat_panel_back(cx)))))
                 .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Message context")),
         };
-        let body: AnyElement = if let Some(error) = panel.error.clone() {
-            div().p(space::LG).child(ui::form_error(error)).into_any_element()
-        } else if panel.busy && panel.results.is_empty() && panel.context.is_empty() {
-            empty(None, if panel.kind == PanelKind::Search { "Searching…".into() } else { "Loading…".into() }).into_any_element()
-        } else if panel.kind == PanelKind::Pins && panel.results.is_empty() {
-            empty(Some("pin"), "This channel doesn’t have any pinned messages… yet.".into()).into_any_element()
-        } else if panel.kind == PanelKind::Search && panel.results.is_empty() {
-            let text = if panel.query.is_empty() { "Search this channel’s stored messages.".into() } else { format!("No messages match “{}”.", panel.query) };
-            empty(None, text).into_any_element()
-        } else {
-            div().id("chat-panel-results").flex().flex_col().gap(space::XXS).p(space::XS).max_h(px(380.)).overflow_y_scroll()
-                .track_scroll(&panel.scroll)
-                .children(panel.results.iter().map(|preview| {
-                    let id = preview.id.clone();
-                    let name = self.focused_snapshot().map(|snapshot| sender_name(snapshot, &preview.sender_id, preview.sender_name.as_deref()))
-                        .unwrap_or_else(|| "Unknown sender".into());
-                    let text = preview_text(&preview.text, preview.attachment_name.as_deref(), preview.sticker_id.is_some());
-                    let time = chat_time(preview.created_at, self.prefs.clock.twenty_four());
-                    div().id(SharedString::from(id.clone())).flex().items_start().gap(space::MD).p(space::SM)
-                        .rounded(radius_md()).hover(|style| style.bg(control_hover())).cursor_pointer()
-                        .child(self.account_avatar(&name, Some(&preview.sender_id), 28., cx))
-                        .child(div().flex().flex_col().flex_1().min_w_0()
-                            .child(div().flex().items_baseline().gap(space::SM)
-                                .child(div().truncate().text_size(text_small()).font_weight(FontWeight::SEMIBOLD).child(name))
-                                .child(ui::hint_text(time).text_size(text_caption())))
-                            .child(div().text_size(text_small()).line_clamp(2).child(text)))
-                        .on_click(cx.listener(move |app, _, _, cx| app.show_chat_message(id.clone(), cx)))
-                }))
-                .children(panel.context.iter().map(|message| self.context_row(message, panel, cx)))
-                .when(panel.has_more, |body| body.child(
-                    div().flex().justify_center().py(space::XS).child(
-                        Button::new("chat-panel-more").small().ghost().label(if panel.busy { "Loading…" } else { "Load more" }).disabled(panel.busy)
-                            .on_click(cx.listener(|app, _, _, cx| app.load_chat_panel(true, cx)))),
-                ))
-                .into_any_element()
+        let list = div().id("chat-panel-results").flex().flex_col().min_h_0().max_h(px(500.)).overflow_y_scroll().p(space::MD)
+            .track_scroll(&panel.scroll)
+            .when_some(panel.error.clone(), |list, error| list.child(div().px(space::XS).pb(space::MD).child(ui::form_error(error))));
+        let list = match panel.kind {
+            PanelKind::Context if panel.busy && panel.context.is_empty() => list.child(hint("Loading…".into())),
+            PanelKind::Context => list.gap(space::XXS).children(panel.context.iter().map(|message| self.context_row(message, panel, cx))),
+            _ if !panel.results.is_empty() => {
+                let more = if panel.kind == PanelKind::Search { "Search older messages" } else { "Load more pins" };
+                list.child(div().flex().flex_col().gap(space::MD).children(panel.results.iter().map(|preview| self.panel_card(preview, panel, cx))))
+                    .when(panel.has_more, |list| list.child(
+                        Button::new("chat-panel-more").small().ghost().w_full().mt(space::MD)
+                            .label(if panel.busy { "Loading…" } else { more }).disabled(panel.busy)
+                            .on_click(cx.listener(|app, _, _, cx| app.load_chat_panel(true, cx))),
+                    ))
+            }
+            PanelKind::Search if panel.busy => list.child(hint("Searching…".into())),
+            PanelKind::Search if panel.loaded => list.child(empty("search", format!("No stored messages match “{}”.", panel.query))),
+            PanelKind::Search => list.child(hint(if self.field_text(TextField::ChatSearch).trim().is_empty() {
+                "Search this channel’s stored messages.".into()
+            } else {
+                format!("Type at least {MIN_SEARCH} characters to search.")
+            })),
+            _ if panel.busy => list.child(hint("Loading pinned messages…".into())),
+            _ if panel.loaded => list.child(empty("pin", "This channel doesn't have any pinned messages… yet.".into())),
+            _ => list,
         };
-        div().flex().flex_col().child(top).child(body).into_any_element()
+        div().flex().flex_col().max_h(px(576.)).child(top).child(list).into_any_element()
+    }
+
+    /// One search result or pinned message: author, date, text and the hover actions.
+    fn panel_card(&self, preview: &Preview, panel: &ChatPanel, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = preview.id.clone();
+        let group = SharedString::from(format!("panel-card-{id}"));
+        let name = self.focused_snapshot().map(|snapshot| sender_name(snapshot, &preview.sender_id, preview.sender_name.as_deref()))
+            .unwrap_or_else(|| "Unknown sender".into());
+        let twenty_four = self.prefs.clock.twenty_four();
+        let (date, full) = DateTime::from_timestamp_millis(preview.created_at).map(|date| date.with_timezone(&Local))
+            .map(|date| (
+                format!("{}, {}", date.format("%-m/%-d/%Y"), chat_time(preview.created_at, twenty_four)),
+                date.format(if twenty_four { "%-m/%-d/%Y, %H:%M:%S" } else { "%-m/%-d/%Y, %-I:%M:%S %p" }).to_string(),
+            ))
+            .unwrap_or_default();
+        let body: Option<AnyElement> = (!preview.text.is_empty()).then(|| match panel.kind {
+            PanelKind::Search => {
+                let highlights = match_ranges(&preview.text, &panel.query).into_iter()
+                    .map(|range| (range, HighlightStyle { background_color: Some(primary().opacity(0.3)), ..Default::default() }));
+                StyledText::new(preview.text.clone()).with_highlights(highlights).into_any_element()
+            }
+            _ => message_text(&preview.text, None, twenty_four).into_any_element(),
+        });
+        let unpin = panel.kind == PanelKind::Pins && self.chat_channel().is_some_and(|(_, channel)| channel.can_pin_messages);
+        let acting = self.chat.room.as_ref().is_some_and(|room| room.acting);
+        div().id(SharedString::from(id.clone())).group(group.clone()).relative().flex().items_start().gap(px(10.))
+            .px(space::LG).py(px(10.)).rounded(radius_md()).border_1().border_color(border()).bg(card())
+            .hover(|style| style.bg(control_hover()))
+            .child(self.account_avatar(&name, Some(&preview.sender_id), 32., cx))
+            .child(div().flex().flex_col().flex_1().min_w_0()
+                .child(div().flex().flex_wrap().items_baseline().gap_x(space::MD)
+                    .child(div().font_weight(FontWeight::BOLD).child(name))
+                    .child(div().id("time").text_size(text_small()).text_color(muted_foreground()).child(date)
+                        .tooltip(crate::components::Tooltip::text(full))))
+                .when_some(body, |column, body| column.child(div().w_full().text_size(text_small()).child(body)))
+                .when_some(preview.attachment_name.clone(), |column, file| column.child(
+                    div().flex().items_center().gap(space::XS).mt(space::XXS).text_size(text_small()).text_color(muted_foreground())
+                        .child(ui::icon("paperclip", 14., muted_foreground())).child(div().truncate().child(file)),
+                )))
+            .child(div().absolute().top(space::SM).right(space::SM).flex().gap(space::XS).opacity(0.)
+                .group_hover(group, |style| style.opacity(1.))
+                .child(Button::new("jump").small().secondary().label("Jump").on_click({
+                    let id = id.clone();
+                    cx.listener(move |app, _, _, cx| app.show_chat_message(id.clone(), cx))
+                }))
+                .when(unpin, |actions| actions.child(
+                    IconButton::new("unpin", "x").small().secondary().w(sizes::CONTROL_SMALL).px(px(0.)).tooltip("Unpin message").disabled(acting)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            let Some((_, channel)) = app.chat_channel() else { return };
+                            let payload = json!({ "channelId": channel.id, "messageId": id, "pinned": false });
+                            app.chat_action("message.pin", payload, cx);
+                        })),
+                )))
     }
 
     fn context_row(&self, message: &Message, panel: &ChatPanel, cx: &mut Context<Self>) -> impl IntoElement {
@@ -446,6 +476,30 @@ impl KoreroApp {
                     }))
             }))
     }
+}
+
+/// How many rows from the top of a timeline the next older page starts loading.
+const OLDER_THRESHOLD: usize = 5;
+
+/// Calls `load` after any frame that shows a timeline's first few rows, like the sentinel in
+/// `OlderMessages.svelte`. It checks after the list lays out, so the position is current, and
+/// short pages keep loading until the timeline fills its viewport.
+pub(super) fn load_older_near_top(list: ListState, load: impl FnOnce(&mut App) + 'static) -> impl IntoElement {
+    canvas(move |_, _, cx| {
+        if list.item_count() > 0 && list.logical_scroll_top().item_ix < OLDER_THRESHOLD {
+            cx.defer(load);
+        }
+    }, |_, _, _, _| {}).absolute().size_0()
+}
+
+/// The older-history status over a timeline: "Loading…" while a page loads, or the error and
+/// a retry button once one fails.
+pub(super) fn older_status(loading: bool, error: Option<String>, id: &'static str,
+    retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Div {
+    div().flex_none().flex().flex_col().items_center().gap(space::XS).py(space::XS).px(ui_gap())
+        .when(loading, |bar| bar.child(ui::hint_text("Loading…").text_size(text_caption())))
+        .when_some(error.filter(|_| !loading), |bar, error| bar.child(ui::form_error(error))
+            .child(Button::new(id).small().label("Retry history").on_click(retry)))
 }
 
 fn empty_chat(hint: &str) -> Div {
@@ -469,6 +523,26 @@ pub(super) fn preview_text(text: &str, attachment: Option<&str>, sticker: bool) 
     } else {
         attachment.unwrap_or("Message").into()
     }
+}
+
+/// Byte ranges of each case-insensitive `query` match in `text`, as `search-highlight.ts`.
+fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let needle = query.trim().to_lowercase();
+    let haystack = text.to_lowercase();
+    // Lowercasing can change byte lengths in a few scripts, which would misalign the ranges.
+    if needle.is_empty() || haystack.len() != text.len() {
+        return Vec::new();
+    }
+    let mut position = 0;
+    let mut ranges = Vec::new();
+    while let Some(found) = haystack[position..].find(&needle) {
+        let start = position + found;
+        position = start + needle.len();
+        if text.is_char_boundary(start) && text.is_char_boundary(position) {
+            ranges.push(start..position);
+        }
+    }
+    ranges
 }
 
 pub(super) fn chat_time(timestamp: i64, twenty_four: bool) -> String {
@@ -523,4 +597,16 @@ pub(super) fn formatting_toolbar(composer: &gpui::Entity<crate::rich_text::RichE
     }
 
     formatting
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_ranges;
+
+    #[test]
+    fn match_ranges_finds_every_case_insensitive_match() {
+        assert_eq!(match_ranges("AFK and afk", "afk"), vec![0..3, 8..11]);
+        assert!(match_ranges("hello", " ").is_empty());
+        assert!(match_ranges("İstanbul", "ist").is_empty());
+    }
 }

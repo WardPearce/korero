@@ -374,14 +374,11 @@ impl RichDoc {
         let mut index = 0;
         while index < lines.len() {
             let kind = lines[index].kind;
-            let end = if kind == BlockKind::Paragraph {
-                index + 1
-            } else {
-                index + lines[index..].iter().take_while(|line| line.kind == kind).count()
-            };
+            let end = index + lines[index..].iter().take_while(|line| line.kind == kind).count();
             let group = &lines[index..end];
             match kind {
-                BlockKind::Paragraph => self.paragraph(&mut html, &group[0]),
+                // Lines in a row are one paragraph with line breaks, as TipTap writes Shift+Enter.
+                BlockKind::Paragraph => self.paragraph(&mut html, group),
                 BlockKind::CodeBlock => {
                     html.push_str("<pre><code>");
                     let code: Vec<_> = group.iter().map(|line| escape(&self.plain(line.range.clone()))).collect();
@@ -390,7 +387,7 @@ impl RichDoc {
                 }
                 BlockKind::Quote => {
                     html.push_str("<blockquote>");
-                    group.iter().for_each(|line| self.paragraph(&mut html, line));
+                    self.paragraph(&mut html, group);
                     html.push_str("</blockquote>");
                 }
                 BlockKind::Bullet | BlockKind::Ordered => {
@@ -398,7 +395,7 @@ impl RichDoc {
                     html.push_str(&format!("<{tag}>"));
                     for line in group {
                         html.push_str("<li>");
-                        self.paragraph(&mut html, line);
+                        self.paragraph(&mut html, std::slice::from_ref(line));
                         html.push_str("</li>");
                     }
                     html.push_str(&format!("</{tag}>"));
@@ -409,8 +406,19 @@ impl RichDoc {
         html
     }
 
-    fn paragraph(&self, html: &mut String, line: &Line) {
+    /// One `<p>` holding `lines`, separated by `<br>`.
+    fn paragraph(&self, html: &mut String, lines: &[Line]) {
         html.push_str("<p>");
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                html.push_str("<br>");
+            }
+            self.inline(html, line);
+        }
+        html.push_str("</p>");
+    }
+
+    fn inline(&self, html: &mut String, line: &Line) {
         let mut segments: Vec<(Range<usize>, Marks)> = Vec::new();
         for (range, marks) in self.runs(line.range.clone()) {
             let mut start = range.start;
@@ -442,7 +450,6 @@ impl RichDoc {
             }
             tags.iter().rev().for_each(|tag| html.push_str(&format!("</{tag}>")));
         }
-        html.push_str("</p>");
     }
 
     /// Mentions in the document, deduplicated and capped at the server's per-message limits
