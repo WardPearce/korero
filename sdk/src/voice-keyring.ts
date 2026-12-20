@@ -53,6 +53,19 @@ type Receiver = {
   retire: Map<number, number>;
 };
 
+type Recipient = {
+  connectionId: string;
+  publicKey: string;
+  /** The newest of this connection's generations the recipient holds or can derive; -1 for none. */
+  holds: number;
+  /** The oldest generation the recipient may be given: the first key made once it became trusted. */
+  entitled: number;
+};
+/** A connection under one identity; a new identity under the same connection ID is a different slot. */
+const slot = (member: { connectionId: string; accountId: string; publicKey?: string }) =>
+  JSON.stringify([member.connectionId, member.accountId, member.publicKey]);
+/** Received keys kept per sender beyond the generation in use. */
+const futureKeys = 8;
 const exchanges = (trust: KeyTrust | undefined) => trust === "new" || trust === "known";
 
 /**
@@ -64,8 +77,12 @@ const exchanges = (trust: KeyTrust | undefined) => trust === "new" || trust === 
  * - A leave (or a member losing trust) creates a fresh random key at the next generation, sends it to the remaining trusted
  *   members and switches 1000 ms later. A join in that window ratchets the pending key and switches at once; a leave in that
  *   window replaces the pending key with a new fresh one and restarts the wait.
- * - A trusted member that hasn't received any key yet (it became trusted, or an earlier send failed) gets the current key,
- *   plus the pending one during a rotation.
+ * - A connection becomes a joiner whenever it becomes trusted: listed for the first time, a conflict resolving, "Trust new
+ *   key", or a new identity under the same connection ID. It never gets a key older than the first one made after that.
+ * - A connection that had keys and stops being a trusted member under the same identity (left, lost trust, or its identity
+ *   changed) forces a rotation.
+ * - Each snapshot resends the current and pending keys to trusted members that are behind (an earlier send failed), but
+ *   only keys they are entitled to.
  */
 export class VoiceKeyring {
   readonly #options: KeyringOptions;
@@ -76,9 +93,11 @@ export class VoiceKeyring {
   #own: Own | undefined;
   #pending: Own | undefined;
   #timerToken = 0;
-  /** Connections that hold at least one of this connection's keys. */
-  #sentTo = new Set<string>();
-  #previous: Set<string> | undefined;
+  /** Trusted member identities this connection exchanges keys with, by `slot()`. */
+  #recipients = new Map<string, Recipient>();
+  /** Slots that were trusted in the previous snapshot; undefined before the first one. */
+  #previousTrusted: Set<string> | undefined;
+  #lastMembers: readonly Member[] = [];
   #peers = new Map<string, VoicePeer>();
   #receivers = new Map<string, Receiver>();
   #trustCache = new Map<string, "new" | "known" | "changed">();
@@ -155,7 +174,7 @@ export class VoiceKeyring {
     this.#receivers.clear();
     this.#peers.clear();
     this.#held.clear();
-    this.#sentTo.clear();
+    this.#recipients.clear();
     this.#listeners.clear();
   }
 
@@ -205,6 +224,7 @@ export class VoiceKeyring {
   }
 
   async #members(list: readonly Member[]) {
+    this.#lastMembers = list;
     const self = this.#options.connectionId;
     const members = list.filter((member) => member.connectionId !== self && typeof member.publicKey === "string" && member.publicKey);
     const trust = await this.#trustOf(members);
@@ -225,19 +245,28 @@ export class VoiceKeyring {
         trust: memberTrust });
       if (!exchanges(memberTrust)) this.#dropKeys(member.connectionId);
     }
-    const trusted = [...current.keys()].filter((id) => exchanges(this.#peers.get(id)!.trust));
-    const trustedSet = new Set(trusted);
-    const previous = this.#previous;
-    this.#previous = new Set(current.keys());
+    const trusted = [...current.values()].filter((member) => exchanges(this.#peers.get(member.connectionId)!.trust));
+    const slots = new Map(trusted.map((member) => [slot(member), member]));
+    const previousTrusted = this.#previousTrusted;
+    this.#previousTrusted = new Set(slots.keys());
+    const joiners = [...slots.keys()].filter((key) => !previousTrusted?.has(key));
+    const enter = (key: string, entitled: number) => {
+      const member = slots.get(key)!;
+      this.#recipients.set(key, { connectionId: member.connectionId, publicKey: member.publicKey!, holds: -1, entitled });
+    };
 
     if (!this.#own) {
       this.#own = await this.#cipherFor(generateSenderKey(0));
       if (this.#closed) return;
-    } else if (previous) {
-      const revoked = [...this.#sentTo].filter((id) => !trustedSet.has(id));
-      const joiners = trusted.filter((id) => !previous.has(id));
-      if (revoked.length) {
-        for (const id of revoked) this.#sentTo.delete(id);
+      for (const key of joiners) enter(key, 0);
+    } else {
+      let rotate = false;
+      for (const [key, recipient] of this.#recipients) {
+        if (slots.has(key)) continue;
+        if (recipient.holds >= 0) rotate = true;
+        this.#recipients.delete(key);
+      }
+      if (rotate) {
         const base = this.#pending ?? this.#own;
         const fresh = await this.#cipherFor(generateSenderKey(base.key.generation + 1));
         if (this.#closed) return;
@@ -248,7 +277,7 @@ export class VoiceKeyring {
           this.#own = fresh;
           this.#pending = undefined;
         }, switchDelay);
-        await this.#sendKey(fresh.key, trusted);
+        for (const key of joiners) enter(key, fresh.key.generation);
       } else if (joiners.length) {
         const base = this.#pending ?? this.#own;
         const next = await this.#cipherFor(await ratchetSenderKey(base.key));
@@ -256,40 +285,42 @@ export class VoiceKeyring {
         this.#timerToken++;
         this.#pending = undefined;
         this.#own = next;
-        // Members who held the old key derive this one, so only the joiners need it.
-        await this.#sendKey(next.key, joiners);
+        // Members who hold the old key derive this one, so only the joiners (and anyone behind) are sent it.
+        for (const recipient of this.#recipients.values()) {
+          if (recipient.holds === base.key.generation) recipient.holds = next.key.generation;
+        }
+        for (const key of joiners) enter(key, next.key.generation);
       }
     }
-    await this.#catchUp(trusted);
-    for (const id of trusted) await this.#replay(id);
+    await this.#deliver();
+    for (const member of trusted) await this.#replay(member.connectionId);
     this.#expireHeld();
     if (before !== this.#snapshot()) this.#notify();
   }
 
-  /** Sends the current key (and any pending one) to trusted members that hold none of this connection's keys. */
-  async #catchUp(trusted: string[]) {
-    const missing = trusted.filter((id) => !this.#sentTo.has(id));
-    if (!missing.length || !this.#own) return;
-    const pending = this.#pending;
-    await this.#sendKey(this.#own.key, missing, pending ? [pending.key] : []);
-  }
-
-  /** Sends each key in its own `media.key` request, so no request has more entries than the channel has members. */
-  async #sendKey(key: SenderKey, recipients: string[], extra: SenderKey[] = []) {
-    let delivered = recipients;
-    for (const each of [key, ...extra]) delivered = await this.#sendOne(each, delivered);
-    for (const recipient of delivered) this.#sentTo.add(recipient);
+  /**
+   * Sends the current key, then any pending one, to each recipient entitled to it that doesn't hold it yet. Each key goes in
+   * its own `media.key` request, so no request has more entries than the channel has members.
+   */
+  async #deliver() {
+    for (const own of [this.#own, this.#pending]) {
+      if (!own || this.#closed) continue;
+      const generation = own.key.generation;
+      const behind = [...this.#recipients.values()].filter((recipient) => recipient.entitled <= generation && recipient.holds < generation);
+      for (const recipient of await this.#sendOne(own.key, behind)) recipient.holds = Math.max(recipient.holds, generation);
+    }
   }
 
   /** Returns the recipients the key was sent to. */
-  async #sendOne(key: SenderKey, recipients: string[]): Promise<string[]> {
+  async #sendOne(key: SenderKey, recipients: Recipient[]): Promise<Recipient[]> {
     const keys: OutgoingVoiceKey[] = [];
+    const sent: Recipient[] = [];
     for (const recipient of recipients) {
-      const peer = this.#peers.get(recipient);
-      if (!peer) continue;
       try {
-        const wrapped = await wrapSenderKey(this.#context(this.#options.connectionId, recipient), this.#options.identity, peer.publicKey, key);
-        keys.push({ connectionId: recipient, ...wrapped });
+        const wrapped = await wrapSenderKey(this.#context(this.#options.connectionId, recipient.connectionId), this.#options.identity,
+          recipient.publicKey, key);
+        keys.push({ connectionId: recipient.connectionId, ...wrapped });
+        sent.push(recipient);
       } catch {
         // A key that can't be wrapped for this peer is retried on the next snapshot.
       }
@@ -300,7 +331,7 @@ export class VoiceKeyring {
     } catch {
       return [];
     }
-    return keys.map((entry) => entry.connectionId);
+    return sent;
   }
 
   async #receive(event: IncomingVoiceKey, hold: boolean) {
@@ -339,6 +370,12 @@ export class VoiceKeyring {
       receiver.candidates.delete(generation);
     }
     if (key.generation < receiver.current && !receiver.retire.has(key.generation)) receiver.retire.set(key.generation, this.#now() + retention);
+    const future = [...receiver.keys.keys()].filter((generation) => generation > receiver!.current).sort((a, b) => b - a);
+    for (const generation of future.slice(0, Math.max(0, future.length - futureKeys))) {
+      receiver.keys.get(generation)!.key.fill(0);
+      receiver.keys.delete(generation);
+      receiver.ciphers.delete(generation);
+    }
     if (!peer.hasKey) {
       peer.hasKey = true;
       this.#notify();
@@ -346,21 +383,16 @@ export class VoiceKeyring {
   }
 
   async #trustNewKey(accountId: string) {
-    const accountPeers = [...this.#peers.entries()].filter(([, peer]) => peer.accountId === accountId);
-    if (!accountPeers.length || accountPeers.some(([, peer]) => peer.trust !== "changed")) return;
-    const publicKey = accountPeers[0]![1].publicKey;
+    const accountPeers = [...this.#peers.values()].filter((peer) => peer.accountId === accountId);
+    if (!accountPeers.length || accountPeers.some((peer) => peer.trust !== "changed")) return;
+    const publicKey = accountPeers[0]!.publicKey;
     await this.#options.pins.trust(accountId, publicKey);
     if (this.#closed) return;
+    const prefix = `${accountId}\n`;
+    for (const key of [...this.#trustCache.keys()]) if (key.startsWith(prefix)) this.#trustCache.delete(key);
     this.#trustCache.set(`${accountId}\n${publicKey}`, "known");
-    const ids: string[] = [];
-    for (const [connectionId, peer] of accountPeers) {
-      if (this.#peers.get(connectionId) !== peer) continue;
-      peer.trust = "known";
-      ids.push(connectionId);
-    }
-    this.#notify();
-    await this.#catchUp(ids);
-    for (const id of ids) await this.#replay(id);
+    // Re-running the last snapshot treats the newly trusted connections as joiners.
+    await this.#members(this.#lastMembers);
   }
 
   #hold(event: IncomingVoiceKey) {
@@ -418,7 +450,7 @@ export class VoiceKeyring {
     const inner = await frameCipher(this.#options.channelId, sender, key);
     return {
       generation,
-      encrypt: inner.encrypt,
+      encrypt: async () => { throw new Error("A receiving cipher can't encrypt."); },
       decrypt: async (frame, kind) => {
         const opened = await inner.decrypt(frame, kind);
         this.#confirm(sender, receiver, generation);
@@ -477,7 +509,7 @@ export class VoiceKeyring {
 
   #forget(connectionId: string) {
     this.#dropKeys(connectionId);
-    // `#sentTo` keeps the connection so the next snapshot rotates the key away from it.
+    // `#recipients` keeps the slot so the next reconcile rotates the key away from it.
     this.#peers.delete(connectionId);
   }
 

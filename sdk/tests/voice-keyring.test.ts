@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { generateIdentity, VoiceKeyring } from "../src";
+import { generateIdentity, VoiceKeyring, wrapSenderKey, generateSenderKey } from "../src";
 import type { DeviceIdentity, KeyPins, Member } from "../src";
 
 type Sent = { from: string; to: string; generation: number };
@@ -47,6 +47,8 @@ class Net {
   parties = new Map<string, Party>();
   log: Sent[] = [];
   events: (Event & { to: string })[] = [];
+  /** How many upcoming `send()` calls from each connection throw. */
+  failFrom = new Map<string, number>();
   /** When set, deliveries are held until `flush()`. */
   hold = false;
   private held: (() => Promise<void>)[] = [];
@@ -59,6 +61,11 @@ class Net {
       serverId: "server", channelId: "channel", connectionId, identity: id, pins,
       now: this.clock.now, setTimer: this.clock.setTimer,
       send: async (keys) => {
+        const failures = this.failFrom.get(connectionId) ?? 0;
+        if (failures > 0) {
+          this.failFrom.set(connectionId, failures - 1);
+          throw new Error("send failed");
+        }
         for (const key of keys) {
           this.log.push({ from: connectionId, to: key.connectionId, generation: key.generation });
           const event: Event = { connectionId, accountId, generation: key.generation, ciphertext: key.ciphertext, signature: key.signature };
@@ -388,9 +395,13 @@ test("a changed key blocks both directions until trusted", async () => {
   expect(await net.ring("a").receiving("b", 0)).toBeUndefined();
   expect(changes.length).toBeGreaterThan(0);
 
+  const generation = net.ring("a").sending.generation;
   await net.ring("a").trustNewKey("bob");
   await net.settle();
   expect(pins.trusted).toEqual([["bob", newKey]]);
+  // Bob is treated as a joiner: alice ratchets and bob never gets an earlier key.
+  expect(net.ring("a").sending.generation).toBe(generation + 1);
+  expect(net.log.filter((entry) => entry.from === "a" && entry.to === "b").map((entry) => entry.generation)).toEqual([generation + 1]);
   expect(net.ring("a").peers.get("b")).toMatchObject({ trust: "known", hasKey: true });
   expect(net.log.some((entry) => entry.from === "a" && entry.to === "b")).toBe(true);
   expect(await canRead(net, "b", "a")).toBe(true);
@@ -454,4 +465,112 @@ test("close stops timers and makes later calls no-ops", async () => {
   expect(net.ring("b").peers.size).toBe(0);
   expect(await net.ring("b").receiving("a", 0)).toBeUndefined();
   expect(() => net.ring("b").sending).toThrow();
+});
+
+const sentTo = (net: Net, from: string, to: string) => net.log.filter((entry) => entry.from === from && entry.to === to).map((entry) => entry.generation);
+
+test("a conflict that resolves treats the connection as a joiner", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.add("e1", "eve");
+  await net.add("e2", "eve");
+  await net.snapshot(["a", "b", "e1", "e2"], ["a"]);
+  expect(net.ring("a").sending.generation).toBe(0);
+  expect(sentTo(net, "a", "e1")).toEqual([]);
+  await net.snapshot(["a", "b", "e1"], ["a"]);
+  expect(net.ring("a").sending.generation).toBe(1);
+  expect(sentTo(net, "a", "e1")).toEqual([1]);
+  expect(sentTo(net, "a", "b")).toEqual([0]);
+});
+
+test("a joiner whose rotation-time send fails gets the rotated key later, never the pre-join key", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.add("c", "carol");
+  await net.add("d", "dave");
+  await net.snapshot(["a", "b", "c"]);
+  net.failFrom.set("a", 1);
+  await net.snapshot(["a", "b", "d"], ["a"]);
+  expect(sentTo(net, "a", "d")).toEqual([]);
+  await net.snapshot(["a", "b", "d"], ["a", "d"]);
+  expect(sentTo(net, "a", "d")).toEqual([1]);
+  expect(sentTo(net, "a", "b")).toEqual([0, 1]);
+  net.clock.advance(1000);
+  expect(await canRead(net, "d", "a")).toBe(true);
+  expect(await canRead(net, "b", "a")).toBe(true);
+});
+
+test("a failed rotation send is retried for existing members", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.add("c", "carol");
+  await net.snapshot(["a", "b", "c"]);
+  net.failFrom.set("a", 1);
+  await net.snapshot(["a", "b"], ["a"]);
+  net.clock.advance(1000);
+  expect(net.ring("a").sending.generation).toBe(1);
+  expect(sentTo(net, "a", "b")).toEqual([0]);
+  await net.snapshot(["a", "b"], ["a"]);
+  expect(sentTo(net, "a", "b")).toEqual([0, 1]);
+  expect(await canRead(net, "b", "a")).toBe(true);
+});
+
+test("a new identity under the same connection forces a rotation and is treated as a joiner", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.add("c", "carol");
+  await net.snapshot(["a", "b", "c"]);
+  const other = await generateIdentity();
+  const relisted: Member = { ...net.member("c"), accountId: "mallory", publicKey: other.publicKey };
+  await net.ring("a").members([net.member("a"), net.member("b"), relisted]);
+  await net.settle();
+  expect(sentTo(net, "a", "c")).toEqual([0, 1]);
+  expect(sentTo(net, "a", "b")).toEqual([0, 1]);
+  net.clock.advance(1000);
+  expect(net.ring("a").sending.generation).toBe(1);
+  expect(net.ring("a").peers.get("c")).toMatchObject({ accountId: "mallory", hasKey: false });
+});
+
+test("a receiving cipher can't encrypt", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.snapshot(["a", "b"]);
+  const cipher = await net.ring("a").receiving("b", 0);
+  await expect(cipher!.encrypt(frame, "audio")).rejects.toThrow();
+});
+
+test("trusting a new key forgets the old key's trust", async () => {
+  const net = new Net();
+  const pins = new FakePins();
+  const bob = await net.add("b", "bob");
+  pins.stored.set("bob", bob.identity.publicKey);
+  await net.add("a", "alice", undefined, pins);
+  await net.snapshot(["a", "b"], ["a"]);
+  expect(net.ring("a").peers.get("b")!.trust).toBe("known");
+  const newer = await generateIdentity();
+  await net.ring("a").members([net.member("a"), net.member("b", newer.publicKey)]);
+  expect(net.ring("a").peers.get("b")!.trust).toBe("changed");
+  await net.ring("a").trustNewKey("bob");
+  expect(net.ring("a").peers.get("b")!.trust).toBe("known");
+  await net.ring("a").members([net.member("a"), net.member("b")]);
+  expect(net.ring("a").peers.get("b")!.trust).toBe("changed");
+});
+
+test("a sender can't make a receiver store keys for many future generations", async () => {
+  const net = new Net();
+  const alice = await net.add("a", "alice");
+  const bob = await net.add("b", "bob");
+  await net.snapshot(["a", "b"]);
+  const context = { serverId: "server", channelId: "channel", senderConnectionId: "b", recipientConnectionId: "a" };
+  for (let generation = 1; generation <= 20; generation++) {
+    const wrapped = await wrapSenderKey(context, bob.identity, alice.identity.publicKey, generateSenderKey(generation));
+    await net.ring("a").receive({ connectionId: "b", accountId: "bob", ...wrapped });
+  }
+  expect(await net.ring("a").receiving("b", 20)).toBeUndefined();
+  expect(await canRead(net, "a", "b")).toBe(true);
 });
