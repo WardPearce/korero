@@ -23,6 +23,8 @@ export interface SessionMedia {
 }
 
 export interface SessionMediaAdapter {
+  /** True when this client can join end-to-end encrypted voice channels; the session then offers the `voiceE2ee` feature. */
+  readonly voiceE2ee?: boolean;
   resume(): void;
   open(
     channelId: string,
@@ -369,7 +371,8 @@ export class KoreroClient {
         socket.onerror = () => failOpening?.(new Error("Could not open the server connection."));
       });
       failOpening = undefined;
-      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [PROTOCOL_VERSION] })
+      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [PROTOCOL_VERSION],
+        ...(this.media?.voiceE2ee ? { features: ["voiceE2ee"] } : {}) })
         .catch((error: Error & { code?: string }) => { throw error.code === "VERSION_UNSUPPORTED" ? new ServerOutdatedError() : error; });
       if (socket !== this.socket) throw new Error("The server connection closed.");
       authorized = true;

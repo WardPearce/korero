@@ -12,7 +12,7 @@ export type {
 } from "./http.js";
 export { serverOrigin, webTransport } from "./transport.js";
 export type { ServerSocket, Transport } from "./transport.js";
-export { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
+export { E2eeUnsupportedError, messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 export { generateIdentity, importIdentity, exportIdentity, identityFromPrivateKey, encodeBase64Url, decodeBase64Url } from "./identity.js";
 export type { DeviceIdentity } from "./identity.js";
 export { invisibleNameCharacters } from "./names.js";

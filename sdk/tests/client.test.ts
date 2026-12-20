@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { Channel, ChannelMessage, KoreroClient, PROTOCOL_VERSION, ServerOutdatedError, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
+import { Channel, ChannelMessage, KoreroClient, PROTOCOL_VERSION, ServerOutdatedError, E2eeUnsupportedError, requestError, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
 
 test("follows a channel, handles live messages, and uses channel and message actions", async () => {
   const origin = "https://korero.example";
@@ -292,4 +292,61 @@ test("connecting to a server without protocol 2 fails with ServerOutdatedError",
   expect(offered).toEqual([[PROTOCOL_VERSION]]);
   expect(PROTOCOL_VERSION).toBe(2);
   expect(client.state).toMatchObject({ phase: "error", error: "This server runs an older version of Korero. Ask its admin to update it." });
+});
+
+async function authenticatePayload(media?: { voiceE2ee?: boolean }) {
+  const account = { id: "account", displayName: "Bot", role: "00000000-0000-4000-8000-000000000101" };
+  const snapshot: Snapshot = { account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [], roles: [] };
+  let offered: unknown;
+  const socket: ServerSocket = {
+    readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
+    close() { socket.onclose?.(); },
+    send(data) {
+      const { id, type, payload } = JSON.parse(String(data));
+      if (type === "connection.authenticate") offered = payload;
+      const response = type === "connection.authenticate" ? snapshot : type === "message.history" || type === "direct.pending" ? [] : {};
+      queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "response", id, success: true, payload: response }) }));
+    },
+  };
+  const transport: Transport = {
+    async fetch(input, init) {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/v1/server/info") return Response.json({ serverId: "server" });
+      if (pathname === "/api/v1/auth/identity/challenge") {
+        return Response.json({ ...await request.json(), id: "challenge", serverId: "server", binding: "", expiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/identity/login") {
+        return Response.json({ account, accessToken: "access", refreshToken: "refresh", accessExpiresAt: Date.now() + 60000 });
+      }
+      if (pathname === "/api/v1/auth/connection-ticket") return Response.json({ ticket: "one-time-ticket" });
+      if (pathname === "/api/v1/auth/logout") return Response.json({});
+      return Response.json({});
+    },
+    openSocket() {
+      queueMicrotask(() => socket.onopen?.());
+      return socket;
+    },
+  };
+  const adapter = media && { ...media, resume() {}, stop() {}, open: () => { throw new Error("Unexpected voice"); } };
+  const client = new KoreroClient("https://voice.example", { transport, media: adapter });
+  try {
+    await client.connect({ identity: await generateIdentity(), deviceName: "Test bot" });
+  } finally {
+    await client.disconnect();
+  }
+  return offered;
+}
+
+test("authenticate offers voice E2EE only when the media adapter supports it", async () => {
+  expect(await authenticatePayload({ voiceE2ee: true })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION], features: ["voiceE2ee"] });
+  expect(await authenticatePayload({ voiceE2ee: false })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
+  expect(await authenticatePayload()).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
+});
+
+test("E2EE_UNSUPPORTED errors become E2eeUnsupportedError", () => {
+  const error = requestError({ value: { error: { code: "E2EE_UNSUPPORTED", message: "Nope" } } });
+  expect(error).toBeInstanceOf(E2eeUnsupportedError);
+  expect(error.code).toBe("E2EE_UNSUPPORTED");
+  expect(requestError({ value: { error: { code: "OTHER", message: "x" } } })).not.toBeInstanceOf(E2eeUnsupportedError);
 });
