@@ -31,6 +31,8 @@ export interface ChannelData {
   passwordRequired: boolean;
   backgroundImageUrl?: string | null;
   icon?: string | null;
+  /** Voice, screen and camera media are end-to-end encrypted. Absent on older servers. */
+  e2ee?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
   /** The account may delete other members' messages in this channel. */

@@ -448,6 +448,7 @@ export const payloads = {
   "channel.create": object({
     ...channelDetails,
     temporary: optional(t.Boolean()),
+    e2ee: optional(t.Boolean()),
   }),
   "channel.edit": object({
     ...channelDetails,
