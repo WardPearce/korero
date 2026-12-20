@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { Channel, ChannelMessage, KoreroClient, PROTOCOL_VERSION, ServerOutdatedError, E2eeUnsupportedError, requestError, generateIdentity, type CustomEmoji, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
+import { Channel, ChannelMessage, KoreroClient, PROTOCOL_VERSION, ServerOutdatedError, E2eeUnsupportedError, requestError, generateIdentity, type CustomEmoji, type DeviceIdentity, type ServerSocket, type Snapshot, type Transport, type TypingEntry, typingExpiryMs } from "../src/index.js";
 
 test("follows a channel, handles live messages, and uses channel and message actions", async () => {
   const origin = "https://korero.example";
@@ -294,9 +294,10 @@ test("connecting to a server without protocol 2 fails with ServerOutdatedError",
   expect(client.state).toMatchObject({ phase: "error", error: "This server runs an older version of Korero. Ask its admin to update it." });
 });
 
-async function authenticatePayload(media?: { voiceE2ee?: boolean }) {
+async function authenticatePayload(media?: { voiceE2ee?: boolean }, opened?: unknown[], identity?: DeviceIdentity) {
   const account = { id: "account", displayName: "Bot", role: "00000000-0000-4000-8000-000000000101" };
-  const snapshot: Snapshot = { account, connectionId: "connection", channelId: null, channels: [], members: [], presence: [], serverPermissions: [], roles: [] };
+  const snapshot: Snapshot = { account, connectionId: "connection", channelId: opened ? "voice" : null, channels: [], members: [], presence: [],
+    serverPermissions: [], roles: [] };
   let offered: unknown;
   const socket: ServerSocket = {
     readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
@@ -328,10 +329,14 @@ async function authenticatePayload(media?: { voiceE2ee?: boolean }) {
       return socket;
     },
   };
-  const adapter = media && { ...media, resume() {}, stop() {}, open: () => { throw new Error("Unexpected voice"); } };
+  const adapter = media && { ...media, resume() {}, stop() {}, open: (...args: unknown[]) => {
+    if (!opened) throw new Error("Unexpected voice");
+    opened.push(args[5]);
+    return { channelId: "voice", voice: "idle" as const, error: null, update() {}, event() {}, setVolume() {}, close() {} };
+  } };
   const client = new KoreroClient("https://voice.example", { transport, media: adapter });
   try {
-    await client.connect({ identity: await generateIdentity(), deviceName: "Test bot" });
+    await client.connect({ identity: identity ?? await generateIdentity(), deviceName: "Test bot" });
   } finally {
     await client.disconnect();
   }
@@ -342,6 +347,13 @@ test("authenticate offers voice E2EE only when the media adapter supports it", a
   expect(await authenticatePayload({ voiceE2ee: true })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION], features: ["voiceE2ee"] });
   expect(await authenticatePayload({ voiceE2ee: false })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
   expect(await authenticatePayload()).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
+});
+
+test("voice opens with the server ID and the identity the session signed in with", async () => {
+  const identity = await generateIdentity();
+  const opened: unknown[] = [];
+  await authenticatePayload({ voiceE2ee: true }, opened, identity);
+  expect(opened).toEqual([{ serverId: "server", identity }]);
 });
 
 test("E2EE_UNSUPPORTED errors become E2eeUnsupportedError", () => {

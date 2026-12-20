@@ -4,7 +4,7 @@ export { ActivityHandle, KoreroClient, kickedCloseCode } from "./session.js";
 export { activityActionId, activityOperations, applyActivitySummary, isActivityDetail, keepActivitySignal, newerActivity } from "./activities.js";
 export type { ActivityCapabilities, ActivitySignal, ActivityClosed, ActivityCloseReason, ActivityDetail, ActivityGame, ActivityGameEvent, ActivityOperation, ActivityPhase, ActivityResult, ActivitySetting,
   ActivitySummary } from "./activities.js";
-export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter } from "./session.js";
+export type { ClientEvents, ConnectOptions, SessionOptions, SessionMedia, SessionMediaAdapter, SignedInIdentity } from "./session.js";
 export { createApi, maxAttachmentsPerMessage, serverApi } from "./http.js";
 export type {
   AccountPage, AccountSession, ApiResult, AttachmentUpload, AuditPage, DirectAttachmentUpload, ChannelOrder, ChannelPermission, ChannelPermissionTable,

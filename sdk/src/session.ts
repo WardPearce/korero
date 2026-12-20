@@ -2,6 +2,7 @@ import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type Di
 import type { CustomEmoji, DirectContactProof } from "./types.js";
 import { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
+import type { DeviceIdentity } from "./identity.js";
 import { createApi } from "./http.js";
 import { Channel, ChannelMessage, type ChannelOptions } from "./channel.js";
 import type { DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
@@ -22,6 +23,8 @@ export interface SessionMedia {
   close(): void;
 }
 
+export type SignedInIdentity = { serverId: string; identity: DeviceIdentity };
+
 export interface SessionMediaAdapter {
   /** True when this client can join end-to-end encrypted voice channels; the session then offers the `voiceE2ee` feature. */
   readonly voiceE2ee?: boolean;
@@ -32,6 +35,8 @@ export interface SessionMediaAdapter {
     request: <T>(type: string, payload: unknown) => Promise<T>,
     onChange: () => void,
     volumes: Record<string, number>,
+    /** The server and device identity this session signed in with, which end-to-end encrypted voice uses. */
+    signedIn?: SignedInIdentity,
   ): SessionMedia;
   stop(): void;
 }
@@ -99,6 +104,7 @@ export class KoreroClient {
   readonly api: ReturnType<typeof createApi>;
   private readonly transport: Transport;
   private readonly media?: SessionMediaAdapter;
+  private signedIn?: SignedInIdentity;
   private readonly listeners = new Map<keyof ClientEvents, Set<(value: never) => void>>();
   private currentState: VoiceState = offline;
   private credentials?: Credentials;
@@ -249,7 +255,9 @@ export class KoreroClient {
     if (this.authenticating || this.starting || this.socket) throw new Error("Disconnect before signing in again.");
     this.authenticating = true;
     try {
-      return await authenticateIdentity((path, body) => this.identityRequest(path, body), this.origin, options);
+      const response = await authenticateIdentity((path, body) => this.identityRequest(path, body), this.origin, options);
+      if (response.status >= 200 && response.status < 300) this.signedIn = { serverId: options.serverId, identity: options.identity };
+      return response;
     } finally {
       this.authenticating = false;
     }
@@ -576,7 +584,7 @@ export class KoreroClient {
             return Promise.reject(new Error("The active channel changed."));
           }
           return this.rpc(kind, payload);
-        }, () => this.show(), this.volumes);
+        }, () => this.show(), this.volumes, this.signedIn);
       } else media.stop();
     }
     this.voice?.update(snapshot);
