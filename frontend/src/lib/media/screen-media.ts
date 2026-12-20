@@ -3,7 +3,8 @@ import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Tran
 import { browserSessions } from "../connection/browser-session";
 import { desktopApp, type ScreenShare } from "../connection/client";
 import { call, screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
-import { preferredVideoCodec } from "./screen-share-settings";
+import { channelEncryption, type ChannelEncryption } from "./e2ee/channel-encryption";
+import { sendVideoCodec } from "./screen-share-settings";
 import { screenShareSettings } from "./screen-share-settings.svelte";
 
 type ScreenCapabilities = RtpCapabilities & { iceServers: RTCIceServer[] };
@@ -76,17 +77,28 @@ export async function chooseScreen(audio: boolean, fromCallPopup = false) {
 export class ScreenMedia {
   private transport?: Transport;
   private opening?: Promise<{ id: string }>;
-  private receiving?: Promise<{ device: Device; transport: Transport }>;
+  private receiving?: Promise<{ device: Device; transport: Transport; encryption?: ChannelEncryption }>;
   private videoProducer?: Producer;
   private audioProducer?: Producer;
   private closed = false;
+  private sendEncryption?: ChannelEncryption;
 
   constructor(
     private readonly connectionId: string,
     private readonly channelId: string,
     private readonly failed: (message: string) => void,
     private readonly source: VideoSource = "screen",
+    /** The channel is end-to-end encrypted, so every frame goes through the voice session's encryption. */
+    private readonly e2ee = false,
   ) {}
+
+  /** The voice session's encryption in an E2EE channel. Throws rather than send clear media if it isn't running. */
+  private encryption() {
+    if (!this.e2ee) return undefined;
+    const encryption = channelEncryption(this.connectionId);
+    if (!encryption) throw new Error(t("errors.voiceEncryptionUnavailable"));
+    return encryption;
+  }
 
   private request<T>(kind: string, payload: Record<string, unknown>) {
     const { connectionId, channelId } = this;
@@ -99,6 +111,7 @@ export class ScreenMedia {
 
   private async connect(direction: "send" | "receive") {
     if (!supportsWebRtc()) throw new Error(t("errors.noWebRtc"));
+    const encryption = this.encryption();
     const { Device } = await import("mediasoup-client");
     this.checkOpen();
     const { iceServers, ...routerRtpCapabilities } = await this.request<ScreenCapabilities>("media.capabilities", { kind: "video" });
@@ -113,9 +126,8 @@ export class ScreenMedia {
     const options = await opening;
     try {
       this.checkOpen();
-      const transport = direction === "send"
-        ? device.createSendTransport({ ...options, iceServers })
-        : device.createRecvTransport({ ...options, iceServers });
+      const settings = { ...options, iceServers, additionalSettings: encryption?.transportSettings() };
+      const transport = direction === "send" ? device.createSendTransport(settings) : device.createRecvTransport(settings);
       this.transport = transport;
       transport.on("connect", ({ dtlsParameters }, accept, reject) => {
         void this.request("media.transport.connect", { transportId: transport.id, dtlsParameters })
@@ -124,7 +136,7 @@ export class ScreenMedia {
       transport.on("connectionstatechange", (state) => {
         if (!this.closed && state === "failed") this.failed(t(this.source === "camera" ? "errors.cameraConnectionFailed" : "errors.screenConnectionFailed"));
       });
-      return { device, transport };
+      return { device, transport, encryption };
     } catch (error) {
       if (!this.closed) await this.closeTransport(options.id);
       throw error;
@@ -146,15 +158,17 @@ export class ScreenMedia {
 
   async share(stream: MediaStream, settings: ScreenSettings) {
     const track = await this.configureVideo(stream, settings);
-    const { device, transport } = await this.connect("send");
+    const { device, transport, encryption } = await this.connect("send");
     if (!device.canProduce("video")) throw new Error(t("errors.noVideoCodec"));
-    const codec = preferredVideoCodec(device.sendRtpCapabilities.codecs, screenShareSettings.value.codec);
+    const codec = sendVideoCodec(device.sendRtpCapabilities.codecs, screenShareSettings.value.codec, Boolean(encryption));
+    if (encryption && !codec) throw new Error(t("errors.noVideoCodec"));
+    this.sendEncryption = encryption;
     transport.on("produce", ({ kind, rtpParameters }, accept, reject) => {
       void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
         .then(accept, reject);
     });
     await this.updateAudio(transport, stream, settings);
-    const producer = await transport.produce({
+    const producer = await this.produce(transport, "video", {
       track, stopTracks: false, encodings: [{ maxBitrate: settings.videoBitrate }], ...(codec && { codec }),
     });
     this.checkOpen();
@@ -182,7 +196,7 @@ export class ScreenMedia {
       await current.setRtpEncodingParameters({ maxBitrate: settings.audioBitrate });
       if (current.track !== track) await current.replaceTrack({ track });
     } else {
-      const producer = await transport.produce({
+      const producer = await this.produce(transport, "audio", {
         track, stopTracks: false,
         codecOptions: { opusStereo: true, opusMaxAverageBitrate: 320000 },
         encodings: [{ maxBitrate: settings.audioBitrate }],
@@ -190,6 +204,22 @@ export class ScreenMedia {
       this.audioProducer = producer;
       producer.on("trackended", () => { void this.closeAudio(producer); });
     }
+  }
+
+  /** Produces a track, encrypting it from before negotiation when the channel is end-to-end encrypted. */
+  private async produce(transport: Transport, kind: "audio" | "video", options: Parameters<Transport["produce"]>[0]) {
+    const encryption = this.sendEncryption;
+    let encrypted = false;
+    const producer = await transport.produce({
+      ...options,
+      ...(encryption && { onRtpSender: (sender: RTCRtpSender) => { encryption.attachSender(sender, kind); encrypted = true; } }),
+    });
+    if (encryption && !encrypted) {
+      producer.close();
+      await this.request("media.producer.close", { producerId: producer.id }).catch(() => {});
+      throw new Error(t("errors.voiceEncryptionUnavailable"));
+    }
+    return producer;
   }
 
   private async closeAudio(producer: Producer) {
@@ -219,7 +249,7 @@ export class ScreenMedia {
     });
     const receiving = this.receiving;
     const subscribe = async (producerId: string) => {
-      const { device, transport } = await receiving;
+      const { device, transport, encryption } = await receiving;
       checkOpen();
       const options = await this.request<ConsumerOptions>("media.consumer.create", {
         transportId: transport.id, producerId, rtpCapabilities: device.recvRtpCapabilities,
@@ -230,7 +260,10 @@ export class ScreenMedia {
       consumers.set(options.id, undefined);
       try {
         checkOpen();
-        const consumer = await transport.consume(options);
+        const consumer = await transport.consume({
+          ...options,
+          ...(encryption && { onRtpReceiver: (receiver: RTCRtpReceiver) => encryption.attachReceiver(receiver, options.kind, share.connectionId) }),
+        });
         consumers.set(consumer.id, consumer);
         checkOpen();
         await this.request("media.consumer.resume", { consumerId: consumer.id });

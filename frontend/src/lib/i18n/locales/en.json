@@ -1003,6 +1003,7 @@
     "microphoneUnavailable": "The microphone is unavailable.",
     "whisperEnded": "The whisper ended before it connected.",
     "voiceFailed": "The voice connection failed. Rejoin the channel to try again.",
+    "voiceEncryptionUnavailable": "End-to-end encrypted voice could not start. Rejoin the channel to try again.",
     "noMicrophone": "No microphone is available.",
     "microphoneDisconnected": "The microphone disconnected. Rejoin the channel to try again.",
     "microphoneTrack": "Could not create the microphone track.",

@@ -1,5 +1,6 @@
 import { t } from "#lib/i18n";
 import { KoreroClient, serverOrigin, type DirectOperation, type SessionMediaAdapter, type VoiceState } from "korero-chat/source";
+import { voiceE2eeSupport } from "../media/e2ee/support";
 import { MobileCallAudio } from "../media/mobile-call-audio";
 import { WebVoice } from "../media/web-voice";
 import { reportOwnVoice } from "../media/own-voice.svelte";
@@ -14,13 +15,14 @@ function mobileMedia(): SessionMediaAdapter {
   let audio: AudioContext | undefined;
   let current: WebVoice | undefined;
   return {
+    voiceE2ee: voiceE2eeSupport() !== null,
     resume() {
       void (audio ??= new AudioContext()).resume().catch(() => {});
     },
-    open(channelId, connectionId, request, onChange, volumes) {
+    open(channelId, connectionId, request, onChange, volumes, signedIn) {
       reportOwnVoice({ connectionId, speaking: false });
       const voice: WebVoice = new WebVoice(channelId, connectionId, audio ??= new AudioContext(), callAudio, request, onChange,
-        (speaking) => { if (current === voice) reportOwnVoice({ connectionId, speaking }); }, volumes);
+        (speaking) => { if (current === voice) reportOwnVoice({ connectionId, speaking }); }, volumes, undefined, signedIn);
       current = voice;
       return voice;
     },
