@@ -137,7 +137,7 @@ async function importEncryptionKey(encoded: string, errorKey: string) {
   }
 }
 
-type ProviderAction = "register" | "login" | "update" | "recovery/setup" | "recovery/read" | "recovery/reset";
+type ProviderAction = "register" | "login" | "update" | "delete" | "recovery/setup" | "recovery/read" | "recovery/reset";
 
 async function providerRequest(origin: string, action: ProviderAction, data: Record<string, unknown>) {
   const local = import.meta.env.DEV && origin === providerOrigin(defaultAccountProvider);
@@ -297,6 +297,12 @@ export class HostedAccount {
     return account.identityResult(await account.openEnvelope(saved.envelope));
   }
 
+  /** Deletes the account and its encrypted profile from the provider, then forgets this device's sign-in. */
+  async delete() {
+    await this.request("delete");
+    await this.signOut();
+  }
+
   async signOut() {
     await preferences.transaction("rw", preferences.local, async () => {
       if ((await storedSession())?.id === this.sessionId) await preferences.local.delete(sessionKey);
@@ -316,7 +322,7 @@ export class HostedAccount {
     });
   }
 
-  private request(action: "register" | "login" | "update" | "recovery/setup", data: Record<string, unknown> = {}) {
+  private request(action: "register" | "login" | "update" | "delete" | "recovery/setup", data: Record<string, unknown> = {}) {
     return providerRequest(this.origin, action, { ...data, username: this.username, credential: this.credential });
   }
 

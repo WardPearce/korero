@@ -6,7 +6,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import DeviceLinkExport from "#lib/components/DeviceLinkExport.svelte";
-  import { ArrowDownLeft, LogOut, Smartphone, UserRound } from "@lucide/svelte";
+  import { ArrowDownLeft, LogOut, Smartphone, Trash2, UserRound } from "@lucide/svelte";
   import { apiFor, messageFrom, requestError } from "#lib/connection/client";
   import { downloadFile } from "#lib/download-file";
   import { exportIdentity } from "#lib/identity/identity";
@@ -34,6 +34,13 @@
   let recoveryCode = $state("");
   let recoveryError = $state("");
   let recoveryCopied = $state(false);
+  let deleteProfileOpen = $state(false);
+  let deleteProfileError = $state("");
+  let deletingProfile = $state(false);
+  let deleteAccountOpen = $state(false);
+  let deleteAccountError = $state("");
+  let deletingAccount = $state(false);
+  let deleteAccountConfirm = $state("");
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -99,6 +106,43 @@
     recoveryCode = "";
     recoveryError = "";
     recoveryCopied = false;
+  }
+
+  function showDeleteProfile(open: boolean) {
+    if (deletingProfile) return;
+    deleteProfileOpen = open;
+    deleteProfileError = "";
+  }
+
+  async function deleteProfile() {
+    if (deletingProfile) return;
+    deletingProfile = true;
+    deleteProfileError = "";
+    try {
+      if (await workspace.deleteServerProfile()) deleteProfileOpen = false;
+      else deleteProfileError = workspace.actionError;
+    } finally {
+      deletingProfile = false;
+    }
+  }
+
+  function showDeleteAccount(open: boolean) {
+    if (deletingAccount) return;
+    deleteAccountOpen = open;
+    deleteAccountError = "";
+    deleteAccountConfirm = "";
+  }
+
+  async function deleteHostedAccount() {
+    if (deletingAccount || deleteAccountConfirm.trim().toLowerCase() !== identity?.username) return;
+    deletingAccount = true;
+    deleteAccountError = "";
+    try {
+      if (await workspace.deleteHostedAccount()) deleteAccountOpen = false;
+      else deleteAccountError = workspace.actionError;
+    } finally {
+      deletingAccount = false;
+    }
   }
 
   async function copyRecoveryCode() {
@@ -221,6 +265,36 @@
           </div>
         </Modal>
       {/if}
+      <section class="settings-card" aria-labelledby="delete-account-heading">
+        <div class="settings-row">
+          <div class="settings-heading">
+            <h2 id="delete-account-heading">{$_("settings.account.deleteHostedAccount")}</h2>
+            <p class="field-hint">{$_("settings.account.deleteHostedAccountHint", { host: providerHost })}</p>
+          </div>
+          <Button variant="destructive" disabled={Boolean(workspace.pending)} onclick={() => showDeleteAccount(true)}>
+            <Trash2 size={16} aria-hidden="true" /> {$_("settings.account.deleteHostedAccount")}
+          </Button>
+        </div>
+      </section>
+      {#if deleteAccountOpen}
+        <Modal bind:open={() => deleteAccountOpen, showDeleteAccount} dismissible={!deletingAccount}
+          title={$_("settings.account.deleteHostedAccountTitle")}
+          description={$_("settings.account.deleteHostedAccountDescription", { host: providerHost })}>
+          <form class="dialog-form" onsubmit={(event) => { event.preventDefault(); void deleteHostedAccount(); }}>
+            <label>{$_("settings.account.deleteHostedAccountConfirm", { username: workspace.identity.username })}
+              <Input autocomplete="off" autocapitalize="off" spellcheck={false} bind:value={deleteAccountConfirm} disabled={deletingAccount} />
+            </label>
+            {#if deleteAccountError}<p class="form-error" role="alert">{deleteAccountError}</p>{/if}
+            <div class="dialog-actions">
+              <Button variant="outline" disabled={deletingAccount} onclick={() => showDeleteAccount(false)}>{$_("common.cancel")}</Button>
+              <Button type="submit" variant="destructive"
+                disabled={deletingAccount || deleteAccountConfirm.trim().toLowerCase() !== workspace.identity.username}>
+                {$_(deletingAccount ? "settings.account.deletingHostedAccount" : "settings.account.deleteHostedAccount")}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      {/if}
     {/if}
     {#if account}
       <form class="dialog-form settings-card" aria-labelledby="server-profile-heading" onsubmit={save}>
@@ -246,6 +320,30 @@
       {#key workspace.view.snapshot?.connectionId}
         <ServerSessions origin={workspace.serverOrigin} serverName={workspace.serverTitle} />
       {/key}
+      <section class="settings-card" aria-labelledby="delete-profile-heading">
+        <div class="settings-row">
+          <div class="settings-heading">
+            <h2 id="delete-profile-heading">{$_("settings.account.deleteProfile")}</h2>
+            <p class="field-hint">{$_("settings.account.deleteProfileHint")}</p>
+          </div>
+          <Button variant="destructive" disabled={Boolean(workspace.pending)} onclick={() => showDeleteProfile(true)}>
+            <Trash2 size={16} aria-hidden="true" /> {$_("settings.account.deleteProfile")}
+          </Button>
+        </div>
+      </section>
+      {#if deleteProfileOpen}
+        <Modal bind:open={() => deleteProfileOpen, showDeleteProfile} dismissible={!deletingProfile}
+          title={$_("settings.account.deleteProfileTitle", { server: workspace.serverTitle })}
+          description={$_("settings.account.deleteProfileDescription")}>
+          {#if deleteProfileError}<p class="form-error" role="alert">{deleteProfileError}</p>{/if}
+          <div class="dialog-actions">
+            <Button variant="outline" disabled={deletingProfile} onclick={() => showDeleteProfile(false)}>{$_("common.cancel")}</Button>
+            <Button variant="destructive" disabled={deletingProfile} onclick={deleteProfile}>
+              {$_(deletingProfile ? "settings.account.deletingProfile" : "settings.account.deleteProfile")}
+            </Button>
+          </div>
+        </Modal>
+      {/if}
     {:else}
       <p class="notice">{$_("settings.account.connectFirst")}</p>
     {/if}

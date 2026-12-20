@@ -19,12 +19,11 @@
   import ActivityToolbarButton from "#lib/activities/ActivityToolbarButton.svelte";
   import { getActivities } from "#lib/activities/state.svelte";
 
-  let { onjoin, oncreate, onedit, ondelete, onfooter }: {
+  let { onjoin, oncreate, onedit, ondelete }: {
     onjoin: (channel: Channel) => void;
     oncreate: () => void;
     onedit: (channel: Channel) => void;
     ondelete: (channel: Channel) => void;
-    onfooter?: (element: HTMLDivElement) => () => void;
   } = $props();
 
   const workspace = getWorkspace();
@@ -565,7 +564,7 @@
       <div class="channel-empty"><p>{snapshot ? $_("channelPane.noChannels") : $_("channelPane.connectToView")}</p></div>
     {/if}
   </div>
-  <div class="channel-footer" {@attach onfooter}>
+  <div class="channel-footer">
     {#if canCreate}
       <Tooltip text={$_("channelForm.create")}>{#snippet child({ props })}
         <Button {...props} variant="outline" disabled={!online || Boolean(pending)} onclick={oncreate}>

@@ -10,6 +10,7 @@ export const hostedAccountPaths = {
   register: "/api/v1/hosted-account/register",
   login: "/api/v1/hosted-account/login",
   update: "/api/v1/hosted-account/update",
+  delete: "/api/v1/hosted-account/delete",
   recoverySetup: "/api/v1/hosted-account/recovery/setup",
   recoveryRead: "/api/v1/hosted-account/recovery/read",
   reset: "/api/v1/hosted-account/recovery/reset",
@@ -24,7 +25,7 @@ export const isHostedAccountWrite = (path: string, method: string) =>
 /** Requests that check a hosted account's credentials, so they count against sign-in rate limits. */
 export const isHostedAccountSignIn = (path: string, method: string) =>
   isHostedAccountWrite(path, method) || (method === "POST" &&
-    (path === hostedAccountPaths.login || path === hostedAccountPaths.recoverySetup || path === hostedAccountPaths.recoveryRead));
+    (path === hostedAccountPaths.login || path === hostedAccountPaths.delete || path === hostedAccountPaths.recoverySetup || path === hostedAccountPaths.recoveryRead));
 
 const username = t.String({ pattern: "^[a-z0-9][a-z0-9_.-]{3,31}$" });
 const credential = t.String({ pattern: "^[A-Za-z0-9_-]{43}$" });
@@ -54,6 +55,8 @@ export function hostedAccountRoutes({ hostedAccounts, authenticated }: HttpConte
     .post(paths.update, ({ request, body }) =>
       checked(request, () => hostedAccounts.update(body.username, body.credential, body.revision, body.encryptedData)),
       { body: t.Object({ ...credentials, encryptedData, revision }, strict) })
+    .post(paths.delete, ({ request, body }) => checked(request, () => hostedAccounts.delete(body.username, body.credential)),
+      { body: t.Object(credentials, strict) })
     .post(paths.recoverySetup, ({ request, body }) =>
       checked(request, () => hostedAccounts.setRecovery(body.username, body.credential, body.recoveryCredential, body.wrappedKey)),
       { body: t.Object({ ...credentials, recoveryCredential: credential,

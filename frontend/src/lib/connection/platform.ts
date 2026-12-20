@@ -7,7 +7,7 @@ type DesktopEvent = "korero:socket" | "korero:shortcut" | "korero:capture-source
 type WindowControl = "minimize" | "maximize" | "close" | "attention" | "focus";
 /** A clipboard command run on the focused field. */
 export type EditAction = "cut" | "copy" | "paste";
-export type PopupControl = "minimize" | "maximize" | "close";
+export type PopupControl = "minimize" | "maximize" | "close" | "pin" | "unpin";
 
 interface DesktopBridge {
   applicationAudio?: boolean;
@@ -160,7 +160,7 @@ export function watchWindowState(callback: (state: { maximized: boolean }) => vo
   return bridge.listen("korero:window-state", callback);
 }
 
-/** Drives a screen share pop-up window, named as it was opened, from its custom title bar. */
+/** Controls an app pop-up by the name used to open it. */
 export function popupControl(name: string, action: PopupControl) {
   desktop()?.popupControl?.(name, action);
 }

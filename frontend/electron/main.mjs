@@ -26,9 +26,10 @@ let pendingCommands = 0;
 let nativeTitleBar = false;
 // Bounds to restore while recreating the window to switch between native and custom title bars.
 let restore;
-// Screen share pop-up windows, keyed by the frame name the app opened them with.
+// Call and screen share pop-ups, keyed by the frame name the app opened them with.
 const popups = new Map();
-const popupName = /^korero-screen-(?:share|grid)-[\da-f-]{36}$/;
+const callPopupName = "korero-call";
+const isAppPopup = (name) => name === callPopupName || /^korero-screen-(?:share|grid)-[\da-f-]{36}$/.test(name);
 const applicationAudio = new ApplicationAudio(() => app.getAppMetrics().map(({ pid }) => pid));
 
 protocol.registerSchemesAsPrivileged([{
@@ -57,7 +58,7 @@ async function serveApp(request) {
     : new Response(null, { status: 404 });
 }
 
-const hostedAccountActions = new Set(["register", "login", "update", "recovery/setup", "recovery/read", "recovery/reset"]);
+const hostedAccountActions = new Set(["register", "login", "update", "delete", "recovery/setup", "recovery/read", "recovery/reset"]);
 const hostedAccountSizeLimit = 4 * 1024 * 1024;
 
 // Account providers are third-party servers, and a missing CORS header must not stop the desktop app from
@@ -249,13 +250,13 @@ function openWindow(bounds) {
     if (!isAppPage(url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url === "about:blank" && popupName.test(frameName)) {
+    if (url === "about:blank" && isAppPopup(frameName)) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
           autoHideMenuBar: true, minWidth: 320, minHeight: 240,
-          // Pop-ups follow the main window: the app draws their title bar when it draws its own.
-          ...(nativeTitleBar || process.platform === "darwin" ? {} : { frame: false }),
+          alwaysOnTop: frameName === callPopupName,
+          frame: nativeTitleBar || process.platform === "darwin",
         },
       };
     }
@@ -266,7 +267,7 @@ function openWindow(bounds) {
   contents.on("did-create-window", (popup, { frameName }) => {
     popup.webContents.on("will-navigate", (event) => event.preventDefault());
     popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    if (!popupName.test(frameName)) return;
+    if (!isAppPopup(frameName)) return;
     popups.set(frameName, popup);
     const sendState = () => sendToWindow("korero:popup-state", { name: frameName, maximized: popup.isMaximized() });
     popup.on("maximize", sendState);
@@ -294,7 +295,7 @@ else {
     const appSession = session.defaultSession;
     const permissions = new Set(["media", "display-capture", "speaker-selection", "clipboard-sanitized-write", "notifications"]);
     // Fullscreen is also allowed for embedded frames, which need an `allowfullscreen` iframe to ask.
-    // Screen share pop-ups may only ask to go fullscreen.
+    // Call and screen share pop-ups may only ask to go fullscreen.
     const popupContents = (contents) => [...popups.values()].some((popup) => !popup.isDestroyed() && popup.webContents === contents);
     const allowed = (contents, permission, mainFrame, url) => (contents === window?.webContents &&
       (permission === "fullscreen" || (mainFrame && isAppPage(url) && permissions.has(permission))))
@@ -327,6 +328,17 @@ else {
           case "application_audio_start": return await applicationAudio.start(args.applications);
           case "application_audio_read": return applicationAudio.read(args.id);
           case "application_audio_stop": return applicationAudio.stop(args.id);
+          case "call_capture_gesture": {
+            const { id } = args;
+            if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid capture request.");
+            const popup = popups.get(callPopupName);
+            if (!popup || popup.isDestroyed()) return;
+            const activated = await popup.webContents.executeJavaScript("navigator.userActivation.isActive").catch(() => false);
+            if (!activated || popup.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) return;
+            // Carry the source button's gesture over to the renderer that owns the capture.
+            await event.sender.executeJavaScript(`window.dispatchEvent(new CustomEvent("korero:call-display-capture", { detail: ${id} }))`, true);
+            return;
+          }
           case "noise_suppression_model": return await readFile(suppressionModel);
           case "hosted_account_request": return await hostedAccountRequest(args);
           case "update_state": return updates.getState();
@@ -373,7 +385,7 @@ else {
       else if (action === "copy") event.sender.copy();
       else if (action === "paste") event.sender.paste();
     });
-    // The app drives its pop-ups' custom title bars, since their pages have no bridge of their own.
+    // Pop-up controls run through the main window's bridge.
     ipcMain.on("korero:popup-control", (event, name, action) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url) ||
           typeof name !== "string") return;
@@ -382,6 +394,7 @@ else {
       if (action === "minimize") popup.minimize();
       else if (action === "maximize") { if (popup.isMaximized()) popup.unmaximize(); else popup.maximize(); }
       else if (action === "close") popup.close();
+      else if (name === callPopupName && (action === "pin" || action === "unpin")) popup.setAlwaysOnTop(action === "pin");
     });
     ipcMain.handle("korero:window-maximized", (event) => {
       if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) {

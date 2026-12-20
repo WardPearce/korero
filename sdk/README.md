@@ -40,6 +40,7 @@ Create an identity once with `generateIdentity()` and store its private key secu
 | `state` | Connection status, current snapshot, and recent messages |
 | `messageCreate` | Live `ChannelMessage` with its channel and edit/delete methods |
 | `messageUpdate` / `messageDelete` | Message ID and any updated content |
+| `messagesPurged` | Account ID whose messages the server deleted after a kick, a ban or account deletion |
 | `directMessage` / `directMessageChange` | Encrypted packet or edit/delete |
 | `poke` | Incoming poke |
 | `raw` | Original signaling event with its protocol type and payload |

@@ -106,12 +106,13 @@ const messageMentions = optional(
 );
 export const httpBodies = {
   identityChallenge: object({
-    operation: t.UnionEnum(["login", "register", "bootstrap"]),
+    operation: t.UnionEnum(["login", "register", "bootstrap", "delete"]),
     publicKey: t.String({ pattern: "^[A-Za-z0-9_-]{43}$" }),
     deviceName,
     origin: text(512),
   }),
   identityProof: object({ ...identityProof, password: optional(password) }),
+  identityDeletion: object(identityProof),
   register: object({
     displayName,
     deviceName,

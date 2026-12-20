@@ -29,7 +29,6 @@
   const closedResult = $derived(activities.closedResult);
   let createChannelOpen = $state(false);
   let editingChannel = $state.raw<Channel | null>(null);
-  let channelFooter = $state<HTMLDivElement>();
   let passwordOpen = $state(false);
   let channelPassword = $state("");
   let joining = $state.raw<{ channel: Channel; connectionId: string } | null>(null);
@@ -40,13 +39,6 @@
   let online = $derived(view.phase === "online");
   let activeChannel = $derived(snapshot?.channels.find((channel) => channel.id === snapshot?.channelId));
   let channelsById = $derived(new Map(snapshot?.channels.map((channel) => [channel.id, channel])));
-
-  function attachFooter(element: HTMLDivElement) {
-    channelFooter = element;
-    return () => {
-      if (channelFooter === element) channelFooter = undefined;
-    };
-  }
 
   async function joinChannel(channel: Channel) {
     workspace.roomView = "chat";
@@ -143,7 +135,6 @@
   oncreate={() => showChannelForm()}
   onedit={showChannelForm}
   ondelete={confirmChannelDeletion}
-  onfooter={attachFooter}
 />
 
 <PaneDivider label={$_("home.resizeTree")} controls="channel-pane" value={workspace.channelWidth} min={222} max={workspace.channelMax} resize={workspace.resizeChannel} />
@@ -176,7 +167,7 @@
     {#if activities.visible}<ActivityPane />{/if}
     <!-- Chat stays mounted behind an open activity, so drafts, scroll position and camera controls survive. -->
     <div class="chat-layer" data-hidden={activities.visible ? "" : undefined} inert={activities.visible} aria-hidden={activities.visible || undefined}>
-      <ChatView onjoin={joinChannel} onedit={showChannelForm} footer={channelFooter} />
+      <ChatView onjoin={joinChannel} onedit={showChannelForm} />
     </div>
   {/if}
 </main>

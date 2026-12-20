@@ -27,6 +27,11 @@ The app saves an encrypted copy of the hosted profile and the keys needed to
 reopen it in device storage. Use **Sign out** in Account settings to clear the
 saved sign-in on that device.
 
+Choose **Delete hosted account** in Account settings and type the username to delete the
+account from its provider. The provider removes the encrypted profile, including the private
+key, bookmarks, and themes, and the app signs out on that device. Voice server accounts
+remain, but signing in to them again needs an identity backup.
+
 With local setup, the device stores the private key and saved servers. Voice
 server sign-in continues to use Ed25519 challenges in both modes.
 
@@ -100,6 +105,18 @@ available from its previous location.
 Every server has its own accounts. Registration accepts a display name, a device name,
 and proof of an Ed25519 identity. Names may repeat. The server assigns a random account
 ID, associates it with the public key, and returns device credentials.
+
+To delete your account on one server, choose **Delete profile** in Account settings while
+connected. The server deletes the account, its sessions, the messages it sent and received,
+and the invitations it created, then removes the server from the app. The identity can
+register again as a new member. The only Owner must make another account an Owner first.
+
+Banned members cannot sign in, so they choose **Delete profile** from the server's menu in
+the server list instead. The app signs a `delete` identity challenge, which needs no server
+password. The server deletes everything except the ban: it keeps the account row, renamed
+"Deleted account", with its identity and ban, so the identity stays banned. Once the ban is
+lifted or expires, the server removes the rest and the identity can register again. Kicking or banning an account also deletes
+every channel message and stored direct message it sent.
 
 ## Identity sign-in
 

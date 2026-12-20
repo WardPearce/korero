@@ -1,4 +1,4 @@
-import { count } from "drizzle-orm";
+import { count, isNull } from "drizzle-orm";
 import { LOBBY, permissions, type Permission } from "../database";
 import { accounts } from "../database/schema";
 import { pokeMaxLength } from "../protocol";
@@ -29,7 +29,7 @@ export function snapshot(hub: Hub, peer: Peer) {
   const visibleIds = new Set(visible.map(({ id }) => id));
   const parentIds = new Set([...catalog.values()].map(({ parentId }) => parentId));
   const lowerRoles = hub.permissions.lowerRoles(account);
-  const { totalUsers } = hub.db.select({ totalUsers: count() }).from(accounts).get()!;
+  const { totalUsers } = hub.db.select({ totalUsers: count() }).from(accounts).where(isNull(accounts.deletedAt)).get()!;
   const canManageRoles = allowed("manageRoles");
   const passwordEntries = hub.channelPasswordEntries(account.id);
 

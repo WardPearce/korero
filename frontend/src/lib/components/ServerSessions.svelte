@@ -114,7 +114,7 @@
 {/if}
 
 <style>
-  .session-list { display: grid; gap: .75rem; }
+  .session-list { display: grid; gap: .75rem; max-height: 24rem; overflow-y: auto; overscroll-behavior: contain; padding-right: .25rem; }
   .session-list li { border-top: 1px solid var(--border); padding-top: .75rem; }
   .session-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
 </style>

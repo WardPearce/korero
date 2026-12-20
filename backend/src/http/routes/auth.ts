@@ -3,7 +3,7 @@ import { ProtocolError } from "../../security/errors";
 import { router, type HttpContext } from "../context";
 
 /** Signing in with a device identity, registering, sessions, and first-owner setup. */
-export function authRoutes({ auth, info, bearer, limitAuth, authenticated }: HttpContext) {
+export function authRoutes({ auth, info, realtime, bearer, limitAuth, authenticated }: HttpContext) {
   return router()
     .post("/api/v1/auth/identity/challenge", ({ request, body }) => {
       const client = limitAuth(request);
@@ -15,6 +15,12 @@ export function authRoutes({ auth, info, bearer, limitAuth, authenticated }: Htt
       authenticated(request);
       return result;
     }, { body: httpBodies.identityProof })
+    // Deletes the account behind a signed `delete` challenge, including a banned one, which keeps only its ban.
+    .post("/api/v1/auth/identity/delete", ({ request, body }) => {
+      limitAuth(request);
+      realtime.deleteAccount(auth.proveDeletion(info.serverId, body.id, body.signature));
+      return {};
+    }, { body: httpBodies.identityDeletion })
     .post("/api/v1/auth/work", async ({ request }) => {
       // Issuing costs a key derivation, so only real challenges draw on the sign-in budget.
       if (auth.registrationWork.required) limitAuth(request);

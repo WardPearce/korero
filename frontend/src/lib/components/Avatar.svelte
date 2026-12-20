@@ -4,8 +4,8 @@
   import { initials } from "#lib/connection/client";
   import { getWorkspace } from "#lib/workspace";
 
-  let { name, accountId, small = false, speaking = false, afk = false }: {
-    name: string; accountId?: string; small?: boolean; speaking?: boolean; afk?: boolean;
+  let { name, accountId, small = false, large = false, speaking = false, afk = false }: {
+    name: string; accountId?: string; small?: boolean; large?: boolean; speaking?: boolean; afk?: boolean;
   } = $props();
   const workspace = getWorkspace();
   const origin = $derived(workspace.serverOrigin);
@@ -33,7 +33,7 @@
 
 <span class={["member-avatar", { small }]} data-speaking={speaking && !afk} aria-hidden="true" {@attach loadPicture}>
   {#key source}
-    <Avatar.Root size={small ? "sm" : "default"} delayMs={0}>
+    <Avatar.Root size={small ? "sm" : large ? "lg" : "default"} delayMs={0}>
       {#if source}<Avatar.Image src={source} alt="" draggable={false} />{/if}
       <Avatar.Fallback>
         {#if name.trim()}{initials(name)}{:else}<UserRound size={15} aria-hidden="true" />{/if}

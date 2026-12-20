@@ -2,7 +2,8 @@ export type ServerSocket = Pick<WebSocket, "readyState" | "send" | "close"> & {
   onopen: (() => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
   onerror: (() => void) | null;
-  onclose: (() => void) | null;
+  /** `code` is the close code the server sent, such as 4403 for a kick. */
+  onclose: ((event?: { code?: number }) => void) | null;
 };
 
 export interface Transport {

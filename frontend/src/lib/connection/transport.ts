@@ -113,7 +113,7 @@ class NativeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code?: number }) => void) | null = null;
   private id?: Promise<number>;
 
   constructor(url: string) {
@@ -143,7 +143,7 @@ class NativeSocket {
     else {
       this.readyState = WebSocket.CLOSED;
       sockets.delete(event.id);
-      this.onclose?.();
+      this.onclose?.({ code: event.code });
     }
     return this;
   }

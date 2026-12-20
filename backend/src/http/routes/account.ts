@@ -6,8 +6,8 @@ import { router, type HttpContext } from "../context";
 
 export const picturePath = "/api/v1/account/picture";
 
-/** The signed-in account: its name, profile picture and sessions. */
-export function accountRoutes({ auth, bearer }: HttpContext) {
+/** The signed-in account: its name, profile picture and sessions, and deleting it. */
+export function accountRoutes({ auth, bearer, realtime }: HttpContext) {
   const pictureUpdates = new RateLimit(10);
   const pictureDownloads = new RateLimit(300);
 
@@ -15,6 +15,11 @@ export function accountRoutes({ auth, bearer }: HttpContext) {
     .get("/api/v1/account", ({ request }) => auth.account(bearer(request).accountId))
     .patch("/api/v1/account", ({ request, body }) => auth.updateAccount(bearer(request).accountId, body.displayName.trim()),
       { body: httpBodies.account })
+    // Deletes the account and everything it sent on this server. Banned accounts cannot authenticate to reach it.
+    .delete("/api/v1/account", ({ request }) => {
+      realtime.deleteAccount(bearer(request).accountId);
+      return {};
+    })
     .patch(picturePath, ({ request, body }) => auth.updateProfilePicture(bearer(request).accountId, body.data), {
       body: httpBodies.profilePicture,
       // Authenticate and rate limit before reading the upload.

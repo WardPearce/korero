@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { audit, roleIds, type Role } from "../../database";
 import { accounts, attachments, messageMentions, messageReactions, messages } from "../../database/schema";
@@ -215,7 +215,8 @@ export class ChatMessages {
     const roles = [...new Set(mentions?.roles ?? [])] as Role[];
     if (roles.some((role) => role === roleIds.Owner || !this.hub.permissions.isMentionable(role))) fail("INVALID_REQUEST");
     if (accountIds.length) {
-      const { total } = this.hub.db.select({ total: count() }).from(accounts).where(inArray(accounts.id, accountIds)).get()!;
+      const { total } = this.hub.db.select({ total: count() }).from(accounts)
+        .where(and(inArray(accounts.id, accountIds), isNull(accounts.deletedAt))).get()!;
       if (total !== accountIds.length) fail("INVALID_REQUEST");
     }
     return { accounts: accountIds, roles };

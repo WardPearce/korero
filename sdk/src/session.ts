@@ -45,6 +45,8 @@ export interface ClientEvents {
   messageCreate: ChannelMessage;
   messageUpdate: { id: string; text: string; html?: string; editedAt: number };
   messageDelete: { id: string };
+  /** The server deleted every message the account sent, after a kick, a ban or the account's deletion. */
+  messagesPurged: { accountId: string };
   /** Another member mentioned this account or one of its roles. */
   mention: MessageMention;
   reaction: ReactionChange;
@@ -73,6 +75,9 @@ function applyReaction(reactions: MessageReaction[] = [], change: ReactionChange
   return next.filter(({ count }) => count > 0);
 }
 
+/** The close code a server sends when a moderator kicks the account. */
+export const kickedCloseCode = 4403;
+
 /** Direct messages kept in the view while connected. Older ones remain in server history. */
 const directMessageLimit = 200;
 const channelMessageLimit = 200;
@@ -82,6 +87,8 @@ type ChannelHistory = {
   expanded: boolean;
   request?: Promise<boolean>;
   deleted: Set<string>;
+  /** Accounts whose messages were deleted while a page was loading. */
+  purged: Set<string>;
 };
 
 /** A signed-in connection to one server. */
@@ -251,7 +258,7 @@ export class KoreroClient {
     const response = await this.post(path, body);
     // Servers without a route answer with a non-JSON 404.
     const result = await response.json().catch(() => null);
-    if (response.ok && path !== "/api/v1/auth/identity/challenge" && path !== "/api/v1/auth/work") {
+    if (response.ok && path !== "/api/v1/auth/identity/challenge" && path !== "/api/v1/auth/work" && path !== "/api/v1/auth/identity/delete") {
       if (this.closed) throw new Error("The selected server changed.");
       const { accessToken, refreshToken, accessExpiresAt, account } = result;
       if (!accessToken || !refreshToken || !accessExpiresAt) throw new Error("The server did not create a session.");
@@ -333,11 +340,13 @@ export class KoreroClient {
       this.socket = socket;
       let authorized = false;
       let failOpening: ((error: Error) => void) | undefined;
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         failOpening?.(new Error("The server connection closed."));
         if (socket !== this.socket) return;
         this.closeSocket();
-        this.update({ ...offline, phase: "error", error: "The server connection closed. Reconnect to continue." });
+        const closeCode = event?.code;
+        const error = closeCode === kickedCloseCode ? "You were kicked from the server." : "The server connection closed. Reconnect to continue.";
+        this.update({ ...offline, phase: "error", error, ...(closeCode ? { closeCode } : {}) });
       };
       socket.onmessage = ({ data }) => {
         if (socket !== this.socket) return;
@@ -489,7 +498,7 @@ export class KoreroClient {
     for (const id of this.loadedHistory.keys()) if (!channels.has(id)) this.loadedHistory.delete(id);
     for (const id of channels) {
       if (this.loadedHistory.has(id)) continue;
-      const history: ChannelHistory = { expanded: false, deleted: new Set() };
+      const history: ChannelHistory = { expanded: false, deleted: new Set(), purged: new Set() };
       this.loadedHistory.set(id, history);
       void this.loadHistory(id, history).catch(() => {});
     }
@@ -517,6 +526,7 @@ export class KoreroClient {
         else others.push(message);
       }
       for (const id of history.deleted) entries.delete(id);
+      for (const [id, message] of entries) if (history.purged.has(message.senderId)) entries.delete(id);
       const inChannel = [...entries.values()];
       if (!history.expanded && inChannel.length > channelMessageLimit) {
         inChannel.splice(0, inChannel.length - channelMessageLimit);
@@ -527,6 +537,7 @@ export class KoreroClient {
     }).finally(() => {
       history.request = undefined;
       history.deleted.clear();
+      history.purged.clear();
       if (this.loadedHistory.get(channelId) === history) this.show();
     });
     return history.request;
@@ -725,6 +736,15 @@ export class KoreroClient {
       this.reviseMessages(channelId);
       this.show();
       this.emit("messageDelete", { id: messageId });
+    } else if (type === "messages.purged") {
+      const { accountId } = payload as { accountId: string };
+      for (const history of this.loadedHistory.values()) if (history.request) history.purged.add(accountId);
+      const purged = this.messages.filter(({ senderId }) => senderId === accountId);
+      this.messages = this.messages.filter(({ senderId }) => senderId !== accountId);
+      for (const channelId of new Set(purged.map(({ channelId }) => channelId))) this.reviseMessages(channelId ?? undefined);
+      this.directMessages = this.directMessages.filter(({ senderId }) => senderId !== accountId);
+      this.show();
+      this.emit("messagesPurged", { accountId });
     } else if (type === "media.reset") {
       if ((payload as { channelId: string }).channelId !== snapshot.channelId) return;
       this.showSnapshot({ ...snapshot, screens: [], cameras: snapshot.cameras && [] });

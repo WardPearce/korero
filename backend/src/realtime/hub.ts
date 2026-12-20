@@ -409,6 +409,17 @@ export class Hub {
     this.connections.invalidateAll();
   }
 
+  /**
+   * Forgets the account's messages held in memory, after its stored ones were deleted, and tells every connection
+   * to drop the messages it shows from the account.
+   */
+  messagesPurged(accountId: string) {
+    this.liveText.removeMatching((message) => message.senderId === accountId);
+    this.liveAttachments.removeSender(accountId);
+    this.directMessages.forgetSender(accountId);
+    this.connections.broadcastAll("messages.purged", { accountId });
+  }
+
   removeChannel(id: string, actor?: string) {
     const name = this.catalog.find(id).name;
     this.db.transaction((tx) => {

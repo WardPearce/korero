@@ -84,10 +84,21 @@
       "copyRecoveryCode": "Copy recovery code",
       "recoveryCopied": "Recovery code copied.",
       "recoveryCopyFailed": "Select and copy the recovery code manually.",
+      "deleteHostedAccount": "Delete hosted account",
+      "deleteHostedAccountHint": "Delete your encrypted profile from {host} and sign out on this device.",
+      "deleteHostedAccountTitle": "Delete your hosted account?",
+      "deleteHostedAccountDescription": "{host} deletes your encrypted profile, including your private key, saved servers and their passwords, and themes. Your accounts on voice servers stay, but you can only sign in to them again with an identity backup. Export one first if you want to keep them. This can't be undone.",
+      "deleteHostedAccountConfirm": "Type {username} to confirm",
+      "deletingHostedAccount": "Deleting…",
       "serverProfile": "Server profile",
       "disconnect": "Disconnect",
       "displayName": "Display name",
       "saveName": "Save name",
+      "deleteProfile": "Delete profile",
+      "deleteProfileHint": "Delete your account on this server and everything you sent here.",
+      "deleteProfileTitle": "Delete your profile on {server}?",
+      "deleteProfileDescription": "This deletes your account on this server with every message, file and reaction you sent there, and the direct messages it holds for you. You can join again later as a new member. If you're banned, the server keeps only your ban until it ends. This can't be undone.",
+      "deletingProfile": "Deleting…",
       "connectFirst": "Connect to a voice server to manage your profile and sessions there.",
       "sessions": {
         "title": "Server sessions",
@@ -552,6 +563,19 @@
       "alone": "Only you here",
       "inChannel_one": "{{count}} in channel",
       "inChannel_other": "{{count}} in channel"
+    },
+    "view": {
+      "label": "Call view",
+      "participants": "Call participants",
+      "showCall": "Show call view",
+      "showChat": "Show channel chat"
+    },
+    "popout": {
+      "title": "Korero.chat call",
+      "open": "Pop out call",
+      "close": "Close call window",
+      "showApp": "Show Korero.chat",
+      "error": "Couldn’t open the call window."
     }
   },
   "identity": {
@@ -1084,6 +1108,16 @@
     "afkAway": "AFK (away)",
     "afkOptions": "AFK options",
     "setAfkMessage": "Set AFK message",
+    "goAfkWithMessage": "Go AFK with a message",
+    "customAfkMessage": "Custom message…",
+    "clearAfkMessage": "Clear message",
+    "afkPresets": {
+      "beRightBack": "Be right back",
+      "grabbingFood": "Grabbing food",
+      "onCall": "On a call",
+      "inMeeting": "In a meeting",
+      "steppedAway": "Stepped away"
+    },
     "afkMessageTitle": "AFK message",
     "afkMessageDescription": "People who can see your voice channel can read this message while you’re AFK.",
     "message": "Message",
@@ -1684,6 +1718,7 @@
       "cameraDevice": "Camera",
       "unnamedCamera": "Camera {{number}}",
       "openingPicker": "Opening source picker…",
+      "sourcePickerFailed": "Couldn’t open the source picker. Try choosing a source again.",
       "changeSource": "Change source",
       "chooseSource": "Choose source",
       "resolution": "Resolution",
@@ -1755,8 +1790,8 @@
     "saveBadge": "Save badge",
     "kickTitle": "Kick {{name}}?",
     "banTitle": "Ban {{name}}?",
-    "kickDescription": "Their devices will be disconnected from the server.",
-    "banDescription": "Their devices will be disconnected and their account will be blocked from rejoining.",
+    "kickDescription": "Their devices will be disconnected from the server, and every message they sent here will be deleted.",
+    "banDescription": "Their devices will be disconnected, every message they sent here will be deleted, and their account will be blocked from rejoining.",
     "expiresAfter": "Expires after",
     "kick": "Kick",
     "ban": "Ban"

@@ -149,10 +149,17 @@ const popupBaseStyle = `
 `;
 
 const popupTitleBarStyle = `
-  body > header.title-bar { min-height: var(--titlebar-height, 38px); padding-right: 0; -webkit-app-region: drag; user-select: none; }
+  header.title-bar { min-height: var(--titlebar-height, 38px); padding-inline-end: 0; -webkit-app-region: drag; user-select: none; }
   .title-bar button { -webkit-app-region: no-drag; }
-  .window-controls { display: flex; align-self: stretch; margin-left: 4px; -webkit-app-region: no-drag; }
-  .window-controls button { width: 46px; height: auto; padding: 0; border-radius: 0; }
+  .title-bar > .divider { flex: none; width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
+  .window-controls { display: flex; align-self: stretch; margin-inline-start: 4px; -webkit-app-region: no-drag; }
+  .window-controls button {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 46px; height: auto; padding: 0; border: 0; border-radius: 0;
+    background: transparent; color: var(--muted-foreground); cursor: pointer;
+  }
+  .window-controls button:hover { background: var(--control-hover); color: var(--foreground); }
+  .window-controls button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .window-controls button.close:hover { background: #e81123; color: #ffffff; }
 `;
 
@@ -239,9 +246,13 @@ function addPopupFullscreen(
 
 /**
  * Turns a pop-up's header into the frameless window's title bar: the header becomes the drag
- * handle and gains minimize, maximize and close buttons. Returns a cleanup for the state watcher.
+ * handle and gains minimize, maximize and close buttons.
  */
-function addPopupTitleBar(doc: Document, header: HTMLElement, name: string, close: () => void) {
+export function addPopupTitleBar(header: HTMLElement, name: string, close: () => void) {
+  const doc = header.ownerDocument;
+  const style = doc.createElement("style");
+  style.textContent = popupTitleBarStyle;
+  doc.head.append(style);
   header.classList.add("title-bar");
   const controls = doc.createElement("div");
   controls.className = "window-controls";
@@ -250,11 +261,19 @@ function addPopupTitleBar(doc: Document, header: HTMLElement, name: string, clos
   const closeButton = iconButton(doc, t("window.close"), "close", close, 17);
   closeButton.classList.add("close");
   controls.append(minimize, maximize, closeButton);
-  header.append(divider(doc), controls);
-  return watchPopupState((state) => {
+  const separator = divider(doc);
+  header.append(separator, controls);
+  const stop = watchPopupState((state) => {
     if (state.name !== name) return;
     setIconButton(doc, maximize, t(state.maximized ? "window.restore" : "window.maximize"), state.maximized ? "restore" : "maximize", 13);
   });
+  return () => {
+    stop();
+    controls.remove();
+    separator.remove();
+    header.classList.remove("title-bar");
+    style.remove();
+  };
 }
 
 // Opens the whole grid of screen shares in its own window. The app keeps the grid
@@ -288,7 +307,6 @@ export function openGridPopout(
       .tile video { aspect-ratio: 16 / 9; }
       .empty { grid-column: 1 / -1; display: grid; place-items: center; min-height: 8rem; color: var(--muted-foreground); }
       ${popupFullscreenStyle}
-      ${customTitleBar ? popupTitleBarStyle : ""}
     `;
     doc.head.append(style);
 
@@ -401,7 +419,7 @@ export function openGridPopout(
     const checkClosed = window.setInterval(() => { if (popup.closed) finish(); }, 500);
     window.addEventListener("pagehide", close);
     popup.addEventListener("pagehide", finish);
-    const stopTitleBar = customTitleBar ? addPopupTitleBar(doc, bar, name, close) : undefined;
+    const stopTitleBar = customTitleBar ? addPopupTitleBar(bar, name, close) : undefined;
 
     return { close, focus: () => popup.focus(), setTiles };
   } catch {
@@ -433,7 +451,6 @@ export function openScreenPopout(
       body { background: #000; }
       video { height: 100%; }
       ${popupFullscreenStyle}
-      ${customTitleBar ? popupTitleBarStyle : ""}
     `;
     doc.head.append(style);
 
@@ -499,7 +516,7 @@ export function openScreenPopout(
       };
       actions.append(divider(doc), stop);
     }
-    const stopTitleBar = customTitleBar ? addPopupTitleBar(doc, header, name, close) : undefined;
+    const stopTitleBar = customTitleBar ? addPopupTitleBar(header, name, close) : undefined;
     return {
       close,
       focus: () => popup.focus(),

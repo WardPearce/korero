@@ -1,7 +1,7 @@
 import { randomToken } from "../../security/credentials";
 import { fail } from "../../security/errors";
 
-type IdentityOperation = "login" | "register" | "bootstrap";
+type IdentityOperation = "login" | "register" | "bootstrap" | "delete";
 type ChallengeDetails = { publicKey: string; operation: IdentityOperation; deviceName: string; serverId: string; origin: string };
 export type IdentityChallenge = ChallengeDetails & { expiresAt: number };
 export type AuthClient = { address: string; returning: boolean };
