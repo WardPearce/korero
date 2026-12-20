@@ -48,6 +48,7 @@ export class Moderation {
       if (target.channelId) permissions.require(actor, "move", hub.joinedChannel(target));
       permissions.requireMovable(actor, target.account!);
     }
+    if (channel.e2ee && targets.some((target) => !target.voiceE2ee)) fail("E2EE_UNSUPPORTED");
     hub.requireChannelCapacity(channel, targets.filter((target) => target.channelId !== channel.id).length);
     for (const target of targets) {
       if (target.channelId !== channel.id) {

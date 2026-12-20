@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Config } from "../config";
 import { audit, limitAuditInserts, pruneAudit, type Permission, type Store } from "../database";
-import { hearingRestrictions, speakingRestrictions } from "../database/schema";
+import { accountIdentities, hearingRestrictions, speakingRestrictions } from "../database/schema";
 import type { Auth, Session } from "../modules/auth";
 import type { Media } from "../modules/media";
 import { decode, version, type Request } from "../protocol";
@@ -137,7 +137,7 @@ export class Realtime {
       return;
     }
     this.hub.connections.sockets.set(id, { id: randomUUID(), socket, source, session: null, account: null, channelId: null, membershipEpoch: 0,
-      viewChannelId: null, connectedAt: 0, latencyMs: null,
+      viewChannelId: null, voiceE2ee: false, identityKey: null, connectedAt: 0, latencyMs: null,
       afk: false, afkMessage: "", lastActiveAt: Date.now(),
       muted: false, deafened: false, adminMuted: false, adminDeafened: false, placedChannelId: null, placementMuted: false,
       talkGrant: null, talkRequest: null, canTalk: true,
@@ -228,7 +228,7 @@ export class Realtime {
   }
 
   /** The first request on every connection: trades a single-use ticket for a session and returns the snapshot. */
-  private authenticate(peer: Peer, { ticket, versions }: Extract<Request, { type: "connection.authenticate" }>["payload"]) {
+  private authenticate(peer: Peer, { ticket, versions, features }: Extract<Request, { type: "connection.authenticate" }>["payload"]) {
     const { hub } = this;
     if (peer.account || peer.deadline <= Date.now()) fail("AUTH_FAILED");
     if (!versions.includes(version)) fail("VERSION_UNSUPPORTED");
@@ -242,6 +242,9 @@ export class Realtime {
     peer.session = session;
     peer.account = this.auth.account(session.accountId);
     peer.connectedAt = performance.now();
+    peer.voiceE2ee = !!features?.includes("voiceE2ee");
+    peer.identityKey = this.db.select({ publicKey: accountIdentities.publicKey }).from(accountIdentities)
+      .where(eq(accountIdentities.accountId, session.accountId)).get()?.publicKey ?? null;
     // Server mutes and deafens outlast connections.
     peer.adminMuted = !!this.db.select({ accountId: speakingRestrictions.accountId }).from(speakingRestrictions)
       .where(eq(speakingRestrictions.accountId, session.accountId)).get();

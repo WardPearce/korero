@@ -189,10 +189,10 @@ async function startFixture(options: FixtureOptions) {
           displayName: "Owner", deviceName: "Test", token: setupToken, identity: await proof("bootstrap", identity),
         })).payload;
       },
-      async ws(device: Device) {
+      async ws(device: Device, options: { features?: string[] } = {}) {
         const { payload } = await call<{ ticket: string }>("/api/v1/auth/connection-ticket", {}, device.accessToken);
         const socket = await openSocket(origin, tls);
-        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [2] });
+        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [2], ...options.features && { features: options.features } });
         return { ...socket, state };
       },
       async fail(path: string, body?: unknown, access?: string, method?: string): Promise<Failure> {

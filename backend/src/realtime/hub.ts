@@ -137,7 +137,8 @@ export class Hub {
 
   member(peer: Peer) {
     const { id, displayName, role, roles, badge } = peer.account!;
-    return { connectionId: peer.id, accountId: id, displayName, role, roles, badge,
+    const e2ee = peer.channelId ? this.catalog.get(peer.channelId)?.e2ee : false;
+    return { connectionId: peer.id, accountId: id, displayName, role, roles, badge, ...e2ee && peer.identityKey ? { publicKey: peer.identityKey } : {},
       afk: peer.afk, afkMessage: peer.afk ? peer.afkMessage : "",
       muted: peer.muted || peer.deafened || peer.afk, deafened: peer.deafened || peer.afk, adminMuted: peer.adminMuted || peer.placementMuted,
       adminDeafened: peer.adminDeafened, canTalk: this.talkState(peer),
@@ -281,7 +282,7 @@ export class Hub {
     const channel = this.catalog.get(channelId);
     const account = peer.account!;
     const permissions = this.permissions;
-    return !!peer.channelId && !!channel && channel.id !== peer.channelId && channel.passwordHash === passwordHash &&
+    return !!peer.channelId && !!channel && !channel.e2ee && channel.id !== peer.channelId && channel.passwordHash === passwordHash &&
       Boolean(this.connections.memberships.get(channelId)?.size) && permissions.allowed(account, "join", channel) &&
       permissions.allowed(account, "speak", channel) && this.reachesTalkPower(account, channel) && permissions.allowed(account, "whisper", channel) &&
       permissions.allowed(account, "whisper", this.catalog.find(peer.channelId));
@@ -315,6 +316,7 @@ export class Hub {
 
   join(peer: Peer, channel: Channel) {
     if (peer.channelId === channel.id) return;
+    if (channel.e2ee && !peer.voiceE2ee) fail("E2EE_UNSUPPORTED");
     this.requireChannelCapacity(channel, 1);
     const members = this.connections.memberships.get(channel.id) ?? new Set<Peer>();
     this.leave(peer);

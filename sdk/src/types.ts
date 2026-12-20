@@ -82,6 +82,8 @@ export interface ChannelData {
 
 export interface Member {
   connectionId: string;
+  /** The account's identity key. Sent only in end-to-end encrypted channels. */
+  publicKey?: string;
   accountId: string;
   displayName: string;
   muted: boolean;

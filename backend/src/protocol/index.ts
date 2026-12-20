@@ -441,6 +441,7 @@ export const payloads = {
   "connection.authenticate": object({
     ticket: token,
     versions: list(int(1, 100000), 16, 1),
+    features: optional(list(t.UnionEnum(["voiceE2ee"]), 8)),
   }),
   "connection.renew": object({ ticket: token }),
   heartbeat: empty,
