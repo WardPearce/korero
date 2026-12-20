@@ -98,7 +98,8 @@ export async function decryptDirectAttachment(key: string, data: Uint8Array<Arra
     imported, data.subarray(12)));
 }
 
-function publicKey(value: string) {
+/** Decodes an account public key, rejecting non-canonical encodings and small-order or mixed-order points. */
+export function publicKey(value: string) {
   const bytes = decodeBase64Url(value);
   if (bytes.length !== 32 || encodeBase64Url(bytes) !== value) throw new Error("Invalid conversation identity.");
   const point = ed25519.Point.fromBytes(bytes, false);

@@ -21,6 +21,8 @@ export type { IdentityAction, IdentityAuthentication } from "./auth.js";
 export { directConversation, encodeDirectContent, decodeDirectContent, encryptDirectAttachment, decryptDirectAttachment,
   directAttachmentName, maxDirectAttachments } from "./direct-crypto.js";
 export type { DirectAttachment, DirectContent, DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
+export { frameCipher, frameGeneration, generateSenderKey, ratchetSenderKey, unwrapSenderKey, wrapSenderKey } from "./voice-e2ee.js";
+export type { FrameCipher, FrameKind, SenderKey, VoiceKeyContext, WrappedSenderKey } from "./voice-e2ee.js";
 export * from "./types.js";
 
 export * from "./watch-party.js";
