@@ -23,6 +23,8 @@ export { directConversation, encodeDirectContent, decodeDirectContent, encryptDi
 export type { DirectAttachment, DirectContent, DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
 export { frameCipher, frameGeneration, generateSenderKey, ratchetSenderKey, unwrapSenderKey, wrapSenderKey } from "./voice-e2ee.js";
 export type { FrameCipher, FrameKind, SenderKey, VoiceKeyContext, WrappedSenderKey } from "./voice-e2ee.js";
+export { VoiceKeyring } from "./voice-keyring.js";
+export type { IncomingVoiceKey, KeyPins, KeyringOptions, KeyTrust, OutgoingVoiceKey, VoicePeer } from "./voice-keyring.js";
 export * from "./types.js";
 
 export * from "./watch-party.js";
