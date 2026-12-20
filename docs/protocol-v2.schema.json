@@ -68,6 +68,18 @@
                       }
                     ]
                   }
+                },
+                "features": {
+                  "minItems": 0,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "default": "voiceE2ee",
+                    "type": "string",
+                    "enum": [
+                      "voiceE2ee"
+                    ]
+                  }
                 }
               }
             }
@@ -375,6 +387,9 @@
                   ]
                 },
                 "temporary": {
+                  "type": "boolean"
+                },
+                "e2ee": {
                   "type": "boolean"
                 }
               }
@@ -4330,6 +4345,98 @@
               ]
             },
             "type": {
+              "const": "media.key"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "keys"
+              ],
+              "properties": {
+                "keys": {
+                  "minItems": 1,
+                  "maxItems": 1024,
+                  "type": "array",
+                  "items": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "connectionId",
+                      "generation",
+                      "ciphertext",
+                      "signature"
+                    ],
+                    "properties": {
+                      "connectionId": {
+                        "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+                        "type": "string"
+                      },
+                      "generation": {
+                        "minimum": 0,
+                        "maximum": 4294967295,
+                        "anyOf": [
+                          {
+                            "format": "integer",
+                            "default": 0,
+                            "type": "string"
+                          },
+                          {
+                            "minimum": 0,
+                            "maximum": 4294967295,
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "ciphertext": {
+                        "minLength": 59,
+                        "maxLength": 59,
+                        "pattern": "^[A-Za-z0-9_-]+$",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "minLength": 86,
+                        "maxLength": 86,
+                        "pattern": "^[A-Za-z0-9_-]+$",
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "version",
+            "id",
+            "type",
+            "payload"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "id": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": {
               "const": "media.capabilities"
             },
             "payload": {
@@ -4793,7 +4900,7 @@
                             ]
                           },
                           "mimeType": {
-                            "pattern": "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[rR][tT][xX]))$",
+                            "pattern": "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[hH]264|[rR][tT][xX]))$",
                             "type": "string"
                           },
                           "clockRate": {
@@ -5261,7 +5368,7 @@
                   "properties": {
                     "codecs": {
                       "minItems": 1,
-                      "maxItems": 4,
+                      "maxItems": 6,
                       "type": "array",
                       "items": {
                         "additionalProperties": false,
@@ -5298,7 +5405,7 @@
                             ]
                           },
                           "mimeType": {
-                            "pattern": "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[rR][tT][xX]))$",
+                            "pattern": "^([aA][uU][dD][iI][oO]/[oO][pP][uU][sS]|[vV][iI][dD][eE][oO]/([vV][pP]8|[hH]264|[rR][tT][xX]))$",
                             "type": "string"
                           },
                           "clockRate": {
@@ -5696,7 +5803,8 @@
           "enum": [
             "login",
             "register",
-            "bootstrap"
+            "bootstrap",
+            "delete"
           ]
         },
         "publicKey": {
@@ -5735,6 +5843,24 @@
         "password": {
           "minLength": 1,
           "maxLength": 128,
+          "type": "string"
+        }
+      }
+    },
+    "identityDeletion": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "signature"
+      ],
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{43}$",
+          "type": "string"
+        },
+        "signature": {
+          "pattern": "^[A-Za-z0-9_-]{86}$",
           "type": "string"
         }
       }
@@ -5784,6 +5910,208 @@
             "signature": {
               "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
+            }
+          }
+        },
+        "work": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "challenge",
+            "solution"
+          ],
+          "properties": {
+            "challenge": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "parameters",
+                "signature"
+              ],
+              "properties": {
+                "parameters": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "algorithm",
+                    "nonce",
+                    "salt",
+                    "cost",
+                    "keyLength",
+                    "keyPrefix"
+                  ],
+                  "properties": {
+                    "algorithm": {
+                      "minLength": 1,
+                      "maxLength": 32,
+                      "type": "string"
+                    },
+                    "nonce": {
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    "salt": {
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    "cost": {
+                      "minimum": 1,
+                      "maximum": 10000000,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 1,
+                          "maximum": 10000000,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "keyLength": {
+                      "minimum": 1,
+                      "maximum": 64,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 1,
+                          "maximum": 64,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "keyPrefix": {
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "type": "string"
+                    },
+                    "keySignature": {
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    "memoryCost": {
+                      "minimum": 1,
+                      "maximum": 10000000,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 1,
+                          "maximum": 10000000,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "parallelism": {
+                      "minimum": 1,
+                      "maximum": 64,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 1,
+                          "maximum": 64,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "expiresAt": {
+                      "minimum": 0,
+                      "maximum": 9007199254740991,
+                      "anyOf": [
+                        {
+                          "format": "integer",
+                          "default": 0,
+                          "type": "string"
+                        },
+                        {
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "data": {
+                      "maxProperties": 16,
+                      "type": "object",
+                      "patternProperties": {
+                        "^(.*)$": {
+                          "anyOf": [
+                            {
+                              "maxLength": 256,
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "signature": {
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              }
+            },
+            "solution": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "counter",
+                "derivedKey"
+              ],
+              "properties": {
+                "counter": {
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "maximum": 4294967295,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "derivedKey": {
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "time": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              }
             }
           }
         }

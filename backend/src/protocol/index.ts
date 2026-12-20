@@ -624,6 +624,9 @@ export const payloads = {
   "activity.signal": object({ activityId: id, signal: t.Unknown() }),
   "activity.rematch": activityId,
   "activity.end": activityId,
+  "media.key": object({
+    keys: list(object({ connectionId: id, generation: int(0, 4294967295), ciphertext: base64url(59), signature: base64url(86) }), 1024, 1),
+  }),
   "media.capabilities": object({ kind: optional(t.Literal("video")) }),
   "media.transport.create": object({
     direction: t.UnionEnum(["send", "receive"]),

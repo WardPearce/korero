@@ -84,3 +84,64 @@ test("nobody may whisper into an e2ee channel", () => withServer(async (server, 
 }));
 
 const channelCount = async (socket: Socket) => (await socket.rpc<State>("state.get")).channels.length;
+
+type KeyEvent = { type: string; payload: { connectionId: string; accountId: string; generation: number; ciphertext: string; signature: string } };
+const ciphertext = "A".repeat(59);
+const signature = "B".repeat(86);
+const keyEvents = (socket: Socket) => (socket.received as unknown as KeyEvent[]).filter((event) => event.type === "media.key");
+const secretChannel = async (ownerWs: Socket) =>
+  (await ownerWs.rpc<{ channelId: string }>("channel.create", { name: "Secret", e2ee: true })).channelId;
+const modernJoin = async (server: Server, name: string, channelId: string) => {
+  const account = await server.register(name);
+  const socket = await server.ws(account, { features: ["voiceE2ee"] });
+  const joined = await socket.rpc<Joined>("channel.join", { channelId });
+  return { socket, connectionId: joined.connectionId };
+};
+
+test("media.key reaches only the named member", () => withServer(async (server, _owner, ownerWs) => {
+  const channelId = await secretChannel(ownerWs);
+  const alice = await modernJoin(server, "Alice", channelId);
+  const bob = await modernJoin(server, "Robert", channelId);
+  const carol = await modernJoin(server, "Carol", channelId);
+  await alice.socket.rpc("media.key", { keys: [{ connectionId: bob.connectionId, generation: 3, ciphertext, signature }] });
+  await Bun.sleep(300);
+  const [event] = keyEvents(bob.socket);
+  expect(keyEvents(bob.socket)).toHaveLength(1);
+  expect(event!.payload).toMatchObject({ connectionId: alice.connectionId, generation: 3, ciphertext, signature });
+  expect(event!.payload.accountId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(keyEvents(carol.socket)).toHaveLength(0);
+  expect(keyEvents(alice.socket)).toHaveLength(0);
+}));
+
+test("media.key is refused outside an e2ee channel", () => withServer(async (server) => {
+  const modern = await server.ws(await server.register("Modern"), { features: ["voiceE2ee"] });
+  const other = await server.ws(await server.register("Other"), { features: ["voiceE2ee"] });
+  await modern.rpc("channel.join", { channelId: LOBBY });
+  const { connectionId } = await other.rpc<Joined>("channel.join", { channelId: LOBBY });
+  await expect(modern.rpc("media.key", { keys: [{ connectionId, generation: 0, ciphertext, signature }] })).rejects.toThrow("FORBIDDEN");
+}));
+
+test("media.key to a connection in another channel fails and sends nothing", () => withServer(async (server, _owner, ownerWs) => {
+  const channelId = await secretChannel(ownerWs);
+  const alice = await modernJoin(server, "Alice", channelId);
+  const bob = await modernJoin(server, "Robert", channelId);
+  const outsider = await server.ws(await server.register("Outsider"), { features: ["voiceE2ee"] });
+  const foreign = (await outsider.rpc<Joined>("channel.join", { channelId: LOBBY })).connectionId;
+  await expect(alice.socket.rpc("media.key", { keys: [
+    { connectionId: bob.connectionId, generation: 0, ciphertext, signature },
+    { connectionId: foreign, generation: 0, ciphertext, signature },
+  ] })).rejects.toThrow("NOT_FOUND");
+  await expect(alice.socket.rpc("media.key", { keys: [{ connectionId: alice.connectionId, generation: 0, ciphertext, signature }] })).rejects.toThrow("NOT_FOUND");
+  await Bun.sleep(300);
+  expect(keyEvents(bob.socket)).toHaveLength(0);
+  expect(keyEvents(outsider)).toHaveLength(0);
+}));
+
+test("media.key is rate limited", () => withServer(async (server, _owner, ownerWs) => {
+  const channelId = await secretChannel(ownerWs);
+  const alice = await modernJoin(server, "Alice", channelId);
+  const bob = await modernJoin(server, "Robert", channelId);
+  const send = () => alice.socket.rpc("media.key", { keys: [{ connectionId: bob.connectionId, generation: 0, ciphertext, signature }] });
+  for (let i = 0; i < 120; i++) await send();
+  await expect(send()).rejects.toThrow("RATE_LIMITED");
+}));

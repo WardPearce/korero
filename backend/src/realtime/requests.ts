@@ -14,6 +14,7 @@ const isMediaRequest = (request: Request): request is MediaRequest => request.ty
  */
 export async function handleRequest(realtime: Realtime, peer: Peer, actor: Account, request: Request): Promise<unknown> {
   const { hub, channels, channelPermissions, moderation, talkPower, roles, administration, history, messages, emojis, direct, activities } = realtime;
+  if (request.type === "media.key") return realtime.voiceMedia.relayKeys(peer, request.payload);
   if (isMediaRequest(request)) return realtime.voiceMedia.handle(peer, actor, request);
   const { auth } = hub;
   switch (request.type) {
