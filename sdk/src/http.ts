@@ -23,7 +23,9 @@ export interface ChannelPermissionTable {
 }
 
 export interface AccountPage {
-  accounts: (Account & { editable: boolean; badgeEditable?: boolean; bannable: boolean; banned: boolean; bannedUntil?: number | null })[];
+  accounts: (Account & { editable: boolean; badgeEditable?: boolean; bannable: boolean; banned: boolean; bannedUntil?: number | null;
+    /** Present and true for an account deleted while banned, which only remains until its ban ends. */
+    deleted?: boolean })[];
   next: string | null;
   /** IDs of the roles the caller can assign. */
   roles: string[];
@@ -283,6 +285,8 @@ export function createApi(origin: string, send: Requester = (request) => webTran
     account: {
       get: () => request<Account>("GET", "account"),
       patch: (body: { displayName: string }) => request<Account>("PATCH", "account", body),
+      /** Deletes the account and everything it sent on this server. */
+      delete: () => request<Empty>("DELETE", "account"),
       picture: accountPicture,
       sessions: Object.assign(
         ({ id }: { id: string }) => ({ delete: () => request<Empty>("DELETE", "account/sessions/" + encodeURIComponent(id)) }),

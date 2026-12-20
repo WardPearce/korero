@@ -26,7 +26,7 @@ export class Roles {
     const escaped = search?.replace(/[\\%_]/g, (character) => `\\${character}`);
     const activeBans = db.select({ accountId: bans.accountId }).from(bans)
       .where(or(isNull(bans.expiresAt), gt(bans.expiresAt, Date.now())));
-    const rows = db.select({ id: accounts.id, displayName: accounts.displayName, badge: accounts.badge })
+    const rows = db.select({ id: accounts.id, displayName: accounts.displayName, badge: accounts.badge, deletedAt: accounts.deletedAt })
       .from(accounts).where(and(
         after ? gt(accounts.id, after) : undefined,
         // Names match anywhere; IDs only by prefix, since every hex character appears in most IDs.
@@ -41,13 +41,17 @@ export class Roles {
     const actorCanBan = this.permissions.allowed(actor, "ban");
     const actorRank = this.permissions.effectiveRank(actor);
     const accountsPage = page.map((row) => {
+      const { deletedAt, ...fields } = row;
       const roles = held.get(row.id)!;
-      const account = { ...row, role: roles[0], roles };
+      const account = { ...fields, role: roles[0], roles };
       const bannedUntil = banExpiry(db, account.id);
+      // An account deleted while banned only remains so its ban can be lifted.
+      const deleted = deletedAt !== null;
       return {
         ...account,
-        editable: this.permissions.effectiveRank(account) < actorRank,
-        badgeEditable: this.permissions.canSetBadge(actor, account),
+        ...deleted ? { deleted } : {},
+        editable: !deleted && this.permissions.effectiveRank(account) < actorRank,
+        badgeEditable: !deleted && this.permissions.canSetBadge(actor, account),
         bannable: actorCanBan && this.permissions.canBan(actor, account),
         banned: bannedUntil !== undefined,
         bannedUntil: bannedUntil ?? null,
@@ -75,7 +79,7 @@ export class Roles {
     const { hub, permissions } = this;
     permissions.require(actor, "manageRoles");
     const target = hub.auth.account(accountId);
-    if (!permissions.exists(role)) fail("NOT_FOUND");
+    if (target.deletedAt || !permissions.exists(role)) fail("NOT_FOUND");
     if (permissions.effectiveRank(target) >= permissions.effectiveRank(actor) || !permissions.canManageRole(actor, role)) fail("FORBIDDEN");
     if (target.roles.includes(role) === add) return { roles: target.roles };
     if (add && target.roles.length >= MAX_ACCOUNT_ROLES) {
@@ -101,6 +105,7 @@ export class Roles {
   setBadge(actorId: string, accountId: string, label: string | null) {
     const actor = this.hub.authorize(actorId, "manageRoles");
     const target = this.hub.auth.account(accountId);
+    if (target.deletedAt) fail("NOT_FOUND");
     if (!this.permissions.canSetBadge(actor, target)) fail("FORBIDDEN");
     const badge = label?.trim() ?? null;
     if (target.badge !== badge) {

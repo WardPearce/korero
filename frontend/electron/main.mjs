@@ -58,7 +58,7 @@ async function serveApp(request) {
     : new Response(null, { status: 404 });
 }
 
-const hostedAccountActions = new Set(["register", "login", "update", "recovery/setup", "recovery/read", "recovery/reset"]);
+const hostedAccountActions = new Set(["register", "login", "update", "delete", "recovery/setup", "recovery/read", "recovery/reset"]);
 const hostedAccountSizeLimit = 4 * 1024 * 1024;
 
 // Account providers are third-party servers, and a missing CORS header must not stop the desktop app from

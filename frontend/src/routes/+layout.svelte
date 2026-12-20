@@ -26,6 +26,7 @@
   import ConnectServerModal from "#lib/components/servers/ConnectServerModal.svelte";
   import ConnectionInfo from "#lib/components/servers/ConnectionInfo.svelte";
   import RemoveServerDialog from "#lib/components/servers/RemoveServerDialog.svelte";
+  import DeleteProfileDialog from "#lib/components/servers/DeleteProfileDialog.svelte";
   import ServerSettingsPane from "#lib/components/servers/ServerSettingsPane.svelte";
   import ScreenSharing, { type CaptureSetup } from "#lib/components/media/ScreenSharing.svelte";
   import CapturePicker from "#lib/components/media/CapturePicker.svelte";
@@ -161,6 +162,10 @@
   let removeServerOpen = $state(false);
   let removing = $state(false);
   let removeError = $state("");
+  /** A saved server this device cannot connect to, such as one that banned the account, whose profile is being deleted. */
+  let deletingProfile = $state.raw<SavedServer | null>(null);
+  let deleteProfileOpen = $state(false);
+  let deleteProfileError = $state("");
   let pending = $state("");
   let memberVolumeUpdate = Promise.resolve(true);
   let actionError = $state("");
@@ -318,6 +323,8 @@
       return profile.hostedAccount.createRecoveryCode();
     },
     signOut,
+    deleteHostedAccount,
+    deleteServerProfile,
     get appearance() { return profile.appearance; },
     updateAppearance: (edit) => profile.updateAppearance(edit),
     get view() { return view; },
@@ -556,6 +563,14 @@
       connect.open = false;
       setup = "hosted";
     });
+  }
+
+  /** Deletes the hosted account at its provider, then signs out as `signOut` does. */
+  async function deleteHostedAccount() {
+    const account = profile.hostedAccount;
+    if (!account || !identityReady || connect.busy || pending || removing) return false;
+    if (!await runAction("delete-account", () => account.delete())) return false;
+    return signOut();
   }
 
   /** Adds or updates a connection. `create` is false for late updates that must not revive a removed server. */
@@ -1225,6 +1240,15 @@
       removeError = "";
       removeServerOpen = true;
     } });
+    // Connected accounts delete their profile from Account settings. Signing in fails while banned, so it is offered here.
+    const connection = connections.get(entry.origin);
+    if (connection?.info && !connection.view.snapshot) {
+      actions.push({ label: t("settings.account.deleteProfile"), onSelect: () => {
+        deletingProfile = entry;
+        deleteProfileError = "";
+        deleteProfileOpen = true;
+      } });
+    }
     return actions;
   }
 
@@ -1252,22 +1276,65 @@
 
   async function removeServer() {
     if (!removingServer || removing || pending || connect.busy) return;
-    const { origin } = removingServer;
-    const serverId = connections.get(origin)?.info?.serverId;
     removing = true;
     removeError = "";
     try {
-      if (connections.has(origin) && !await disconnect(origin)) throw new Error(actionError || t("app.disconnectFailed"));
-      await profile.updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
-      await profile.forgetServerPasswords(origin);
-      // Another saved address can reach the same server and keeps its archive.
-      const sharedId = !serverId || [...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId);
-      await forgetServerArchive(origin, sharedId ? undefined : serverId);
-      await forgetServerPokes(origin, sharedId ? undefined : serverId).catch(() => {});
-      pokes.forget(origin);
+      await forgetServer(removingServer.origin);
       removeServerOpen = false;
     } catch (error) {
       removeError = messageFrom(error);
+    } finally {
+      removing = false;
+    }
+  }
+
+  /** Disconnects a server and removes its bookmark, saved password, message archive and pokes. */
+  async function forgetServer(origin: string) {
+    const serverId = connections.get(origin)?.info?.serverId;
+    if (connections.has(origin) && !await disconnect(origin)) throw new Error(actionError || t("app.disconnectFailed"));
+    await profile.updateSavedServers((servers) => servers.filter((server) => server.origin !== origin));
+    await profile.forgetServerPasswords(origin);
+    // Another saved address can reach the same server and keeps its archive.
+    const sharedId = !serverId || [...connections.values()].some((entry) => entry.origin !== origin && entry.info?.serverId === serverId);
+    await forgetServerArchive(origin, sharedId ? undefined : serverId);
+    await forgetServerPokes(origin, sharedId ? undefined : serverId).catch(() => {});
+    pokes.forget(origin);
+  }
+
+  /** Deletes the account on a server this device cannot sign in to, by proving the identity, then forgets the server. */
+  async function deleteProfileByIdentity() {
+    const entry = deletingProfile;
+    const serverId = entry && connections.get(entry.origin)?.info?.serverId;
+    if (!entry || !serverId || removing || pending || connect.busy) return;
+    removing = true;
+    deleteProfileError = "";
+    try {
+      await browserSessions.select(entry.origin);
+      const result = await authenticateIdentity(entry.origin, serverId, deviceName, { operation: "delete" });
+      if (result.status !== 200) throw identityError(result);
+      await forgetServer(entry.origin);
+      deleteProfileOpen = false;
+    } catch (error) {
+      deleteProfileError = messageFrom(error);
+    } finally {
+      removing = false;
+    }
+  }
+
+  /** Deletes the account on the focused server, which closes its connection there, then forgets the server. */
+  async function deleteServerProfile() {
+    const origin = serverOrigin;
+    if (!origin || removing || pending || connect.busy) return false;
+    removing = true;
+    actionError = "";
+    try {
+      const result = await apiFor(origin).account.delete();
+      if (result.error) throw requestError(result.error);
+      await forgetServer(origin);
+      return true;
+    } catch (error) {
+      actionError = messageFrom(error);
+      return false;
     } finally {
       removing = false;
     }
@@ -1369,6 +1436,10 @@
 {/if}
 
 <RemoveServerDialog bind:open={removeServerOpen} name={removingServer?.name} {removing} error={removeError} onremove={removeServer} />
+{#if deletingProfile}
+  <DeleteProfileDialog bind:open={deleteProfileOpen} name={deletingProfile.name} deleting={removing} error={deleteProfileError}
+    ondelete={deleteProfileByIdentity} />
+{/if}
 
 {#if desktopApp()}
   <UpdatePrompt deferred={!identityReady || setup !== null || connect.open} />

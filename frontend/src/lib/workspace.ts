@@ -17,6 +17,10 @@ interface Workspace {
   createDeviceLink(): Promise<DeviceLink>;
   createAccountRecoveryCode(): Promise<string>;
   signOut(): Promise<boolean>;
+  /** Deletes the hosted account from its provider and signs out of every server on this device. */
+  deleteHostedAccount(): Promise<boolean>;
+  /** Deletes this account and everything it sent from the focused server, then removes the server. */
+  deleteServerProfile(): Promise<boolean>;
   readonly appearance: Appearance;
   updateAppearance(edit: (appearance: Appearance) => Appearance): Promise<boolean>;
   readonly view: VoiceState;

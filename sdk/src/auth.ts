@@ -7,7 +7,9 @@ import type { RelayResponse } from "./types.js";
 export type IdentityAction =
   | { operation: "login"; password?: string }
   | { operation: "register"; displayName: string; invitation?: string; password?: string }
-  | { operation: "bootstrap"; displayName: string; token: string; password?: string };
+  | { operation: "bootstrap"; displayName: string; token: string; password?: string }
+  /** Deletes the identity's account and everything it sent. Works while banned, keeping only the ban. */
+  | { operation: "delete" };
 
 export interface IdentityAuthentication {
   serverId: string;
@@ -62,5 +64,6 @@ export async function authenticateIdentity(
     case "login": return request("/api/v1/auth/identity/login", { id, signature, ...fields });
     case "register": return request("/api/v1/auth/register", { identity: { id, signature }, deviceName, ...fields, work });
     case "bootstrap": return request("/api/v1/admin/bootstrap", { identity: { id, signature }, deviceName, ...fields });
+    case "delete": return request("/api/v1/auth/identity/delete", { id, signature });
   }
 }

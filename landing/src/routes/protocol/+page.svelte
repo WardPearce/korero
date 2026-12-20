@@ -1490,6 +1490,7 @@
 						<td><code>messageId, text, html?, editedAt</code></td>
 					</tr>
 					<tr><td><code>message.deleted</code></td><td><code>messageId</code></td></tr>
+					<tr><td><code>messages.purged</code></td><td><code>accountId</code></td></tr>
 					<tr><td><code>direct.created</code></td><td>Encrypted direct message packet</td></tr>
 					<tr>
 						<td><code>direct.poked</code></td>

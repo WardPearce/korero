@@ -22,6 +22,11 @@ export const rolePermissions = sqliteTable("role_permissions", {
 export const accounts = sqliteTable("accounts", {
   id: text().primaryKey(), displayName: text("display_name").notNull(), createdAt: integer("created_at").notNull(),
   badge: text(),
+  /**
+   * Set when a banned account deleted itself. Only the row, its identity and its ban remain, so the identity stays
+   * banned; the row goes once the ban ends.
+   */
+  deletedAt: integer("deleted_at"),
 });
 export const profilePictures = sqliteTable("profile_pictures", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
@@ -98,7 +103,8 @@ export const channelOverrides = sqliteTable("channel_overrides", {
 }, (table) => [primaryKey({ columns: [table.channelId, table.role, table.permission] }), check("override_allow", sql`${table.allow} IN (0,1)`)]);
 export const bans = sqliteTable("bans", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
-  actorId: text("actor_id").notNull().references(() => accounts.id), expiresAt: integer("expires_at"),
+  /** Null once the account that issued the ban is deleted. */
+  actorId: text("actor_id").references(() => accounts.id, { onDelete: "set null" }), expiresAt: integer("expires_at"),
 });
 export const messages = sqliteTable("messages", {
   id: text().primaryKey(), channelId: text("channel_id").references(() => channels.id, { onDelete: "cascade" }),
@@ -186,11 +192,13 @@ export const auditEvents = sqliteTable("audit", {
 }, (table) => [index("audit_actor").on(table.actorId, table.id), index("audit_age").on(table.createdAt)]);
 export const speakingRestrictions = sqliteTable("speaking_restrictions", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
-  actorId: text("actor_id").notNull().references(() => accounts.id),
+  /** Null once the account that applied the restriction is deleted. */
+  actorId: text("actor_id").references(() => accounts.id, { onDelete: "set null" }),
 });
 export const hearingRestrictions = sqliteTable("hearing_restrictions", {
   accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
-  actorId: text("actor_id").notNull().references(() => accounts.id),
+  /** Null once the account that applied the restriction is deleted. */
+  actorId: text("actor_id").references(() => accounts.id, { onDelete: "set null" }),
 });
 export const customEmojis = sqliteTable("custom_emojis", {
   id: text().primaryKey(),

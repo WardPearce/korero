@@ -159,7 +159,7 @@ async function startFixture(options: FixtureOptions) {
       if (!id) throw new Error(`Unknown test role ${name}`);
       return id;
     }
-    async function proof(operation: "login" | "register" | "bootstrap", identity: ReturnType<typeof testIdentity>,
+    async function proof(operation: "login" | "register" | "bootstrap" | "delete", identity: ReturnType<typeof testIdentity>,
       deviceName = "Test", challengeOrigin = origin) {
       const publicKey = identity.publicKey.export({ format: "jwk" }).x!;
       const { response, payload } = await call<{ id: string; serverId: string; binding: string; expiresAt: number }>(

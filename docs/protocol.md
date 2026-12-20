@@ -41,16 +41,19 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | POST `/api/v1/auth/refresh` | Refresh token in body | `refreshToken` | Rotated session credentials |
 | POST `/api/v1/auth/logout` | Access token | — | `{}` |
 | POST `/api/v1/auth/logout-all` | Access token | — | `{}` |
+| POST `/api/v1/auth/identity/delete` | Signed `delete` identity challenge; no server password, and works while banned | `id, signature` | `{}`. Deletes the identity's account as `DELETE /api/v1/account` does. A banned account keeps only its row, renamed and listed with `deleted: true`, its identity and its ban; unbanning or the ban expiring removes it. `404` for an unknown identity. |
 | POST `/api/v1/auth/connection-ticket` | Access token | — | `{ticket, expiresAt}` |
 | POST `/api/v1/hosted-account/register` | Hosted registration policy | `username, credential, encryptedData` | `{revision}` |
 | POST `/api/v1/hosted-account/login` | Hosted credential in body | `username, credential` | `{revision, encryptedData}` |
 | POST `/api/v1/hosted-account/update` | Hosted credential in body | `username, credential, revision, encryptedData` | `{revision}` |
+| POST `/api/v1/hosted-account/delete` | Hosted credential in body | `username, credential` | `{}`; deletes the account and its encrypted data |
 | POST `/api/v1/hosted-account/recovery/setup` | Hosted credential in body | `username, credential, recoveryCredential, wrappedKey` | `{}` |
 | POST `/api/v1/hosted-account/recovery/read` | Recovery credential in body | `username, recoveryCredential` | `{revision, encryptedData, wrappedKey}` |
 | POST `/api/v1/hosted-account/recovery/reset` | Recovery credential in body | `username, recoveryCredential, newCredential, revision, encryptedData` | `{revision}` |
 | GET `/api/v1/connections/:id` | Access token for the same session or a viewer with access to the member’s channel | — | `{displayName, channelName, connectedSeconds, latencyMs}` |
 | GET `/api/v1/account` | Access token | — | Account |
 | PATCH `/api/v1/account` | Access token | `displayName` | Account |
+| DELETE `/api/v1/account` | Access token | — | `{}`. Deletes the account, its sessions, the channel and direct messages it sent or was sent, and the invitations it created, then closes its connections. Banned accounts use `/api/v1/auth/identity/delete` instead. `409 CONFLICT` for the only Owner. Bans and server mutes the account applied stay in force without an actor. |
 | PATCH `/api/v1/account/picture` | Access token | `data`, a base64 PNG or `null` to remove the picture | `{avatarId}` |
 | GET `/api/v1/account/picture/:accountId` | Access token | — | `{avatarId, data}`, with both fields null when there is no picture |
 | POST `/api/v1/emojis` | `manageEmojis` | `kind` (`emoji` or `sticker`), `name`, `data` as base64 PNG, GIF or WebP | Custom emoji |
@@ -176,7 +179,7 @@ can later sign in using proof of the same identity. Invitation expiry, deletion,
 and use limits apply to new registrations. The server password is read-only in the
 API when the host sets `VOICE_SERVER_PASSWORD`.
 
-For `login`, `register`, or `bootstrap`, request a challenge for the raw 32-byte
+For `login`, `register`, `bootstrap`, or `delete`, request a challenge for the raw 32-byte
 Ed25519 public key encoded in base64url without padding. Verify the returned server
 ID, origin, operation, key, device name, and empty binding. Sign the UTF-8 bytes of
 the compact JSON array below with the private key. `id` is the challenge nonce and
@@ -319,8 +322,8 @@ password or permission-override fields.
 | `talk.grant` | `connectionId, expiresInSeconds?` (1–86400, or null) | `{}` |
 | `talk.revoke` | `connectionId` | `{}` |
 | `talk.dismissRequest` | `connectionId` | `{}` |
-| `moderation.kick` | `accountId` | `{}` |
-| `moderation.ban` | `accountId, expiresInSeconds?` | `{}` |
+| `moderation.kick` | `accountId` | `{}`; also deletes every channel message and stored direct message the account sent |
+| `moderation.ban` | `accountId, expiresInSeconds?` | `{}`; also deletes every channel message and stored direct message the account sent |
 | `moderation.unban` | `accountId` | `{}` |
 | `invitation.create` | `expiresAt?, expiresInSeconds?, uses?` | `{id, token, expiresAt, usesLeft}` |
 | `invitation.list` | — | Latest 100 invitation records without tokens or verifiers |
@@ -804,6 +807,7 @@ in `cameras` or through `media.cameraAvailable`.
 | `message.created` | Message |
 | `message.edited` | `messageId, text, html?, editedAt, channelId?, mentions?` (channel ID for stored messages) |
 | `message.deleted` | `messageId, channelId?` (channel ID for stored channel messages) |
+| `messages.purged` | `accountId`. Sent to every connection after a kick, a ban or an account deletion removed everything the account sent; drop its channel and direct messages |
 | `message.pinChanged` | `channelId, messageId, pinnedAt` (`pinnedAt` is null after unpinning) |
 | `message.reactionsChanged` | `channelId, messageId, emoji, count, accountId, reacted` |
 | `message.mentioned` | `channelId, messageId, senderId, senderName, text` (up to 120 characters) |

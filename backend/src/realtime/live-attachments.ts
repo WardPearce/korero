@@ -42,6 +42,12 @@ export class LiveAttachments {
     this.entries.delete(messageId);
   }
 
+  removeSender(senderId: string) {
+    for (const [messageId, entry] of this.entries) {
+      if (entry.message.senderId === senderId) this.remove(messageId);
+    }
+  }
+
   removeChannel(channelId: string) {
     for (const [messageId, entry] of this.entries) {
       if (entry.message.channelId === channelId) this.remove(messageId);

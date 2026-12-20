@@ -104,6 +104,21 @@ export class Realtime {
     return this.hub.authorize(accountId, permission);
   }
 
+  /**
+   * Deletes the account and its messages from this server. Its connections close first so leaving channels is
+   * recorded while the account still exists; the checks and deletion run without yielding, so nothing changes between.
+   */
+  deleteAccount(accountId: string) {
+    const { hub } = this;
+    if (this.auth.account(accountId).deletedAt) return;
+    this.auth.requireDeletable(accountId);
+    for (const peer of hub.connections.ofAccount(accountId)) hub.disconnect(peer, 4401, "Account deleted");
+    this.auth.deleteAccount(accountId);
+    hub.messagesPurged(accountId);
+    hub.accountsRevision++;
+    hub.connections.invalidateAll();
+  }
+
   /** How long a connection has been open and its latency. Others' connections are visible to those who can see their channel. */
   connectionInfo(session: Session, connectionId: string) {
     const peer = this.hub.connections.find(connectionId);

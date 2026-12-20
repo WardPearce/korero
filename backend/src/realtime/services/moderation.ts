@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { audit, roleIds } from "../../database";
+import { deleteSentMessages, removeReleasedAccounts } from "../../modules/account-removal";
 import { bans, hearingRestrictions, speakingRestrictions } from "../../database/schema";
 import type { Account } from "../../modules/auth";
 import { fail, ProtocolError } from "../../security/errors";
@@ -7,7 +8,10 @@ import { kickSeconds } from "../constants";
 import type { Hub } from "../hub";
 import type { Peer, RequestPayload } from "../types";
 
-/** Moving, muting, deafening, kicking and banning other people. Moderators only act on those ranked below them. */
+/**
+ * Moving, muting, deafening, kicking and banning other people. Moderators only act on those ranked below them.
+ * Kicking or banning someone also deletes their messages.
+ */
 export class Moderation {
   /** Accounts kicked recently, with when they may reconnect. */
   private readonly kicked = new Map<string, number>();
@@ -82,7 +86,8 @@ export class Moderation {
       : (restricted ? "account.muted" : "account.unmuted");
     hub.db.transaction((tx) => {
       const existing = tx.select({ actorId: table.actorId }).from(table).where(eq(table.accountId, accountId)).get();
-      if (existing && !actor.roles.includes(roleIds.Owner) &&
+      // Anyone allowed to mute may replace a restriction whose actor was deleted.
+      if (existing?.actorId && !actor.roles.includes(roleIds.Owner) &&
           this.permissions.effectiveRank(actor) < this.permissions.effectiveRank(hub.auth.account(existing.actorId))) fail("FORBIDDEN");
       if (restricted) tx.insert(table).values({ accountId, actorId: actor.id })
         .onConflictDoUpdate({ target: table.accountId, set: { actorId: actor.id } }).run();
@@ -106,16 +111,21 @@ export class Moderation {
   kick(actor: Account, accountId: string) {
     this.permissions.require(actor, "kick");
     this.permissions.requireSubordinate(actor, this.hub.auth.account(accountId));
-    this.hub.db.transaction((tx) => audit(tx, actor.id, "moderation.kick", accountId), { behavior: "immediate" });
+    this.hub.db.transaction((tx) => {
+      deleteSentMessages(tx, accountId);
+      audit(tx, actor.id, "moderation.kick", accountId);
+    }, { behavior: "immediate" });
     // A short cooldown stops the client from reconnecting straight away.
     this.kicked.set(accountId, Date.now() + kickSeconds * 1000);
     for (const target of this.hub.connections.ofAccount(accountId)) this.hub.disconnect(target, 4403, "Kicked");
+    this.hub.messagesPurged(accountId);
   }
 
   /** Bans last until `expiresInSeconds` passes, or indefinitely without it. */
   ban(actor: Account, accountId: string, expiresInSeconds?: number) {
     this.requireBannable(actor, accountId);
     this.hub.auth.ban(actor.id, accountId, expiresInSeconds ? Date.now() + expiresInSeconds * 1000 : null);
+    this.hub.messagesPurged(accountId);
   }
 
   unban(actor: Account, accountId: string) {
@@ -123,6 +133,8 @@ export class Moderation {
     this.hub.db.transaction((tx) => {
       tx.delete(bans).where(eq(bans.accountId, accountId)).run();
       audit(tx, actor.id, "moderation.unban", accountId);
+      // An account deleted while banned has nothing left to return to.
+      removeReleasedAccounts(tx, [accountId]);
     }, { behavior: "immediate" });
   }
 

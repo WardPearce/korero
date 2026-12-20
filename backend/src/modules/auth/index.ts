@@ -6,6 +6,7 @@ import { accountIdentities, accounts, accountRoles, bans, invitationRedemptions,
 import { Credentials, equalDigest, randomToken } from "../../security/credentials";
 import { fail, ProtocolError, RateLimit } from "../../security/errors";
 import { RegistrationWork } from "../../security/registration-work";
+import { deleteAccountData, deleteBannedAccountData, deleteSentMessages, removeReleasedAccounts } from "../account-removal";
 import { PasswordWork } from "../../security/work";
 import { activeAt, findSession, getAccount, hasOwner, isBanned, sessionColumns, type Account, type Session } from "./accounts";
 import { IdentityChallenges, type AuthClient, type IdentityChallenge } from "./identity-challenges";
@@ -182,8 +183,18 @@ export class Auth {
     }, { behavior: "immediate" });
   }
 
+  /** Removes the identity's deleted account once its ban has ended, so the identity counts as new again. */
+  private releaseIdentity(publicKey: string) {
+    this.db.transaction((tx) => {
+      const row = tx.select({ accountId: accountIdentities.accountId }).from(accountIdentities)
+        .where(eq(accountIdentities.publicKey, publicKey)).get();
+      if (row) removeReleasedAccounts(tx, [row.accountId]);
+    }, { behavior: "immediate" });
+  }
+
   async bootstrap(client: string, token: string, name: string, device: string, identity: IdentityChallenge, password?: string) {
     if (hasOwner(this.db) && !this.ownerRecoveryPending()) fail("NOT_FOUND");
+    this.releaseIdentity(identity.publicKey);
     const hash = await this.verifyPassword(client, password);
     const { result, created, revoked, demoted } = this.db.transaction((tx) => {
       const row = setupRow(tx);
@@ -228,6 +239,7 @@ export class Auth {
 
   async register(client: string, name: string, device: string, identity: IdentityChallenge, invitation?: string, password?: string) {
     if (this.config.server.registration === "disabled") fail("FORBIDDEN");
+    this.releaseIdentity(identity.publicKey);
     const hash = invitation ? undefined : await this.verifyPassword(client, password);
     const result = this.db.transaction((tx) => {
       if (!invitation && this.passwordHash() !== hash) fail("CONFLICT");
@@ -301,6 +313,7 @@ export class Auth {
 
   async loginIdentity(client: string, serverId: string, id: string, signature: string, password?: string) {
     const { publicKey, deviceName, origin } = this.proveIdentity(serverId, "login", id, signature);
+    this.releaseIdentity(publicKey);
     // Look the identity up first so a throwaway key cannot be used to test server passwords.
     const identity = this.db.select({ origin: accountIdentities.origin, joinedViaInvitation: accountIdentities.joinedViaInvitation }).from(accountIdentities)
       .where(eq(accountIdentities.publicKey, publicKey)).get();
@@ -428,10 +441,51 @@ export class Auth {
       const values = { accountId, actorId, expiresAt };
       tx.insert(bans).values(values).onConflictDoUpdate({ target: bans.accountId, set: { actorId, expiresAt } }).run();
       const rows = this.markRevoked(tx, eq(sessions.accountId, accountId));
+      deleteSentMessages(tx, accountId);
       audit(tx, actorId, "moderation.ban", accountId);
       return rows;
     }, { behavior: "immediate" });
     this.notifyRevoked(revoked);
+  }
+
+  /** Fails unless the account may delete itself: the last Owner may not leave the server without one. */
+  requireDeletable(accountId: string, db: Queries = this.db) {
+    const account = getAccount(db, accountId);
+    if (account.roles.includes(roleIds.Owner)) {
+      const { total } = db.select({ total: count() }).from(accountRoles).where(eq(accountRoles.role, roleIds.Owner)).get()!;
+      if (total <= 1) throw new ProtocolError("CONFLICT", "Make another account an Owner before deleting this profile.");
+    }
+  }
+
+  /**
+   * Deletes the account, its messages and sessions. Its connections should already be closed. A banned account keeps
+   * only its row, identity and ban, so the identity stays banned until the ban ends.
+   */
+  deleteAccount(accountId: string) {
+    const revoked = this.db.transaction((tx) => {
+      this.requireDeletable(accountId, tx);
+      const rows = this.markRevoked(tx, eq(sessions.accountId, accountId));
+      const banned = isBanned(tx, accountId);
+      if (banned) deleteBannedAccountData(tx, accountId);
+      else deleteAccountData(tx, accountId);
+      audit(tx, null, "account.deleted", accountId, { banned });
+      return rows;
+    }, { behavior: "immediate" });
+    this.notifyRevoked(revoked);
+  }
+
+  /**
+   * The account behind a signed `delete` identity challenge. Unlike signing in, this needs neither the server password
+   * nor an unbanned account, so banned members can still delete their data.
+   */
+  proveDeletion(serverId: string, id: string, signature: string) {
+    const { publicKey, origin } = this.proveIdentity(serverId, "delete", id, signature);
+    this.releaseIdentity(publicKey);
+    const identity = this.db.select({ accountId: accountIdentities.accountId, origin: accountIdentities.origin }).from(accountIdentities)
+      .where(eq(accountIdentities.publicKey, publicKey)).get();
+    if (!identity) fail("NOT_FOUND");
+    if (identity.origin !== origin) fail("AUTH_FAILED");
+    return identity.accountId;
   }
 
   listSessions(session: Session) {
@@ -444,6 +498,7 @@ export class Auth {
   sweep(now: number, persistent: boolean) {
     for (const [digest, ticket] of this.tickets) if (ticket.expiresAt <= now) this.deleteTicket(digest, ticket);
     if (persistent) {
+      this.db.transaction((tx) => removeReleasedAccounts(tx), { behavior: "immediate" });
       const expired = this.db.select({ id: sessions.id }).from(sessions)
         .where(or(lte(sessions.expiresAt, now), isNotNull(sessions.revokedAt))).limit(1000);
       this.db.delete(sessions).where(inArray(sessions.id, expired)).run();

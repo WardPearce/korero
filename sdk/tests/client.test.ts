@@ -156,7 +156,7 @@ test("acknowledges short offline pages and keeps fetching until the queue is emp
   } finally { await client.disconnect(); }
 });
 
-test("tracks typing pings and clears them when that member's message arrives", async () => {
+test("tracks typing pings, clears them when that member's message arrives, and drops purged messages", async () => {
   const origin = "https://korero.example";
   const account = { id: "account", displayName: "Bot", role: "Member" };
   const snapshot: Snapshot = {
@@ -222,6 +222,18 @@ test("tracks typing pings and clears them when that member's message arrives", a
     receive({ type: "direct.created", payload: { id: "d1", senderId: "bob", recipientId: account.id, createdAt: 2000,
       nonce: "x", ciphertext: "x", signature: "x" } });
     expect(client.state.typing).toEqual([]);
+
+    // A kick, ban or account deletion drops everything the account sent.
+    const purged: { accountId: string }[] = [];
+    client.on("messagesPurged", (event) => purged.push(event));
+    receive({ type: "message.created", payload: { id: "m2", channelId: "channel", senderId: "bob", createdAt: 2000, text: "Hey" } });
+    receive({ type: "messages.purged", payload: { accountId: "alice" } });
+    expect(client.state.messages?.map(({ id }) => id)).toEqual(["m2"]);
+    expect(client.state.directMessages?.map(({ id }) => id)).toEqual(["d1"]);
+    receive({ type: "messages.purged", payload: { accountId: "bob" } });
+    expect(client.state.messages).toEqual([]);
+    expect(client.state.directMessages).toEqual([]);
+    expect(purged).toEqual([{ accountId: "alice" }, { accountId: "bob" }]);
 
     receive({ type: "chat.typing", payload: alice });
     clock.mockReturnValue(2000 + typingExpiryMs + 1);

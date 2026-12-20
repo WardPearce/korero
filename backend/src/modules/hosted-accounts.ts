@@ -70,6 +70,15 @@ export class HostedAccounts {
     });
   }
 
+  /** Deletes the account and its encrypted data. */
+  delete(username: string, credential: string) {
+    this.db.transaction((tx) => {
+      this.authenticate(tx, username, credential);
+      tx.delete(hostedAccounts).where(eq(hostedAccounts.username, username)).run();
+    }, { behavior: "immediate" });
+    return {};
+  }
+
   setRecovery(username: string, credential: string, recoveryCredential: string, wrappedKey: string) {
     return this.write((tx) => {
       this.authenticate(tx, username, credential);

@@ -46,7 +46,7 @@ export class DirectMessages {
     if (actorId === accountId) fail("INVALID_REQUEST");
     return this.db.select({ accountId: accounts.id, displayName: accounts.displayName, publicKey: accountIdentities.publicKey })
       .from(accounts).innerJoin(accountIdentities, eq(accounts.id, accountIdentities.accountId))
-      .where(eq(accounts.id, accountId)).get() ?? fail("NOT_FOUND");
+      .where(and(eq(accounts.id, accountId), isNull(accounts.deletedAt))).get() ?? fail("NOT_FOUND");
   }
 
   identities(actorId: string, accountId: string) {
@@ -54,6 +54,11 @@ export class DirectMessages {
     const own = this.db.select({ publicKey: accountIdentities.publicKey }).from(accountIdentities)
       .where(eq(accountIdentities.accountId, actorId)).get() ?? fail("NOT_FOUND");
     return { ...peer, ownPublicKey: own.publicKey };
+  }
+
+  /** Forgets recently delivered packets the account sent, after they were deleted. */
+  forgetSender(senderId: string) {
+    this.live.removeMatching((message) => message.senderId === senderId);
   }
 
   blockedAccounts(ownerId: string) {
