@@ -60,6 +60,10 @@ export function frameGeneration(frame: Uint8Array): number | null {
   return new DataView(frame.buffer, frame.byteOffset + frame.length - 5, 4).getUint32(0);
 }
 
+/**
+ * Builds the cipher for one sender key. Its encrypt counter starts at a random value below 2^63, so separate
+ * instances for the same key don't realistically reuse an IV; callers should still share one encrypting instance per key.
+ */
 export async function frameCipher(channelId: string, senderConnectionId: string, key: SenderKey): Promise<FrameCipher> {
   checkKey(key);
   const { generation } = key;
@@ -67,7 +71,9 @@ export async function frameCipher(channelId: string, senderConnectionId: string,
   const aes = await crypto.subtle.importKey("raw", derived.subarray(0, 16), "AES-GCM", false, ["encrypt", "decrypt"]);
   const ivSalt = derived.slice(16);
   derived.fill(0);
-  let next = 0n;
+  const start = crypto.getRandomValues(new Uint8Array(8));
+  start[0]! &= 0x7f;
+  let next = new DataView(start.buffer).getBigUint64(0);
 
   const iv = (counter: bigint) => {
     const value = new Uint8Array(12);
@@ -78,6 +84,7 @@ export async function frameCipher(channelId: string, senderConnectionId: string,
 
   return {
     generation,
+    /** Seals a frame under the next counter value, which starts at a random point below 2^63. */
     async encrypt(frame, kind) {
       const header = clearHeader[kind];
       if (frame.length < header) throw new Error("The frame is too short to encrypt.");
@@ -126,8 +133,12 @@ async function wrapKey(identity: DeviceIdentity, peerPublicKey: string, info: Ui
   try {
     if (encodeBase64Url(ed25519.getPublicKey(seed)) !== identity.publicKey) throw new Error("Invalid voice identity.");
     const montgomery = ed25519.utils.toMontgomerySecret(seed);
-    const secret = x25519.getSharedSecret(montgomery, ed25519.utils.toMontgomery(publicKey(peerPublicKey)));
-    montgomery.fill(0);
+    let secret: ReturnType<typeof x25519.getSharedSecret>;
+    try {
+      secret = x25519.getSharedSecret(montgomery, ed25519.utils.toMontgomery(publicKey(peerPublicKey)));
+    } finally {
+      montgomery.fill(0);
+    }
     const shared = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
     secret.fill(0);
     const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info }, shared,

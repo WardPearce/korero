@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { encodeBase64Url, frameCipher, frameGeneration, generateIdentity, generateSenderKey, ratchetSenderKey, unwrapSenderKey, wrapSenderKey } from "../src";
 
+const counter = (sealed: Uint8Array) => new DataView(sealed.buffer, sealed.byteOffset + sealed.length - 13, 8).getBigUint64(0);
 const bytes = (length: number, start = 0) => Uint8Array.from({ length }, (_, index) => (start + index) & 0xff);
 
 test("audio frame round-trips and keeps the Opus TOC byte clear", async () => {
@@ -35,10 +36,28 @@ test("two frames never share an IV", async () => {
   const tx = await frameCipher("c", "s", generateSenderKey(0));
   const frame = bytes(20);
   const first = await tx.encrypt(frame, "audio"), second = await tx.encrypt(frame, "audio");
-  const counter = (sealed: Uint8Array) => new DataView(sealed.buffer, sealed.byteOffset + sealed.length - 13, 8).getBigUint64(0);
-  expect(counter(first)).toBe(0n);
-  expect(counter(second)).toBe(1n);
+  expect(counter(first) < 2n ** 63n).toBe(true);
+  expect(counter(second)).toBe(counter(first) + 1n);
   expect(first.subarray(1, -13)).not.toEqual(second.subarray(1, -13));
+});
+
+test("separate ciphers for one key start at different counters", async () => {
+  const key = generateSenderKey(0);
+  const frame = bytes(20);
+  const first = await (await frameCipher("c", "s", key)).encrypt(frame, "audio");
+  const second = await (await frameCipher("c", "s", key)).encrypt(frame, "audio");
+  expect(first.subarray(-13, -5)).not.toEqual(second.subarray(-13, -5));
+  expect(first.subarray(1, -13)).not.toEqual(second.subarray(1, -13));
+});
+
+test("a separately built receiver decrypts frames well past the starting counter", async () => {
+  const key = generateSenderKey(2);
+  const tx = await frameCipher("c", "s", key), rx = await frameCipher("c", "s", key);
+  let sealed = new Uint8Array();
+  for (let index = 0; index < 100; index++) sealed = await tx.encrypt(bytes(12, index), "audio");
+  const firstCounter = counter(await (await frameCipher("c", "s", key)).encrypt(bytes(12), "audio"));
+  expect(firstCounter).not.toBe(counter(sealed));
+  expect(await rx.decrypt(sealed, "audio")).toEqual(bytes(12, 99));
 });
 
 test("tampering with clear header or trailer fails decryption", async () => {
