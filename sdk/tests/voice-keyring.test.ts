@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { generateIdentity, VoiceKeyring, wrapSenderKey, generateSenderKey } from "../src";
-import type { DeviceIdentity, KeyPins, Member } from "../src";
+import { frameCipher, generateIdentity, VoiceKeyring, wrapSenderKey, generateSenderKey } from "../src";
+import type { DeviceIdentity, KeyPins, Member, SenderKey } from "../src";
 
 type Sent = { from: string; to: string; generation: number };
 type Event = { connectionId: string; accountId: string; generation: number; ciphertext: string; signature: string };
@@ -47,6 +47,8 @@ class Net {
   parties = new Map<string, Party>();
   log: Sent[] = [];
   events: (Event & { to: string })[] = [];
+  /** Connections whose `send()` delivers the keys and then rejects anyway. */
+  failAfterDelivery = new Set<string>();
   /** How many upcoming `send()` calls from each connection throw. */
   failFrom = new Map<string, number>();
   /** When set, deliveries are held until `flush()`. */
@@ -74,6 +76,7 @@ class Net {
           if (this.hold) this.held.push(deliver);
           else this.inflight.push(deliver());
         }
+        if (this.failAfterDelivery.has(connectionId)) throw new Error("send reported failure");
       },
     });
     this.parties.set(connectionId, party);
@@ -567,10 +570,35 @@ test("a sender can't make a receiver store keys for many future generations", as
   const bob = await net.add("b", "bob");
   await net.snapshot(["a", "b"]);
   const context = { serverId: "server", channelId: "channel", senderConnectionId: "b", recipientConnectionId: "a" };
+  let latest: SenderKey | undefined;
   for (let generation = 1; generation <= 20; generation++) {
-    const wrapped = await wrapSenderKey(context, bob.identity, alice.identity.publicKey, generateSenderKey(generation));
+    const key = generateSenderKey(generation);
+    latest = key;
+    const wrapped = await wrapSenderKey(context, bob.identity, alice.identity.publicKey, key);
     await net.ring("a").receive({ connectionId: "b", accountId: "bob", ...wrapped });
   }
-  expect(await net.ring("a").receiving("b", 20)).toBeUndefined();
-  expect(await canRead(net, "a", "b")).toBe(true);
+  const sealed = await (await frameCipher("channel", "b", latest!)).encrypt(frame, "audio");
+  expect(await (await net.ring("a").receiving("b", 20))!.decrypt(sealed, "audio")).toEqual(frame);
+  // The oldest are dropped: generations 0..12 can neither be found nor derived from a kept key.
+  expect(await net.ring("a").receiving("b", 0)).toBeUndefined();
+  expect(await net.ring("a").receiving("b", 12)).toBeUndefined();
+  expect(await net.ring("a").receiving("b", 13)).toBeDefined();
+});
+
+test("a leaver whose key send was reported as failed still forces a rotation", async () => {
+  const net = new Net();
+  await net.add("a", "alice");
+  await net.add("b", "bob");
+  await net.add("c", "carol");
+  net.failAfterDelivery.add("a");
+  await net.snapshot(["a", "b", "c"]);
+  net.failAfterDelivery.delete("a");
+  // The server relayed it anyway: carol holds alice's key though alice's send() rejected.
+  expect(net.ring("c").peers.get("a")!.hasKey).toBe(true);
+  const logged = net.log.length;
+  await net.snapshot(["a", "b"]);
+  net.clock.advance(1000);
+  expect(net.ring("a").sending.generation).toBe(1);
+  expect(net.log.slice(logged).some((entry) => entry.to === "c")).toBe(false);
+  expect(await canRead(net, "b", "a")).toBe(true);
 });

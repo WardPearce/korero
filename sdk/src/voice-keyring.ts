@@ -60,6 +60,11 @@ type Recipient = {
   holds: number;
   /** The oldest generation the recipient may be given: the first key made once it became trusted. */
   entitled: number;
+  /**
+   * Set once any key is handed to `send()` for this recipient, whether or not `send()` succeeds: the server may have relayed
+   * it anyway, so the recipient leaving forces a rotation. `holds` only drives retries.
+   */
+  attempted: boolean;
 };
 /** A connection under one identity; a new identity under the same connection ID is a different slot. */
 const slot = (member: { connectionId: string; accountId: string; publicKey?: string }) =>
@@ -142,7 +147,11 @@ export class VoiceKeyring {
     return this.#serialize(() => this.#trustNewKey(accountId));
   }
 
-  /** A cipher for a sender's frame generation, deriving ratchet steps (≤ 8). Undefined if the key isn't known yet. */
+  /**
+   * A cipher for a sender's frame generation, deriving ratchet steps (≤ 8). Undefined if the key isn't known yet.
+   * Call it for every frame rather than keeping the cipher: a cipher already handed out keeps working after its generation
+   * is retired.
+   */
   async receiving(senderConnectionId: string, generation: number): Promise<FrameCipher | undefined> {
     if (this.#closed || !Number.isInteger(generation) || generation < 0) return undefined;
     const receiver = this.#receivers.get(senderConnectionId);
@@ -252,7 +261,8 @@ export class VoiceKeyring {
     const joiners = [...slots.keys()].filter((key) => !previousTrusted?.has(key));
     const enter = (key: string, entitled: number) => {
       const member = slots.get(key)!;
-      this.#recipients.set(key, { connectionId: member.connectionId, publicKey: member.publicKey!, holds: -1, entitled });
+      this.#recipients.set(key, { connectionId: member.connectionId, publicKey: member.publicKey!, holds: -1, entitled,
+        attempted: false });
     };
 
     if (!this.#own) {
@@ -263,7 +273,7 @@ export class VoiceKeyring {
       let rotate = false;
       for (const [key, recipient] of this.#recipients) {
         if (slots.has(key)) continue;
-        if (recipient.holds >= 0) rotate = true;
+        if (recipient.attempted || recipient.holds >= 0) rotate = true;
         this.#recipients.delete(key);
       }
       if (rotate) {
@@ -326,6 +336,7 @@ export class VoiceKeyring {
       }
     }
     if (!keys.length || this.#closed) return [];
+    for (const recipient of sent) recipient.attempted = true;
     try {
       await this.#options.send(keys);
     } catch {
@@ -370,7 +381,8 @@ export class VoiceKeyring {
       receiver.candidates.delete(generation);
     }
     if (key.generation < receiver.current && !receiver.retire.has(key.generation)) receiver.retire.set(key.generation, this.#now() + retention);
-    const future = [...receiver.keys.keys()].filter((generation) => generation > receiver!.current).sort((a, b) => b - a);
+    const future = [...receiver.keys.keys()].filter((generation) => generation > receiver!.current).sort((a, b) => a - b);
+    // Keep the newest: keys are signed by the sender, and a muted sender may rotate many times before its next frame.
     for (const generation of future.slice(0, Math.max(0, future.length - futureKeys))) {
       receiver.keys.get(generation)!.key.fill(0);
       receiver.keys.delete(generation);
