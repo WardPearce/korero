@@ -54,11 +54,11 @@
   <div class="call-shares" bind:this={shareTarget}></div>
   <footer class="call-controls" aria-label={$_("voice.controls")}>
     <IconButton label={cannotTalk ? $_("voice.cannotTalk") : own?.muted ? $_("voice.unmute") : $_("voice.mute")}
-      disabled={cannotTalk || !workspace.canSetVoicePresence("muted")} active={muted} onclick={() => workspace.setVoicePresence("muted")}>
+      disabled={cannotTalk || !workspace.canSetVoicePresence("muted")} active={muted} class="voice-off" onclick={() => workspace.setVoicePresence("muted")}>
       {#if muted}<MicOff size={18} aria-hidden="true" />{:else}<Mic size={18} aria-hidden="true" />{/if}
     </IconButton>
     <IconButton label={own?.adminDeafened ? $_("voice.serverDeafened") : deafened ? $_("voice.undeafen") : $_("voice.deafen")}
-      disabled={!workspace.canSetVoicePresence("deafened")} active={deafened} onclick={() => workspace.setVoicePresence("deafened")}>
+      disabled={!workspace.canSetVoicePresence("deafened")} active={deafened} class="voice-off" onclick={() => workspace.setVoicePresence("deafened")}>
       {#if deafened}<HeadphoneOff size={18} aria-hidden="true" />{:else}<Headphones size={18} aria-hidden="true" />{/if}
     </IconButton>
     <div class="contents" bind:this={mediaControlsTarget}></div>
