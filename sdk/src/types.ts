@@ -411,6 +411,8 @@ export interface VoiceState {
   /** The activity that closed in this state update. */
   activityClosed?: ActivityClosed;
   error: string | null;
+  /** The close code of a dropped server connection, such as 4403 for a kick. */
+  closeCode?: number;
 }
 
 export interface ServerInfo {

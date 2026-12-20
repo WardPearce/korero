@@ -270,9 +270,9 @@ try {
           return stream;
         };
       }, linux);
-      async function shareScreen(button: string) {
-        await page.getByRole("button", { name: button, exact: true }).click();
-        const setup = page.getByRole("dialog", { name: "Share screen" });
+      async function shareScreen(button: string, controls = page) {
+        await controls.getByRole("button", { name: button, exact: true }).click();
+        const setup = controls.getByRole("dialog", { name: "Share screen" });
         await setup.getByRole("button", { name: "Choose source" }).click();
         const preview = setup.getByLabel("Source preview");
         const captureError = setup.getByRole("alert");
@@ -320,8 +320,64 @@ try {
       await screenGrid.waitForFunction(() => !document.fullscreenElement && !document.body.classList.contains("fullscreen"));
       await screenGrid.getByRole("button", { name: "Return to app" }).click();
       await page.locator('video[aria-label="Your screen"]').waitFor();
-      await shareScreen("Share another screen");
+
+      const peerVideo = (surface: Page) => surface.locator('video[aria-label="Chromium voice peer’s screen"]');
+      const screenTrack = (surface: Page) => peerVideo(surface).evaluate((video: HTMLVideoElement) =>
+        (video.srcObject as MediaStream).getVideoTracks()[0]?.id);
+      const track = await screenTrack(page);
+      await page.getByRole("button", { name: "Show call view", exact: true }).click();
+      const inlineCall = page.getByRole("region", { name: "Call view", exact: true });
+      await inlineCall.getByText("Chromium voice peer", { exact: true }).waitFor();
+      await inlineCall.getByRole("button", { name: "Stop watching Chromium voice peer’s screen" }).waitFor();
+      if (!track || await screenTrack(page) !== track) throw new Error("The inline call view replaced the screen share track");
+      await page.getByRole("button", { name: "Show channel chat", exact: true }).click();
+
+      const [call] = await Promise.all([
+        page.waitForEvent("popup"),
+        voiceControls.getByRole("button", { name: "Pop out call" }).click(),
+      ]);
+      await call.getByRole("heading", { name: "Lobby", exact: true }).waitFor();
+      await call.getByRole("list", { name: "Call participants" }).getByText("Chromium voice peer", { exact: true }).waitFor();
+      const customTitleBar = await page.locator("header.title-bar").isVisible();
+      const callTitleBar = call.locator("header.title-bar");
+      if (customTitleBar) {
+        await callTitleBar.getByRole("button", { name: "Minimize", exact: true }).waitFor();
+        await callTitleBar.getByRole("button", { name: "Maximize", exact: true }).waitFor();
+      } else if (await callTitleBar.count()) {
+        throw new Error("The call window rendered custom window controls with the native title bar enabled");
+      }
+      await call.locator('video[aria-label="Your screen"]').waitFor();
+      if (await screenTrack(call) !== track || await peerVideo(page).count()) {
+        throw new Error("The call window did not move the existing screen viewer out of the chat");
+      }
+
+      const callWindow = await app.browserWindow(call);
+      const pinned = () => callWindow.evaluate((window) => window.isAlwaysOnTop());
+      await call.getByRole("button", { name: "Turn on camera", exact: true }).click();
+      const cameraSetup = call.getByRole("dialog", { name: "Camera", exact: true });
+      await cameraSetup.waitFor();
+      if (!await pinned()) throw new Error("Opening camera setup lowered the call window");
+      await cameraSetup.getByRole("button", { name: "Preview camera" }).click();
+      await cameraSetup.getByRole("button", { name: "Start camera" }).click();
+      await call.getByRole("button", { name: "Turn off camera", exact: true }).waitFor();
+      const cameraTrack = (surface: Page) => surface.locator('video[aria-label="Your camera preview"]').evaluate((video: HTMLVideoElement) =>
+        (video.srcObject as MediaStream).getVideoTracks()[0]?.id);
+      const camera = await cameraTrack(call);
+      await until(pinned, Boolean);
+      await shareScreen("Share another screen", call);
       await until(activeScreens, (count) => count === 2);
+      await until(pinned, Boolean);
+
+      if (customTitleBar) {
+        await callTitleBar.getByRole("button", { name: "Close", exact: true }).click();
+      } else await call.close();
+      await voiceControls.getByRole("button", { name: "Pop out call" }).waitFor();
+      if (await screenTrack(page) !== track) throw new Error("Closing the call window did not restore the screen share to chat");
+      if (!camera || await cameraTrack(page) !== camera) throw new Error("Closing the call window replaced the active camera track");
+      await page.getByRole("button", { name: "Show call view", exact: true }).click();
+      await inlineCall.getByRole("button", { name: "Turn off camera", exact: true }).click();
+      await inlineCall.getByRole("button", { name: "Turn on camera", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Show channel chat", exact: true }).click();
 
       await page.getByRole("link", { name: "Settings", exact: true }).click();
       const closeFloating = page.getByRole("button", { name: "Close screen shares" });

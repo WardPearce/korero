@@ -131,6 +131,14 @@ body {
   accent-color: var(--primary);
 }
 
+/* The desktop app behaves like a native app: only messages, pokes and fields can be highlighted. Elements that set
+   their own `user-select` (such as keys shown with `user-select: all`) keep it. */
+html.desktop-app body { -webkit-user-select: none; user-select: none; }
+html.desktop-app :is(input, textarea, [contenteditable]:not([contenteditable="false"]), .chat-body, .poke-card) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .shrinkable, .flex-content { min-width: 0; }
 .flex-content { flex: 1; }
 .truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

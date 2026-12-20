@@ -3,7 +3,7 @@
   import Avatar from "#lib/components/Avatar.svelte";
   import { _ } from "#lib/i18n";
   import { screenShareSettings } from "#lib/media/screen-share-settings.svelte";
-  import { Portal } from "bits-ui";
+  import { BitsConfig, Portal } from "bits-ui";
   import { Eye, EyeOff, ExternalLink, GripVertical, LayoutGrid, Maximize, Minimize, PanelTop, Pencil, Play, Square, Users, Volume2, VolumeX, X } from "@lucide/svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -58,19 +58,17 @@
     own?: OwnShare;
   }
 
-  let { entries, own, visible, inlineTarget, error }: {
+  let { entries, own, visible, inlineTarget, expanded = false, error }: {
     entries: Share[];
     own: OwnShare[];
     visible: boolean;
     inlineTarget?: HTMLElement;
+    expanded?: boolean;
     error: string;
   } = $props();
 
   let fullscreenGrid = $state(false);
-  // Your own share's preview stops drawing while Korero is in the background; the stream itself keeps going.
   let windowFocused = $state(typeof document === "undefined" || document.hasFocus());
-  // Focus moving into an embedded frame blurs the window, but the document still holds focus.
-  const updateWindowFocus = () => setTimeout(() => { windowFocused = document.hasFocus(); });
   let focusedShare = $state<string>();
   // The stream shown large inside the grid itself, with the rest in a strip beneath it.
   let spotlightShare = $state<string>();
@@ -91,6 +89,8 @@
   const videos = new Map<string, HTMLVideoElement>();
   let defaultPlayback = $state<ScreenPlayback>({ ...defaultScreenPlayback });
   const workspace = getWorkspace();
+  const popupBody = $derived(visible && inlineTarget && inlineTarget.ownerDocument !== document ? inlineTarget.ownerDocument.body : undefined);
+  const menuTarget = $derived(fullscreenDialog ?? popupBody ?? "body");
   // Pop-ups match the main window: frameless with the app's own title bar unless the native one is chosen.
   const customTitleBar = $derived(desktopApp() && framelessDesktopWindow() && !workspace.appearance.nativeTitleBar);
   // Your own shares are only shown inline on the channel page. The floating
@@ -128,6 +128,38 @@
     ...own.map((entry) => ({ ...entry, stoppable: false })),
     ...entries.map((share) => ({ ...share, stoppable: true })),
   ].filter((tile) => tile.stream && !popouts.has(tile.id)));
+
+  // Keep a fullscreen view in the window where it was opened.
+  let previousPopupBody: HTMLElement | undefined;
+  $effect.pre(() => {
+    if (previousPopupBody === popupBody) return;
+    previousPopupBody = popupBody;
+    fullscreenGrid = false;
+    focusedShare = undefined;
+  });
+
+  $effect(() => {
+    const popup = popupBody?.ownerDocument;
+    const popupWindow = popup?.defaultView;
+    let timer: number | undefined;
+    // Check after focus settles, including when focus moves into an iframe or the call window.
+    const update = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { windowFocused = document.hasFocus() || Boolean(popup?.hasFocus()); });
+    };
+    update();
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    popupWindow?.addEventListener("focus", update);
+    popupWindow?.addEventListener("blur", update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      popupWindow?.removeEventListener("focus", update);
+      popupWindow?.removeEventListener("blur", update);
+    };
+  });
 
   $effect(() => {
     for (const [id, popup] of popouts) {
@@ -325,37 +357,38 @@
   }
 
   function showFullscreen(dialog: HTMLDialogElement) {
+    const doc = dialog.ownerDocument;
     fullscreenDialog = dialog;
     dialog.showModal();
     // The frameless (non-native) title bar's drag region sits over the top of the
     // viewport and can swallow clicks on the viewer's controls, so mark the document
     // while the fullscreen viewer is open and let the stylesheet drop the bar.
-    document.documentElement.classList.add("screen-share-fullscreen");
+    doc.documentElement.classList.add("screen-share-fullscreen");
     let attached = true;
     // Browsers refuse fullscreen on a <dialog> itself, so the page root goes fullscreen and the
     // modal dialog, already covering the viewport from the top layer, then covers the display.
-    const root = document.documentElement;
+    const root = doc.documentElement;
     // Leaving true fullscreen some other way (Esc, the OS) also leaves the viewer's fullscreen.
     const left = () => {
-      if (document.fullscreenElement !== root) void exitFullscreen();
+      if (doc.fullscreenElement !== root) void exitFullscreen();
     };
     // By default the viewer fills the whole display; the setting can keep it inside the app window.
     void getScreenFullscreen().catch(() => "screen" as const).then(async (mode) => {
-      if (!attached || mode !== "screen" || !root.requestFullscreen || document.fullscreenElement) return;
+      if (!attached || mode !== "screen" || !root.requestFullscreen || doc.fullscreenElement) return;
       try {
         await root.requestFullscreen();
       } catch {
         // Fullscreen can be refused (no user gesture, embedded frame); the in-window view still works.
         return;
       }
-      if (attached) document.addEventListener("fullscreenchange", left);
-      else if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
+      if (attached) doc.addEventListener("fullscreenchange", left);
+      else if (doc.fullscreenElement === root) void doc.exitFullscreen().catch(() => {});
     });
     return () => {
       attached = false;
-      document.removeEventListener("fullscreenchange", left);
-      if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
-      document.documentElement.classList.remove("screen-share-fullscreen");
+      doc.removeEventListener("fullscreenchange", left);
+      if (doc.fullscreenElement === root) void doc.exitFullscreen().catch(() => {});
+      doc.documentElement.classList.remove("screen-share-fullscreen");
       dialog.close();
       fullscreenDialog = undefined;
     };
@@ -504,12 +537,14 @@
                 </Button>
               {/snippet}</Tooltip>
             {/if}
-            <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
-              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.popOutNamed", { name: tile.title })}
-                onclick={() => popOut(tile)}>
-                <ExternalLink aria-hidden="true" />
-              </Button>
-            {/snippet}</Tooltip>
+            {#if !popupBody}
+              <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
+                <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.popOutNamed", { name: tile.title })}
+                  onclick={() => popOut(tile)}>
+                  <ExternalLink aria-hidden="true" />
+                </Button>
+              {/snippet}</Tooltip>
+            {/if}
           {/if}
           {#if compact}
             <!-- See above. -->
@@ -524,11 +559,13 @@
                 </Button>
               {/snippet}</Tooltip>
             {/if}
-            <Tooltip text={$_("screen.viewer.edit")} side="bottom">{#snippet child({ props })}
-              <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} onclick={() => tile.own?.edit()}>
-                <Pencil aria-hidden="true" />
-              </Button>
-            {/snippet}</Tooltip>
+            {#if !popupBody}
+              <Tooltip text={$_("screen.viewer.edit")} side="bottom">{#snippet child({ props })}
+                <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("admin.editNamed", { name: tile.title })} onclick={() => tile.own?.edit()}>
+                  <Pencil aria-hidden="true" />
+                </Button>
+              {/snippet}</Tooltip>
+            {/if}
             <Tooltip text={$_("screen.viewer.stopSharing")} side="bottom">{#snippet child({ props })}
               <Button {...props} size="icon-sm" variant="ghost" aria-label={$_("screen.viewer.stopSharingNamed", { name: tile.title })} onclick={() => tile.own?.stop()}>
                 <Square aria-hidden="true" />
@@ -602,7 +639,7 @@
         {/if}
       </article>
     </ContextMenu.Trigger>
-    <ContextMenu.Content class="max-w-[calc(100vw-1rem)]" portalProps={{ to: fullscreenDialog ?? "body" }}>
+    <ContextMenu.Content class="max-w-[calc(100vw-1rem)]" portalProps={{ to: menuTarget }}>
       {#if tile.own?.audio}
         {@const audio = tile.own.audio}
         <!-- Your own preview never plays locally, so these control what viewers hear instead. -->
@@ -679,7 +716,7 @@
       <DropdownMenu.Trigger class={buttonVariants({ size: "sm", variant: "outline" })}>
         <EyeOff aria-hidden="true" /> {$_("screen.viewer.hiddenCount", { count: hidden.length })}
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" class="w-auto min-w-48 max-w-[calc(100vw-1rem)]" portalProps={{ to: fullscreenDialog ?? "body" }}>
+      <DropdownMenu.Content align="end" class="w-auto min-w-48 max-w-[calc(100vw-1rem)]" portalProps={{ to: menuTarget }}>
         {#each hidden as tile (tile.id)}
           <DropdownMenu.Item onSelect={() => showShare(tile.id)}>
             <Eye aria-hidden="true" /> <span class="truncate">{$_("screen.viewer.showNamed", { name: tile.title })}</span>
@@ -701,8 +738,10 @@
   {#if popoutError}<p class="form-error" role="alert">{popoutError}</p>{/if}
 {/snippet}
 
+<BitsConfig defaultPortalTo={popupBody}>
 {#if (fullscreenGrid || focusedTile) && stage.length}
   {@const fullscreenHidden = tiles.filter(({ id, stream }) => hiddenShares.has(id) && stream && !popouts.has(id))}
+  <Portal to={popupBody} disabled={!popupBody}>
   <dialog class={["share-fullscreen", { focused: focusedTile, "chrome-hidden": focusedTile && !chromeShown }]}
     style:--chrome-height="{chromeHeight}px" aria-label={$_("screen.viewer.fullscreenLabel")}
     {@attach showFullscreen} {@attach focusedTile ? autoHideChrome : undefined}
@@ -716,11 +755,13 @@
             <LayoutGrid aria-hidden="true" /> {$_("screen.viewer.backToGrid")}
           </Button>
         {/if}
-        <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
-          <Button {...props} size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} onclick={popOutGrid}>
-            <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
-          </Button>
-        {/snippet}</Tooltip>
+        {#if !popupBody}
+          <Tooltip text={$_("screen.viewer.separateWindow")} side="bottom">{#snippet child({ props })}
+            <Button {...props} size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} onclick={popOutGrid}>
+              <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
+            </Button>
+          {/snippet}</Tooltip>
+        {/if}
       {/if}
       <Button size="sm" variant="outline" data-exit-fullscreen onclick={exitFullscreen}>
         <Minimize aria-hidden="true" /> {$_("screen.viewer.exitFullscreen")}
@@ -738,9 +779,10 @@
       {/each}
     </div>
   </dialog>
+  </Portal>
 {:else if (visible && (tiles.length || error || popoutError)) || floatingTiles.length}
   <Portal to={visible && inlineTarget ? inlineTarget : "body"} disabled={visible && !inlineTarget}>
-    <section class={["share-viewer", { floating: !visible, moved: !visible && floatingPosition }]} aria-label={$_("screen.viewer.sharing")}
+    <section class={["share-viewer", { expanded, floating: !visible, moved: !visible && floatingPosition }]} aria-label={$_("screen.viewer.sharing")}
       bind:this={inlineViewer}
       style:left={!visible && floatingPosition ? `${floatingPosition.x}px` : undefined}
       style:top={!visible && floatingPosition ? `${floatingPosition.y}px` : undefined}
@@ -768,7 +810,7 @@
             <Maximize aria-hidden="true" /> {$_("screen.viewer.fullscreenGrid")}
           </Button>
         {/if}
-        {#if inlinePlaying.length && !gridPopout}
+        {#if inlinePlaying.length && !gridPopout && !popupBody}
           <Tooltip text={$_("screen.viewer.separateWindow")}>{#snippet child({ props })}
             <Button {...props} size="sm" variant="outline" aria-label={$_("screen.viewer.popOutAll")} onclick={popOutGrid}>
               <ExternalLink aria-hidden="true" /> {$_("screen.viewer.popOut")}
@@ -812,8 +854,9 @@
     </section>
   </Portal>
 {/if}
+</BitsConfig>
 
-<svelte:window onresize={keepFloatingOnScreen} onfocus={updateWindowFocus} onblur={updateWindowFocus} />
+<svelte:window onresize={keepFloatingOnScreen} />
 
 <style>
   .share-viewer, .share-fullscreen {
@@ -826,6 +869,9 @@
     max-height: 52dvh;
     border-bottom: 1px solid var(--border);
   }
+  .share-viewer.expanded { flex: 1; min-height: 0; max-height: none; border-bottom: 0; }
+  .expanded .share-grid { align-content: start; }
+  .expanded .share-grid :is(video, .preview-skeleton) { max-height: 50dvh; }
   .floating {
     -webkit-app-region: no-drag;
     position: fixed;

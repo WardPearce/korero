@@ -2,7 +2,7 @@ import { t } from "#lib/i18n";
 import type { Consumer, ConsumerOptions, Device, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import { browserSessions } from "../connection/browser-session";
 import { desktopApp, type ScreenShare } from "../connection/client";
-import { screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
+import { call, screenAudioNeedsEchoCancellation, supportsScreenSourceAudio } from "../connection/platform";
 import { preferredVideoCodec } from "./screen-share-settings";
 import { screenShareSettings } from "./screen-share-settings.svelte";
 
@@ -24,7 +24,30 @@ export interface ScreenSubscription {
   close: () => Promise<void>;
 }
 
-export async function chooseScreen(audio: boolean) {
+const callCaptureEvent = "korero:call-display-capture";
+let callCaptureId = 0;
+
+function captureFromCallPopup(select: () => Promise<MediaStream>) {
+  const id = ++callCaptureId;
+  return new Promise<MediaStream>((resolve, reject) => {
+    let started = false;
+    const start = (event: Event) => {
+      if ((event as CustomEvent<number>).detail !== id) return;
+      started = true;
+      window.removeEventListener(callCaptureEvent, start);
+      resolve(select());
+    };
+    window.addEventListener(callCaptureEvent, start);
+    void call("call_capture_gesture", { id }).then(() => {
+      if (!started) throw new Error(t("screen.share.sourcePickerFailed"));
+    }).catch((error) => {
+      window.removeEventListener(callCaptureEvent, start);
+      reject(error);
+    });
+  });
+}
+
+export async function chooseScreen(audio: boolean, fromCallPopup = false) {
   const desktop = desktopApp();
   const shareAudio = audio && supportsScreenSourceAudio();
   // Windows 10 loopback cannot exclude Korero's playback, so cancel it against the call audio instead.
@@ -35,7 +58,8 @@ export async function chooseScreen(audio: boolean) {
       ? { echoCancellation, autoGainControl: false, noiseSuppression: false, restrictOwnAudio: true } : false,
     ...(!desktop && shareAudio && { selfBrowserSurface: "exclude", systemAudio: "exclude", windowAudio: "exclude" }),
   };
-  const stream = await navigator.mediaDevices.getDisplayMedia(options);
+  const select = async () => navigator.mediaDevices.getDisplayMedia(options);
+  const stream = await (fromCallPopup ? captureFromCallPopup(select) : select());
   const tabAudio = !desktop && stream.getVideoTracks()[0]?.getSettings().displaySurface === "browser";
   for (const track of stream.getAudioTracks()) {
     const settings: MediaTrackSettings & { restrictOwnAudio?: boolean } = track.getSettings();

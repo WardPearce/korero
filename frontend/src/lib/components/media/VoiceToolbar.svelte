@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
-  import { ChevronDown, Hand, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, Speaker } from "@lucide/svelte";
+  import { ChevronDown, Hand, HeadphoneOff, Headphones, Mic, MicOff, Moon, Pencil, PhoneOff, PictureInPicture2, Speaker, X } from "@lucide/svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -19,6 +19,7 @@
 
   const workspace = getWorkspace();
   const audio = getAudioSettings();
+  const isDesktop = desktopApp();
   // A voice session keeps its own server even when another one is focused.
   const voice = $derived(workspace.activeVoice);
   const view = $derived(voice?.view ?? workspace.view);
@@ -31,6 +32,14 @@
     ownMember?.canTalk === false));
   const cannotTalk = $derived(ownMember?.canTalk === false);
   const canSetAfk = $derived(workspace.canSetVoicePresence("afk"));
+  const currentAfkMessage = $derived(ownMember?.afk ? ownMember.afkMessage ?? "" : "");
+  const afkPresets = $derived([
+    $_("voice.afkPresets.beRightBack"),
+    $_("voice.afkPresets.grabbingFood"),
+    $_("voice.afkPresets.onCall"),
+    $_("voice.afkPresets.inMeeting"),
+    $_("voice.afkPresets.steppedAway"),
+  ]);
 
   let afkFormOpen = $state(false);
   let afkMessage = $state("");
@@ -140,12 +149,37 @@
       <DropdownMenu.Trigger disabled={!canSetAfk} aria-label={$_("voice.afkOptions")} class="afk-menu {buttonVariants({ variant: "outline", size: "icon" })}">
         <ChevronDown aria-hidden="true" />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start">
-        <DropdownMenu.Item onSelect={showAfkForm}>{$_("voice.setAfkMessage")}</DropdownMenu.Item>
+      <DropdownMenu.Content align="start" class={isDesktop ? "w-auto min-w-48 max-w-[calc(100vw-1rem)]" : undefined}>
+        {#if isDesktop}
+          <DropdownMenu.RadioGroup value={currentAfkMessage}>
+            <DropdownMenu.GroupHeading>{$_("voice.goAfkWithMessage")}</DropdownMenu.GroupHeading>
+            {#each afkPresets as message (message)}
+              <DropdownMenu.RadioItem value={message} closeOnSelect onSelect={() => workspace.setVoicePresence("afk", true, message)}>
+                <Moon aria-hidden="true" /> {message}
+              </DropdownMenu.RadioItem>
+            {/each}
+          </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator />
+        {/if}
+        <DropdownMenu.Item onSelect={showAfkForm}>
+          {#if isDesktop}<Pencil aria-hidden="true" /> {$_("voice.customAfkMessage")}
+          {:else}{$_("voice.setAfkMessage")}{/if}
+        </DropdownMenu.Item>
+        {#if isDesktop && currentAfkMessage}
+          <DropdownMenu.Item onSelect={() => workspace.setVoicePresence("afk", true, "")}>
+            <X aria-hidden="true" /> {$_("voice.clearAfkMessage")}
+          </DropdownMenu.Item>
+        {/if}
       </DropdownMenu.Content>
     </DropdownMenu.Root>
   </div>
-  {#if desktopApp() && snapshot?.whispers}
+  {#if isDesktop && voice}
+    <IconButton label={$_(workspace.callPopoutOpen ? "call.popout.close" : "call.popout.open")}
+      onclick={workspace.toggleCallPopout}>
+      <PictureInPicture2 size={18} aria-hidden="true" />
+    </IconButton>
+  {/if}
+  {#if isDesktop && snapshot?.whispers}
     <WhisperControls />
   {/if}
 </div>

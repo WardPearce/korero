@@ -48,8 +48,13 @@ interface Workspace {
   readonly richChat: boolean;
   readonly maxWebSocketBytes: number | undefined;
   readonly screenSharing: boolean;
+  cameraViewerTarget: HTMLElement | undefined;
   screenShareViewerTarget: HTMLElement | undefined;
   screenShareControlsTarget: HTMLElement | undefined;
+  callShareViewerTarget: HTMLDivElement | undefined;
+  callMediaControlsTarget: HTMLDivElement | undefined;
+  readonly callPopoutOpen: boolean;
+  toggleCallPopout(): void;
   /** Above the chat composer; phones dock the voice toolbar here while the chat is open. */
   voiceToolbarTarget: HTMLElement | undefined;
   readonly channelAudioQuality: boolean;

@@ -3,7 +3,7 @@ import { activityActionId, createApi, type ActivityOperation, type DirectOperati
 import { browserSessions } from "./browser-session";
 
 export {
-  isSameDirectMessage, maxAttachmentsPerMessage, messageFrom, offline, requestError,
+  isSameDirectMessage, kickedCloseCode, maxAttachmentsPerMessage, messageFrom, offline, requestError,
   type Account, type ChannelData as Channel, type DirectMessage, type DirectMessageChange,
   type DirectMessageReference, type Member, type MemberRequest, type Message, type MessageReaction, type MessageSearchPage, type PinCursor, type PinnedMessagePage, type Poke,
   type ReplyPreview, type SearchCursor, type TypingEntry, typingExpiryMs,

@@ -73,6 +73,9 @@ function applyReaction(reactions: MessageReaction[] = [], change: ReactionChange
   return next.filter(({ count }) => count > 0);
 }
 
+/** The close code a server sends when a moderator kicks the account. */
+export const kickedCloseCode = 4403;
+
 /** Direct messages kept in the view while connected. Older ones remain in server history. */
 const directMessageLimit = 200;
 const channelMessageLimit = 200;
@@ -333,11 +336,13 @@ export class KoreroClient {
       this.socket = socket;
       let authorized = false;
       let failOpening: ((error: Error) => void) | undefined;
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         failOpening?.(new Error("The server connection closed."));
         if (socket !== this.socket) return;
         this.closeSocket();
-        this.update({ ...offline, phase: "error", error: "The server connection closed. Reconnect to continue." });
+        const closeCode = event?.code;
+        const error = closeCode === kickedCloseCode ? "You were kicked from the server." : "The server connection closed. Reconnect to continue.";
+        this.update({ ...offline, phase: "error", error, ...(closeCode ? { closeCode } : {}) });
       };
       socket.onmessage = ({ data }) => {
         if (socket !== this.socket) return;

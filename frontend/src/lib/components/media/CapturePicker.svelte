@@ -6,6 +6,8 @@
   import Modal from "#lib/components/Modal.svelte";
   import { chooseCapture, watchDesktop, type CapturePreviews, type CaptureRequest, type CaptureSource } from "#lib/connection/platform";
 
+  let { target, cancelled = false }: { target?: HTMLElement; cancelled?: boolean } = $props();
+
   let request = $state.raw<CaptureRequest>();
   let loadingPreviews = $state(false);
   let unlisten: (() => void)[] = [];
@@ -21,6 +23,8 @@
     loadingPreviews = false;
     void chooseCapture(current.id, sourceId).catch(() => {});
   }
+
+  $effect(() => { if (cancelled) answer(null); });
 
   onMount(async () => {
     const stops = await Promise.all([
@@ -84,7 +88,7 @@
   {/if}
 {/snippet}
 
-<Modal class="capture-picker" bind:open={() => Boolean(request), (open) => { if (!open) answer(null); }}
+<Modal class="capture-picker" {target} bind:open={() => Boolean(request) && !cancelled, (open) => { if (!open) answer(null); }}
   title={$_("capture.title")} description={$_("capture.description")}>
   <div class="capture-sections">
     {@render tiles($_("capture.screens"), screens)}

@@ -2,7 +2,7 @@
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
   import { messageTime, timeOptions } from "#lib/time-format";
-  import { ChevronRight, CircleAlert, Headphones, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
+  import { ChevronRight, CircleAlert, Headphones, LayoutGrid, Megaphone, MessageCircle, Paperclip, Pencil, PhoneOff, Pin, Search, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import ChatComposer from "#lib/components/chat/ChatComposer.svelte";
   import TypingIndicator from "#lib/components/chat/TypingIndicator.svelte";
@@ -17,7 +17,7 @@
   import VirtualTimeline from "./VirtualTimeline.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import IconButton from "#lib/components/IconButton.svelte";
-  import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
+  import CallView from "#lib/components/media/CallView.svelte";
   import { Button, buttonVariants } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { channelAttachments, downloadAttachment } from "#lib/chat/chat-attachments";
@@ -27,17 +27,17 @@
   import { matchParts } from "#lib/chat/search-highlight";
   import { mentionsMe, type MentionKind, type MessageMentions } from "#lib/chat/mentions";
   import { heldRoles, roleName } from "#lib/roles";
-  import { voiceApp } from "#lib/connection/platform";
+  import { desktopApp, voiceApp } from "#lib/connection/platform";
   import { playUiSound } from "#lib/ui-sounds";
   import { getWorkspace } from "#lib/workspace";
 
-  let { onjoin, onedit, footer }: {
+  let { onjoin, onedit }: {
     onjoin: (channel: Channel) => void;
     onedit: (channel: Channel) => void;
-    footer: HTMLDivElement | undefined;
   } = $props();
 
   const workspace = getWorkspace();
+  const isDesktop = desktopApp();
   const voiceAvailable = voiceApp();
   const { run } = workspace;
   let composer = $state<ReturnType<typeof ChatComposer>>();
@@ -63,6 +63,10 @@
   const origin = $derived(workspace.serverOrigin);
   const connectionId = $derived(snapshot?.connectionId);
   const channelId = $derived(currentChannel?.id);
+  const joinedCallKey = $derived(isDesktop && online && isInRoom ? `${origin}/${connectionId}/${channelId}` : "");
+  // Reset the local view choice when the channel or call changes.
+  let inlineCall = $derived.by(() => { void joinedCallKey; return false; });
+  const showingCall = $derived(inlineCall && Boolean(joinedCallKey) && !workspace.callPopoutOpen);
   const sessionMessages = $derived(view.messages);
   const messages = $derived(channelId ? sessionMessages.filter((message) => message.channelId === channelId) : []);
   /** Throttles typing pings separately for each channel. */
@@ -291,6 +295,12 @@
     await run("leave", "leave_channel");
   }
 
+  function toggleInlineCall() {
+    const next = !showingCall;
+    if (workspace.callPopoutOpen) workspace.toggleCallPopout();
+    inlineCall = next;
+  }
+
   async function changeMessage(action: string, command: string, args: Record<string, unknown>) {
     workspace.actionError = "";
     if (!(await workspace.run(action, command, args))) throw new Error(workspace.actionError || $_("chat.view.requestFailed"));
@@ -359,9 +369,9 @@
 </script>
 
 <header class="workspace-header chat-header">
-  <div class="heading-icon"><MessageCircle size={19} /></div>
+  <div class="heading-icon">{#if showingCall}<LayoutGrid size={19} />{:else}<MessageCircle size={19} />{/if}</div>
   <div class="flex-content">
-    <div class="breadcrumb chat-breadcrumb">{$_("settings.appearance.sampleChannelChat")}</div>
+    <div class="breadcrumb chat-breadcrumb">{$_(showingCall ? "call.view.label" : "settings.appearance.sampleChannelChat")}</div>
     <h2 class="truncate">{currentChannel?.name ?? $_("chat.view.chats")}</h2>
     {#if currentChannel?.description?.trim()}
       <Tooltip text={currentChannel.description} side="bottom">{#snippet child({ props })}
@@ -369,7 +379,7 @@
       {/snippet}</Tooltip>
     {/if}
   </div>
-  {#if chatScope && supportsSearch}
+  {#if !showingCall && chatScope && supportsSearch}
     <Popover.Root bind:open={() => searchOpen, setSearchOpen}>
       <Tooltip text={$_("chat.view.search")}>{#snippet child({ props })}
         <Popover.Trigger {...props} aria-label={$_("chat.view.search")} aria-pressed={searchOpen}
@@ -382,7 +392,7 @@
       </Popover.Content>
     </Popover.Root>
   {/if}
-  {#if chatScope && supportsPins}
+  {#if !showingCall && chatScope && supportsPins}
     <Popover.Root bind:open={() => pinsOpen, setPinsOpen}>
       <Tooltip text={$_("chat.view.pinned")}>{#snippet child({ props })}
         <Popover.Trigger {...props} aria-label={$_("chat.view.pinned")} aria-pressed={pinsOpen}
@@ -398,7 +408,12 @@
   {#if currentChannel?.canEdit}
     <IconButton label={$_("channelPane.edit")} disabled={!online || Boolean(pending)} onclick={() => onedit(currentChannel)}><Pencil size={19} aria-hidden="true" /></IconButton>
   {/if}
-  {#if currentChannel}
+  {#if joinedCallKey}
+    <IconButton label={$_(showingCall ? "call.view.showChat" : "call.view.showCall")} onclick={toggleInlineCall}>
+      {#if showingCall}<MessageCircle size={18} aria-hidden="true" />{:else}<LayoutGrid size={18} aria-hidden="true" />{/if}
+    </IconButton>
+  {/if}
+  {#if currentChannel && !showingCall}
     {@const label = isInRoom ? (voiceAvailable ? $_("voice.leave") : $_("chat.view.leaveChannel"))
       : voiceAvailable ? $_("channel.joinVoice") : $_("home.joinChannel")}
     <!-- Phones show only the icon, so the label stays as the accessible name. -->
@@ -411,7 +426,7 @@
 
 <div class="workspace chat-workspace">
   {#if online && snapshot?.motd}
-    <details class="server-motd" open>
+    <details class="server-motd" hidden={showingCall} open>
       <summary>
         <Megaphone class="motd-icon" size={15} aria-hidden="true" />
         <span class="motd-label">{$_("server.motd.label")}</span>
@@ -423,13 +438,13 @@
   {#if actionError || view.error || view.voiceError}
     <div class="notice" role="status"><CircleAlert size={17} /><span>{actionError || view.error || view.voiceError}</span></div>
   {/if}
-  {#if online && snapshot?.channelId && footer}
-    {#key snapshot.connectionId + "/" + snapshot.channelId}
-      <ScreenSharing {snapshot} controlsTarget={footer} visible={Boolean(activeChannel)} source="camera" />
-    {/key}
-  {/if}
+  <div class="contents" bind:this={workspace.cameraViewerTarget}></div>
   <div class="contents" bind:this={workspace.screenShareViewerTarget}></div>
-  <FileDropZone class="chat-pane" aria-label={$_("settings.appearance.sampleChannelChat")}
+  {#if showingCall}
+    <CallView {origin} {view} onleave={leaveChannel} bind:shareTarget={workspace.callShareViewerTarget}
+      bind:mediaControlsTarget={workspace.callMediaControlsTarget} />
+  {/if}
+  <FileDropZone class="chat-pane" hidden={showingCall} aria-label={$_("settings.appearance.sampleChannelChat")}
     label={$_("chat.view.dropFiles", { name: currentChannel?.name ?? "" })}
     accepts={() => composer?.acceptsFiles() ?? false} ondropfiles={(files) => composer?.dropFiles(files)}>
     {#if showingHistory}

@@ -1,3 +1,10 @@
+<script lang="ts" module>
+  export interface CaptureSetup {
+    /** The popout's body. An absent target opens setup in the main window. */
+    target?: HTMLElement;
+  }
+</script>
+
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
@@ -21,8 +28,12 @@
     defaultCameraCapture, defaultScreenCapture, getCapturePreferences, saveCapturePreferences, type CapturePreferences,
   } from "#lib/preferences";
 
-  let { snapshot, visible, controlsTarget, inlineTarget, source = "screen" }: {
-    snapshot: Snapshot; visible: boolean; controlsTarget?: HTMLElement; inlineTarget?: HTMLElement; source?: VideoSource;
+  let { snapshot, visible, controlsTarget, inlineTarget, expandedTarget, callControlsTarget, callControlsDisabled = false,
+    callPopupBody, source = "screen", setup = $bindable(), captureScreen }: {
+    snapshot: Snapshot; visible: boolean; controlsTarget?: HTMLElement; inlineTarget?: HTMLElement;
+    expandedTarget?: HTMLElement; callControlsTarget?: HTMLElement; callControlsDisabled?: boolean;
+    callPopupBody?: HTMLElement; source?: VideoSource; setup?: CaptureSetup;
+    captureScreen?: (audio: boolean, setup: CaptureSetup) => Promise<MediaStream>;
   } = $props();
   type AudioMode = "none" | "source" | "applications";
   interface Publication {
@@ -48,7 +59,6 @@
   }
 
   let publications = $state<Publication[]>([]);
-  let setupOpen = $state(false);
   let setupForm = $state<HTMLFormElement>();
   let choosing = $state(false);
   let publishing = $state(false);
@@ -83,6 +93,7 @@
   let destroyed = false;
 
   const camera = $derived(source === "camera");
+  const setupOpen = $derived(Boolean(setup));
   const canShareSourceAudio = supportsScreenSourceAudio();
   // Browsers only hand over a tab's audio; the desktop app captures the whole system minus Korero.
   const tabAudioOnly = !desktopApp();
@@ -105,10 +116,15 @@
     typeof navigator.mediaDevices?.[camera ? "getUserMedia" : "getDisplayMedia"] === "function");
   const availableShares = $derived(camera ? snapshot.cameras : snapshot.screens);
   const cameraPublication = $derived(camera ? publications[0] : undefined);
+  const viewerTarget = $derived(expandedTarget ?? inlineTarget);
+  const viewerVisible = $derived(Boolean(expandedTarget) || visible);
   const member = $derived(snapshot.members.find(({ connectionId }) => connectionId === snapshot.connectionId));
   const canReceive = $derived(Boolean(snapshot.channelId) && !member?.deafened && !member?.adminDeafened && !member?.afk);
   const hasSharePermission = $derived((camera ? snapshot.canUseCamera ?? snapshot.canShareScreen : snapshot.canShareScreen) !== false);
   const canShare = $derived(hasSharePermission && canReceive && !member?.adminMuted);
+  const canStartCapture = $derived(canCapture && Boolean(snapshot.channelId) && hasSharePermission && !(camera && mobileApp()));
+  const captureLabel = $derived(camera ? $_(cameraPublication ? "screen.share.cameraOff" : "screen.share.cameraOn")
+    : $_(publications.length ? "screen.share.another" : "screen.share.shareScreen"));
   const shares = $derived((availableShares ?? []).filter(({ connectionId }) => connectionId !== snapshot.connectionId));
   const cameraWatch = $derived(camera ? watched.values().next().value : undefined);
   const ownScreens = $derived(publications.map((entry) => {
@@ -162,10 +178,14 @@
     if (!setupOpen) untrack(clearDraft);
   });
 
+  $effect.pre(() => {
+    if (setup?.target && setup.target !== callPopupBody) setup = undefined;
+  });
+
   $effect(() => {
     const channel = snapshot.channelId;
     const live = availableShares ?? [];
-    if (!canShare && !editing && setupOpen && !publishing) setupOpen = false;
+    if (!canShare && !editing && setupOpen && !publishing) setup = undefined;
     for (const entry of publications) {
       if (entry.channel !== channel) {
         untrack(() => { void stopPublication(entry); });
@@ -222,6 +242,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    setup = undefined;
     clearDraft();
     for (const entry of publications) {
       stopCapture(entry.capture);
@@ -250,7 +271,7 @@
     loadingApplications = false;
   }
 
-  function openSetup(entry?: Publication) {
+  function openSetup(entry?: Publication, target?: HTMLElement) {
     if (setupOpen || publishing || entry?.starting || entry?.closing) return;
     if (!supportsWebRtc()) {
       error = $_("errors.noWebRtc");
@@ -273,9 +294,17 @@
     requestedAudio = entry?.requestedAudio ?? false;
     sourceHasAudio = Boolean(draft?.getAudioTracks().some((track) => track.readyState === "live"));
     cameraDevice = (draft && trackDevice(draft)) || captureDefaults.deviceId || "";
-    setupOpen = true;
+    setup = { target };
     if (camera) void refreshCameras();
     if (audioMode === "applications") void refreshApplications();
+  }
+
+  function toggleCapture(event: MouseEvent & { currentTarget: HTMLElement }) {
+    if (cameraPublication) void stopPublication(cameraPublication);
+    else {
+      const doc = event.currentTarget.ownerDocument;
+      openSetup(undefined, doc === document ? undefined : doc.body);
+    }
   }
 
   async function refreshApplications() {
@@ -365,20 +394,20 @@
   }
 
   async function selectSource() {
-    if (choosing || publishing || (!canShare && !editing)) return;
+    const request = setup;
+    if (!request || choosing || publishing || (!canShare && !editing)) return;
     choosing = true;
     setupError = "";
     // Always ask for audio so switching audio modes later never means choosing the source again.
     const audio = !camera && canShareSourceAudio;
-    const version = setupVersion;
     try {
       const device = cameraDevice;
       const stream = camera ? await openCamera(device).catch((failure) => {
         // A remembered camera may have been unplugged; fall back to the default one.
         if (device && failure instanceof DOMException && ["NotFoundError", "OverconstrainedError"].includes(failure.name)) return openCamera("");
         throw failure;
-      }) : await chooseScreen(audio);
-      if (destroyed || !setupOpen || version !== setupVersion || (!canShare && !editing)) {
+      }) : await (captureScreen ? captureScreen(audio, request) : chooseScreen(audio));
+      if (destroyed || setup !== request || (!canShare && !editing)) {
         stopCapture(stream);
         return;
       }
@@ -397,7 +426,7 @@
         }
       }, { once: true });
     } catch (failure) {
-      if (camera || !(failure instanceof DOMException && failure.name === "NotAllowedError")) setupError = messageFrom(failure);
+      if (setup === request && (camera || !(failure instanceof DOMException && failure.name === "NotAllowedError"))) setupError = messageFrom(failure);
     } finally {
       choosing = false;
     }
@@ -465,7 +494,7 @@
         ...(camera ? {} : { audioVolume: volume }), ...(camera && cameraDevice ? { deviceId: cameraDevice } : {}),
       };
       void saveCapturePreferences(source, captureDefaults).catch(() => {});
-      setupOpen = false;
+      setup = undefined;
     } catch (failure) {
       setupError = messageFrom(failure);
     } finally {
@@ -560,7 +589,7 @@
 
   async function stopPublication(entry: Publication) {
     publications = publications.filter(({ id }) => id !== entry.id);
-    if (editing === entry) setupOpen = false;
+    if (editing === entry) setup = undefined;
     stopCapture(entry.capture);
     entry.output?.stop();
     entry.applicationAudio?.stop();
@@ -652,52 +681,66 @@
 </script>
 
 {#if camera}
-  {#if visible && (shares.length || cameraPublication?.producerId || cameraWatch || error)}
-    <section class="camera-sharing" aria-label={$_("screen.share.cameraVideo")}>
-      {#if shares.length}
-        <div class="camera-actions">
-          {#each shares as share (share.producerId)}
-            {@const watching = watched.has(share.producerId)}
-            <Button variant={watching ? "default" : "outline"}
-              disabled={!canReceive || stoppingReceiving || switchingCamera || closing.size > 0}
-              onclick={() => watching ? stopWatching(share.producerId) : watchShare(share)}>
-              {#if watching}<X size={15} /> {$_("screenPopout.stopWatching")}
-              {:else}<WatchIcon size={15} /> {$_("screen.share.watchCamera", { name: presenter(share.connectionId) })}{/if}
-            </Button>
-          {/each}
-        </div>
-      {/if}
-      {#if cameraWatch?.stream || cameraPublication?.producerId}
-        {@const stream = cameraWatch?.stream ?? cameraPublication!.capture}
-        <video autoplay muted playsinline aria-label={cameraWatch?.stream ? $_("screen.share.sharedCamera") : $_("screen.share.cameraPreview")}
-          {@attach (element) => showPreview(element, stream)}></video>
-      {:else if cameraWatch}
-        <p role="status">{$_("screen.share.openingCamera")}</p>
-      {/if}
-      {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-    </section>
+  {#if viewerVisible && (shares.length || cameraPublication?.producerId || cameraWatch || error)}
+    <Portal to={viewerTarget} disabled={!viewerTarget}>
+      <section class={["camera-sharing", { expanded: expandedTarget }]} aria-label={$_("screen.share.cameraVideo")}>
+        {#if shares.length}
+          <div class="camera-actions">
+            {#each shares as share (share.producerId)}
+              {@const watching = watched.has(share.producerId)}
+              <Button variant={watching ? "default" : "outline"}
+                disabled={!canReceive || stoppingReceiving || switchingCamera || closing.size > 0}
+                onclick={() => watching ? stopWatching(share.producerId) : watchShare(share)}>
+                {#if watching}<X size={15} /> {$_("screenPopout.stopWatching")}
+                {:else}<WatchIcon size={15} /> {$_("screen.share.watchCamera", { name: presenter(share.connectionId) })}{/if}
+              </Button>
+            {/each}
+          </div>
+        {/if}
+        {#if cameraWatch?.stream || cameraPublication?.producerId}
+          {@const stream = cameraWatch?.stream ?? cameraPublication!.capture}
+          <video autoplay muted playsinline aria-label={cameraWatch?.stream ? $_("screen.share.sharedCamera") : $_("screen.share.cameraPreview")}
+            {@attach (element) => showPreview(element, stream)}></video>
+        {:else if cameraWatch}
+          <p role="status">{$_("screen.share.openingCamera")}</p>
+        {/if}
+        {#if error}<p class="form-error" role="alert">{error}</p>{/if}
+      </section>
+    </Portal>
   {/if}
 {:else}
-  <ScreenShareViewer entries={screenEntries} own={ownScreens} {inlineTarget} {visible} {error} />
+  <ScreenShareViewer entries={screenEntries} own={ownScreens} inlineTarget={viewerTarget}
+    visible={viewerVisible} expanded={Boolean(expandedTarget)} {error} />
 {/if}
 
-<!-- Phones get no camera button; one already sharing keeps it so the camera can still be turned off. -->
-{#if cameraPublication || (visible && canCapture && snapshot.channelId && hasSharePermission && !(camera && mobileApp()))}
+{#snippet captureButton(iconOnly: boolean)}
+  <Tooltip text={captureLabel}>{#snippet child({ props })}
+    <Button {...props} variant={cameraPublication ? "secondary" : "outline"} size={iconOnly ? "icon" : "default"}
+      aria-label={iconOnly ? captureLabel : undefined} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
+      onclick={toggleCapture} disabled={(iconOnly && callControlsDisabled) || (!cameraPublication && (!canShare || publishing))}>
+      {#if cameraPublication}<StopIcon size={16} aria-hidden="true" />{:else}<CaptureIcon size={16} aria-hidden="true" />{/if}
+      {#if !iconOnly}{camera ? $_("screen.share.camera") : publications.length ? $_("screen.share.another") : $_("screen.share.screenshare")}{/if}
+    </Button>
+  {/snippet}</Tooltip>
+{/snippet}
+
+{#if cameraPublication || (visible && canStartCapture)}
   <Portal to={controlsTarget ?? "body"}>
     <div class={[controlsTarget ? "contents" : "share-controls-fallback", camera && !cameraPublication && "mobile-hidden"]}>
-      <Tooltip text={camera ? (cameraPublication ? $_("screen.share.cameraOff") : $_("screen.share.cameraOn")) : $_("screen.share.shareScreen")}>{#snippet child({ props })}
-      <Button {...props} variant={cameraPublication ? "secondary" : "outline"} aria-pressed={camera ? Boolean(cameraPublication) : undefined}
-        onclick={() => cameraPublication ? stopPublication(cameraPublication) : openSetup()}
-        disabled={!cameraPublication && (!canShare || publishing)}>
-        {#if cameraPublication}<StopIcon size={15} aria-hidden="true" />{:else}<CaptureIcon size={15} aria-hidden="true" />{/if}
-        {camera ? $_("screen.share.camera") : publications.length ? $_("screen.share.another") : $_("screen.share.screenshare")}
-      </Button>
-      {/snippet}</Tooltip>
+      {@render captureButton(false)}
     </div>
   </Portal>
 {/if}
+{#if callControlsTarget && (cameraPublication || canStartCapture)}
+  <Portal to={callControlsTarget}>
+    <BitsConfig defaultPortalTo={callControlsTarget.ownerDocument.body}>
+      {@render captureButton(true)}
+    </BitsConfig>
+  </Portal>
+{/if}
 
-<Modal bind:open={setupOpen} {title} description={camera ? $_("screen.share.cameraDescription")
+<Modal bind:open={() => setupOpen, (open) => { if (!open) setup = undefined; }} target={setup?.target}
+    {title} description={camera ? $_("screen.share.cameraDescription")
     : editing ? $_("screen.share.editDescription") : $_("screen.share.description")}
     dismissible={!publishing}>
     <form class="dialog-form" bind:this={setupForm} onsubmit={submitShare}>
@@ -782,7 +825,7 @@
       {/if}
       {#if setupError}<p class="form-error" role="alert">{setupError}</p>{/if}
       <div class="dialog-actions">
-        <Button type="button" variant="outline" onclick={() => { setupOpen = false; }} disabled={publishing}>{$_("common.cancel")}</Button>
+        <Button type="button" variant="outline" onclick={() => { setup = undefined; }} disabled={publishing}>{$_("common.cancel")}</Button>
         <Button type="submit" variant="default" disabled={!draft || choosing || publishing || (sourceAudio && !requestedAudio) ||
           (audioMode === "applications" && (!audioApplications.length || loadingApplications || Boolean(applicationError)))}>
           {publishing ? (editing ? $_("common.saving") : $_("screen.share.starting")) : editing ? $_("common.saveChanges") : camera ? $_("screen.share.startCamera") : $_("screen.share.goLive")}
@@ -793,6 +836,8 @@
 
 <style>
   .camera-sharing { border-bottom: 1px solid var(--border); }
+  .camera-sharing.expanded { order: -1; flex: none; max-height: 48%; overflow: auto; }
+  .camera-sharing.expanded video { max-height: 24dvh; }
   .camera-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .camera-actions, .camera-sharing p { padding: 8px var(--ui-gap); }
   .share-controls-fallback { position: fixed; z-index: 41; top: 12px; right: 12px; display: flex; gap: 6px; }

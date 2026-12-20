@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Portal } from "bits-ui";
+  import { BitsConfig, Portal } from "bits-ui";
   import { playUiSound, warmUpUiSounds } from "#lib/ui-sounds";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import TooltipHost from "#lib/components/TooltipHost.svelte";
@@ -27,19 +27,24 @@
   import ConnectionInfo from "#lib/components/servers/ConnectionInfo.svelte";
   import RemoveServerDialog from "#lib/components/servers/RemoveServerDialog.svelte";
   import ServerSettingsPane from "#lib/components/servers/ServerSettingsPane.svelte";
-  import ScreenSharing from "#lib/components/media/ScreenSharing.svelte";
+  import ScreenSharing, { type CaptureSetup } from "#lib/components/media/ScreenSharing.svelte";
   import CapturePicker from "#lib/components/media/CapturePicker.svelte";
   import VoiceToolbar from "#lib/components/media/VoiceToolbar.svelte";
   import CallPictureInPicture from "#lib/components/media/CallPictureInPicture.svelte";
+  import CallView from "#lib/components/media/CallView.svelte";
   import { callPip } from "#lib/media/call-pip";
+  import { openCallWindow } from "#lib/media/call-window";
+  import { chooseScreen } from "#lib/media/screen-media";
   import ServerRail from "#lib/components/servers/ServerRail.svelte";
   import {
-    apiFor, directRequest, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession,
+    apiFor, directRequest, kickedCloseCode, messageFrom, desktopApp, offline, requestError, sendTyping, shortHost, startSession,
     type DirectMessage, type DirectMessageChange, type Snapshot, type DirectMessageReference, type Member, type MemberRequest, type ServerInfo, type VoiceState,
   } from "#lib/connection/client";
   import { runBrowserCommand } from "#lib/connection/browser-commands";
+  import { NeedsAttentionError, rejoinTarget, ServerReconnects, type Rejoin } from "#lib/connection/reconnect";
+  import { ServerOutdatedError } from "korero-chat/source";
   import { ConnectFlow, deviceName, fetchServerInfo } from "#lib/connection/connect-flow.svelte";
-  import { framelessDesktopWindow, mobileApp, reportVoiceActive, setNativeTitleBar, voiceApp } from "#lib/connection/platform";
+  import { framelessDesktopWindow, mobileApp, reportVoiceActive, setNativeTitleBar, voiceApp, windowControl } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
   import { archiveChange, archiveMessages, backfillContactRoutes, backfillRetainedContacts, forgetIdentityArchive,
     forgetServerArchive, updateContactPreferences, watchContactRoutes } from "#lib/chat/direct-archive";
@@ -77,6 +82,8 @@
   const shortcuts = setShortcutSettings(new ShortcutSettings(audio));
   const voiceAvailable = voiceApp();
   const voiceCues = new VoiceCues();
+  // The desktop app brings dropped servers back by itself and rejoins the voice channel it was in.
+  const reconnects = new ServerReconnects(reconnectServer, needsAttention);
   let chatDisplay = $state.raw(readChatDisplay());
   setChatDisplay({
     get value() { return chatDisplay; },
@@ -134,6 +141,7 @@
   // Desktop sessions survive a renderer reload. Wait for them before connecting saved servers.
   const restored = new Promise<void>((resolve) => { resolveRestored = resolve; });
   const profile = new AccountProfile();
+  const customTitleBar = $derived(framelessDesktopWindow() && !profile.appearance.nativeTitleBar);
   let serverOrder = $state.raw<string[]>();
   let serverOrderUpdate = Promise.resolve(false);
   let appearanceRestored = $state(false);
@@ -163,8 +171,23 @@
     else openWorkspace(pane);
   });
   let roomView = $state<RoomView>("chat");
+  let cameraViewerTarget = $state<HTMLElement>();
   let screenShareViewerTarget = $state<HTMLElement>();
   let screenShareControlsTarget = $state<HTMLElement>();
+  let callWindow = $state.raw<ReturnType<typeof openCallWindow>>();
+  let inlineCallShares = $state<HTMLDivElement>();
+  let popupCallShares = $state<HTMLDivElement>();
+  let inlineCallMediaControls = $state<HTMLDivElement>();
+  let popupCallMediaControls = $state<HTMLDivElement>();
+  let cameraSetup = $state.raw<CaptureSetup>();
+  let screenSetup = $state.raw<CaptureSetup>();
+  let displayCapture = $state.raw<CaptureSetup>();
+  const callShareTarget = $derived((callWindow ? popupCallShares : undefined) ?? (viewingVoice ? inlineCallShares : undefined));
+  const callControlsTarget = $derived((callWindow ? popupCallMediaControls : undefined) ?? (viewingVoice ? inlineCallMediaControls : undefined));
+  const captureSetupOpen = $derived(Boolean(cameraSetup || screenSetup));
+  const mainCaptureSetupOpen = $derived(Boolean((cameraSetup && !cameraSetup.target) || (screenSetup && !screenSetup.target)));
+  const displayCaptureCancelled = $derived(Boolean(displayCapture && (displayCapture !== screenSetup ||
+    (displayCapture.target && displayCapture.target !== callWindow?.body))));
   let voiceToolbarTarget = $state<HTMLElement>();
   let contactKey = $state<string | null>(null);
   let contactFocus = $state<{ id: string; createdAt: number; origin: string } | null>(null);
@@ -327,10 +350,18 @@
     get richChat() { return serverInfo?.richChat === true; },
     get maxWebSocketBytes() { return serverInfo?.maxWebSocketBytes; },
     get screenSharing() { return Boolean(serverInfo?.screenSharing); },
+    get cameraViewerTarget() { return cameraViewerTarget; },
+    set cameraViewerTarget(value) { cameraViewerTarget = value; },
     get screenShareViewerTarget() { return screenShareViewerTarget; },
     set screenShareViewerTarget(value) { screenShareViewerTarget = value; },
     get screenShareControlsTarget() { return screenShareControlsTarget; },
     set screenShareControlsTarget(value) { screenShareControlsTarget = value; },
+    get callShareViewerTarget() { return inlineCallShares; },
+    set callShareViewerTarget(value) { inlineCallShares = value; },
+    get callMediaControlsTarget() { return inlineCallMediaControls; },
+    set callMediaControlsTarget(value) { inlineCallMediaControls = value; },
+    get callPopoutOpen() { return Boolean(callWindow); },
+    toggleCallPopout,
     get voiceToolbarTarget() { return voiceToolbarTarget; },
     set voiceToolbarTarget(value) { voiceToolbarTarget = value; },
     get channelAudioQuality() { return Boolean(serverInfo?.channelAudioQuality); },
@@ -431,6 +462,7 @@
   });
 
   onMount(() => {
+    if (desktopApp()) document.documentElement.classList.add("desktop-app");
     applyAppearance(profile.appearance);
     void audio.load();
     void shortcuts.load();
@@ -443,8 +475,10 @@
         if (Array.isArray(order?.value)) serverOrder ??= order.value.filter((origin): origin is string => typeof origin === "string");
       }).catch((error) => { actionError = messageFrom(error); });
     const stop = watchBrowserSessions();
+    const stopReconnects = reconnects.watchNetwork();
     return () => {
       stop();
+      stopReconnects();
       shortcuts.dispose();
       audio.dispose();
       setIdentity();
@@ -534,6 +568,7 @@
   }
 
   function removeConnection(origin: string) {
+    reconnects.cancel(origin);
     if (!connections.has(origin)) return;
     desktopVoice.leave(origin);
     const next = new Map(connections);
@@ -546,10 +581,15 @@
     return connections.get(origin)?.info?.name ?? profile.savedServers.find((entry) => entry.origin === origin)?.name ?? shortHost(origin);
   }
 
-  function applyView(origin: string, state: VoiceState, notify = true) {
+  function applyView(origin: string, received: VoiceState, notify = true) {
     const entry = connections.get(origin);
     if (!entry) return;
     const previous = entry.view;
+    if (desktopApp() && previous.phase === "online" && received.phase === "error" && received.closeCode !== kickedCloseCode) {
+      reconnects.start(origin, rejoinTarget(previous));
+    }
+    // Failed attempts and their sessions starting up all read as one reconnect until it is back online.
+    const state: VoiceState = reconnects.has(origin) && received.phase !== "online" ? { ...received, phase: "reconnecting" } : received;
     const channel = state.snapshot?.channelId;
     if (state.activityClosed && state.snapshot && previous.activity) {
       activities.showClosedResult(origin, state.snapshot.connectionId, previous.activity, state.activityClosed);
@@ -701,39 +741,82 @@
     if (connections.has(origin)) return;
     setConnection(origin, { view: { ...offline, phase: "connecting" } });
     try {
-      if (certificateApproval()) {
-        const contact = await inspectServer(origin);
-        const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
-        if (contact.origin !== origin || !(previous === contact.fingerprint || (!previous && contact.publiclyTrusted))) {
-          throw new Error(t("app.checkCertificate"));
-        }
-        if (!connections.has(origin)) return;
-        await trustServer(origin, previous ?? null);
-      }
-      await browserSessions.select(origin);
-      const info = await fetchServerInfo(origin);
-      setConnection(origin, { info }, false);
-      if (!info.identityAuthentication || !info.identityEnrollment || info.setupRequired) {
-        throw new Error(t("app.openToFinish"));
-      }
-      const password = info.passwordRequired ? await profile.bookmarkPassword(origin, info.serverId) : undefined;
-      if (!connections.has(origin)) return;
-      const login = await authenticateIdentity(origin, info.serverId, deviceName, { operation: "login", password });
-      if (login.status === 401 && info.passwordRequired && !password) throw new Error(t("app.enterPassword"));
-      if (login.status !== 200) throw identityError(login);
-      if (!connections.has(origin)) return;
-      await beginSession(origin, info);
+      await signIn(origin);
     } catch (error) {
-      const message = messageFrom(error);
-      setConnection(origin, { attention: message, view: { ...offline, phase: "error", error: message } }, false);
+      needsAttention(origin, error);
     }
+  }
+
+  /** Marks a server whose automatic sign-in stopped; selecting it runs the interactive flow. */
+  function needsAttention(origin: string, error: unknown) {
+    const message = messageFrom(error);
+    setConnection(origin, { attention: message, view: { ...offline, phase: "error", error: message } }, false);
+  }
+
+  /**
+   * Signs in to a server and starts its session. Throws `NeedsAttentionError` when the person has to step in, and
+   * returns early if the server was removed meanwhile.
+   */
+  async function signIn(origin: string) {
+    if (certificateApproval()) {
+      const contact = await inspectServer(origin);
+      const previous = (await preferences.trust.get(contact.origin))?.fingerprint;
+      if (contact.origin !== origin || !(previous === contact.fingerprint || (!previous && contact.publiclyTrusted))) {
+        throw new NeedsAttentionError(t("app.checkCertificate"));
+      }
+      if (!connections.has(origin)) return;
+      await trustServer(origin, previous ?? null);
+    }
+    await browserSessions.select(origin);
+    const info = await fetchServerInfo(origin);
+    setConnection(origin, { info }, false);
+    if (!info.identityAuthentication || !info.identityEnrollment || info.setupRequired) {
+      throw new NeedsAttentionError(t("app.openToFinish"));
+    }
+    const password = info.passwordRequired ? await profile.bookmarkPassword(origin, info.serverId) : undefined;
+    if (!connections.has(origin)) return;
+    const login = await authenticateIdentity(origin, info.serverId, deviceName, { operation: "login", password });
+    if (login.status === 401 && info.passwordRequired && !password) throw new NeedsAttentionError(t("app.enterPassword"));
+    if (login.status !== 200) {
+      const error = identityError(login);
+      // Refusals stand until someone acts; busy or failing servers may recover.
+      throw login.status >= 400 && login.status < 500 && login.status !== 408 && login.status !== 429
+        ? new NeedsAttentionError(error.message) : error;
+    }
+    if (!connections.has(origin)) return;
+    await beginSession(origin, info).catch((error) => {
+      throw error instanceof ServerOutdatedError ? new NeedsAttentionError(error.message) : error;
+    });
+  }
+
+  /** One reconnect attempt: signs in again, then puts the person back in the voice channel they dropped out of. */
+  async function reconnectServer(origin: string, rejoin: Rejoin | null) {
+    if (!connections.has(origin)) return;
+    await signIn(origin);
+    if (!connections.has(origin)) return;
+    if (connections.get(origin)?.view.phase !== "online") throw new Error(t("errors.connectionClosed"));
+    if (rejoin) await rejoinVoice(origin, rejoin).catch(() => {});
+  }
+
+  /**
+   * Rejoins a channel after a reconnect, unless the person has since joined voice elsewhere or lost the channel.
+   * A new connection starts unmuted, so mute, deafen and AFK are restored before joining.
+   */
+  async function rejoinVoice(origin: string, { channelId, muted, deafened, afk }: Rejoin) {
+    if ([...connections.values()].some((entry) => entry.origin !== origin && entry.view.snapshot?.channelId)) return;
+    const session = browserSessions.session(origin);
+    if (session.channelId || !session.state.snapshot?.channels.some(({ id }) => id === channelId)) return;
+    if (muted || deafened || afk) {
+      await session.setPresence({ muted: muted || undefined, deafened: deafened || undefined, afk: afk || undefined });
+    }
+    await browserSessions.joinChannel(origin, channelId);
   }
 
   async function beginSession(origin: string, info: ServerInfo) {
     await audio.load();
     const volumes = await getMemberVolumes(info.serverId).catch(() => ({}));
     setConnection(origin, { info, memberVolumes: volumes, attention: "",
-      view: { ...(connections.get(origin)?.view ?? offline), phase: "connecting", error: null } });
+      view: { ...(connections.get(origin)?.view ?? offline), phase: reconnects.has(origin) ? "reconnecting" : "connecting", error: null } });
     await startSession(origin, volumes);
   }
 
@@ -843,6 +926,43 @@
     if (!voiceConnection) return;
     await runFor(voiceConnection.origin, "leave", "leave_channel");
   }
+
+  function toggleCallPopout() {
+    if (callWindow) {
+      callWindow.close();
+      return;
+    }
+    if (!desktopApp() || !voiceConnection) return;
+    actionError = "";
+    callWindow = openCallWindow(t("call.popout.title"), () => { callWindow = undefined; }, customTitleBar);
+    if (!callWindow) actionError = t("call.popout.error");
+  }
+
+  function showCallChannel() {
+    if (!voiceConnection) return;
+    focusServer(voiceConnection.origin);
+    selectedChannelId = voiceSnapshot?.channelId ?? null;
+    showChat();
+    windowControl("focus");
+  }
+
+  $effect(() => {
+    if (!voiceConnection) callWindow?.close();
+  });
+
+  $effect(() => { callWindow?.setMainCaptureSetupOpen(mainCaptureSetupOpen); });
+
+  async function captureScreen(audio: boolean, setup: CaptureSetup) {
+    if (displayCapture) throw new Error(t("screen.share.openingPicker"));
+    displayCapture = setup;
+    try {
+      return await chooseScreen(audio, Boolean(setup.target));
+    } finally {
+      displayCapture = undefined;
+    }
+  }
+
+  onDestroy(() => callWindow?.close());
 
   // Listen for shortcuts system-wide only while in a voice channel. Keys still reach other apps either way.
   $effect(() => shortcuts.syncGlobal(Boolean(voiceConnection)));
@@ -1171,7 +1291,7 @@
   <CallPictureInPicture origin={voiceConnection.origin} view={voiceConnection.view} />
 {/if}
 
-{#if desktopApp() && framelessDesktopWindow() && !profile.appearance.nativeTitleBar && !(pictureInPicture && Boolean(voiceConnection))}
+{#if customTitleBar && !(pictureInPicture && Boolean(voiceConnection))}
   <WindowTitleBar />
 {/if}
 
@@ -1185,12 +1305,27 @@
 
 
   {@render children()}
-  {#if desktopApp()}<CapturePicker />{/if}
+  {#if desktopApp()}<CapturePicker target={displayCapture?.target} cancelled={displayCaptureCancelled} />{/if}
   {#if voiceSnapshot}
     {#key voiceSnapshot.connectionId + "/" + voiceSnapshot.channelId}
+      {#if desktopApp() || (cameraViewerTarget && viewingVoice)}
+        <ScreenSharing source="camera" snapshot={voiceSnapshot} controlsTarget={screenShareControlsTarget}
+          inlineTarget={cameraViewerTarget} expandedTarget={callShareTarget} visible={Boolean(cameraViewerTarget) && viewingVoice}
+          {callControlsTarget} callControlsDisabled={captureSetupOpen} callPopupBody={callWindow?.body} bind:setup={cameraSetup} />
+      {/if}
       <ScreenSharing snapshot={voiceSnapshot} controlsTarget={screenShareControlsTarget}
-        inlineTarget={screenShareViewerTarget} visible={Boolean(screenShareViewerTarget) && viewingVoice} />
+        inlineTarget={screenShareViewerTarget} expandedTarget={callShareTarget} visible={Boolean(screenShareViewerTarget) && viewingVoice}
+        {callControlsTarget} callControlsDisabled={captureSetupOpen} callPopupBody={callWindow?.body} bind:setup={screenSetup} {captureScreen} />
     {/key}
+  {/if}
+  {#if callWindow && voiceConnection}
+    <Portal to={callWindow.body}>
+      <BitsConfig defaultPortalTo={callWindow.body}>
+        <CallView origin={voiceConnection.origin} view={voiceConnection.view} onleave={leaveVoice}
+          onshowapp={showCallChannel} attachTitleBar={callWindow.attachTitleBar}
+          bind:shareTarget={popupCallShares} bind:mediaControlsTarget={popupCallMediaControls} />
+      </BitsConfig>
+    </Portal>
   {/if}
 
   {#if mobileVoice}
