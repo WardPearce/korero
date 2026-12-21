@@ -1,191 +1,106 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
-	import SiteHeader from '#lib/components/SiteHeader.svelte';
-	import SiteFooter from '#lib/components/SiteFooter.svelte';
-	import CodeBlock from '#lib/components/CodeBlock.svelte';
-	import Bold from '@lucide/svelte/icons/bold';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import Code from '@lucide/svelte/icons/code';
-	import Headphones from '@lucide/svelte/icons/headphones';
-	import Italic from '@lucide/svelte/icons/italic';
-	import List from '@lucide/svelte/icons/list';
-	import ListOrdered from '@lucide/svelte/icons/list-ordered';
-	import Paperclip from '@lucide/svelte/icons/paperclip';
-	import SquareCode from '@lucide/svelte/icons/square-code';
-	import Sticker from '@lucide/svelte/icons/sticker';
-	import MessageCircle from '@lucide/svelte/icons/message-circle';
-	import Mic from '@lucide/svelte/icons/mic';
-	import PhoneOff from '@lucide/svelte/icons/phone-off';
+	import { asset, resolve } from '$app/paths';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import AudioLines from '@lucide/svelte/icons/audio-lines';
+	import CodeXml from '@lucide/svelte/icons/code-xml';
+	import Download from '@lucide/svelte/icons/download';
+	import Fingerprint from '@lucide/svelte/icons/fingerprint';
+	import Gamepad2 from '@lucide/svelte/icons/gamepad-2';
 	import ListTree from '@lucide/svelte/icons/list-tree';
+	import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
+	import MessagesSquare from '@lucide/svelte/icons/messages-square';
+	import MonitorUp from '@lucide/svelte/icons/monitor-up';
 	import Server from '@lucide/svelte/icons/server';
-	import Settings2 from '@lucide/svelte/icons/settings-2';
-	import Plus from '@lucide/svelte/icons/plus';
-	import Quote from '@lucide/svelte/icons/quote';
-	import Search from '@lucide/svelte/icons/search';
-	import Send from '@lucide/svelte/icons/send';
-	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Smile from '@lucide/svelte/icons/smile';
-	import Strikethrough from '@lucide/svelte/icons/strikethrough';
-	import Underline from '@lucide/svelte/icons/underline';
-	import UserRound from '@lucide/svelte/icons/user-round';
-	import X from '@lucide/svelte/icons/x';
-	import MicOff from '@lucide/svelte/icons/mic-off';
-	import Monitor from '@lucide/svelte/icons/monitor';
-	import Apple from '@lucide/svelte/icons/apple';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
-	import Terminal from '@lucide/svelte/icons/terminal';
-	import { openDownloadDialog } from '#lib/download-dialog.js';
+	import CodeBlock from '#lib/components/CodeBlock.svelte';
+	import DownloadLink from '#lib/components/DownloadLink.svelte';
 	import Seo from '#lib/components/Seo.svelte';
+	import SiteFooter from '#lib/components/SiteFooter.svelte';
+	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import { siteDescription, siteName, siteUrl } from '#lib/seo.js';
 
-	const pillars = [
+	const features = [
 		{
-			title: 'Voice that feels like the same room',
-			body: 'Hop between channels and just talk. Let automatic voice activation decide when you are speaking, or use push-to-talk or toggle-to-talk with shortcuts that keep working while you are in a game. Noise suppression keeps the fan and the keyboard out of it. Whisper to another channel without leaving your own.',
-			tech: 'Opus over a WebRTC SFU on your server, 32 to 128 kbit/s per channel. FastEnhancer noise suppression on desktop.'
+			icon: AudioLines,
+			title: 'Drop-in voice',
+			body: 'Jump into a room and talk. Switch between voice activation and push-to-talk, with noise suppression either way.'
 		},
 		{
-			title: 'Show your screen and your face',
-			body: 'Share a window or your whole display with its sound, or pick just the apps you want heard and set how loud each one is. Turn your camera on at the same time, and pop a stream out into its own window to watch.',
-			tech: 'Screenshare up to 1440p with source audio, per-app audio on Windows 11 and Linux, VP8 camera up to 6 Mbit/s.'
+			icon: MonitorUp,
+			title: 'Screen sharing',
+			body: 'Share a window or your whole screen with audio. Keep your camera on while you present.'
 		},
 		{
-			title: 'Private messages stay private',
-			body: 'Direct messages are locked on your device before they leave it. Compare a short safety code with your friend once, and you know nobody is reading along. If they are offline, the message waits for them.',
-			tech: 'X25519 key agreement, AES-256-GCM and Ed25519 signatures. The server only sees ciphertext.'
+			icon: MessagesSquare,
+			title: 'Rich channel chat',
+			body: 'Send voice memos and files, reply in context, and pin the messages you want everyone to find.'
+		},
+		{
+			icon: LockKeyhole,
+			title: 'Encrypted DMs',
+			body: 'Verify each other with a safety code and send end-to-end encrypted messages and attachments.'
+		},
+		{
+			icon: ListTree,
+			title: 'Channels within channels',
+			body: 'Nest rooms to match your community. Set permissions by role or put a password on a channel.'
+		},
+		{
+			icon: Smile,
+			title: 'Custom emoji and stickers',
+			body: 'Bring your group’s in-jokes to chat with your own emoji, stickers and notification sounds.'
+		},
+		{
+			icon: Fingerprint,
+			title: 'Start without signing up',
+			body: 'Create your identity on your device. Link a phone with a QR code or set up an optional recovery account.'
+		},
+		{
+			icon: ShieldCheck,
+			title: 'Moderation and retention',
+			body: 'Manage invites, roles and bans, review changes in the audit log, and decide how long messages are kept.'
 		}
 	];
 
-	const extras: { title: string; body: string; tech?: string }[] = [
-		{
-			title: 'No sign-up, no password',
-			body: 'Your identity is created on your device. Back it up with an optional account and a recovery code, or link your phone by scanning a QR code. See every signed-in device and sign out the ones you do not recognise.',
-			tech: 'An Ed25519 key pair per identity.'
-		},
-		{
-			title: 'Channels the way you like them',
-			body: 'Nest channels, lock them with a password, and drag yourself between them. Set who can do what, per role and per channel.'
-		},
-		{
-			title: 'Roles that fit your crowd',
-			body: 'Give people as many roles as they need, rename any of them, even the built-in ones, and choose which show up as badges. Mute, move, kick and ban, and see every change in the audit log.'
-		},
-		{
-			title: 'Chat that keeps up',
-			body: 'Formatting, replies, reactions, mentions, pins and search. Links unfurl into previews, including posts from X. Send up to ten files at once, and you decide how big they can be.',
-			tech: 'Files as large as your server’s storage pool allows, with storage limits per server and per account.'
-		},
-		{
-			title: 'You choose what is kept',
-			body: 'Keep messages for a week, a year, or not at all. Everything lives in one folder on your machine, so backups are a copy away.'
-		},
-		{
-			title: 'Make it yours',
-			body: 'Upload your own emojis and stickers for the server, compose your own app sounds, and go AFK with a short note so people know when you will be back.'
-		}
-	];
+	const dockerCommand = [
+		'docker run -d --name korero \\',
+		'  --restart unless-stopped \\',
+		'  -p 8443:8443 \\',
+		'  -p 8444:8444/udp \\',
+		'  -p 8444:8444/tcp \\',
+		'  -v korero-data:/data \\',
+		'  -e VOICE_DATA_DIR=/data \\',
+		'  wardpearce/korero-server:latest',
+		'docker logs korero'
+	].join('\n');
 
-	const hostSteps = [
-		{
-			title: 'Start the server',
-			body: 'Run the install script, or one Docker command. It creates its own certificate, a Lobby channel and a setup token.'
-		},
-		{
-			title: 'Claim it',
-			body: 'Paste the setup token into the app to become the owner. Name the server and set who can join.'
-		},
-		{
-			title: 'Invite your people',
-			body: 'Share the address or an invitation. Friends connect straight to your machine, with nothing in between.'
-		}
-	];
+	const sdkExample = [
+		'const channel =',
+		'  client.channel(channelId);',
+		'await channel.follow();',
+		'await channel.send("Kia ora!");'
+	].join('\n');
 
-	const mockServers = [
-		{ name: 'Whānau Hangout', active: true },
-		{ name: 'Friday Night Games', active: false },
-		{ name: 'Studio Crew', active: false }
-	];
-
-	const mockContacts = [
-		{ name: 'cocomilk', online: true, unread: 1 },
-		{ name: 'FamiliarRuin', online: true, unread: 0 },
-		{ name: 'car3well', online: false, unread: 0 }
-	];
-
-	const mockChannels = [
-		{
-			name: 'Chat',
-			active: true,
-			users: [
-				{
-					n: 'wardybara',
-					c: 'bg-secondary',
-					role: 'Owner',
-					speaking: true,
-					sharing: true,
-					muted: false
-				},
-				{
-					n: 'cocomilk',
-					c: 'bg-primary',
-					role: 'Moderator',
-					speaking: false,
-					sharing: false,
-					muted: false
-				},
-				{ n: 'ensyy', c: 'bg-accent', role: '', speaking: false, sharing: false, muted: true }
-			]
-		},
-		{ name: 'Lobby', active: false, users: [] },
-		{ name: 'clips', active: false, users: [] }
-	];
-
-	const mockMessages = [
-		{
-			n: 'cocomilk',
-			c: 'bg-primary',
-			t: '19:42',
-			body: 'Server is back up, that restart took about four seconds.'
-		},
-		{ n: 'car3well', c: 'bg-info', t: '19:43', body: 'Nice. Voice sounds clean on my end too.' },
-		{ n: 'FamiliarRuin', c: 'bg-success', t: '19:43', body: 'Who is up for a round of something?' },
-		{
-			n: 'wardybara',
-			c: 'bg-secondary',
-			t: '19:44',
-			body: 'Sharing my screen in Game night now, jump in whenever.'
-		},
-		{ n: 'ensyy', c: 'bg-accent', t: '19:44', body: 'Joining. Can everyone see the 1440p stream?' }
-	];
-
-	const platforms = [
-		{ name: 'Windows', detail: 'Installer or portable archive', icon: Monitor },
-		{ name: 'macOS', detail: 'Disk image for Apple silicon', icon: Apple },
-		{ name: 'Linux', detail: 'AppImage, .deb or .rpm', icon: Terminal },
-		{ name: 'Android', detail: 'APK for phones and tablets', icon: Smartphone }
-	];
-
-	const canonicalUrl = `${siteUrl}/`;
-	const description = siteDescription;
+	const canonicalUrl = siteUrl + '/';
 
 	const structuredData = {
 		'@context': 'https://schema.org',
 		'@graph': [
 			{
 				'@type': 'WebSite',
-				'@id': `${canonicalUrl}#website`,
+				'@id': canonicalUrl + '#website',
 				name: siteName,
 				url: canonicalUrl,
-				description,
+				description: siteDescription,
 				inLanguage: 'en-NZ'
 			},
 			{
 				'@type': 'SoftwareApplication',
-				'@id': `${canonicalUrl}#application`,
+				'@id': canonicalUrl + '#application',
 				name: siteName,
 				url: canonicalUrl,
-				description,
+				description: siteDescription,
 				applicationCategory: 'CommunicationApplication',
 				applicationSubCategory: 'Voice and chat',
 				operatingSystem: 'Windows, macOS, Linux, Android',
@@ -198,484 +113,159 @@
 	};
 </script>
 
-<Seo title="Kōrero: self-hosted voice and chat" {description} jsonLd={structuredData} />
+<Seo
+	title="Kōrero | Self-hosted voice and chat"
+	description={siteDescription}
+	jsonLd={structuredData}
+/>
 
 <SiteHeader />
 
-<main id="main">
-	<!-- Hero -->
-	<section
-		class="mx-auto grid max-w-6xl items-center gap-14 px-6 py-16 sm:py-20 xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-12"
+{#snippet getApp()}
+	<DownloadLink
+		class="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground transition-colors hover:bg-[#94f0dd]"
 	>
-		<div>
-			<h1 class="text-4xl leading-[1.08] font-semibold sm:text-5xl lg:text-6xl">
-				Talk on a server you own.
-			</h1>
-			<p class="mt-6 max-w-[34rem] text-lg text-muted-foreground">
-				Kōrero is an open source voice and chat server you run yourself. Your friends, community or
-				team join with a key, speak in channels, share screens and message each other privately.
-				Nothing passes through anyone else's cloud.
+		<Download size={17} aria-hidden="true" />
+		Download Kōrero
+	</DownloadLink>
+{/snippet}
+
+<main id="main" class="home" tabindex="-1">
+	<section class="hero shell" aria-labelledby="hero-title">
+		<div class="hero-copy">
+			<h1 id="hero-title"><span>Your people.</span> <span>Your server.</span></h1>
+			<p class="hero-lead">
+				Kōrero is open-source voice and chat for your community. Talk, play and share your screen on
+				a server you control.
 			</p>
-			<div class="mt-9 flex flex-wrap gap-3">
-				<a
-					href="#get"
-					class="rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground hover:brightness-110"
-					onclick={(event) => {
-						event.preventDefault();
-						openDownloadDialog();
-					}}
-				>
-					Download the app
-				</a>
-				<a
-					href={resolve('/host')}
-					class="rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
-				>
-					Run your own server
+			<div class="actions">
+				{@render getApp()}
+				<a class="secondary-action" href={resolve('/host')}>
+					Host a server <ArrowRight size={16} aria-hidden="true" />
 				</a>
 			</div>
-			<p class="mt-5 text-sm text-muted-foreground">
-				Free and open source, for {platforms.map((p) => p.name).join(', ')}.
-			</p>
 		</div>
-
-		<!-- App mock: mirrors the real client layout -->
-		<div
-			class="hero-mock @container/mock overflow-hidden rounded-xl border border-border bg-background text-[0.9375rem] shadow-[0_30px_60px_rgb(0_0_0/45%)] max-md:hidden"
-			role="img"
-			aria-label="Kōrero app showing the Whānau Hangout server with a Lobby channel"
-		>
-			<div
-				class="grid h-[38rem] grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto_auto] @lg/mock:grid-cols-[14rem_1px_minmax(0,1fr)] @lg/mock:grid-rows-[minmax(0,1fr)] @4xl/mock:grid-cols-[14rem_1px_18rem_1px_minmax(0,1fr)]"
-				aria-hidden="true"
-			>
-				<!-- Server rail -->
-				<div class="hidden min-w-0 flex-col bg-muted @4xl/mock:flex">
-					<div class="flex-1 p-3">
-						<img src="/korero-logo.svg" alt="" class="mb-5 h-7 w-28" />
-						<div
-							class="flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-2 text-sm"
-						>
-							<Plus size={16} /> Connect to server
-						</div>
-						<p class="mt-5 mb-2 text-xs font-bold tracking-wider text-muted-foreground">SERVERS</p>
-						<div class="flex flex-col gap-2">
-							{#each mockServers as srv (srv.name)}
-								<div
-									class="flex h-11 items-stretch overflow-hidden rounded-lg border bg-background text-sm {srv.active
-										? 'border-foreground'
-										: 'border-border text-muted-foreground'}"
-								>
-									<span
-										class="flex min-w-0 flex-1 items-center gap-2 px-2 {srv.active
-											? 'font-semibold'
-											: ''}"
-									>
-										<span class="truncate">{srv.name}</span>
-									</span>
-									{#if srv.active}
-										<span class="grid w-9 place-items-center border-l border-border">
-											<X size={14} />
-										</span>
-									{/if}
-								</div>
-							{/each}
-						</div>
-						<div class="mt-4 rounded-lg border border-border bg-background">
-							<div class="flex h-10 items-center gap-2 px-2.5 text-sm font-semibold">
-								<UserRound size={16} class="text-muted-foreground" />
-								<span class="flex-1 truncate">Contacts</span>
-								<ChevronDown size={14} class="text-muted-foreground" />
-							</div>
-							<div class="border-t border-border p-1.5">
-								<div
-									class="flex h-8 items-center gap-2 rounded-md border border-input bg-muted px-2 text-sm text-muted-foreground"
-								>
-									<Search size={14} /> Search DMs
-								</div>
-							</div>
-							<div class="grid gap-0.5 border-t border-border p-1">
-								{#each mockContacts as contact (contact.name)}
-									<div
-										class="flex h-9 items-center gap-2 rounded-md p-1.5 text-sm {contact.unread
-											? 'font-semibold'
-											: ''}"
-									>
-										<span
-											class="mx-1 size-2 shrink-0 rounded-full {contact.online
-												? 'bg-success'
-												: 'bg-muted-foreground'}"
-										></span>
-										<span class="min-w-0 flex-1 truncate">{contact.name}</span>
-										{#if contact.unread}
-											<span
-												class="min-w-[1.125rem] rounded-full bg-primary px-1 text-center text-xs text-primary-foreground tabular-nums"
-											>
-												{contact.unread}
-											</span>
-										{/if}
-									</div>
-								{/each}
-							</div>
-						</div>
-					</div>
-					<div class="flex items-center gap-2 border-t border-border p-2">
-						<span
-							class="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-sm text-black"
-						>
-							W
-						</span>
-						<span class="min-w-0 text-sm leading-tight">
-							<b class="block truncate">wardybara</b>
-							<span class="text-xs text-muted-foreground"> Connected </span>
-						</span>
-						<span
-							class="ml-auto grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-background max-md:hidden"
-						>
-							<SlidersHorizontal size={16} />
-						</span>
-					</div>
-				</div>
-				<div class="hidden bg-border @4xl/mock:block"></div>
-
-				<!-- Channel pane -->
-				<div class="hidden min-w-0 flex-col bg-muted @lg/mock:flex">
-					<div class="truncate border-b border-border px-4 py-4 text-xl">Whānau Hangout</div>
-					<div class="border-b border-border px-4 py-2 text-sm text-muted-foreground">
-						7 total <span class="ml-2 inline-block size-1.5 rounded-full bg-success"></span> 4 online
-					</div>
-					<div class="hidden items-center gap-2 border-b border-border p-2.5 @lg/mock:flex">
-						<span
-							class="grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground"
-						>
-							<Mic size={16} />
-						</span>
-						<span
-							class="grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground"
-						>
-							<Headphones size={16} />
-						</span>
-						<span
-							class="flex h-9 items-center gap-1 rounded-lg border border-border px-3 text-sm text-muted-foreground"
-						>
-							AFK <ChevronDown size={14} />
-						</span>
-					</div>
-					<div class="min-h-0 flex-1 overflow-hidden p-2.5">
-						<div
-							class="flex h-9 items-center gap-2 rounded-lg border border-input bg-background px-3 text-sm font-semibold"
-						>
-							<Search size={14} /> Search channels
-						</div>
-						<div class="mt-3 flex flex-col gap-2">
-							{#each mockChannels as ch (ch.name)}
-								<div
-									class="flex h-10 items-center gap-2 rounded-lg border px-3 text-sm {ch.active
-										? 'border-primary bg-primary/10 font-bold'
-										: 'border-border bg-background'}"
-								>
-									{#if ch.active}<ChevronDown size={14} />{/if}
-									{ch.name}
-								</div>
-								{#each ch.users as u (u.n)}
-									<div class="flex items-center gap-2 py-0.5 pr-2 pl-4 text-sm">
-										<span
-											class="grid size-6 shrink-0 place-items-center rounded-full text-xs text-black {u.c} {u.speaking
-												? 'ring-2 ring-success'
-												: ''}"
-										>
-											{u.n[0].toUpperCase()}
-										</span>
-										<span class="truncate">{u.n}</span>
-										{#if u.role}
-											<span
-												class="hidden rounded border border-primary px-1.5 text-xs text-foreground @4xl/mock:inline"
-											>
-												{u.role}
-											</span>
-										{/if}
-										<span class="ml-auto flex gap-1 text-muted-foreground">
-											{#if u.sharing}<Monitor size={13} class="text-info" />{/if}
-											{#if u.muted}<MicOff size={13} />{/if}
-										</span>
-									</div>
-								{/each}
-							{/each}
-						</div>
-					</div>
-					<div class="mt-auto border-t border-border p-2.5">
-						<span
-							class="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm text-muted-foreground"
-						>
-							<Plus size={14} /> Channel
-						</span>
-					</div>
-				</div>
-				<div class="hidden bg-border @lg/mock:block"></div>
-
-				<!-- Room pane -->
-				<div class="flex min-w-0 flex-col">
-					<div class="flex items-center gap-3 border-b border-border px-4 py-3">
-						<span class="grid size-9 place-items-center rounded-lg border border-border bg-muted">
-							<MessageCircle size={18} />
-						</span>
-						<span class="leading-tight">
-							<span class="block text-xs text-muted-foreground">Channel chat</span>
-							<span class="text-lg font-medium">Lobby</span>
-						</span>
-						<span
-							class="ml-auto flex h-9 items-center gap-2 rounded-lg border border-input bg-background px-3 text-sm font-medium"
-						>
-							<Headphones size={14} /> Join voice
-						</span>
-					</div>
-					<div class="flex min-h-0 flex-1 flex-col justify-end gap-4 overflow-hidden px-4 py-4">
-						{#each mockMessages as m (m.t + m.body)}
-							<div class="flex gap-3">
-								<span
-									class="grid size-9 shrink-0 place-items-center rounded-full text-sm text-black {m.c}"
-								>
-									{m.n[0].toUpperCase()}
-								</span>
-								<div class="min-w-0 leading-snug">
-									<p>
-										<b class="text-sm">{m.n}</b>
-										<span class="ml-1 text-xs text-muted-foreground">{m.t}</span>
-									</p>
-									<p class="text-sm text-muted-foreground">{m.body}</p>
-								</div>
-							</div>
-						{/each}
-					</div>
-					<div class="bg-card">
-						<p class="px-3 py-2.5 text-sm text-muted-foreground">Message #Lobby</p>
-						<div class="flex items-center gap-1 px-2 pb-2 text-muted-foreground">
-							<span class="flex min-w-0 items-center gap-3.5 px-1">
-								<Bold size={14} /><Italic size={14} /><Underline size={14} /><Strikethrough
-									size={14}
-								/><Code size={14} class="hidden @2xl/mock:block" /><SquareCode
-									size={14}
-									class="hidden @3xl/mock:block"
-								/><Quote size={14} class="hidden @3xl/mock:block" /><List
-									size={14}
-									class="hidden @3xl/mock:block"
-								/><ListOrdered size={14} class="hidden @3xl/mock:block" />
-							</span>
-							<span class="ml-auto flex shrink-0 gap-1.5">
-								{#each [Paperclip, Smile, Sticker, Mic] as Icon, i (i)}
-									<span
-										class="grid size-8 place-items-center rounded-lg border border-border text-foreground"
-									>
-										<Icon size={14} />
-									</span>
-								{/each}
-								<span
-									class="grid size-8 place-items-center rounded-lg bg-primary/60 text-primary-foreground"
-								>
-									<Send size={14} />
-								</span>
-							</span>
-						</div>
-					</div>
-				</div>
-
-				<!-- Mobile: voice toolbar + bottom nav -->
-				<div class="flex gap-2 border-t border-border bg-muted p-2 @lg/mock:hidden">
-					<span
-						class="grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground"
-					>
-						<Mic size={16} />
-					</span>
-					<span
-						class="grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground"
-					>
-						<Headphones size={16} />
-					</span>
-					<span
-						class="flex h-9 items-center gap-1 rounded-lg border border-border px-3 text-sm text-muted-foreground"
-					>
-						AFK <ChevronDown size={14} />
-					</span>
-					<span
-						class="ml-auto grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground"
-					>
-						<PhoneOff size={16} />
-					</span>
-				</div>
-				<div
-					class="grid grid-cols-4 gap-1 border-t border-border bg-muted px-1 pt-1 pb-1.5 text-xs @lg/mock:hidden"
-				>
-					<span class="flex flex-col items-center gap-0.5 rounded-lg p-1 text-muted-foreground">
-						<Server size={18} /> Servers
-					</span>
-					<span class="flex flex-col items-center gap-0.5 rounded-lg p-1 text-muted-foreground">
-						<ListTree size={18} /> Channels
-					</span>
-					<span
-						class="flex flex-col items-center gap-0.5 rounded-lg bg-primary/10 p-1 font-semibold"
-					>
-						<AudioLines size={18} /> Chat
-					</span>
-					<span class="flex flex-col items-center gap-0.5 rounded-lg p-1 text-muted-foreground">
-						<Settings2 size={18} /> Settings
-					</span>
-				</div>
-			</div>
-		</div>
+		<figure class="hero-preview">
+			<img
+				src={asset('previews/voice-and-chat.webp')}
+				width="1800"
+				height="1125"
+				fetchpriority="high"
+				alt="The Lobby chat on Kōrero’s Campfire server, with a pinned message and a voice memo"
+			/>
+		</figure>
 	</section>
 
-	<!-- Name -->
-	<section class="border-y border-border bg-muted">
-		<div class="mx-auto max-w-6xl px-6 py-14">
-			<p class="max-w-[40rem] text-xl leading-relaxed">
-				<span class="font-semibold">Kōrero</span> is the Māori word for conversation. That is the whole
-				idea: a place to talk, with the people you choose, on hardware you control.
-			</p>
-		</div>
-	</section>
-
-	<!-- Features -->
-	<section id="features" class="mx-auto max-w-6xl px-6 py-24">
-		<h2 class="max-w-xl text-3xl sm:text-4xl">Everything a community needs to talk</h2>
-		<p class="mt-4 max-w-[36rem] text-lg text-muted-foreground">
-			Built for friend groups, gaming crews, clubs and small teams who would rather keep their
-			conversations at home.
-		</p>
-
-		<div class="mt-14 grid gap-x-10 gap-y-12 lg:grid-cols-3">
-			{#each pillars as f (f.title)}
-				<div class="border-t-2 border-primary pt-6">
-					<h3 class="text-xl sm:text-2xl">{f.title}</h3>
-					<p class="mt-3 text-muted-foreground">{f.body}</p>
-					<p class="tech-note mt-5">{f.tech}</p>
-				</div>
+	<section id="features" class="feature-section shell" aria-labelledby="features-title">
+		<h2 id="features-title">Everything you need to hang out</h2>
+		<ul class="feature-grid">
+			{#each features as feature (feature.title)}
+				<li class="feature">
+					<span class="feature-icon"><feature.icon size={19} aria-hidden="true" /></span>
+					<h3>{feature.title}</h3>
+					<p>{feature.body}</p>
+				</li>
 			{/each}
-		</div>
+		</ul>
+	</section>
 
-		<div class="mt-20 grid gap-x-10 gap-y-10 md:grid-cols-2 lg:grid-cols-3">
-			{#each extras as f (f.title)}
-				<div class="border-t border-border pt-5">
-					<h3 class="text-lg">{f.title}</h3>
-					<p class="mt-2 text-muted-foreground">{f.body}</p>
-					{#if f.tech}<p class="tech-note mt-4">{f.tech}</p>{/if}
+	<section class="showcase shell" aria-labelledby="showcase-title">
+		<h2 id="showcase-title">See Kōrero in action</h2>
+
+		<article class="showcase-row">
+			<div class="showcase-copy">
+				<Gamepad2 size={25} class="text-primary" aria-hidden="true" />
+				<h3>Make a night of it.</h3>
+				<p>
+					Queue up videos in a Watch Party, sketch together on a Whiteboard, or play chess,
+					backgammon or tic-tac-toe right inside a voice channel.
+				</p>
+			</div>
+			<figure class="showcase-art activity-art">
+				<img
+					src={asset('previews/whiteboard.webp')}
+					width="1250"
+					height="781"
+					loading="lazy"
+					decoding="async"
+					alt="Two members planning game night on a shared Whiteboard"
+				/>
+			</figure>
+		</article>
+
+		<article class="showcase-row reverse">
+			<div class="showcase-copy">
+				<LockKeyhole size={25} class="text-primary" aria-hidden="true" />
+				<h3>Talk one to one.</h3>
+				<p>
+					Compare a safety code with a friend to verify the conversation. If your server keeps
+					messages, friends can pick them up when they’re back online.
+				</p>
+			</div>
+			<figure class="showcase-art private-art">
+				<img
+					src={asset('previews/mobile-direct-messages.webp')}
+					width="650"
+					height="1324"
+					loading="lazy"
+					decoding="async"
+					alt="A mobile direct message conversation with a Safety code button and a file attachment"
+				/>
+			</figure>
+		</article>
+
+		<article id="host" class="showcase-row">
+			<div class="showcase-copy">
+				<Server size={25} class="text-primary" aria-hidden="true" />
+				<h3>Run it where you want.</h3>
+				<p>
+					Start Kōrero on a spare Linux machine or a VPS with Docker or the install script. Claim
+					the server in the app, decide who can join, and share an invite.
+				</p>
+				<a class="text-link" href={resolve('/host')}>
+					Read the hosting guide <ArrowRight size={16} aria-hidden="true" />
+				</a>
+			</div>
+			<div class="showcase-art code-art">
+				<CodeBlock lang="bash" label="Run with Docker" code={dockerCommand} />
+			</div>
+		</article>
+
+		<article id="protocol" class="showcase-row reverse">
+			<div class="showcase-copy">
+				<CodeXml size={25} class="text-primary" aria-hidden="true" />
+				<h3>Build on an open protocol.</h3>
+				<p>
+					Write a bot, build a client, or connect your tools. Use the TypeScript SDK or talk
+					directly to the documented v2 protocol.
+				</p>
+				<div class="text-links">
+					<a class="text-link" href={resolve('/sdk')}>
+						TypeScript SDK <ArrowRight size={16} aria-hidden="true" />
+					</a>
+					<a class="text-link" href={resolve('/protocol')}>
+						Protocol reference <ArrowRight size={16} aria-hidden="true" />
+					</a>
 				</div>
-			{/each}
-		</div>
-	</section>
-
-	<!-- Host -->
-	<section id="host" class="border-y border-border bg-muted">
-		<div
-			class="mx-auto grid max-w-6xl gap-12 px-6 py-24 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16"
-		>
-			<div>
-				<h2 class="text-3xl sm:text-4xl">Your server, up in a minute</h2>
-				<p class="mt-5 text-muted-foreground">
-					If you can run a Docker container, you can host Kōrero. A home server, a small VPS or a
-					spare laptop is plenty.
-				</p>
-				<ol class="host-steps mt-10">
-					{#each hostSteps as step (step.title)}
-						<li>
-							<h3 class="font-semibold">{step.title}</h3>
-							<p class="mt-1 text-muted-foreground">{step.body}</p>
-						</li>
-					{/each}
-				</ol>
 			</div>
-			<div class="min-w-0 lg:pt-2">
+			<div class="showcase-art code-art sdk-art">
 				<CodeBlock
-					lang="bash"
-					label="Quick deploy with Docker or the Linux binary"
-					code="curl -fsSL https://raw.githubusercontent.com/WardPearce/korero/main/scripts/install.sh | sudo bash"
+					lang="typescript"
+					label="Send a message with the TypeScript SDK"
+					code={sdkExample}
 				/>
-				<p class="mt-3 text-sm text-muted-foreground">
-					The script asks a few questions, writes the configuration and starts the server. Run it
-					again to update.
-				</p>
-				<CodeBlock
-					lang="bash"
-					label="Or run the container yourself"
-					code={`docker run -d --name korero --restart unless-stopped \\
-  -p 8443:8443 -p 8444:8444/udp -p 8444:8444/tcp \\
-  -v korero-data:/data -e VOICE_DATA_DIR=/data \\
-  wardpearce/korero-server:latest
-docker logs korero`}
-				/>
-				<p class="tech-note mt-6">
-					One Bun process, a few media workers and a SQLite database, all in one data folder.
-					Clients connect over HTTPS and WebSocket directly. There is no account on our side and no
-					relay in the middle.
-				</p>
-				<a
-					href={resolve('/host')}
-					class="mt-6 inline-flex rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
-				>
-					Read the hosting guide
-				</a>
 			</div>
-		</div>
+		</article>
 	</section>
 
-	<!-- Protocol -->
-	<section id="protocol" class="mx-auto max-w-6xl px-6 py-24">
-		<div class="grid gap-10 lg:grid-cols-2 lg:gap-16">
-			<h2 class="max-w-md text-3xl sm:text-4xl">Open to any client</h2>
-			<div>
-				<p class="max-w-[34rem] text-muted-foreground">
-					Kōrero speaks a documented, versioned protocol. Write a bot, your own client or an
-					integration in any language, and it works with every Kōrero server. One identity works on
-					every server you join.
-				</p>
-				<p class="tech-note mt-5">
-					JSON over HTTPS and WebSocket, WebRTC for media, and a JSON Schema for every request.
-				</p>
-				<a
-					href={resolve('/protocol')}
-					class="mt-6 inline-flex rounded-lg border border-border bg-card px-5 py-2.5 font-medium hover:border-input"
-				>
-					Read the protocol docs
-				</a>
-			</div>
-		</div>
-	</section>
-
-	<!-- Get -->
-	<section id="get" class="border-t border-border bg-muted">
-		<div class="mx-auto max-w-6xl px-6 py-24">
-			<h2 class="max-w-xl text-3xl sm:text-4xl">Pick up the conversation</h2>
-			<p class="mt-4 max-w-[36rem] text-muted-foreground">
-				Download the app for your device. Start with an identity that lives only on that device, or
-				create an optional account to restore it anywhere.
-			</p>
-			<ul class="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-				{#each platforms as p (p.name)}
-					<li>
-						<button
-							type="button"
-							onclick={openDownloadDialog}
-							class="flex h-full w-full items-start gap-3 rounded-xl border border-border bg-card px-5 py-4 text-left hover:border-input"
-						>
-							<p.icon size={20} class="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-							<span>
-								<span class="block font-medium">{p.name}</span>
-								<span class="block text-sm text-muted-foreground">{p.detail}</span>
-							</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
-			<p class="mt-6 text-sm text-muted-foreground">
-				Looking for checksums or older versions?
-				<a
-					href="https://github.com/WardPearce/korero/releases"
-					target="_blank"
-					rel="noopener noreferrer"
-					class="text-foreground underline underline-offset-4 hover:text-primary"
-				>
-					Browse all releases on GitHub
-				</a>
-			</p>
+	<section id="get" class="download shell" aria-labelledby="get-title">
+		<h2 id="get-title">Start a conversation.</h2>
+		<p>Free to download on Windows, macOS, Linux and Android.</p>
+		<div class="actions">
+			{@render getApp()}
+			<a class="secondary-action" href="https://github.com/WardPearce/korero/releases">
+				Browse releases <ArrowRight size={16} aria-hidden="true" />
+			</a>
 		</div>
 	</section>
 </main>
@@ -683,50 +273,394 @@ docker logs korero`}
 <SiteFooter />
 
 <style>
-	.tech-note {
-		border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
-		padding-left: 0.75rem;
-		color: color-mix(in srgb, var(--muted-foreground) 85%, var(--primary));
-		font-size: 0.875rem;
-		line-height: 1.5;
+	.home {
+		--page-width: 70rem;
+		--home-gutter: clamp(1rem, 3.4vw, 2rem);
+		padding-block: 1.35rem clamp(4rem, 8vw, 7rem);
+		background: radial-gradient(ellipse 65rem 40rem at 50% 40rem, #122027, transparent);
+		font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 	}
-	.host-steps {
-		counter-reset: step;
-		display: grid;
-		gap: 1.75rem;
+
+	.shell {
+		width: min(var(--page-width), 100% - var(--home-gutter) * 2);
+		margin-inline: auto;
 	}
-	.host-steps li {
+
+	h1,
+	h2,
+	h3 {
+		text-wrap: balance;
+	}
+
+	h2 {
+		font-size: clamp(1.95rem, 4vw, 3rem);
+		font-weight: 700;
+		line-height: 1.12;
+		letter-spacing: -0.045em;
+	}
+
+	.hero {
 		position: relative;
-		counter-increment: step;
-		padding-left: 3rem;
+		isolation: isolate;
+		overflow: clip;
+		border: 1px solid var(--border);
+		border-radius: 1.6rem;
+		padding: clamp(2.5rem, 4.9vw, 4.125rem) clamp(0.8rem, 4.8vw, 4rem) clamp(0.8rem, 3vw, 2.4rem);
+		background:
+			radial-gradient(ellipse 70% 55% at 50% 18%, #1b3a40, transparent),
+			linear-gradient(160deg, #14222c, #111a22 60%, #10262a);
 	}
-	.host-steps li::before {
-		content: counter(step);
+
+	.hero::before {
 		position: absolute;
-		top: -0.1rem;
-		left: 0;
-		display: grid;
-		place-items: center;
-		width: 2rem;
-		height: 2rem;
-		border: 1px solid var(--primary);
-		border-radius: 999px;
+		z-index: -1;
+		inset: 0;
+		background-image:
+			linear-gradient(to right, #87e1cf13 1px, transparent 1px),
+			linear-gradient(to bottom, #87e1cf13 1px, transparent 1px);
+		background-position: center top;
+		background-size: 2.75rem 2.75rem;
+		mask-image: radial-gradient(ellipse 75% 76% at 50% 43%, #000, transparent 88%);
+		content: '';
+	}
+
+	.hero-copy {
+		text-align: center;
+	}
+
+	.hero h1 {
+		font-size: clamp(2.8rem, 6.8vw, 5.25rem);
+		font-weight: 760;
+		line-height: 1.01;
+		letter-spacing: -0.065em;
+	}
+
+	.hero h1 span {
+		display: inline-block;
+	}
+
+	.hero h1 span:last-child {
 		color: var(--primary);
+	}
+
+	.hero-lead {
+		max-width: 34rem;
+		margin: 1.25rem auto 0;
+		padding-inline: 0.35rem;
+		color: #b9ccd2;
+		font-size: clamp(1rem, 1.8vw, 1.125rem);
+		line-height: 1.6;
+		text-wrap: pretty;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.65rem;
+		margin-top: 1.6rem;
+	}
+
+	.secondary-action {
+		display: inline-flex;
+		min-height: 3rem;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		padding-inline: 1.5rem;
+		border: 1px solid #3c545e;
+		border-radius: 999px;
+		background: #16262e;
 		font-size: 0.875rem;
 		font-weight: 600;
+		transition: background-color 150ms ease;
 	}
-	.host-steps li:not(:last-child)::after {
-		content: '';
-		position: absolute;
-		top: 2.25rem;
-		bottom: -1.5rem;
-		left: calc(1rem - 0.5px);
-		width: 1px;
-		background: var(--border);
+
+	.secondary-action:hover {
+		background: #233944;
 	}
-	@media (min-width: 80rem) {
-		.hero-mock {
-			margin-right: max(-28rem, calc((72rem - 100vw) / 2));
+
+	.hero-preview {
+		max-width: 57rem;
+		margin: clamp(1.6rem, 3.8vw, 2.85rem) auto 0;
+		overflow: hidden;
+		border: 1px solid #48616b;
+		border-radius: clamp(0.625rem, 1.5vw, 0.95rem);
+		background: var(--background);
+		box-shadow: 0 22px 54px #05090c9c;
+	}
+
+	.hero-preview img {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.feature-section {
+		margin-top: clamp(4rem, 8vw, 7.5rem);
+	}
+
+	.feature-section h2,
+	.showcase > h2 {
+		text-align: center;
+	}
+
+	.feature-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.8rem;
+		margin-top: clamp(1.6rem, 4vw, 2.7rem);
+	}
+
+	.feature {
+		padding: 1.25rem;
+		border: 1px solid var(--border);
+		border-radius: 0.85rem;
+		background: linear-gradient(150deg, #16232b, #111a21 85%);
+	}
+
+	.feature-icon {
+		display: grid;
+		width: 2.25rem;
+		height: 2.25rem;
+		place-items: center;
+		border: 1px solid #2c4d4d;
+		border-radius: 0.55rem;
+		background: #1a3538;
+		color: var(--primary);
+	}
+
+	.feature h3 {
+		margin-top: 0.9rem;
+		font-size: 1rem;
+		font-weight: 650;
+		line-height: 1.3;
+	}
+
+	.feature p {
+		margin-top: 0.5rem;
+		color: var(--muted-foreground);
+		font-size: 0.91rem;
+		line-height: 1.55;
+	}
+
+	.showcase {
+		margin-top: clamp(4.75rem, 9.5vw, 8.5rem);
+	}
+
+	.showcase > h2 {
+		margin-bottom: clamp(2.1rem, 5vw, 4rem);
+	}
+
+	.showcase-row {
+		display: grid;
+		grid-template-columns: minmax(0, 0.87fr) minmax(0, 1.13fr);
+		align-items: center;
+		gap: clamp(2.25rem, 7vw, 6rem);
+	}
+
+	.showcase-row + .showcase-row {
+		margin-top: clamp(2.25rem, 5vw, 4rem);
+		padding-top: clamp(2.25rem, 5vw, 4rem);
+		border-top: 1px solid var(--border);
+	}
+
+	.showcase-row.reverse {
+		grid-template-columns: minmax(0, 1.13fr) minmax(0, 0.87fr);
+	}
+
+	.showcase-row.reverse .showcase-art {
+		grid-column: 1;
+		grid-row: 1;
+	}
+
+	.showcase-copy h3 {
+		margin-top: 0.7rem;
+		font-size: clamp(1.55rem, 3vw, 2.125rem);
+		font-weight: 700;
+		line-height: 1.15;
+		letter-spacing: -0.04em;
+	}
+
+	.showcase-copy p {
+		max-width: 27rem;
+		margin-top: 0.75rem;
+		color: var(--muted-foreground);
+		line-height: 1.65;
+	}
+
+	.text-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 1.25rem;
+	}
+
+	.text-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		min-height: 2.75rem;
+		margin-top: 0.65rem;
+		color: var(--primary);
+		font-size: 0.9rem;
+		font-weight: 650;
+		text-underline-offset: 0.26em;
+	}
+
+	.text-link:hover {
+		text-decoration: underline;
+	}
+
+	.showcase-art {
+		overflow: hidden;
+		border: 1px solid var(--border);
+		border-radius: 1.15rem;
+	}
+
+	.activity-art {
+		padding: clamp(0.85rem, 3vw, 1.8rem);
+		background: radial-gradient(ellipse at 83% 34%, #3c3730, transparent 80%), #20252c;
+	}
+
+	.activity-art img {
+		width: 100%;
+		height: auto;
+		border: 1px solid #53636a;
+		border-radius: 0.65rem;
+		box-shadow: 0 10px 30px #05090c70;
+	}
+
+	.private-art {
+		display: flex;
+		aspect-ratio: 1.65;
+		justify-content: center;
+		align-items: start;
+		padding-top: clamp(1.25rem, 3.6vw, 2.3rem);
+		background: radial-gradient(ellipse at 52% 69%, #274951, transparent 75%), #15272f;
+	}
+
+	.private-art img {
+		width: min(55%, 15.75rem);
+		height: auto;
+		border: 1px solid #607a86;
+		border-radius: 1.1rem 1.1rem 0 0;
+		box-shadow: 0 8px 36px #05090c9e;
+	}
+
+	.code-art {
+		display: grid;
+		min-height: 16rem;
+		align-content: center;
+		padding: clamp(0.85rem, 2.8vw, 1.75rem);
+		background: radial-gradient(ellipse at 78% 85%, #233b39, transparent 82%), #14242b;
+	}
+
+	.code-art :global(figure) {
+		margin-top: 0;
+		box-shadow: 0 8px 26px #05090c52;
+	}
+
+	.sdk-art {
+		background: radial-gradient(ellipse at 10% 0%, #2d3f53, transparent 83%), #15212b;
+	}
+
+	.download {
+		margin-top: clamp(4rem, 8vw, 7.5rem);
+		padding: clamp(2.5rem, 6vw, 4.25rem) 1.25rem;
+		border: 1px solid var(--border);
+		border-radius: 1.35rem;
+		background:
+			radial-gradient(ellipse at 50% 0%, #1c353a, transparent 75%),
+			linear-gradient(125deg, #14232c, #111c25);
+		text-align: center;
+	}
+
+	.download p {
+		margin-top: 0.8rem;
+		color: var(--muted-foreground);
+		text-wrap: pretty;
+	}
+
+	@media (max-width: 56rem) {
+		.feature-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.showcase-row,
+		.showcase-row.reverse {
+			gap: 1.75rem;
+		}
+	}
+
+	@media (max-width: 44rem) {
+		.showcase-row,
+		.showcase-row.reverse {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 1.25rem;
+		}
+
+		.showcase-row.reverse .showcase-art {
+			grid-column: auto;
+			grid-row: auto;
+		}
+	}
+
+	@media (max-width: 38rem) {
+		.hero {
+			border-radius: 1.2rem;
+		}
+
+		.actions :global(a) {
+			padding-inline: 0.75rem;
+		}
+
+		.feature {
+			padding: 1rem;
+		}
+
+		.code-art {
+			min-height: auto;
+			padding: 0.7rem;
+		}
+
+		.code-art :global(pre) {
+			padding-inline: 0.65rem;
+			font-size: 0.75rem;
+		}
+	}
+
+	@media (max-width: 30rem) {
+		/* Frame the Lobby pane on phones by cropping the desktop sidebars. */
+		.hero-preview img {
+			width: 173%;
+			max-width: none;
+			margin-left: -73%;
+		}
+	}
+
+	@media (max-width: 27rem) {
+		.feature-grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.feature {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			align-items: start;
+			column-gap: 0.75rem;
+		}
+
+		.feature-icon {
+			grid-row: span 2;
+		}
+
+		.feature h3 {
+			margin-top: 0;
+		}
+
+		.feature p {
+			grid-column: 2;
+			margin-top: 0.3rem;
 		}
 	}
 </style>

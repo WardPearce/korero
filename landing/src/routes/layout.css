@@ -62,26 +62,9 @@ button:focus-visible {
 	outline-offset: 2px;
 }
 
-@keyframes speak {
-	0%,
-	100% {
-		box-shadow: 0 0 0 2px var(--success);
-	}
-	50% {
-		box-shadow:
-			0 0 0 2px var(--success),
-			0 0 0 7px color-mix(in srgb, var(--success) 25%, transparent);
-	}
-}
-.speaking {
-	animation: speak 1.6s ease-in-out infinite;
-}
 @media (prefers-reduced-motion: reduce) {
 	html {
 		scroll-behavior: auto;
-	}
-	.speaking {
-		animation: none;
 	}
 }
 
