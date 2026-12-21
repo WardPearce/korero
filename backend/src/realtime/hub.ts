@@ -128,6 +128,11 @@ export class Hub {
     return peer;
   }
 
+  /** The open connections belonging to an authenticated HTTP session. */
+  sessionPeers(session: Session) {
+    return this.connections.ofAccount(session.accountId).filter((peer) => peer.session?.id === session.id);
+  }
+
   /** An account's connections whose sessions are still valid. */
   activeDevices(accountId: string) {
     return this.connections.ofAccount(accountId).filter(({ session }) => session && this.auth.getSession(session.id));

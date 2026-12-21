@@ -46,7 +46,7 @@
 		{
 			title: 'From source',
 			body: 'Compile the same self-contained executable yourself with Bun and a native toolchain.',
-			tech: 'Bun 1.4.5',
+			tech: 'Bun 1.5.0',
 			href: '#build',
 			icon: Hammer
 		}
@@ -540,7 +540,7 @@ sudo systemctl start korero`}
 
 		<h2 id="build"><a href="#build" class="heading-link">Build from source</a></h2>
 		<p>
-			You need Bun 1.4.5, a Linux toolchain and OpenSSL 3.5.9 or newer development files. On Debian
+			You need Bun 1.5.0, a Linux toolchain and OpenSSL 3.5.9 or newer development files. On Debian
 			13:
 		</p>
 		<CodeBlock

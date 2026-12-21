@@ -1,6 +1,6 @@
 # Third-party notices
 
-- [Bun v1.4.5 source and MIT licence](https://github.com/oven-sh/bun/tree/bun-v1.4.5)
+- [Bun v1.5.0 source and MIT licence](https://github.com/oven-sh/bun/tree/bun-v1.5.0)
 - [Bun's statically linked software, licence terms and JavaScriptCore relinking instructions](https://bun.com/docs/project/license)
 - [mediasoup 3.34.1 source, ISC licence and worker releases](https://github.com/versatica/mediasoup/tree/3.34.1)
 - [mediasoup worker dependency versions and upstream sources](https://github.com/versatica/mediasoup/tree/3.34.1/worker/subprojects)

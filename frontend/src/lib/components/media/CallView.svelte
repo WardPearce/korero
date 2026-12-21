@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AppWindow, HeadphoneOff, Headphones, Lock, Mic, MicOff, PhoneOff, PictureInPicture2 } from "@lucide/svelte";
+  import { AppWindow, HeadphoneOff, Headphones, Mic, MicOff, PhoneOff, PictureInPicture2, Shield } from "@lucide/svelte";
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -95,7 +95,7 @@
     </header>
   {/if}
   {#if channel?.e2ee}
-    <span class="encrypted-status"><Lock size={14} aria-hidden="true" />{$_("call.encrypted")}</span>
+    <span class="encrypted-status"><Shield size={14} aria-hidden="true" />{$_("call.encrypted")}</span>
   {/if}
   <ul class="call-roster" aria-label={$_("call.view.participants")}>
     {#each members as member (member.connectionId)}

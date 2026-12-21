@@ -360,6 +360,7 @@ test("direct message files need the attach files permission", async () => {
     expect((await server.call("/api/v1/admin/roles/definition", permissions, owner.accessToken, "PATCH")).response.status).toBe(200);
     const sender = await server.ws(alice);
     expect((sender.state as { directMessages?: unknown }).directMessages).toMatchObject({ canSend: true, canAttachFiles: false });
+    expect((await server.fail("/api/v1/direct/attachments", {}, alice.accessToken)).status).toBe(403);
     const upload = await server.call("/api/v1/direct/attachments", { connectionId: sender.state.connectionId, ...envelope(bob.account.id),
       files: [{ data: randomBytes(40).toString("base64") }] }, alice.accessToken);
     expect(upload.response.status).toBe(403);

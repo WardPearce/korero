@@ -89,6 +89,10 @@ export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
 export const maxAttachmentsPerMessage = 10;
 /** Bytes an encrypted direct message file adds to the plaintext: the AES-GCM nonce and tag. */
 export const directAttachmentOverhead = 28;
+/** Room for the JSON envelope, caption, formatting and escaped file names. */
+const attachmentEnvelopeBytes = 256 * 1024;
+export const attachmentBodyLimit = (fileBytes: number) => attachmentDataLength(fileBytes) * maxAttachmentsPerMessage + attachmentEnvelopeBytes;
+
 /** Longest side, in pixels, of an uploaded custom emoji and custom sticker. */
 export const customEmojiMaxSide = 128;
 export const customStickerMaxSide = 320;

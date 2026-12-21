@@ -45,7 +45,7 @@ export function createGuards({ config, hostedAccounts, clients, limitAuth }: Htt
     hostedWritesBySource.set(client, active + 1);
     hostedWritesInProgress++;
     try {
-      return await readBoundedJson(request, limit, () => fail("LIMIT"), true);
+      return await readBoundedJson(request, limit, () => fail("LIMIT"), { allowEmpty: true });
     } finally {
       hostedWritesInProgress--;
       const remaining = hostedWritesBySource.get(client)! - 1;
@@ -96,7 +96,7 @@ export function createGuards({ config, hostedAccounts, clients, limitAuth }: Htt
       if (readsOwnBody(path, request.method)) return;
       const limit = jsonBodyLimit(path, request.method);
       if (isHostedAccountWrite(path, request.method)) return readHostedWrite(request, limit);
-      return readBoundedJson(request, limit, () => fail("LIMIT"), true);
+      return readBoundedJson(request, limit, () => fail("LIMIT"), { allowEmpty: true });
     },
 
     onError({ code, error, set }: ErrorContext) {

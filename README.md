@@ -192,8 +192,8 @@ frontend over HTTPS or localhost and add its origin to `server.origins`.
 
 # Share and chat
 
-- **Encrypted calls:** look for the lock beside the channel name. In the call view, use **Verify** to compare a participant’s safety code in person or over a trusted channel. Verification is shared with direct messages on this device. Channel chat is server-readable.
-- **Files:** attach up to 10 files per message, each up to 4 MiB by default; admins can raise this in **Server settings → Overview** up to the server's attachment storage pool (`limits.stored_attachment_bytes`, 2 GiB by default).
+- **Encrypted calls:** look for the shield at the right edge of the channel row. In the call view, use **Verify** to compare a participant’s safety code in person or over a trusted channel. Verification is shared with direct messages on this device. Channel chat is server-readable.
+- **Files:** attach up to 10 files per message, each up to 4 MiB by default. Admins can raise the per-file limit in **Server settings → Overview** up to the host's attachment storage limit.
 - **Direct messages:** compare safety codes with your contact before reading or sending. Without persistence, the server deletes each message once delivered, or after `messaging.offline_delivery_hours`.
 - **Screenshare and camera:** choose **Screenshare** or **Turn on camera**, adjust quality and start when ready. Available sources depend on your browser and OS.
   On Windows 11 and Linux desktop, choose **Selected applications** under **Screen share audio** to include individual apps and set the volume viewers hear for each. Start playback in each app so it appears in the list. Linux requires `pactl` and `parec` (in `pulseaudio-utils` on Debian and Fedora), plus PulseAudio or PipeWire’s PulseAudio service.
@@ -201,7 +201,7 @@ frontend over HTTPS or localhost and add its origin to `server.origins`.
 
 # Develop
 
-Use Bun 1.4.5 and a Linux native build toolchain. On Debian 13 the worker needs
+Use Bun 1.5.0 and a Linux native build toolchain. On Debian 13 the worker needs
 `build-essential ca-certificates libssl-dev meson ninja-build pkg-config`.
 
 ```sh

@@ -104,8 +104,8 @@ receiving clients. The SFU only forwards ciphertext.
 - Create channel: a control labelled "End-to-end encrypted voice", on by default where the
   server supports it. The hint explains that it covers voice, screen shares and cameras and
   that channel chat is server-readable. The edit form shows the state read-only.
-- Channel tree: a lock icon on E2EE channels, with the tooltip "End-to-end encrypted voice".
-- Call view: an "Encrypted" status chip. Each member shows Verified or Unverified. A member whose
+- Encrypted channels show a shield at the right edge of the channel row and mobile channel header. The tooltip reads "End-to-end encrypted voice".
+- The call view shows a shield with the "Encrypted" status. Each member shows Verified or Unverified. A member whose
   key hasn't arrived for 5 s shows "Waiting for keys".
 - Each Unverified member has a "Verify" action. It opens the same safety-code dialog as DMs
   (the code in groups of four and a field to type the other person's code), and on a match the
