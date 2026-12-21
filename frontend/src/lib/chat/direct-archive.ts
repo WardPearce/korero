@@ -1,3 +1,4 @@
+import { safetyPinKey } from "./safety-pins";
 import { t } from "#lib/i18n";
 import Dexie, { liveQuery, type Table } from "dexie";
 import { directRequest, isSameDirectMessage, type DirectMessage, type DirectMessageChange, type DirectMessageReference } from "../connection/client";
@@ -101,7 +102,7 @@ export function openConversation({ serverId, ownerId, connectionId, origin }: Ar
         throw new Error(t("errors.contactIdentityChanged"));
       }
       const conversation = await directConversation(serverId, ownerId, identity, contact);
-      const pinKey = `direct-safety-code:${JSON.stringify([serverId, identity.publicKey, ownerId, peerId])}`;
+      const pinKey = safetyPinKey(serverId, identity.publicKey, ownerId, peerId);
       const pinned = await preferences.local.get(pinKey);
       if (pinned && pinned.value !== conversation.safetyCode) {
         throw new Error(t("errors.contactIdentityChanged"));

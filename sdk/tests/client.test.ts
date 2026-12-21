@@ -294,17 +294,31 @@ test("connecting to a server without protocol 2 fails with ServerOutdatedError",
   expect(client.state).toMatchObject({ phase: "error", error: "This server runs an older version of Korero. Ask its admin to update it." });
 });
 
-async function authenticatePayload(media?: { voiceE2ee?: boolean }, opened?: unknown[], identity?: DeviceIdentity) {
+async function authenticatePayload(media?: { voiceE2ee?: boolean }, options: {
+  opened?: unknown[];
+  identity?: DeviceIdentity;
+  serverVoiceE2ee?: boolean;
+  knownServerId?: boolean;
+  infoFails?: boolean;
+} = {}) {
+  const { opened, identity, serverVoiceE2ee, knownServerId, infoFails } = options;
   const account = { id: "account", displayName: "Bot", role: "00000000-0000-4000-8000-000000000101" };
   const snapshot: Snapshot = { account, connectionId: "connection", channelId: opened ? "voice" : null, channels: [], members: [], presence: [],
     serverPermissions: [], roles: [] };
   let offered: unknown;
+  let infoRequests = 0;
   const socket: ServerSocket = {
     readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null,
     close() { socket.onclose?.(); },
     send(data) {
       const { id, type, payload } = JSON.parse(String(data));
       if (type === "connection.authenticate") offered = payload;
+      if (type === "connection.authenticate" && serverVoiceE2ee !== true && "features" in payload) {
+        queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({
+          version: 1, type: "response", id, success: false, error: { code: "INVALID_REQUEST", message: "Unexpected features" },
+        }) }));
+        return;
+      }
       const response = type === "connection.authenticate" ? snapshot : type === "message.history" || type === "direct.pending" ? [] : {};
       queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ version: 1, type: "response", id, success: true, payload: response }) }));
     },
@@ -313,7 +327,11 @@ async function authenticatePayload(media?: { voiceE2ee?: boolean }, opened?: unk
     async fetch(input, init) {
       const request = new Request(input, init);
       const { pathname } = new URL(request.url);
-      if (pathname === "/api/v1/server/info") return Response.json({ serverId: "server" });
+      if (pathname === "/api/v1/server/info") {
+        infoRequests++;
+        if (infoFails) throw new Error("Server information unavailable");
+        return Response.json({ serverId: "server", voiceE2ee: serverVoiceE2ee });
+      }
       if (pathname === "/api/v1/auth/identity/challenge") {
         return Response.json({ ...await request.json(), id: "challenge", serverId: "server", binding: "", expiresAt: Date.now() + 60000 });
       }
@@ -336,23 +354,35 @@ async function authenticatePayload(media?: { voiceE2ee?: boolean }, opened?: unk
   } };
   const client = new KoreroClient("https://voice.example", { transport, media: adapter });
   try {
-    await client.connect({ identity: identity ?? await generateIdentity(), deviceName: "Test bot" });
+    await client.connect({ identity: identity ?? await generateIdentity(), deviceName: "Test bot", serverId: knownServerId ? "server" : undefined });
   } finally {
     await client.disconnect();
   }
+  expect(infoRequests).toBe(!knownServerId || media?.voiceE2ee === true ? 1 : 0);
   return offered;
 }
 
-test("authenticate offers voice E2EE only when the media adapter supports it", async () => {
-  expect(await authenticatePayload({ voiceE2ee: true })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION], features: ["voiceE2ee"] });
-  expect(await authenticatePayload({ voiceE2ee: false })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
-  expect(await authenticatePayload()).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
+test("authenticate offers voice E2EE only when both peers support it", async () => {
+  const options = { serverVoiceE2ee: true, knownServerId: true };
+  const base = { ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] };
+  expect(await authenticatePayload({ voiceE2ee: true }, options)).toEqual({ ...base, features: ["voiceE2ee"] });
+  expect(await authenticatePayload({ voiceE2ee: false }, options)).toEqual(base);
+  expect(await authenticatePayload(undefined, options)).toEqual(base);
+});
+
+test("capable media adapters authenticate with older strict servers", async () => {
+  expect(await authenticatePayload({ voiceE2ee: true })).toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
+});
+
+test("failed optional capability discovery preserves authentication", async () => {
+  expect(await authenticatePayload({ voiceE2ee: true }, { knownServerId: true, infoFails: true }))
+    .toEqual({ ticket: "one-time-ticket", versions: [PROTOCOL_VERSION] });
 });
 
 test("voice opens with the server ID and the identity the session signed in with", async () => {
   const identity = await generateIdentity();
   const opened: unknown[] = [];
-  await authenticatePayload({ voiceE2ee: true }, opened, identity);
+  await authenticatePayload({ voiceE2ee: true }, { opened, identity, serverVoiceE2ee: true });
   expect(opened).toEqual([{ serverId: "server", identity }]);
 });
 

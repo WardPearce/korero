@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _, locale } from "#lib/i18n";
-  import { ChevronDown, LockKeyhole, Plus, Search, Settings2, X } from "@lucide/svelte";
+  import { ChevronDown, Lock, LockKeyhole, Plus, Search, Settings2, X } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import ChannelMember from "#lib/components/servers/ChannelMember.svelte";
   import TalkRequests from "#lib/components/servers/TalkRequests.svelte";
@@ -452,6 +452,13 @@
               ondragstart={(event) => startDrag(event, channel)} ondragend={endDrag}>
               {#if channel.icon}<span class="channel-icon" aria-hidden="true">{channel.icon}</span>{/if}
               <Tooltip text={channel.name}>{#snippet child({ props })}<span {...props} class="truncate">{channel.name}</span>{/snippet}</Tooltip>
+              {#if channel.e2ee}
+                <Tooltip text={$_("channel.e2eeTooltip")}>{#snippet child({ props })}
+                  <span {...props} class="shrink-0 text-muted-foreground">
+                    <Lock size={14} aria-hidden="true" /><span class="sr-only">{$_("channel.e2eeTooltip")}</span>
+                  </span>
+                {/snippet}</Tooltip>
+              {/if}
               {#if channel.passwordRequired}
                 <Tooltip text={$_("channel.passwordProtected")}>{#snippet child({ props })}
                   <span {...props} class="channel-access access-lock">

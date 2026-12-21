@@ -422,6 +422,7 @@ export interface VoiceState {
 export interface ServerInfo {
   name: string;
   serverId: string;
+  voiceE2ee?: boolean;
   identityAuthentication?: boolean;
   identityEnrollment?: boolean;
   channelBackgrounds?: boolean;

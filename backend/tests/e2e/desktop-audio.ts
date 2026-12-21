@@ -1,5 +1,6 @@
+import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { _electron as electron, chromium, type Page } from "playwright";
+import { _electron as electron, chromium, type Locator, type Page } from "playwright";
 import { fingerprint } from "../../src/security/tls";
 import { fixture, until, type Snapshot } from "../server";
 import type { harness } from "./browser";
@@ -17,22 +18,263 @@ declare global {
 
 const frontend = resolve(import.meta.dir, "../../../frontend");
 
-/** Signs in through the app's own connect flow, approving the test server's private certificate. */
-async function enroll(page: Page, address: string) {
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("Continue without an account").click();
-  await page.getByRole("textbox", { name: "Username" }).fill("Electron voice peer");
-  await button("Continue").click();
-  await button("Connect to server").click();
-  await page.getByRole("textbox", { name: "Server address or invitation link" }).fill(address);
-  await button("Connect").click();
-  await button("Trust and continue").click();
-  await page.getByRole("heading", { name: "Lobby", exact: true }).waitFor({ timeout: 20000 });
+const instrumentVoice = async (page: Page) => {
+  await page.addInitScript(() => {
+    window.capturedMicrophones = [];
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await getUserMedia(constraints);
+      window.capturedMicrophones.push(...stream.getAudioTracks());
+      return stream;
+    };
+    const connections: RTCPeerConnection[] = [];
+    window.voiceConnections = connections;
+    window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
+      construct(target, args, newTarget) {
+        const connection = Reflect.construct(target, args, newTarget) as RTCPeerConnection;
+        connections.push(connection);
+        return connection;
+      },
+    });
+    // Packets arriving is not enough: Chromium can leave a remote track silent in Web Audio.
+    const levels = new Map<string, () => number>();
+    window.playbackLevels = levels;
+    const createSource = AudioContext.prototype.createMediaStreamSource;
+    AudioContext.prototype.createMediaStreamSource = function (stream) {
+      const source = createSource.call(this, stream);
+      const analyser = this.createAnalyser();
+      const samples = new Float32Array(analyser.fftSize);
+      source.connect(analyser);
+      const track = stream.getAudioTracks()[0];
+      if (track) levels.set(track.id, () => {
+        analyser.getFloatTimeDomainData(samples);
+        return Math.max(...samples.map(Math.abs));
+      });
+      return source;
+    };
+  });
+};
+
+async function seedAudio(page: Page, audio: Record<string, unknown>) {
+  await page.waitForFunction(async () => (await indexedDB.databases()).some(({ name }) => name === "korero-device"), undefined, { polling: 50 });
+  await page.evaluate(async (audio) => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("korero-device");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const transaction = database.transaction(["local"], "readwrite");
+        transaction.onerror = () => reject(transaction.error);
+        transaction.oncomplete = () => { database.close(); resolve(); };
+        const local = transaction.objectStore("local");
+        local.put({ key: "capture:screen", value: { audioMode: "source" } });
+        local.put({ key: "audio", value: audio });
+      };
+    });
+  }, audio);
 }
+
+/** Signs in through the app's own connect flow, approving the test server's private certificate. */
+async function enroll(page: Page, address: string, name = "Electron voice peer") {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  try {
+    await button("Continue without an account").click();
+    await page.getByRole("textbox", { name: "Username" }).fill(name);
+    await button("Continue").click();
+    await button("Connect to a server").click();
+    await page.getByRole("textbox", { name: "Server address or invitation link" }).fill(address);
+    await button("Connect").click();
+    await button("Trust and continue").click();
+    await page.locator("button.channel-target").getByText("Lobby", { exact: true }).waitFor({ timeout: 20000 });
+  } catch (error) {
+    const body = await page.locator("body").innerText();
+    throw new Error(`Could not enroll ${name} at ${page.url()}
+${body.slice(0, 2000)}`, { cause: error });
+  }
+}
+
 // Small enough to stay fast, but makes the desktop app and the browser peer solve real registration proof-of-work.
 const server = await fixture({ environment: { VOICE_AUTHENTICATION_REGISTRATION_WORK: "50" } });
+async function encryptedVoice(receiver: Page, owner: Awaited<ReturnType<typeof server.ws>>, access: string, pageErrors: Error[]) {
+  const receiverName = "Electron voice peer";
+  const state = () => owner.rpc<Omit<Snapshot, "channels"> & {
+    channels: (Snapshot["channels"][number] & { e2ee: boolean })[];
+    channelMembers: Record<string, { connectionId: string; displayName: string }[]>;
+  }>("state.get");
+  const listing = await server.call<{ accounts: { id: string; displayName: string }[] }>("/api/v1/admin/accounts", undefined, access);
+  const account = listing.payload.accounts.find(({ displayName }) => displayName === receiverName);
+  assert.ok(account, "The original Electron peer must be registered");
+  await owner.rpc("role.add", { accountId: account.id, role: server.roleId("Administrator") });
+
+  const create = async (name: string, enabled: boolean) => {
+    await receiver.locator("#channel-pane").getByRole("button", { name: "Channel", exact: true }).click();
+    const dialog = receiver.getByRole("dialog", { name: "Create a channel" });
+    await dialog.getByRole("textbox", { name: "Channel name", exact: true }).fill(name);
+    const encryption = dialog.getByRole("switch", { name: "End-to-end encrypted voice" });
+    assert.equal(await encryption.getAttribute("aria-checked"), "true");
+    if (!enabled) await encryption.press("Space");
+    await dialog.getByRole("button", { name: "Create channel", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const channel = (await state()).channels.find((channel) => channel.name === name);
+    assert.ok(channel);
+    assert.equal(channel.e2ee, enabled);
+    return channel;
+  };
+
+  const encrypted = await create("Encrypted desktop voice", true);
+  await create("Plain desktop voice", false);
+  await assert.rejects(owner.rpc("channel.join", { channelId: encrypted.id }), /E2EE_UNSUPPORTED/);
+
+  const second = await electron.launch({
+    executablePath: require(resolve(frontend, "node_modules/electron")),
+    args: [frontend, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+      "--user-data-dir=" + resolve(server.directory, "encrypted-sender")],
+    env: { ...process.env, XDG_CONFIG_HOME: resolve(server.directory, "encrypted-sender-config") },
+  });
+  try {
+    const sender = await second.firstWindow();
+    sender.setDefaultTimeout(12000);
+    await sender.setViewportSize({ width: 1200, height: 800 });
+    sender.on("pageerror", (error) => pageErrors.push(error));
+    const senderName = "Encrypted sender";
+    await enroll(sender, server.origin, senderName);
+    await instrumentVoice(sender);
+    await seedAudio(sender, { transmitMode: "pushToTalk", talkShortcut: { keys: ["F9"] } });
+    await sender.reload();
+    await sender.locator("button.channel-target").getByText("Lobby", { exact: true }).waitFor({ timeout: 20000 });
+    const senderConnection = async () => (await state()).channelMembers[encrypted.id]
+      ?.find(({ displayName }) => displayName === senderName)?.connectionId;
+
+    const join = async (page: Page) => {
+      const row = page.locator("button.channel-target").filter({ hasText: encrypted.name });
+      await row.getByText("End-to-end encrypted voice", { exact: true }).waitFor();
+      await row.dblclick();
+      await page.getByRole("button", { name: "Show call view", exact: true }).click();
+      const call = page.getByRole("region", { name: "Call view", exact: true });
+      await call.getByText("Encrypted", { exact: true }).waitFor();
+      return call;
+    };
+    const receiverCall = await join(receiver);
+    const senderCall = await join(sender);
+    const playback = (page: Page, earlierTracks: string[] = []) => page.waitForFunction((earlier) => {
+      const active = window.voiceConnections.filter(({ connectionState }) => connectionState === "connected");
+      const transceivers = active.flatMap((connection) => connection.getTransceivers());
+      const senders = transceivers.filter(({ currentDirection, sender }) =>
+        (currentDirection === "sendonly" || currentDirection === "sendrecv") && sender.track?.readyState === "live")
+        .map(({ sender }) => sender);
+      const receivers = transceivers.filter(({ currentDirection, receiver }) =>
+        (currentDirection === "recvonly" || currentDirection === "sendrecv") && receiver.track.readyState === "live")
+        .map(({ receiver }) => receiver);
+      return senders.length > 0 && receivers.length > 0 &&
+        [...senders, ...receivers].every((endpoint) => endpoint.transform != null) &&
+        receivers.some(({ track }) => !earlier.includes(track.id) && (window.playbackLevels.get(track.id)?.() ?? 0) > 0.01);
+    }, earlierTracks, { timeout: 15000, polling: 50 }).catch(async (error) => {
+      const diagnostics = await page.evaluate(async () => ({
+        call: document.querySelector(".call-view")?.textContent?.trim(),
+        connections: await Promise.all(window.voiceConnections.filter(({ connectionState }) => connectionState !== "closed").map(async (connection) => ({
+          state: connection.connectionState,
+          senders: connection.getSenders().map(({ track, transform }) => ({
+            state: track?.readyState, enabled: track?.enabled, transformed: transform != null,
+          })),
+          receivers: connection.getReceivers().map(({ track, transform }) => ({
+            state: track.readyState, muted: track.muted, transformed: transform != null,
+            level: window.playbackLevels.get(track.id)?.(),
+          })),
+          packets: [...(await connection.getStats()).values()].filter(({ type }) => type === "inbound-rtp" || type === "outbound-rtp")
+            .map(({ type, packetsReceived, packetsSent }) => ({ type, packetsReceived, packetsSent })),
+        }))),
+      }));
+      throw new Error(`Encrypted audio did not play: ${JSON.stringify(diagnostics)}`, { cause: error });
+    });
+    const originalConnection = await until(senderConnection, Boolean);
+    const talk = async (page: Page, key: string, receive: () => Promise<unknown>) => {
+      await page.waitForFunction(() => window.voiceConnections.some((connection) => connection.connectionState === "connected" &&
+        connection.getSenders().some(({ track, transform }) => track?.readyState === "live" && transform != null)),
+      undefined, { polling: 50 });
+      await page.bringToFront();
+      await page.keyboard.down(key);
+      try {
+        await page.waitForFunction(() => window.voiceConnections.some((connection) => connection.connectionState === "connected" &&
+          connection.getSenders().some(({ track, transform }) => track?.readyState === "live" && track.enabled && transform != null)),
+        undefined, { polling: 50 });
+        await receive();
+      } finally {
+        await page.keyboard.up(key);
+      }
+    };
+    await talk(receiver, "F8", () => playback(sender));
+    await talk(sender, "F9", () => playback(receiver));
+    await receiverCall.getByText("Unverified", { exact: true }).waitFor();
+
+    const submitCode = async (dialog: Locator, code: string) => {
+      await dialog.getByLabel("Safety code from your contact").fill(code);
+      await dialog.getByRole("button", { name: "Verify safety code", exact: true }).click();
+    };
+    await senderCall.getByRole("button", { name: "Verify", exact: true }).click();
+    const senderCodeDialog = sender.getByRole("dialog", { name: `Verify ${receiverName}`, exact: true });
+    const code = (await senderCodeDialog.locator(".key-display").innerText()).trim();
+    await senderCodeDialog.getByRole("button", { name: "Back", exact: true }).click();
+    const verifyReceiver = receiverCall.getByRole("button", { name: "Verify", exact: true });
+    const receiverCodeDialog = receiver.getByRole("dialog", { name: `Verify ${senderName}`, exact: true });
+    await verifyReceiver.click();
+    await submitCode(receiverCodeDialog, (code[0] === "0" ? "1" : "0") + code.slice(1));
+    await receiverCodeDialog.getByText(/The safety codes differ/).waitFor();
+    await receiverCodeDialog.getByRole("button", { name: "Back", exact: true }).click();
+    await receiverCall.getByText("Unverified", { exact: true }).waitFor();
+    await verifyReceiver.click();
+    await submitCode(receiverCodeDialog, code);
+    await receiverCall.getByRole("button", { name: "Verified", exact: true }).waitFor();
+
+    await receiver.getByRole("button", { name: "Show channel chat", exact: true }).click();
+    await sender.getByRole("button", { name: "Show channel chat", exact: true }).click();
+    const sendText = async (page: Page, text: string) => {
+      await page.getByRole("textbox", { name: "Channel message" }).and(page.locator('[contenteditable="true"]')).fill(text);
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+    };
+    const openDirectMessage = async (page: Page, name: string) => {
+      await page.getByRole("log", { name: "Channel messages" }).locator(".chat-author")
+        .filter({ hasText: name }).last().click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Direct message", exact: true }).click();
+    };
+    const message = "Channel text during encrypted voice";
+    await sendText(sender, message);
+    await receiver.getByText(message, { exact: true }).waitFor();
+
+    await openDirectMessage(receiver, senderName);
+    await receiver.getByRole("button", { name: "Safety code", exact: true }).click();
+    const receiverDirectCode = receiver.getByRole("dialog", { name: "Compare safety codes", exact: true });
+    assert.equal((await receiverDirectCode.locator(".key-display").innerText()).trim(), code);
+    await receiverDirectCode.getByRole("button", { name: "Back", exact: true }).click();
+    await receiver.getByRole("button", { name: "Back to chat", exact: true }).click();
+
+    const reply = "Reply during encrypted voice";
+    await sendText(receiver, reply);
+    await sender.getByText(reply, { exact: true }).waitFor();
+    await openDirectMessage(sender, receiverName);
+    await sender.getByRole("button", { name: "Verify safety code", exact: true }).click();
+    await submitCode(sender.getByRole("dialog", { name: "Compare safety codes", exact: true }), code);
+    await sender.getByRole("button", { name: "Safety code", exact: true }).waitFor();
+    await sender.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await sender.getByRole("button", { name: "Show call view", exact: true }).click();
+    await senderCall.getByRole("button", { name: "Verified", exact: true }).waitFor();
+    await sender.getByRole("button", { name: "Show channel chat", exact: true }).click();
+    console.log("PASS encrypted calls and direct messages share safety codes");
+
+    const earlierTracks = await receiver.evaluate(() => [...window.playbackLevels.keys()]);
+    // The sender opens socket 1 after the reload. Terminating it exercises the normal reconnect and rejoin flow.
+    await sender.evaluate(() => window.koreroDesktop.invoke("socket_close", { id: 1 }));
+    await until(senderConnection, (connection) => Boolean(connection && connection !== originalConnection), 15000);
+    await talk(sender, "F9", () => playback(receiver, earlierTracks));
+    await sender.getByRole("button", { name: "Show call view", exact: true }).click();
+    await senderCall.getByText("Encrypted", { exact: true }).waitFor();
+    console.log("PASS end-to-end encrypted voice between desktop clients");
+  } finally {
+    await second.close();
+  }
+}
 try {
-  const owner = await server.ws(await server.owner());
+  const ownerDevice = await server.owner();
+  const owner = await server.ws(ownerDevice);
   const { channelId: whisperRoom } = await owner.rpc<{ channelId: string }>("channel.create", { name: "Whisper destination" });
   const bundle = await Bun.build({ entrypoints: [import.meta.dir + "/browser.ts"], target: "browser", format: "iife" });
   if (!bundle.success) throw new Error("Could not build the browser peer");
@@ -47,50 +289,18 @@ try {
       executablePath: require(resolve(frontend, "node_modules/electron")),
       args: [frontend, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
         "--user-data-dir=" + resolve(server.directory, "electron")],
+      env: { ...process.env, XDG_CONFIG_HOME: resolve(server.directory, "desktop-config") },
     });
     const pageErrors: Error[] = [];
     try {
       const page = await app.firstWindow();
       page.setDefaultTimeout(8000);
+      await page.setViewportSize({ width: 1200, height: 800 });
       page.on("pageerror", (error) => pageErrors.push(error));
       page.on("console", (message) => {
         if (message.type() === "warning" && message.text().includes("FastEnhancer")) console.warn(message.text());
       });
-      await page.addInitScript(() => {
-        window.capturedMicrophones = [];
-        const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-        navigator.mediaDevices.getUserMedia = async (constraints) => {
-          const stream = await getUserMedia(constraints);
-          window.capturedMicrophones.push(...stream.getAudioTracks());
-          return stream;
-        };
-        const connections: RTCPeerConnection[] = [];
-        window.voiceConnections = connections;
-        window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
-          construct(target, args, newTarget) {
-            const connection = Reflect.construct(target, args, newTarget) as RTCPeerConnection;
-            connections.push(connection);
-            return connection;
-          },
-        });
-        // Packets arriving is not enough: Chromium can leave a remote track silent in Web Audio.
-        const levels = new Map<string, () => number>();
-        window.playbackLevels = levels;
-        const createSource = AudioContext.prototype.createMediaStreamSource;
-        AudioContext.prototype.createMediaStreamSource = function (stream) {
-          const source = createSource.call(this, stream);
-          const analyser = this.createAnalyser();
-          const samples = new Float32Array(analyser.fftSize);
-          source.connect(analyser);
-          const track = stream.getAudioTracks()[0];
-          if (track) levels.set(track.id, () => {
-            analyser.getFloatTimeDomainData(samples);
-            return Math.max(...samples.map(Math.abs));
-          });
-          return source;
-        };
-      });
-      await page.waitForFunction(async () => (await indexedDB.databases()).some(({ name }) => name === "korero-device"));
+      await instrumentVoice(page);
       await page.evaluate(async (origin) => {
         const { invoke } = window.koreroDesktop;
         const relay = (url: string) => invoke("server_request", { url, method: "GET", headers: {}, timeout: 8000 })
@@ -106,22 +316,8 @@ try {
         if (!(await relay("https://localhost:1/api/v1/server/info")).includes("Check the server certificate first")) {
           throw new Error("Electron relayed a request to another origin");
         }
-        await new Promise<void>((resolve, reject) => {
-          const request = indexedDB.open("korero-device");
-          request.onerror = () => reject(request.error);
-          request.onsuccess = () => {
-            const database = request.result;
-            const transaction = database.transaction(["local"], "readwrite");
-            transaction.onerror = () => reject(transaction.error);
-            transaction.oncomplete = () => { database.close(); resolve(); };
-            const local = transaction.objectStore("local");
-            local.put({ key: "capture:screen", value: { audioMode: "source" } });
-            local.put({ key: "audio", value: {
-              transmitMode: "pushToTalk", talkShortcut: { keys: ["F8"] },
-            } });
-          };
-        });
       }, server.origin);
+      await seedAudio(page, { transmitMode: "pushToTalk", talkShortcut: { keys: ["F8"] } });
       // The seeded preferences load on start.
       await page.reload();
       await enroll(page, server.origin);
@@ -425,6 +621,7 @@ try {
       const foreignScreen = await owner.rpc("media.consumer.create", { transportId, producerId: peerScreen, rtpCapabilities: { codecs } })
         .then(() => "allowed", (error: Error) => error.message);
       if (!foreignScreen.includes("NOT_FOUND")) throw new Error(`Unexpected screen subscription result across channels: ${foreignScreen}`);
+      await encryptedVoice(page, owner, ownerDevice.accessToken, pageErrors);
     } finally { await app.close(); }
     if (pageErrors.length) throw new AggregateError(pageErrors, "Desktop media triggered renderer errors");
     console.log("Desktop voice and screen sharing passed, including cleanup on leave and channel switch and channel-scoped access.");

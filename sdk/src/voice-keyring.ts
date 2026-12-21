@@ -105,7 +105,6 @@ export class VoiceKeyring {
   #lastMembers: readonly Member[] = [];
   #peers = new Map<string, VoicePeer>();
   #receivers = new Map<string, Receiver>();
-  #trustCache = new Map<string, "new" | "known" | "changed">();
   #held = new Map<string, { at: number; event: IncomingVoiceKey }[]>();
   #listeners = new Set<() => void>();
 
@@ -143,8 +142,8 @@ export class VoiceKeyring {
   }
 
   /** Replaces the stored key for a "changed" account with its current key and starts exchanging keys with it. No-op for "conflict". */
-  trustNewKey(accountId: string): Promise<void> {
-    return this.#serialize(() => this.#trustNewKey(accountId));
+  trustNewKey(connectionId: string, accountId: string, publicKey: string): Promise<void> {
+    return this.#serialize(() => this.#trustNewKey(connectionId, accountId, publicKey));
   }
 
   /**
@@ -221,12 +220,7 @@ export class VoiceKeyring {
         continue;
       }
       const publicKey = [...keys][0]!;
-      const cacheKey = `${accountId}\n${publicKey}`;
-      let result = this.#trustCache.get(cacheKey);
-      if (!result) {
-        result = await this.#options.pins.check(accountId, publicKey);
-        this.#trustCache.set(cacheKey, result);
-      }
+      const result = await this.#options.pins.check(accountId, publicKey);
       trust.set(accountId, result);
     }
     return trust;
@@ -249,7 +243,9 @@ export class VoiceKeyring {
     for (const member of current.values()) {
       const memberTrust = trust.get(member.accountId)!;
       const peer = this.#peers.get(member.connectionId);
-      if (peer) peer.trust = memberTrust;
+      if (peer) {
+        if (peer.trust !== "new" || memberTrust !== "known") peer.trust = memberTrust;
+      }
       else this.#peers.set(member.connectionId, { accountId: member.accountId, publicKey: member.publicKey!, hasKey: false, since: now,
         trust: memberTrust });
       if (!exchanges(memberTrust)) this.#dropKeys(member.connectionId);
@@ -394,15 +390,11 @@ export class VoiceKeyring {
     }
   }
 
-  async #trustNewKey(accountId: string) {
-    const accountPeers = [...this.#peers.values()].filter((peer) => peer.accountId === accountId);
-    if (!accountPeers.length || accountPeers.some((peer) => peer.trust !== "changed")) return;
-    const publicKey = accountPeers[0]!.publicKey;
+  async #trustNewKey(connectionId: string, accountId: string, publicKey: string) {
+    const target = this.#peers.get(connectionId);
+    if (!target || target.accountId !== accountId || target.publicKey !== publicKey || target.trust !== "changed") return;
     await this.#options.pins.trust(accountId, publicKey);
     if (this.#closed) return;
-    const prefix = `${accountId}\n`;
-    for (const key of [...this.#trustCache.keys()]) if (key.startsWith(prefix)) this.#trustCache.delete(key);
-    this.#trustCache.set(`${accountId}\n${publicKey}`, "known");
     // Re-running the last snapshot treats the newly trusted connections as joiners.
     await this.#members(this.#lastMembers);
   }

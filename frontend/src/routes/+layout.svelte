@@ -43,7 +43,7 @@
   } from "#lib/connection/client";
   import { runBrowserCommand } from "#lib/connection/browser-commands";
   import { NeedsAttentionError, rejoinTarget, ServerReconnects, type Rejoin } from "#lib/connection/reconnect";
-  import { ServerOutdatedError } from "korero-chat/source";
+  import { E2eeUnsupportedError, ServerOutdatedError } from "korero-chat/source";
   import { ConnectFlow, deviceName, fetchServerInfo } from "#lib/connection/connect-flow.svelte";
   import { framelessDesktopWindow, mobileApp, reportVoiceActive, setNativeTitleBar, voiceApp, windowControl } from "#lib/connection/platform";
   import { authenticateIdentity, getIdentity, identityError, setIdentity } from "#lib/identity/identity";
@@ -371,6 +371,7 @@
     toggleCallPopout,
     get voiceToolbarTarget() { return voiceToolbarTarget; },
     set voiceToolbarTarget(value) { voiceToolbarTarget = value; },
+    get voiceE2ee() { return Boolean(serverInfo?.voiceE2ee); },
     get channelAudioQuality() { return Boolean(serverInfo?.channelAudioQuality); },
     get mobileVoice() { return mobileVoice; },
     get channelWidth() { return channelWidth; },
@@ -810,7 +811,9 @@
     await signIn(origin);
     if (!connections.has(origin)) return;
     if (connections.get(origin)?.view.phase !== "online") throw new Error(t("errors.connectionClosed"));
-    if (rejoin) await rejoinVoice(origin, rejoin).catch(() => {});
+    if (rejoin) await rejoinVoice(origin, rejoin).catch((error) => {
+      if (error instanceof E2eeUnsupportedError) actionError = t("errors.e2eeUnsupported");
+    });
   }
 
   /**
@@ -879,7 +882,7 @@
       await work();
       return true;
     } catch (error) {
-      actionError = messageFrom(error);
+      actionError = error instanceof E2eeUnsupportedError ? t("errors.e2eeUnsupported") : messageFrom(error);
       return false;
     } finally {
       pending = "";

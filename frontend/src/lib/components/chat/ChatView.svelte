@@ -63,7 +63,7 @@
   const origin = $derived(workspace.serverOrigin);
   const connectionId = $derived(snapshot?.connectionId);
   const channelId = $derived(currentChannel?.id);
-  const joinedCallKey = $derived(isDesktop && online && isInRoom ? `${origin}/${connectionId}/${channelId}` : "");
+  const joinedCallKey = $derived((isDesktop || (voiceAvailable && activeChannel?.e2ee)) && online && isInRoom ? `${origin}/${connectionId}/${channelId}` : "");
   // Reset the local view choice when the channel or call changes.
   let inlineCall = $derived.by(() => { void joinedCallKey; return false; });
   const showingCall = $derived(inlineCall && Boolean(joinedCallKey) && !workspace.callPopoutOpen);
@@ -441,8 +441,9 @@
   <div class="contents" bind:this={workspace.cameraViewerTarget}></div>
   <div class="contents" bind:this={workspace.screenShareViewerTarget}></div>
   {#if showingCall}
-    <CallView {origin} {view} onleave={leaveChannel} bind:shareTarget={workspace.callShareViewerTarget}
+    <CallView {origin} {view} onleave={leaveChannel} controls={isDesktop} bind:shareTarget={workspace.callShareViewerTarget}
       bind:mediaControlsTarget={workspace.callMediaControlsTarget} />
+    <div class="contents" bind:this={workspace.voiceToolbarTarget}></div>
   {/if}
   <FileDropZone class="chat-pane" hidden={showingCall} aria-label={$_("settings.appearance.sampleChannelChat")}
     label={$_("chat.view.dropFiles", { name: currentChannel?.name ?? "" })}
@@ -519,7 +520,7 @@
       {/if}
     </div>
     {#if currentChannel && canRead}<TypingIndicator target={{ channelId: currentChannel.id }} />{/if}
-    <div class="contents" bind:this={workspace.voiceToolbarTarget}></div>
+    {#if !showingCall}<div class="contents" bind:this={workspace.voiceToolbarTarget}></div>{/if}
     {#key (snapshot?.connectionId ?? "") + "/" + (currentChannel?.id ?? "")}
       <ChatComposer bind:this={composer} channelId={currentChannel?.id ?? ""} channelName={currentChannel?.name ?? ""} enabled={canChat}
         disabledHint={outsideChat ? $_("chat.view.cannotSend") : undefined}

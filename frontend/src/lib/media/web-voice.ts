@@ -66,6 +66,7 @@ export class WebVoice {
   /** Whether the channel is end-to-end encrypted, read from the first snapshot. Channels can't change it later. */
   private e2ee?: boolean;
   private encryption?: ChannelEncryption;
+  private encryptionError: string | null = null;
   private channels: Snapshot["channels"] = [];
 
   constructor(
@@ -86,7 +87,7 @@ export class WebVoice {
   }
 
   get error() {
-    return this.sendError ?? this.receiveError;
+    return this.encryptionError ?? this.sendError ?? this.receiveError;
   }
 
   get whisperChannelId() {
@@ -178,6 +179,7 @@ export class WebVoice {
       this.e2ee = Boolean(snapshot.channels.find(({ id }) => id === this.channelId)?.e2ee);
       if (this.e2ee) this.startEncryption(snapshot);
     }
+    if (this.encryptionError) return;
     this.encryption?.members(snapshot.members);
     const member = snapshot.members.find(({ connectionId }) => connectionId === this.connectionId);
     if (!member) return;
@@ -209,15 +211,37 @@ export class WebVoice {
 
   private startEncryption(snapshot: Snapshot) {
     const signedIn = this.signedIn;
-    if (!signedIn) return;
+    if (!signedIn) {
+      this.failEncryption();
+      return;
+    }
     try {
       this.encryption = new ChannelEncryption({
         serverId: signedIn.serverId, channelId: this.channelId, connectionId: this.connectionId, identity: signedIn.identity,
-        request: this.request, pins: createVoiceKeyPins(preferences.local, signedIn.serverId, snapshot.account.id, signedIn.identity),
+        ownerId: snapshot.account.id, request: this.request,
+        pins: createVoiceKeyPins({
+          get: (key) => preferences.local.get(key),
+          put: (entry) => preferences.local.put(entry),
+          delete: (key) => preferences.local.delete(key),
+          transaction: (run) => preferences.transaction("rw", preferences.local, run),
+        }, signedIn.serverId, snapshot.account.id, signedIn.identity),
+        onFailure: () => this.failEncryption(),
       });
     } catch (error) {
       console.warn("Could not start end-to-end encrypted voice:", error);
+      this.failEncryption();
     }
+  }
+
+  private failEncryption() {
+    this.encryption = undefined;
+    this.encryptionError = t("errors.voiceEncryptionUnavailable");
+    this.sendGeneration++;
+    this.receiveGeneration++;
+    void this.stopSending();
+    void this.stopReceiving();
+    this.releaseMicrophoneMode();
+    this.changed();
   }
 
   /** The encryption a transport needs: none outside E2EE channels or for whispers into channels without it. */
@@ -334,7 +358,7 @@ export class WebVoice {
 
   private restartSending() {
     const generation = ++this.sendGeneration;
-    const current = () => !this.closed && this.canSend && generation === this.sendGeneration;
+    const current = () => !this.closed && !this.encryptionError && this.canSend && generation === this.sendGeneration;
     const stopping = this.stopSending();
     this.sendError = null;
     this.sending = this.sending.then(async () => {
@@ -541,7 +565,7 @@ export class WebVoice {
   }
 
   private isReceiving(generation: number) {
-    return !this.closed && this.canReceive && generation === this.receiveGeneration;
+    return !this.closed && !this.encryptionError && this.canReceive && generation === this.receiveGeneration;
   }
 
   private async subscribe(producerId: string, generation: number) {
@@ -562,10 +586,15 @@ export class WebVoice {
       const senderConnectionId = this.sources.get(producerId)!;
       const encryption = this.e2ee ? this.encryption : undefined;
       if (this.e2ee && !encryption) return;
+      let encrypted = false;
       consumer = await receiver.consume({
         ...options,
-        ...(encryption && { onRtpReceiver: (rtpReceiver: RTCRtpReceiver) => encryption.attachReceiver(rtpReceiver, options.kind, senderConnectionId) }),
+        ...(encryption && { onRtpReceiver: (rtpReceiver: RTCRtpReceiver) => {
+          encryption.attachReceiver(rtpReceiver, options.kind, senderConnectionId);
+          encrypted = true;
+        } }),
       });
+      if ((encryption && !encrypted) || !this.isReceiving(generation)) return;
       await this.request("media.consumer.resume", { consumerId: consumer.id });
       if (!this.isReceiving(generation) || !this.sources.has(producerId)) return;
       const stream = new MediaStream([consumer.track]);

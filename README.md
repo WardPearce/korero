@@ -42,6 +42,8 @@
 
 - **Voice**
   - WebRTC SFU with Opus, configurable per server and per channel
+  - End-to-end encryption for voice, screen shares and cameras, enabled by default in the new-channel form
+  - Verify call participants with the same safety codes as direct messages
   - Automatic voice activation, push-to-talk or toggle-to-talk, with system-wide talk, whisper and voice controls on desktop while in a voice channel
   - Noise suppression (FastEnhancer on desktop) and a noise gate
   - Whisper to another channel while staying in your room
@@ -190,6 +192,7 @@ frontend over HTTPS or localhost and add its origin to `server.origins`.
 
 # Share and chat
 
+- **Encrypted calls:** look for the lock beside the channel name. In the call view, use **Verify** to compare a participant’s safety code in person or over a trusted channel. Verification is shared with direct messages on this device. Channel chat is server-readable.
 - **Files:** attach up to 10 files per message, each up to 4 MiB by default; admins can raise this in **Server settings → Overview** up to the server's attachment storage pool (`limits.stored_attachment_bytes`, 2 GiB by default).
 - **Direct messages:** compare safety codes with your contact before reading or sending. Without persistence, the server deletes each message once delivered, or after `messaging.offline_delivery_hours`.
 - **Screenshare and camera:** choose **Screenshare** or **Turn on camera**, adjust quality and start when ready. Available sources depend on your browser and OS.

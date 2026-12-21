@@ -399,7 +399,7 @@ test("a changed key blocks both directions until trusted", async () => {
   expect(changes.length).toBeGreaterThan(0);
 
   const generation = net.ring("a").sending.generation;
-  await net.ring("a").trustNewKey("bob");
+  await net.ring("a").trustNewKey("b", "bob", newKey);
   await net.settle();
   expect(pins.trusted).toEqual([["bob", newKey]]);
   // Bob is treated as a joiner: alice ratchets and bob never gets an earlier key.
@@ -422,7 +422,7 @@ test("one account with two keys is a conflict and cannot be trusted", async () =
   expect(net.ring("a").peers.get("b2")!.trust).toBe("conflict");
   expect(net.log.some((entry) => entry.from === "a")).toBe(false);
   expect(net.ring("a").peers.get("b1")!.hasKey).toBe(false);
-  await net.ring("a").trustNewKey("bob");
+  await net.ring("a").trustNewKey("b1", "bob", net.member("b1").publicKey!);
   expect(net.ring("a").peers.get("b1")!.trust).toBe("conflict");
   expect(net.ring("a").peers.get("b2")!.trust).toBe("conflict");
   expect(pins.trusted).toEqual([]);
@@ -558,7 +558,10 @@ test("trusting a new key forgets the old key's trust", async () => {
   const newer = await generateIdentity();
   await net.ring("a").members([net.member("a"), net.member("b", newer.publicKey)]);
   expect(net.ring("a").peers.get("b")!.trust).toBe("changed");
-  await net.ring("a").trustNewKey("bob");
+  await net.ring("a").trustNewKey("b", "bob", bob.identity.publicKey);
+  expect(pins.trusted).toEqual([]);
+  expect(net.ring("a").peers.get("b")!.trust).toBe("changed");
+  await net.ring("a").trustNewKey("b", "bob", newer.publicKey);
   expect(net.ring("a").peers.get("b")!.trust).toBe("known");
   await net.ring("a").members([net.member("a"), net.member("b")]);
   expect(net.ring("a").peers.get("b")!.trust).toBe("changed");

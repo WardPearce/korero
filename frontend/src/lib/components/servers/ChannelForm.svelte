@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "#lib/i18n";
-  import { BitsConfig } from "bits-ui";
+  import { BitsConfig, Switch } from "bits-ui";
   import { Smile, X } from "@lucide/svelte";
   import { untrack } from "svelte";
   import EmojiPicker from "#lib/components/EmojiPicker.svelte";
@@ -26,6 +26,8 @@
   const actionError = $derived(workspace.actionError);
   const channelFormOrigin = workspace.serverOrigin;
 
+  const encryptionId = $props.id();
+  let e2ee = $state(true);
   let channelForm = $state<HTMLFormElement>();
   let newChannelName = $state(untrack(() => editing?.name ?? ""));
   let channelDescription = $state(untrack(() => editing?.description ?? ""));
@@ -82,6 +84,7 @@
     }
     const payload: Record<string, unknown> = { name: newChannelName.trim(), description: channelDescription };
     if (editing) payload.channelId = editing.id;
+    else if (workspace.voiceE2ee) payload.e2ee = e2ee;
     if (canSetAudioBitrate && channelAudioBitrate !== (editing?.audioBitrate ?? null)) payload.audioBitrate = channelAudioBitrate;
     if (workspace.channelBackgrounds) payload.backgroundImageUrl = backgroundImageUrl.trim() || null;
     if (workspace.channelIcons) payload.icon = channelIcon.trim() || null;
@@ -110,6 +113,23 @@
   {#if tab === "overview"}
     <label>{$_("channelForm.name")}<Input required maxlength={80} bind:value={newChannelName} /></label>
     <label>{$_("channelForm.description")}<Textarea rows={2} maxlength={1000} bind:value={channelDescription} /></label>
+    {#if editing}
+      <div class="text-sm">
+        <p>{$_("channelForm.e2ee")}</p>
+        <p class="field-hint">{$_(editing.e2ee ? "channelForm.e2eeEnabled" : "channelForm.e2eeDisabled")} {$_("channelForm.e2eeFixed")}</p>
+      </div>
+    {:else if workspace.voiceE2ee}
+      <div class="grid gap-1">
+        <label for={encryptionId} class="flex items-center gap-2">
+          <Switch.Root id={encryptionId} type="button" bind:checked={e2ee} aria-describedby={encryptionId + "-hint"}
+            class="inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-input p-0.5 focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:bg-primary">
+            <Switch.Thumb class="block size-4 rounded-full bg-background transition-transform data-[state=checked]:translate-x-4" />
+          </Switch.Root>
+          {$_("channelForm.e2ee")}
+        </label>
+        <p id={encryptionId + "-hint"} class="field-hint">{$_("channelForm.e2eeHint")}</p>
+      </div>
+    {/if}
     {#if canSetChannelAccess}
       {#if channelForm}
         <BitsConfig defaultPortalTo={channelForm}>

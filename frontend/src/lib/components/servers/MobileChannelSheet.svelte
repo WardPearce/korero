@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tooltip from "#lib/components/Tooltip.svelte";
   import { _ } from "#lib/i18n";
-  import { ChevronDown, LockKeyhole, MessageCircle } from "@lucide/svelte";
+  import { ChevronDown, Lock, LockKeyhole, MessageCircle } from "@lucide/svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { Channel, Member } from "#lib/connection/client";
@@ -38,6 +38,13 @@
           {#if channel.icon}<span aria-hidden="true">{channel.icon}</span>{/if}
           {channel.name}
         </h2>
+        {#if channel.e2ee}
+          <Tooltip text={$_("channel.e2eeTooltip")}>{#snippet child({ props })}
+            <span {...props} class="shrink-0 text-muted-foreground">
+              <Lock size={14} aria-hidden="true" /><span class="sr-only">{$_("channel.e2eeTooltip")}</span>
+            </span>
+          {/snippet}</Tooltip>
+        {/if}
         {#if channel.passwordRequired}
           <LockKeyhole size={16} class="text-muted-foreground" aria-label={$_("channel.passwordProtected")} />
         {/if}

@@ -13,14 +13,17 @@ version, the steps to reproduce the problem and its impact.
 
 | Party | Can see | Cannot see |
 | --- | --- | --- |
-| Voice server operator | Account public keys, display names, channel chat, attachments, link preview requests, voice and video in transit, connection metadata | Direct message text, identity private keys, hosted account passwords |
+| Voice server operator | Account public keys, display names, channel chat, channel attachments, link preview requests, media in ordinary channels, and call metadata including membership and audio levels | Verified direct message contents, encrypted call contents when all recipient identities are verified, identity private keys, hosted account passwords |
 | Hosted account provider | Usernames, credential verifiers, encrypted profile size and revision | The password, the private key, bookmarks, saved server passwords, appearance settings |
 | Network attacker | Addresses and traffic volume | Signalling, credentials and media, provided the client verifies the server certificate |
 | Another member | What their roles and channel permissions allow | Other members' direct messages and credentials |
 
-Channel chat and voice are not end-to-end encrypted. The SFU forwards encoded audio
-and video without decoding it, but it holds the keys to the media hop and could
-record it. Only direct messages are end-to-end encrypted.
+Channel chat is server-readable. In an end-to-end encrypted voice channel,
+clients encrypt the media payload before the SFU receives it. Each participant
+who receives the keys can hear or view that media. Servers supply participant
+identities on first use, so compare every participant’s safety code in person
+or over a trusted channel when you need protection from the server operator.
+[Architecture](architecture.md#trust-boundaries)
 
 ## Backend
 

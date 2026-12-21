@@ -1,7 +1,7 @@
 import { createContactNonce, isContactNonce, signContactProof, verifyContactProof, type ContactProofContext,
   type DeviceIdentity, type DirectContactProof, type DirectPeer } from "korero-chat/source";
 import { directRequest } from "../connection/client";
-import { directConversation } from "./direct-crypto";
+import { safetyCodeFor, safetyPinKey } from "./safety-pins";
 import { markContactKeyChanged, rememberContactProof } from "./direct-archive";
 import { preferences } from "../preferences";
 import { peerOnline, type ContactAddress, type ContactRoute, type ContactSession } from "./contact-routes";
@@ -139,13 +139,13 @@ export class ContactVerification {
       return;
     }
     if (!route && !keys.has(peer.publicKey)) return;
-    const pinKey = `direct-safety-code:${JSON.stringify([session.serverId, identity.publicKey, account.id, accountId])}`;
+    const pinKey = safetyPinKey(session.serverId, identity.publicKey, account.id, accountId);
     const pinned = await preferences.local.get(pinKey);
     if (!pinned && route && !route.publicKey) {
       candidate.retryAt = Date.now() + 10_000;
       return;
     }
-    if (pinned && (await directConversation(session.serverId, account.id, identity, peer)).safetyCode !== pinned.value) {
+    if (pinned && (await safetyCodeFor(session.serverId, account.id, identity, peer)) !== pinned.value) {
       candidate.retryAt = Infinity;
       if (route) await markContactKeyChanged(route);
       return;

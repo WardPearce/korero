@@ -67,13 +67,27 @@ Leaving a channel closes all transports belonging to that membership. The final
 departure releases the router and observer, and removes ephemeral channels.
 Revocation closes all associated WebSockets and transports. A failed worker's rooms
 are discarded, clients receive `media.reset`, and the server attempts a restart.
-Producers are dropped when the user loses speaking permission or is muted. Speaking
-events represent changes observed by the SFU, and a future E2EE design may need a
-different mechanism.
+Producers are dropped when the user loses speaking permission or is muted. The SFU
+uses the RTP audio-level header extension for speaking events. [RFC 6464](https://www.rfc-editor.org/rfc/rfc6464.html)
 
 ## Trust boundaries
 
 TLS secures signalling and device credentials. ICE and DTLS-SRTP establish an
-independent client-to-SFU media hop. The SFU enforces producer and consumer access and
-can access media in transit. It forwards encoded streams without decoding, mixing or
-transcoding them. Clients control push-to-talk and audio input/output behaviour.
+independent client-to-SFU media hop. The SFU enforces producer and consumer access
+and forwards encoded streams. In channels with `e2ee: false`, the SFU has access
+to the encoded media.
+
+In channels with `e2ee: true`, a client worker encrypts the encoded microphone,
+screen-share audio and video, and camera frames before they reach the SFU. The
+server relays encrypted sender keys among current voice connections. Clients
+rotate sender keys as membership changes. The server can still see the roster,
+traffic timing, codec headers and RTP audio levels. Channel chat and activity
+state use server-readable signalling and storage. Whispers to ordinary channels
+use that destination's media protection.
+
+Clients remember the first identity key they see for an account on a server.
+That initial key comes from the server. Comparing safety codes in person or
+over a trusted channel verifies the identity independently, using the same
+local verification as direct messages. A changed or conflicting key blocks media
+key exchange with the affected account. An unverified account can participate on
+the strength of its first-seen key. [Voice encryption design](superpowers/specs/2026-12-21-voice-e2ee-design.md)

@@ -1,4 +1,7 @@
-import type { IncomingVoiceKey, KeyPins, Member, OutgoingVoiceKey, VoicePeer } from "korero-chat/source";
+import Dexie, { liveQuery } from "dexie";
+import { safetyCodeFor, safetyPinKey } from "#lib/chat/safety-pins";
+import { preferences } from "#lib/preferences";
+import type { DeviceIdentity, IncomingVoiceKey, KeyPins, Member, OutgoingVoiceKey, VoicePeer } from "korero-chat/source";
 import type { FromWorker, MediaKind, ToWorker, TransformOptions, WorkerCall, WorkerInit } from "./frame-transform.worker";
 import { voiceE2eeSupport, type VoiceE2eeSupport } from "./support";
 
@@ -6,26 +9,48 @@ import { voiceE2eeSupport, type VoiceE2eeSupport } from "./support";
 export interface PinStore {
   get(key: string): Promise<{ key: string; value: unknown } | undefined>;
   put(entry: { key: string; value: unknown }): Promise<unknown>;
+  delete(key: string): Promise<void>;
+  transaction?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 /**
  * Voice identity pins for one server and signed-in identity: the first key seen for an account is stored, and later keys
  * are compared with it. `ownerId`, the signed-in account, is for the DM safety-code pins, which are keyed by it.
  */
-export function createVoiceKeyPins(store: PinStore, serverId: string, ownerId: string, identity: { publicKey: string }): KeyPins {
-  void ownerId;
-  const key = (accountId: string) => `voice-identity-pin:${JSON.stringify([serverId, identity.publicKey, accountId])}`;
+export function createVoiceKeyPins(store: PinStore, serverId: string, ownerId: string, identity: DeviceIdentity): KeyPins {
+  const firstUseKey = (accountId: string) => `voice-identity-pin:${JSON.stringify([serverId, identity.publicKey, accountId])}`;
+  const verifiedKey = (accountId: string) => safetyPinKey(serverId, identity.publicKey, ownerId, accountId);
+  const atomic = <T>(run: () => Promise<T>) => store.transaction ? store.transaction(run) : run();
+  const codeFor = (accountId: string, publicKey: string) =>
+    Dexie.waitFor(safetyCodeFor(serverId, ownerId, identity, { accountId, publicKey }).catch(() => undefined));
   return {
     async check(accountId, publicKey) {
-      const pinned = await store.get(key(accountId));
-      if (!pinned) {
-        await store.put({ key: key(accountId), value: publicKey });
-        return "new";
-      }
-      return pinned.value === publicKey ? "known" : "changed";
+      if (accountId === ownerId) return publicKey === identity.publicKey ? "known" : "changed";
+      return atomic(async () => {
+        const verified = await store.get(verifiedKey(accountId));
+        if (verified) {
+          const code = await codeFor(accountId, publicKey);
+          if (!code || verified.value !== code) return "changed";
+        }
+        const key = firstUseKey(accountId);
+        const pinned = await store.get(key);
+        if (!pinned) await store.put({ key, value: publicKey });
+        if (verified) return "known";
+        return !pinned ? "new" : pinned.value === publicKey ? "known" : "changed";
+      });
     },
     async trust(accountId, publicKey) {
-      await store.put({ key: key(accountId), value: publicKey });
+      if (accountId === ownerId) return;
+      await atomic(async () => {
+        const key = verifiedKey(accountId);
+        const verified = await store.get(key);
+        if (verified) {
+          const code = await codeFor(accountId, publicKey);
+          if (!code) throw new Error("Invalid member identity.");
+          if (verified.value !== code) await store.delete(key);
+        }
+        await store.put({ key: firstUseKey(accountId), value: publicKey });
+      });
     },
   };
 }
@@ -35,14 +60,16 @@ type EncodedStreams = { createEncodedStreams(): { readable: ReadableStream; writ
 export type ChannelEncryptionOptions = WorkerInit & {
   /** Sends a request on the voice session; `media.key` goes through it. */
   request: <T>(type: string, payload: Record<string, unknown>) => Promise<T>;
+  ownerId: string;
   pins: KeyPins;
+  onFailure: () => void;
 };
 
 /** The keyring surface the UI reads. The keyring itself runs in the frame worker. */
 export interface KeyringView {
   readonly peers: ReadonlyMap<string, Readonly<VoicePeer>>;
   onChange(listener: () => void): () => void;
-  trustNewKey(accountId: string): void;
+  trustNewKey(connectionId: string, accountId: string, publicKey: string): void;
 }
 
 const registry = new Map<string, ChannelEncryption>();
@@ -63,6 +90,9 @@ export class ChannelEncryption {
   private peers: ReadonlyMap<string, Readonly<VoicePeer>> = new Map();
   private readonly listeners = new Set<() => void>();
   private closed = false;
+  private roster: Member[] = [];
+  private observedPinKeys = "";
+  private pinSubscription: { unsubscribe(): void } | undefined;
 
   constructor(private readonly options: ChannelEncryptionOptions) {
     const mode = voiceE2eeSupport();
@@ -70,8 +100,15 @@ export class ChannelEncryption {
     this.mode = mode;
     this.worker = new Worker(new URL("./frame-transform.worker.ts", import.meta.url), { type: "module" });
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.handle(data);
+    this.worker.onerror = () => this.fail();
+    this.worker.onmessageerror = () => this.fail();
     const { serverId, channelId, connectionId, identity } = options;
-    this.post({ type: "init", init: { serverId, channelId, connectionId, identity: { publicKey: identity.publicKey, privateKey: identity.privateKey } } });
+    try {
+      this.post({ type: "init", init: { serverId, channelId, connectionId, identity: { publicKey: identity.publicKey, privateKey: identity.privateKey } } });
+    } catch (error) {
+      this.worker.terminate();
+      throw error;
+    }
     const encryption = this;
     this.keyring = {
       get peers() { return encryption.peers; },
@@ -79,15 +116,35 @@ export class ChannelEncryption {
         encryption.listeners.add(listener);
         return () => { encryption.listeners.delete(listener); };
       },
-      trustNewKey(accountId) { encryption.post({ type: "trustNewKey", accountId }); },
+      trustNewKey(connectionId, accountId, publicKey) { encryption.post({ type: "trustNewKey", connectionId, accountId, publicKey }); },
     };
     registry.get(connectionId)?.close();
     registry.set(connectionId, this);
   }
 
+  get safetyScope() {
+    const { serverId, ownerId, identity } = this.options;
+    return { serverId, ownId: ownerId, identity };
+  }
+
   /** Call with the channel's members on every snapshot. */
   members(members: readonly Member[]) {
-    this.post({ type: "members", members: members.map((member) => ({ ...member })) });
+    if (this.closed) return;
+    this.roster = members.map((member) => ({ ...member }));
+    this.post({ type: "members", members: this.roster });
+    const { serverId, ownId, identity } = this.safetyScope;
+    const keys = [...new Set(members
+      .filter((member) => member.accountId !== ownId && member.publicKey)
+      .map((member) => safetyPinKey(serverId, identity.publicKey, ownId, member.accountId)))].sort();
+    const observed = JSON.stringify(keys);
+    if (observed === this.observedPinKeys) return;
+    this.observedPinKeys = observed;
+    this.pinSubscription?.unsubscribe();
+    this.pinSubscription = keys.length ? liveQuery(() => preferences.local.bulkGet(keys)).subscribe({
+      // A direct message can pin a key even when the call's roster hasn't changed.
+      next: () => this.post({ type: "members", members: this.roster }),
+      error: () => this.fail(),
+    }) : undefined;
   }
 
   /** Handles a `media.key` event. */
@@ -111,12 +168,28 @@ export class ChannelEncryption {
   }
 
   close() {
-    if (this.closed) return;
+    if (this.detach()) this.worker.postMessage({ type: "close" } satisfies ToWorker);
+  }
+
+  private fail() {
+    if (!this.detach()) return;
+    this.worker.terminate();
+    this.options.onFailure();
+  }
+
+  private detach() {
+    if (this.closed) return false;
     this.closed = true;
     if (registry.get(this.options.connectionId) === this) registry.delete(this.options.connectionId);
-    this.worker.postMessage({ type: "close" } satisfies ToWorker);
-    this.listeners.clear();
+    this.pinSubscription?.unsubscribe();
+    this.pinSubscription = undefined;
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.onmessageerror = null;
     this.peers = new Map();
+    this.notify();
+    this.listeners.clear();
+    return true;
   }
 
   private attach(target: RTCRtpSender | RTCRtpReceiver, options: TransformOptions) {
@@ -137,14 +210,18 @@ export class ChannelEncryption {
     if (this.closed) return;
     if (message.type === "peers") {
       this.peers = new Map(message.peers);
-      for (const listener of [...this.listeners]) {
-        try { listener(); } catch { /* One listener's failure must not stop the others. */ }
-      }
+      this.notify();
       return;
     }
     const { id } = message;
     void this.serve(message).then((value) => this.post({ type: "reply", id, ok: true, value }),
       () => this.post({ type: "reply", id, ok: false }));
+  }
+
+  private notify() {
+    for (const listener of [...this.listeners]) {
+      try { listener(); } catch { /* One listener's failure must not stop the others. */ }
+    }
   }
 
   private serve(call: WorkerCall): Promise<unknown> {

@@ -21,8 +21,9 @@ receiving clients. The SFU only forwards ciphertext.
 2. **Default.** The create-channel form shows the toggle **on**. On the protocol,
    `channel.create` without `e2ee` creates an unencrypted channel, so existing SDK users and bots
    that create channels keep working.
-3. **Clients must support it.** A client advertises `features: ["voiceE2ee"]` in
-   `connection.authenticate`, and only when it can attach encoded-frame transforms. The server
+3. **Both sides advertise support.** A client offers `features: ["voiceE2ee"]` in
+   `connection.authenticate` when it can attach encoded-frame transforms and server info
+   advertises `voiceE2ee: true`. The server
    refuses a join, move or temporary-channel auto-join into an E2EE channel from a connection
    without the feature, using the new error `E2EE_UNSUPPORTED`. That covers the music bot
    (`@roamhq/wrtc`), older app versions and browsers without transforms.
@@ -74,8 +75,9 @@ receiving clients. The SFU only forwards ciphertext.
   key and a 12-byte salt.
 - **Frame format:** `clearHeader || AES-GCM(ciphertext+16-byte tag) || counter(8, BE) ||
   generation(4, BE) || version(1)=0x01`.
-  - IV = `salt XOR (0x00000000 || counter)`. The counter goes up by one for every frame the
-    sender encrypts under a generation.
+  - IV = `salt XOR (0x00000000 || counter)`. One sending cipher is shared across tracks.
+    Its counter starts at a random value below 2^63 and goes up by one for every frame
+    the sender encrypts under that generation.
   - AAD = `clearHeader || counter || generation || version`.
   - `clearHeader` is 1 byte for Opus, 10 bytes for a VP8 key frame and 3 bytes for a VP8 delta
     frame.
@@ -99,10 +101,9 @@ receiving clients. The SFU only forwards ciphertext.
 
 ## UI
 
-- Create channel: a switch labelled "End-to-end encrypted voice", on by default, with the hint
-  "Voice, screen shares and cameras are encrypted between members. The server can't hear or see
-  them. Chat is not encrypted. This can't be changed later." The edit form shows the state
-  read-only.
+- Create channel: a control labelled "End-to-end encrypted voice", on by default where the
+  server supports it. The hint explains that it covers voice, screen shares and cameras and
+  that channel chat is server-readable. The edit form shows the state read-only.
 - Channel tree: a lock icon on E2EE channels, with the tooltip "End-to-end encrypted voice".
 - Call view: an "Encrypted" status chip. Each member shows Verified or Unverified. A member whose
   key hasn't arrived for 5 s shows "Waiting for keys".

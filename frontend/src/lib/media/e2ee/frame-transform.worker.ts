@@ -9,7 +9,7 @@ export type ToWorker =
   | { type: "init"; init: WorkerInit }
   | { type: "members"; members: Member[] }
   | { type: "receive"; event: IncomingVoiceKey }
-  | { type: "trustNewKey"; accountId: string }
+  | { type: "trustNewKey"; connectionId: string; accountId: string; publicKey: string }
   | { type: "streams"; options: TransformOptions; readable: ReadableStream; writable: WritableStream }
   | { type: "reply"; id: number; ok: boolean; value?: unknown }
   | { type: "close" };
@@ -105,7 +105,7 @@ scope.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       void keyring?.receive(data.event);
       return;
     case "trustNewKey":
-      void keyring?.trustNewKey(data.accountId).catch(() => {});
+      void keyring?.trustNewKey(data.connectionId, data.accountId, data.publicKey).catch(() => {});
       return;
     case "streams":
       pipe(data.readable, data.writable, data.options);

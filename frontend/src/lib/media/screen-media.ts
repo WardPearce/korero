@@ -260,12 +260,17 @@ export class ScreenMedia {
       consumers.set(options.id, undefined);
       try {
         checkOpen();
+        let encrypted = false;
         const consumer = await transport.consume({
           ...options,
-          ...(encryption && { onRtpReceiver: (receiver: RTCRtpReceiver) => encryption.attachReceiver(receiver, options.kind, share.connectionId) }),
+          ...(encryption && { onRtpReceiver: (receiver: RTCRtpReceiver) => {
+            encryption.attachReceiver(receiver, options.kind, share.connectionId);
+            encrypted = true;
+          } }),
         });
         consumers.set(consumer.id, consumer);
         checkOpen();
+        if (encryption && !encrypted) throw new Error(t("errors.voiceEncryptionUnavailable"));
         await this.request("media.consumer.resume", { consumerId: consumer.id });
         checkOpen();
         return consumer;
