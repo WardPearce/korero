@@ -182,6 +182,10 @@ test("built-in role permissions apply to connected accounts and protect the regi
       await memberWs.rpc("media.transport.create", camera);
       await expect(memberWs.rpc("media.transport.create", { direction: "send", whisperChannelId: studio })).rejects.toThrow("FORBIDDEN");
       expect((await server.fail(attachmentPath, upload, member.accessToken)).status).toBe(403);
+      expect((await server.fail(attachmentPath, {}, member.accessToken)).status).toBe(403);
+      await ownerWs.rpc("channel.override", { channelId: studio, role: roleIds.Member, permission: "attachFiles", allow: true });
+      expect((await server.call(attachmentPath, { ...upload, channelId: studio }, member.accessToken)).response.status).toBe(200);
+      expect((await server.fail(attachmentPath, upload, member.accessToken)).status).toBe(403);
       await expect(memberWs.rpc("direct.send", { accountId: owner.account.id, id: crypto.randomUUID(),
         nonce: randomBytes(12).toString("base64url"), ciphertext: randomBytes(25).toString("base64url"),
         signature: randomBytes(64).toString("base64url") })).rejects.toThrow("FORBIDDEN");

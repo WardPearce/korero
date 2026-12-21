@@ -31,6 +31,8 @@ export interface ChannelData {
   passwordRequired: boolean;
   backgroundImageUrl?: string | null;
   icon?: string | null;
+  /** Voice, screen and camera media are end-to-end encrypted. Absent on older servers. */
+  e2ee?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
   /** The account may delete other members' messages in this channel. */
@@ -80,6 +82,8 @@ export interface ChannelData {
 
 export interface Member {
   connectionId: string;
+  /** The account's identity key. Sent only in end-to-end encrypted channels. */
+  publicKey?: string;
   accountId: string;
   displayName: string;
   muted: boolean;
@@ -418,6 +422,7 @@ export interface VoiceState {
 export interface ServerInfo {
   name: string;
   serverId: string;
+  voiceE2ee?: boolean;
   identityAuthentication?: boolean;
   identityEnrollment?: boolean;
   channelBackgrounds?: boolean;

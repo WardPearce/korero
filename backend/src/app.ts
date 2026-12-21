@@ -1,6 +1,5 @@
 import { Elysia } from "elysia";
 import type { Config } from "./config";
-import { attachmentBodyLimit } from "./http/body";
 import { createHttpContext, type ServerInfo } from "./http/context";
 import { createGuards } from "./http/guards";
 import { accountRoutes } from "./http/routes/account";
@@ -17,16 +16,18 @@ import type { Auth } from "./modules/auth";
 import type { HostedAccounts } from "./modules/hosted-accounts";
 import type { Media } from "./modules/media";
 import type { Realtime } from "./realtime";
-import { bytesPerMiB, maxSupportedAttachmentMiB } from "./protocol";
+import { attachmentBodyLimit, bytesPerMiB, directAttachmentOverhead, maxSupportedAttachmentMiB } from "./protocol";
 
 export { clientKey } from "./http/client-address";
 
 /** The HTTP and WebSocket API. Each group of routes lives in `http/routes`. */
 export function createApp(config: Config, auth: Auth, hostedAccounts: HostedAccounts, media: Media, realtime: Realtime, info: ServerInfo) {
+  // Leave room for live increases to the attachment setting without restarting the listener.
+  const maxSupportedFileBytes = maxSupportedAttachmentMiB(config.limits.stored_attachment_bytes) * bytesPerMiB;
   const app = new Elysia({
     name: "voice-api",
     normalize: false,
-    serve: { maxRequestBodySize: attachmentBodyLimit(maxSupportedAttachmentMiB(config.limits.stored_attachment_bytes) * bytesPerMiB), idleTimeout: 30 },
+    serve: { maxRequestBodySize: attachmentBodyLimit(maxSupportedFileBytes + directAttachmentOverhead), idleTimeout: 30 },
     websocket: { maxPayloadLength: config.limits.websocket_bytes,
       idleTimeout: 60, backpressureLimit: 262144, closeOnBackpressureLimit: true, perMessageDeflate: false },
   });

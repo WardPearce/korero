@@ -89,6 +89,10 @@ export const attachmentDataLength = (bytes: number) => Math.ceil(bytes / 3) * 4;
 export const maxAttachmentsPerMessage = 10;
 /** Bytes an encrypted direct message file adds to the plaintext: the AES-GCM nonce and tag. */
 export const directAttachmentOverhead = 28;
+/** Room for the JSON envelope, caption, formatting and escaped file names. */
+const attachmentEnvelopeBytes = 256 * 1024;
+export const attachmentBodyLimit = (fileBytes: number) => attachmentDataLength(fileBytes) * maxAttachmentsPerMessage + attachmentEnvelopeBytes;
+
 /** Longest side, in pixels, of an uploaded custom emoji and custom sticker. */
 export const customEmojiMaxSide = 128;
 export const customStickerMaxSide = 320;
@@ -441,6 +445,7 @@ export const payloads = {
   "connection.authenticate": object({
     ticket: token,
     versions: list(int(1, 100000), 16, 1),
+    features: optional(list(t.UnionEnum(["voiceE2ee"]), 8)),
   }),
   "connection.renew": object({ ticket: token }),
   heartbeat: empty,
@@ -448,6 +453,7 @@ export const payloads = {
   "channel.create": object({
     ...channelDetails,
     temporary: optional(t.Boolean()),
+    e2ee: optional(t.Boolean()),
   }),
   "channel.edit": object({
     ...channelDetails,
@@ -622,6 +628,9 @@ export const payloads = {
   "activity.signal": object({ activityId: id, signal: t.Unknown() }),
   "activity.rematch": activityId,
   "activity.end": activityId,
+  "media.key": object({
+    keys: list(object({ connectionId: id, generation: int(0, 4294967295), ciphertext: base64url(59), signature: base64url(86) }), 1024, 1),
+  }),
   "media.capabilities": object({ kind: optional(t.Literal("video")) }),
   "media.transport.create": object({
     direction: t.UnionEnum(["send", "receive"]),

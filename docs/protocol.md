@@ -31,7 +31,7 @@ A credential-bearing response carries `Cache-Control: no-store`.
 | --- | --- | --- | --- |
 | GET `/health` | Public | — | `{status:"ok"}` |
 | GET `/ready` | Public | — | `{status:"ready"}`, or 503 with `{status:"unavailable"}` |
-| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, fingerprint?` |
+| GET `/api/v1/server/info` | Public | — | `serverId, name, version, protocolVersions, registration, setupRequired, ownerRecovery?, passwordRequired, invitationPasswordBypass, serverAdministration, bannerImageUrl, richChat?, maxWebSocketBytes?, profilePictures?, customEmojis?, customEmojiLimits?, voiceE2ee?, fingerprint?` |
 | GET `/api/v1/server/capabilities` | Optional | — | `protocolVersions, websocketPath, audio, targetAudioBitrate, heartbeatSeconds, maxWebSocketBytes, udp, tcp, textPersistence, iceServers?` |
 | POST `/api/v1/auth/identity/challenge` | Public | `operation, publicKey, deviceName, origin` | Single-use challenge |
 | POST `/api/v1/auth/work` | Public | — | `{challenge}`, a signed [ALTCHA](https://altcha.org) PBKDF2/SHA-256 proof-of-work challenge, or `null` when `authentication.registration_work` is 0. Valid for 10 minutes. |
@@ -211,6 +211,10 @@ matches the enrolled origin. A valid login proof for an unregistered key returns
 {"version":1,"id":1,"type":"connection.authenticate","payload":{"ticket":"<43-character token>","versions":[2]}}
 ```
 
+A client with encrypted media support offers `features: ["voiceE2ee"]` in
+`connection.authenticate` when server info advertises `voiceE2ee: true`. Omit
+`features` when either side lacks support.
+
 ```json
 {"version":1,"id":2,"type":"channel.join","payload":{"channelId":"00000000-0000-4000-8000-000000000001"}}
 ```
@@ -252,7 +256,8 @@ also get `accountsRevision`, which increases whenever any account's roles change
 callers receive `state.invalidated` on each change, so they can reload account listings.
 `lowerRoles` lists roles below the caller in the server hierarchy. `assignableRoles`
 lists roles the caller can assign to a subordinate account. Both hold role IDs. The channel list has
-`id, parentId, name, description, position, capacity, temporary, passwordRequired, canDeleteMessages, canChat, canAttachFiles, canMute, canMove, canReparent, canDelete, canManagePermissions, neededTalkPower, canGrantTalk`.
+`id, parentId, name, description, position, capacity, temporary, passwordRequired, e2ee, canDeleteMessages, canChat, canAttachFiles, canMute, canMove, canReparent, canDelete, canManagePermissions, neededTalkPower, canGrantTalk`.
+`e2ee` is true for channels that require end-to-end encrypted media. Older servers omit it.
 `canGrantTalk` reports whether the caller has `grantTalkPower` in the channel.
 `canChat` reports whether the caller can read and send the channel's messages, joined or not.
 `canAttachFiles` adds the `attachFiles` permission. Clients that find `canChat` missing
@@ -269,7 +274,8 @@ it can be overridden per channel.
 `canManagePermissions` reports whether the caller can use the channel permissions endpoints.
 Invisible parents are represented as null. Members have `connectionId, accountId,
 displayName, role, roles, badge, muted, deafened, adminMuted, adminDeafened, canTalk, talkGranted, talkRequest` and cover the socket's
-current channel. Presence entries have
+current channel. A member of an encrypted channel also carries its account identity
+as `publicKey`, a base64url Ed25519 public key. Presence entries have
 `accountId, displayName, connections`. On servers with `profilePictures`, accounts
 and presence entries include a nullable `avatarId` revision. Profile pictures are
 limited to 192 KiB and 192 pixels per side. Updating a picture refreshes the
@@ -302,8 +308,8 @@ password or permission-override fields.
 | `connection.renew` | `ticket` for the same device | `{expiresAt}` |
 | `heartbeat` | — | `{time, sessionExpiresAt}` |
 | `state.get` | — | Snapshot |
-| `channel.create` | `name, description?, parentId?, position?, capacity?, password?, backgroundImageUrl?, icon?, audioBitrate?, neededTalkPower?, temporary?` | `{channelId, state}` |
-| `channel.edit` | `channelId` and editable creation fields other than `temporary` | `{channelId, state}` |
+| `channel.create` | `name, description?, parentId?, position?, capacity?, password?, backgroundImageUrl?, icon?, audioBitrate?, neededTalkPower?, temporary?, e2ee?` | `{channelId, state}` |
+| `channel.edit` | `channelId` and editable creation fields other than `temporary` and `e2ee` | `{channelId, state}` |
 | `channel.delete` | `channelId` | `{}` |
 | `channel.join` | `channelId, password?` | Snapshot |
 | `channel.leave` | — | Snapshot |
@@ -381,6 +387,13 @@ applied. `allow: null` removes an override.
 `createChannels`, `editChannels`, and `removeChannels`, respectively. The Lobby and
 channels with children cannot be deleted. Deleting another member’s channel message
 requires `deleteChannels` in that channel.
+
+`e2ee` is a boolean set at creation. The client form starts with it on, and
+the protocol defaults an omitted value to `false`. Existing channels have it off
+after upgrading. Joins, moves and temporary-channel auto-joins into encrypted
+channels require the connection to have offered `voiceE2ee` during authentication. An unsupported
+target causes the whole move to fail with `E2EE_UNSUPPORTED`. The `e2ee` field
+governs voice membership and real-time media. Chat access uses its own permissions.
 
 `channel.move` accepts one connection ID or an array of 1–1024 connection IDs.
 The caller needs the server-wide `move` grant. Rank does not matter: anyone with
@@ -498,8 +511,10 @@ Up to 10 files are sent together as one channel message with an optional caption
 padded base64 for each file's `data`. Download each file by its `index` in `attachments`.
 Reply, pin and search previews name the first file as `attachmentName`. Server info and connection snapshots advertise the current
 decoded file limit as `maxAttachmentBytes`. Administrators can set `maxAttachmentMiB`
-from 1 up to `maxSupportedAttachmentMiB` in `PATCH /api/v1/admin/preferences`, which is
-`limits.stored_attachment_bytes` in whole MiB (2048 by default). The default is 4 MiB.
+from 1 up to `maxSupportedAttachmentMiB` in `PATCH /api/v1/admin/preferences`.
+The default is 4 MiB per file. The supported maximum is the host's attachment storage
+budget in whole MiB. Channel and direct uploads share a byte budget sized for one maximum-size
+request at the current per-file setting, including base64 expansion and the JSON envelope.
 Upload and download both require chat access to the message's channel, as described
 above. Uploads also require `attachFiles` permission, reflected by the channel's
 `canAttachFiles` field (the snapshot's `canAttachFiles` covers the joined channel). Downloads return encoded data separately from history and events.
@@ -733,6 +748,7 @@ ownership scope. Client-supplied account IDs never establish media ownership.
 | `media.producer.pause`, `resume`, `close` | `producerId` | `{}` |
 | `media.consumer.create` | `transportId, producerId, rtpCapabilities` | `{id, producerId, accountId, kind, rtpParameters, producerPaused}` |
 | `media.consumer.pause`, `resume`, `close` | `consumerId` | `{}` |
+| `media.key` | `keys`, an array of `{connectionId, generation, ciphertext, signature}` for recipients in the same encrypted channel | `{}` |
 
 On the sending side, route the WebRTC transport's DTLS connect and produce
 callbacks through their respective requests. On the receiving side, create the
@@ -780,6 +796,8 @@ whispers as `{producerId, from}`. Read-only views of other rooms omit that list.
 The transport closes when the sender leaves or is muted, deafened or AFK, or when
 the destination empties or becomes inaccessible. `media.whisperEnded` reports
 the source `channelId` and closed `transportId` to the sender.
+Encrypted channels refuse incoming whispers. A whisper to an ordinary channel
+uses that channel's hop-by-hop media transport.
 
 An array in the snapshot's `cameras` field indicates webcam support. For camera
 send and receive transports use `kind: "video"` with `videoSource: "camera"`.
@@ -789,6 +807,22 @@ produces one video track and requires `speak` and `useCamera` in the joined chan
 reflected by the snapshot's `canUseCamera` field. Self-mute
 affects microphone voice while camera video stays on. Discover camera producers
 in `cameras` or through `media.cameraAvailable`.
+
+### End-to-end encrypted media
+
+In channels with `e2ee: true`, attach encoded-frame transforms to each sender
+before negotiation and to each receiver before resuming its consumer. Encrypt
+Opus audio and VP8 video for microphone, screen share and camera streams. On
+receipt, select the sender's key by its producer connection ID and frame
+generation. Drop frames whose keys are unavailable or whose authentication fails.
+The SDK provides the frame format, key wrapping and key lifecycle. [Voice encryption design](superpowers/specs/2026-12-21-voice-e2ee-design.md)
+
+`media.key` relays 1–`limits.users_per_channel` wrapped keys, subject to 120
+requests per minute per connection. `generation` is a uint32. `ciphertext` is
+59 unpadded base64url characters and `signature` is 86. The server checks all
+recipients before sending anything. Each recipient receives its own packet with
+the sender's `connectionId` and `accountId`. Senders and recipients must be
+different connections in the same encrypted channel.
 
 ## Events
 
@@ -817,6 +851,7 @@ in `cameras` or through `media.cameraAvailable`.
 | `direct.poked` | `id, senderId, senderName, recipientId, message?` |
 | `direct.contactProof` | `accountId, nonce, signature?` (the sender's account, with a signature only in a response) |
 | `chat.typing` | `channelId?, accountId, displayName` (no `channelId` for direct messages) |
+| `media.key` | `connectionId, accountId, generation, ciphertext, signature` (`connectionId` and `accountId` identify the sender) |
 | `media.producerAvailable` | `channelId, producerId, connectionId` |
 | `media.producerClosed` | `channelId, producerId` |
 | `media.producerState` | `producerId, paused` |
@@ -848,6 +883,7 @@ every transition or identify silent clients.
 | `NOT_FOUND` | 404 | Resource unavailable in the caller's scope |
 | `CONFLICT` | 409 | Request conflicts with current state |
 | `CODEC_UNSUPPORTED` | 415 | The viewer's RTP capabilities cannot decode the producer's codec |
+| `E2EE_UNSUPPORTED` | 415 | A connection needs end-to-end encrypted media support to enter the channel |
 | `REFRESH_RETRY` | 409 | A newer refresh generation already exists |
 | `LIMIT` | 429 | Resource limit |
 | `RATE_LIMITED` | 429 | Request rate exceeded |

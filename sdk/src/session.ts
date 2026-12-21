@@ -2,6 +2,7 @@ import { offline, typingExpiryMs, type TypingEntry, isSameDirectMessage, type Di
 import type { CustomEmoji, DirectContactProof } from "./types.js";
 import { messageFrom, PROTOCOL_VERSION, requestError, ServerOutdatedError } from "./errors.js";
 import { authenticateIdentity, type IdentityAuthentication } from "./auth.js";
+import type { DeviceIdentity } from "./identity.js";
 import { createApi } from "./http.js";
 import { Channel, ChannelMessage, type ChannelOptions } from "./channel.js";
 import type { DirectCursor, DirectPacket, DirectPage, DirectPeer } from "./direct-crypto.js";
@@ -22,7 +23,11 @@ export interface SessionMedia {
   close(): void;
 }
 
+export type SignedInIdentity = { serverId: string; identity: DeviceIdentity };
+
 export interface SessionMediaAdapter {
+  /** True when this client can join end-to-end encrypted voice channels on servers that advertise support. */
+  readonly voiceE2ee?: boolean;
   resume(): void;
   open(
     channelId: string,
@@ -30,6 +35,8 @@ export interface SessionMediaAdapter {
     request: <T>(type: string, payload: unknown) => Promise<T>,
     onChange: () => void,
     volumes: Record<string, number>,
+    /** The server and device identity this session signed in with, which end-to-end encrypted voice uses. */
+    signedIn?: SignedInIdentity,
   ): SessionMedia;
   stop(): void;
 }
@@ -97,6 +104,7 @@ export class KoreroClient {
   readonly api: ReturnType<typeof createApi>;
   private readonly transport: Transport;
   private readonly media?: SessionMediaAdapter;
+  private signedIn?: SignedInIdentity;
   private readonly listeners = new Map<keyof ClientEvents, Set<(value: never) => void>>();
   private currentState: VoiceState = offline;
   private credentials?: Credentials;
@@ -223,15 +231,17 @@ export class KoreroClient {
 
   /** Signs in and opens signaling. Pass a known server ID to pin the identity challenge to it. */
   async connect({ serverId, action = { operation: "login" }, ...options }: ConnectOptions) {
+    let serverVoiceE2ee: boolean | undefined;
     if (!serverId) {
       const result = await this.api.server.info.get();
       if (result.error) throw requestError(result.error);
       serverId = result.data?.serverId;
       if (!serverId) throw new Error("The server did not provide its identity.");
+      serverVoiceE2ee = result.data?.voiceE2ee === true;
     }
     const response = await this.authenticate({ ...options, action, serverId });
     if (response.status < 200 || response.status >= 300) throw requestError({ value: response.body });
-    await this.start();
+    await this.startSignaling({}, serverVoiceE2ee);
     if (!this.snapshot) throw new Error("The server connection closed.");
     return this.snapshot;
   }
@@ -247,7 +257,9 @@ export class KoreroClient {
     if (this.authenticating || this.starting || this.socket) throw new Error("Disconnect before signing in again.");
     this.authenticating = true;
     try {
-      return await authenticateIdentity((path, body) => this.identityRequest(path, body), this.origin, options);
+      const response = await authenticateIdentity((path, body) => this.identityRequest(path, body), this.origin, options);
+      if (response.status >= 200 && response.status < 300) this.signedIn = { serverId: options.serverId, identity: options.identity };
+      return response;
     } finally {
       this.authenticating = false;
     }
@@ -319,20 +331,26 @@ export class KoreroClient {
   }
 
   start(volumes: Record<string, number> = {}) {
+    return this.startSignaling(volumes);
+  }
+
+  private startSignaling(volumes: Record<string, number>, serverVoiceE2ee?: boolean) {
     if (this.closed || this.authenticating || !this.credentials) {
       return Promise.reject(new Error("Sign in before starting the server connection."));
     }
     if (this.starting) return this.starting;
     if (this.socket) return Promise.resolve();
-    this.starting = Promise.resolve().then(() => this.open(volumes)).finally(() => { this.starting = undefined; });
+    this.starting = Promise.resolve().then(() => this.open(volumes, serverVoiceE2ee)).finally(() => { this.starting = undefined; });
     return this.starting;
   }
 
-  private async open(volumes: Record<string, number>) {
+  private async open(volumes: Record<string, number>, serverVoiceE2ee?: boolean) {
     if (this.closed) throw new Error("The selected server changed.");
     this.volumes = { ...volumes };
     try {
       this.update({ ...offline, phase: "connecting" });
+      const offerVoiceE2ee = this.media?.voiceE2ee === true && (serverVoiceE2ee ??
+        await this.api.server.info.get().then((result) => result.data?.voiceE2ee === true).catch(() => false));
       const { ticket, token } = await this.ticket();
       let connectionToken = token;
       if (this.closed) throw new Error("The selected server changed.");
@@ -369,7 +387,8 @@ export class KoreroClient {
         socket.onerror = () => failOpening?.(new Error("Could not open the server connection."));
       });
       failOpening = undefined;
-      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [PROTOCOL_VERSION] })
+      const state = await this.rpc<Snapshot>("connection.authenticate", { ticket, versions: [PROTOCOL_VERSION],
+        ...(offerVoiceE2ee ? { features: ["voiceE2ee"] } : {}) })
         .catch((error: Error & { code?: string }) => { throw error.code === "VERSION_UNSUPPORTED" ? new ServerOutdatedError() : error; });
       if (socket !== this.socket) throw new Error("The server connection closed.");
       authorized = true;
@@ -573,7 +592,7 @@ export class KoreroClient {
             return Promise.reject(new Error("The active channel changed."));
           }
           return this.rpc(kind, payload);
-        }, () => this.show(), this.volumes);
+        }, () => this.show(), this.volumes, this.signedIn);
       } else media.stop();
     }
     this.voice?.update(snapshot);

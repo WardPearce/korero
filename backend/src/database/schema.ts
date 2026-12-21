@@ -86,6 +86,8 @@ export const channels = sqliteTable("channels", {
   audioBitrate: integer("audio_bitrate"),
   /** The talk power a member needs to speak here; 0 lets anyone with `speak` talk. */
   neededTalkPower: integer("needed_talk_power").notNull().default(0),
+  /** Voice, screen and camera media here are end-to-end encrypted. Fixed at creation. */
+  e2ee: integer({ mode: "boolean" }).notNull().default(false),
 }, (table) => [index("channels_parent").on(table.parentId, table.position)]);
 /**
  * The channel password each account last entered, as the channel's hash at the time. A matching hash means the

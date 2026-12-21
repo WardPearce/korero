@@ -110,7 +110,7 @@
 			aria-modal="true"
 			aria-labelledby="download-title"
 			aria-describedby="download-description"
-			class="panel w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-card shadow-[0_30px_80px_rgb(0_0_0/60%)]"
+			class="panel max-h-full w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card shadow-[0_30px_80px_rgb(0_0_0/60%)]"
 		>
 			<div class="flex items-start justify-between gap-4 border-b border-border px-7 py-6">
 				<div>

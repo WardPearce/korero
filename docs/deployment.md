@@ -104,11 +104,14 @@ concurrently. The matching settings are `limits.websocket_requests_per_minute`,
 `limits.channel_joins_per_minute`, `messaging.per_minute`,
 `limits.attachment_uploads_per_minute`, `limits.attachment_downloads_per_minute`,
 `limits.attachment_download_bytes_per_minute` and
-`limits.attachment_uploads_concurrent`. With persistence enabled, stored
+`limits.attachment_uploads_concurrent`. Channel and direct uploads share a budget
+for the encoded size of one maximum-size request, including up to ten files, the JSON
+envelope and direct-message overhead. The budget follows live changes to the per-file
+limit and is about 54 MiB at the default 4 MiB per file. With persistence enabled, stored
 attachments are limited to 2 GiB per server and 256 MiB per sender by default
 (`limits.stored_attachment_bytes` and
-`limits.stored_attachment_bytes_per_account`). Administrators can raise the
-per-file attachment limit as high as `limits.stored_attachment_bytes`. Files larger
+`limits.stored_attachment_bytes_per_account`). Administrators can raise the per-file
+attachment limit up to `limits.stored_attachment_bytes`. Files larger
 than `limits.attachment_download_bytes_per_minute` or the per-sender storage cannot
 be downloaded or stored, so raise those too. HTTP sign-in requests are limited
 to 60 per client IP per minute (`limits.auth_per_minute`). Server-wide, they are
@@ -271,7 +274,7 @@ voice-server --data-dir ./data search rebuild
 
 ## Build dependencies and platform support
 
-Compilation uses the matching Linux toolchain, Bun 1.4.5, and patched system OpenSSL
+Compilation uses the matching Linux toolchain, Bun 1.5.0, and patched system OpenSSL
 development files. The media worker requires at least 3.5.9 on OpenSSL 3.5,
 3.6.5 on OpenSSL 3.6, or 4.0.3 on OpenSSL 4.0. Linux kernels and glibc requirements
 depend on the native build host. The release workflow builds in Debian 13 for AMD64

@@ -254,7 +254,8 @@
   });
 
   function media(failed: (message: string) => void) {
-    return new ScreenMedia(snapshot.connectionId, snapshot.channelId!, failed, source);
+    const e2ee = Boolean(snapshot.channels.find(({ id }) => id === snapshot.channelId)?.e2ee);
+    return new ScreenMedia(snapshot.connectionId, snapshot.channelId!, failed, source, e2ee);
   }
 
   function stopCapture(stream?: MediaStream) {

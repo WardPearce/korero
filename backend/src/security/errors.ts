@@ -5,6 +5,7 @@ export const errors = {
   FORBIDDEN: [403, "Operation not permitted"],
   NOT_FOUND: [404, "Resource not found"],
   CONFLICT: [409, "Resource state conflicts with the request"],
+  E2EE_UNSUPPORTED: [415, "This channel uses end-to-end encrypted voice, which this client does not support"],
   CODEC_UNSUPPORTED: [415, "The media uses a codec this client cannot decode"],
   REFRESH_RETRY: [409, "Refresh already advanced; use the newest credentials"],
   LIMIT: [429, "Resource limit reached"],

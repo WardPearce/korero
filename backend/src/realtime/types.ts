@@ -25,6 +25,10 @@ export type Peer = {
   membershipEpoch: number;
   /** A channel whose chat this connection follows without joining it. */
   viewChannelId: string | null;
+  /** Whether the client advertised support for end-to-end encrypted voice. */
+  voiceE2ee: boolean;
+  /** The account identity public key, loaded at authentication. */
+  identityKey: string | null;
   connectedAt: number;
   latencyMs: number | null;
   probe?: { token: Buffer; sentAt: number };

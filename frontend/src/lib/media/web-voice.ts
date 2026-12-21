@@ -1,7 +1,9 @@
 import { t } from "#lib/i18n";
+import type { IncomingVoiceKey, SignedInIdentity } from "korero-chat/source";
 import type { Consumer, ConsumerOptions, Producer, RtpCapabilities, Transport, TransportOptions } from "mediasoup-client/types";
 import type { Snapshot, VoiceState } from "../connection/client";
-import { defaultAudio, type AudioPreferences } from "../preferences";
+import { defaultAudio, preferences, type AudioPreferences } from "../preferences";
+import { ChannelEncryption, createVoiceKeyPins } from "./e2ee/channel-encryption";
 import { enhancedSuppressionProcessor, disposeEnhancedSuppression, microphoneProcessor, openMicrophone, usesEnhancedSuppression } from "./desktop-audio";
 import type { MobileCallAudio } from "./mobile-call-audio";
 import type { MediaRequest } from "./screen-media";
@@ -52,13 +54,20 @@ export class WebVoice {
   private speaking = false;
   private whisper?: WhisperRoute;
   private talkLease?: ReturnType<typeof setInterval>;
-  private sources = new Set<string>();
+  /** Producer IDs of the channel's voice, with the connection each belongs to. */
+  private sources = new Map<string, string>();
   private remote = new Map<string, RemoteAudio>();
   private subscribing = new Set<string>();
-  private sourceChanges?: Map<string, boolean>;
+  /** Sources that appeared (with their connection) or closed (undefined) while the producer list loads. */
+  private sourceChanges?: Map<string, string | undefined>;
   private sending = Promise.resolve();
   private playback = Promise.resolve();
   private device?: ReturnType<WebVoice["load"]>;
+  /** Whether the channel is end-to-end encrypted, read from the first snapshot. Channels can't change it later. */
+  private e2ee?: boolean;
+  private encryption?: ChannelEncryption;
+  private encryptionError: string | null = null;
+  private channels: Snapshot["channels"] = [];
 
   constructor(
     readonly channelId: string,
@@ -70,6 +79,7 @@ export class WebVoice {
     private readonly speakingChanged: (speaking: boolean) => void,
     private volumes: Record<string, number>,
     private profile = defaultAudio,
+    private readonly signedIn?: SignedInIdentity,
   ) {
     this.output = audio.createGain();
     this.output.gain.value = profile.outputLevel / 100;
@@ -77,7 +87,7 @@ export class WebVoice {
   }
 
   get error() {
-    return this.sendError ?? this.receiveError;
+    return this.encryptionError ?? this.sendError ?? this.receiveError;
   }
 
   get whisperChannelId() {
@@ -164,6 +174,13 @@ export class WebVoice {
   }
 
   update(snapshot: Snapshot) {
+    this.channels = snapshot.channels;
+    if (this.e2ee === undefined && !this.closed) {
+      this.e2ee = Boolean(snapshot.channels.find(({ id }) => id === this.channelId)?.e2ee);
+      if (this.e2ee) this.startEncryption(snapshot);
+    }
+    if (this.encryptionError) return;
+    this.encryption?.members(snapshot.members);
     const member = snapshot.members.find(({ connectionId }) => connectionId === this.connectionId);
     if (!member) return;
     const { muted, deafened, adminMuted, adminDeafened, afk } = member;
@@ -190,6 +207,50 @@ export class WebVoice {
     } else if (send && bitrateChanged) {
       this.updateSendBitrate();
     }
+  }
+
+  private startEncryption(snapshot: Snapshot) {
+    const signedIn = this.signedIn;
+    if (!signedIn) {
+      this.failEncryption();
+      return;
+    }
+    try {
+      this.encryption = new ChannelEncryption({
+        serverId: signedIn.serverId, channelId: this.channelId, connectionId: this.connectionId, identity: signedIn.identity,
+        ownerId: snapshot.account.id, request: this.request,
+        pins: createVoiceKeyPins({
+          get: (key) => preferences.local.get(key),
+          put: (entry) => preferences.local.put(entry),
+          delete: (key) => preferences.local.delete(key),
+          transaction: (run) => preferences.transaction("rw", preferences.local, run),
+        }, signedIn.serverId, snapshot.account.id, signedIn.identity),
+        onFailure: () => this.failEncryption(),
+      });
+    } catch (error) {
+      console.warn("Could not start end-to-end encrypted voice:", error);
+      this.failEncryption();
+    }
+  }
+
+  private failEncryption() {
+    this.encryption = undefined;
+    this.encryptionError = t("errors.voiceEncryptionUnavailable");
+    this.sendGeneration++;
+    this.receiveGeneration++;
+    void this.stopSending();
+    void this.stopReceiving();
+    this.releaseMicrophoneMode();
+    this.changed();
+  }
+
+  /** The encryption a transport needs: none outside E2EE channels or for whispers into channels without it. */
+  private transportEncryption(route?: WhisperRoute) {
+    const e2ee = route ? Boolean(this.channels.find(({ id }) => id === route.targetId)?.e2ee) : this.e2ee;
+    if (!e2ee) return undefined;
+    // Never fall back to clear media in an end-to-end encrypted channel.
+    if (!this.encryption) throw new Error(t("errors.voiceEncryptionUnavailable"));
+    return this.encryption;
   }
 
   setVolumes(volumes: Record<string, number>) {
@@ -222,14 +283,18 @@ export class WebVoice {
       if (payload.transportId === this.receiver?.id) this.restartReceiving();
       return;
     }
+    if (type === "media.key") {
+      this.encryption?.receive(payload as unknown as IncomingVoiceKey);
+      return;
+    }
     const { producerId, connectionId } = payload;
     if (!producerId) return;
     if (type === "media.producerAvailable" && connectionId && connectionId !== this.connectionId) {
-      this.sourceChanges?.set(producerId, true);
-      this.sources.add(producerId);
+      this.sourceChanges?.set(producerId, connectionId);
+      this.sources.set(producerId, connectionId);
       void this.subscribe(producerId, this.receiveGeneration);
     } else if (type === "media.producerClosed" || type === "media.consumerClosed") {
-      this.sourceChanges?.set(producerId, false);
+      this.sourceChanges?.set(producerId, undefined);
       this.sources.delete(producerId);
       this.removeRemote(producerId);
     }
@@ -250,6 +315,7 @@ export class WebVoice {
       throw error;
     });
     if (!current()) return;
+    const encryption = this.transportEncryption(route);
     const options = await this.request<TransportOptions>("media.transport.create", {
       direction, ...(route && { whisperChannelId: route.targetId, whisperPassword: route.password }),
     });
@@ -259,8 +325,8 @@ export class WebVoice {
     }
     let transport: Transport;
     try {
-      transport = direction === "send" ? device.createSendTransport({ ...options, iceServers })
-        : device.createRecvTransport({ ...options, iceServers });
+      const settings = { ...options, iceServers, additionalSettings: encryption?.transportSettings() };
+      transport = direction === "send" ? device.createSendTransport(settings) : device.createRecvTransport(settings);
     } catch (error) {
       await this.closeServerTransport(options.id);
       throw error;
@@ -277,7 +343,7 @@ export class WebVoice {
         else void this.failSending(message);
       } else this.failReceiving(message);
     });
-    return { transport };
+    return { transport, encryption };
   }
 
   private closeServerTransport(transportId: string) {
@@ -292,7 +358,7 @@ export class WebVoice {
 
   private restartSending() {
     const generation = ++this.sendGeneration;
-    const current = () => !this.closed && this.canSend && generation === this.sendGeneration;
+    const current = () => !this.closed && !this.encryptionError && this.canSend && generation === this.sendGeneration;
     const stopping = this.stopSending();
     this.sendError = null;
     this.sending = this.sending.then(async () => {
@@ -363,7 +429,7 @@ export class WebVoice {
       }
       const opened = await this.open("send", current, route);
       if (!opened) return;
-      const { transport } = opened;
+      const { transport, encryption } = opened;
       if (!current()) {
         await this.stopTransport(transport);
         return;
@@ -373,11 +439,18 @@ export class WebVoice {
         void this.request<{ id: string }>("media.producer.create", { transportId: transport.id, kind, rtpParameters })
           .then(accept, reject);
       });
+      let encrypted = false;
       const producer = await transport.produce({
         track,
         encodings: [{ maxBitrate: this.bitrate }],
         codecOptions: { opusDtx: true, opusFec: true, opusStereo: false, opusMaxAverageBitrate: 128000, opusPtime: 20 },
+        // Attached before negotiation, so no frame leaves unencrypted.
+        ...(encryption && { onRtpSender: (sender: RTCRtpSender) => { encryption.attachSender(sender, "audio"); encrypted = true; } }),
       });
+      if (encryption && !encrypted) {
+        producer.close();
+        throw new Error(t("errors.voiceEncryptionUnavailable"));
+      }
       if (!current()) return;
       this.producer = producer;
       this.publishing = true;
@@ -453,7 +526,7 @@ export class WebVoice {
     const stopping = this.stopReceiving();
     this.receiveError = null;
     if (!current()) return;
-    const changes = new Map<string, boolean>();
+    const changes = new Map<string, string | undefined>();
     this.sourceChanges = changes;
     void stopping.then(async () => {
       if (!current()) return;
@@ -463,9 +536,9 @@ export class WebVoice {
       this.receiver = opened.transport;
       const producers = await this.request<Source[]>("media.producers", {});
       if (!current()) return;
-      this.sources = new Set(producers.map(({ producerId }) => producerId));
-      for (const [id, available] of changes) {
-        if (available) this.sources.add(id);
+      this.sources = new Map(producers.map(({ producerId, connectionId }) => [producerId, connectionId]));
+      for (const [id, connectionId] of changes) {
+        if (connectionId) this.sources.set(id, connectionId);
         else this.sources.delete(id);
       }
       this.sourceChanges = undefined;
@@ -492,7 +565,7 @@ export class WebVoice {
   }
 
   private isReceiving(generation: number) {
-    return !this.closed && this.canReceive && generation === this.receiveGeneration;
+    return !this.closed && !this.encryptionError && this.canReceive && generation === this.receiveGeneration;
   }
 
   private async subscribe(producerId: string, generation: number) {
@@ -510,7 +583,18 @@ export class WebVoice {
       });
       consumerId = options.id;
       if (!this.isReceiving(generation) || !this.sources.has(producerId)) return;
-      consumer = await receiver.consume(options);
+      const senderConnectionId = this.sources.get(producerId)!;
+      const encryption = this.e2ee ? this.encryption : undefined;
+      if (this.e2ee && !encryption) return;
+      let encrypted = false;
+      consumer = await receiver.consume({
+        ...options,
+        ...(encryption && { onRtpReceiver: (rtpReceiver: RTCRtpReceiver) => {
+          encryption.attachReceiver(rtpReceiver, options.kind, senderConnectionId);
+          encrypted = true;
+        } }),
+      });
+      if ((encryption && !encrypted) || !this.isReceiving(generation)) return;
       await this.request("media.consumer.resume", { consumerId: consumer.id });
       if (!this.isReceiving(generation) || !this.sources.has(producerId)) return;
       const stream = new MediaStream([consumer.track]);
@@ -553,5 +637,7 @@ export class WebVoice {
     this.restartReceiving();
     this.sources.clear();
     this.output.disconnect();
+    this.encryption?.close();
+    this.encryption = undefined;
   }
 }

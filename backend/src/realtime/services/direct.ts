@@ -71,9 +71,7 @@ export class Direct {
   /** Sends an encrypted packet, with any files the sender encrypted. */
   send(actor: Account, payload: RequestPayload<"direct.send">, files: EncryptedFile[] = []) {
     const { accountId, id } = payload;
-    this.hub.permissions.require(actor, "sendDirectMessages");
-    if (files.length) this.hub.permissions.require(actor, "attachFiles");
-    this.hub.messageRate.take(actor.id);
+    this.authorizeSend(actor, files.length > 0);
     this.store.peer(actor.id, accountId);
     if (isBanned(this.hub.db, accountId)) fail("NOT_FOUND");
     if (this.store.blocksDelivery(actor.id, accountId)) fail("FORBIDDEN");
@@ -83,14 +81,22 @@ export class Direct {
     return { messageId: id, queued: !recipients.length };
   }
 
+  /** Checks direct attachment permissions before reading the upload. */
+  requireUploadAccess(session: Session) {
+    const actor = this.hub.sessionPeers(session)[0]?.account ?? fail("NOT_FOUND");
+    this.requireSendPermission(actor, true);
+  }
+
   /** Sends a packet with files over HTTP. Each file may exceed the plaintext limit by the encryption overhead. */
   uploadAttachment(session: Session, payload: typeof httpBodies.directAttachmentUpload.static) {
     const { settings } = this.hub;
     const peer = this.hub.sessionPeer(session, payload.connectionId);
+    const actor = peer.account!;
+    this.requireSendPermission(actor, true);
     const maxBytes = settings.maxAttachmentBytes + directAttachmentOverhead;
     const { files, connectionId: _, ...packet } = payload;
     if (files.some(({ data }) => data.length > attachmentDataLength(maxBytes))) settings.attachmentTooLarge();
-    return this.send(peer.account!, packet, files.map(({ data: encoded }) => {
+    return this.send(actor, packet, files.map(({ data: encoded }) => {
       const data = Buffer.from(encoded, "base64");
       if (data.length > maxBytes) settings.attachmentTooLarge();
       if (data.length <= directAttachmentOverhead || data.toString("base64") !== encoded) fail("INVALID_REQUEST");
@@ -149,8 +155,13 @@ export class Direct {
     return {};
   }
 
-  private authorizeSend(actor: Account) {
+  private requireSendPermission(actor: Account, withFiles: boolean) {
     this.hub.permissions.require(actor, "sendDirectMessages");
+    if (withFiles) this.hub.permissions.require(actor, "attachFiles");
+  }
+
+  private authorizeSend(actor: Account, withFiles = false) {
+    this.requireSendPermission(actor, withFiles);
     this.hub.messageRate.take(actor.id);
   }
 }

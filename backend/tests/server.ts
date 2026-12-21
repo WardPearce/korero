@@ -26,7 +26,7 @@ type Event = { type: string; payload: Record<string, unknown> };
 const cli = resolve(import.meta.dir, "../src/index.ts");
 // Older Bun releases reject the server's self-signed certificate even when it is passed as `tls.ca`,
 // which surfaces as UNABLE_TO_VERIFY_LEAF_SIGNATURE readiness timeouts. Match the version CI pins.
-const requiredBun = "1.4.5";
+const requiredBun = "1.5.0";
 if (Bun.semver.order(Bun.version, requiredBun) < 0) {
   throw new Error(`Integration tests need Bun ${requiredBun} or newer (running ${Bun.version}); run \`bun upgrade\``);
 }
@@ -189,10 +189,10 @@ async function startFixture(options: FixtureOptions) {
           displayName: "Owner", deviceName: "Test", token: setupToken, identity: await proof("bootstrap", identity),
         })).payload;
       },
-      async ws(device: Device) {
+      async ws(device: Device, options: { features?: string[] } = {}) {
         const { payload } = await call<{ ticket: string }>("/api/v1/auth/connection-ticket", {}, device.accessToken);
         const socket = await openSocket(origin, tls);
-        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [2] });
+        const state = await socket.rpc<Snapshot>("connection.authenticate", { ticket: payload.ticket, versions: [2], ...options.features && { features: options.features } });
         return { ...socket, state };
       },
       async fail(path: string, body?: unknown, access?: string, method?: string): Promise<Failure> {

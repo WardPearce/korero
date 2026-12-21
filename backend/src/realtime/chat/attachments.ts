@@ -16,6 +16,17 @@ export class ChatAttachments {
 
   tooLarge(): never { return this.hub.settings.attachmentTooLarge(); }
 
+  /** Checks that this session can upload somewhere before reading its choice of connection and channel. */
+  requireUploadAccess(session: Session) {
+    const { hub } = this;
+    const peers = hub.sessionPeers(session);
+    const account = peers[0]?.account ?? fail("NOT_FOUND");
+    for (const channel of hub.catalog.values()) {
+      if (hub.permissions.allowed(account, "attachFiles", channel) && peers.some((peer) => hub.canChat(peer, channel))) return;
+    }
+    fail("FORBIDDEN");
+  }
+
   /** Sends a message with files, on behalf of one of the session's connections. */
   upload(session: Session, payload: typeof httpBodies.attachmentUpload.static) {
     const peer = this.hub.sessionPeer(session, payload.connectionId);

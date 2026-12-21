@@ -12,10 +12,29 @@ type MediaRequest = Extract<Request, { type: `media.${string}` }>;
 export class VoiceMedia {
   private readonly requestRate: RateLimit;
   private readonly iceRestartRate: RateLimit;
+  private readonly keyRate = new RateLimit(120);
 
   constructor(private readonly hub: Hub) {
     this.requestRate = new RateLimit(hub.config.limits.media_per_minute);
     this.iceRestartRate = new RateLimit(hub.config.limits.ice_restarts_per_minute);
+  }
+
+  /** Relays client-encrypted sender keys to other members of the sender's end-to-end encrypted channel. The server never sees key material. */
+  relayKeys(peer: Peer, { keys }: Extract<Request, { type: "media.key" }>["payload"]) {
+    const { hub } = this;
+    this.keyRate.take(peer.id);
+    const channel = hub.joinedChannel(peer);
+    if (!channel.e2ee) fail("FORBIDDEN");
+    if (keys.length > hub.config.limits.users_per_channel) fail("LIMIT");
+    const members = hub.connections.memberships.get(channel.id);
+    const targets = keys.map((key) => {
+      const target = key.connectionId === peer.id ? undefined : [...members ?? []].find(({ id }) => id === key.connectionId);
+      return target ?? fail("NOT_FOUND");
+    });
+    const accountId = peer.account!.id;
+    keys.forEach(({ generation, ciphertext, signature }, index) =>
+      hub.connections.broadcast([targets[index]!], "media.key", { connectionId: peer.id, accountId, generation, ciphertext, signature }));
+    return {};
   }
 
   async handle(peer: Peer, actor: Account, request: MediaRequest) {

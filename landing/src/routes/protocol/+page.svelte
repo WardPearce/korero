@@ -8,8 +8,6 @@
 	import Braces from '@lucide/svelte/icons/braces';
 	import FileJson from '@lucide/svelte/icons/file-json';
 	import Fingerprint from '@lucide/svelte/icons/fingerprint';
-	import MonitorPlay from '@lucide/svelte/icons/monitor-play';
-	import Radio from '@lucide/svelte/icons/radio';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Seo from '#lib/components/Seo.svelte';
 	import { siteName, siteUrl } from '#lib/seo.js';
@@ -45,37 +43,13 @@
 	};
 
 	const toc = [
-		{ id: 'http', label: 'HTTP', kicker: 'REST endpoints' },
-		{ id: 'websocket', label: 'WebSocket', kicker: 'Envelopes and handshake' },
-		{ id: 'requests', label: 'Requests', kicker: 'Application messages' },
-		{ id: 'direct', label: 'Direct messages', kicker: 'Encryption and delivery' },
-		{ id: 'webrtc', label: 'WebRTC', kicker: 'Voice, screen and camera' },
-		{ id: 'events', label: 'Events', kicker: 'Server push' },
-		{ id: 'errors', label: 'Errors', kicker: 'Codes and statuses' }
-	];
-
-	const layers = [
-		{
-			title: 'Sign in',
-			body: 'Read the server info, prove who you are by signing a challenge with your key, then swap the session for a short-lived ticket.',
-			tech: 'HTTPS with JSON',
-			href: '#http',
-			icon: Braces
-		},
-		{
-			title: 'Stay connected',
-			body: 'Open one socket, authenticate with the ticket and receive a snapshot of the server. Send requests and listen for live events.',
-			tech: 'WebSocket with JSON envelopes',
-			href: '#websocket',
-			icon: Radio
-		},
-		{
-			title: 'Talk and share',
-			body: 'Join a channel, then negotiate send and receive transports for voice, screen and camera.',
-			tech: 'WebRTC with Opus and VP8',
-			href: '#webrtc',
-			icon: MonitorPlay
-		}
+		{ id: 'http', label: 'HTTP' },
+		{ id: 'websocket', label: 'WebSocket' },
+		{ id: 'requests', label: 'Requests' },
+		{ id: 'direct', label: 'Direct messages' },
+		{ id: 'webrtc', label: 'WebRTC' },
+		{ id: 'events', label: 'Events' },
+		{ id: 'errors', label: 'Errors' }
 	];
 
 	const repo = 'https://github.com/WardPearce/korero/blob/main/docs';
@@ -117,16 +91,7 @@
 
 <section class="protocol-hero border-b border-border">
 	<div class="mx-auto max-w-7xl px-6 py-16 lg:py-20">
-		<p class="text-sm text-muted-foreground">
-			<span class="font-semibold text-primary">Protocol v2</span>, stable wire format
-		</p>
-		<h1 class="mt-4 max-w-3xl text-4xl leading-[1.05] font-semibold sm:text-5xl">
-			Build on the Kōrero protocol
-		</h1>
-		<p class="mt-5 max-w-2xl text-lg text-muted-foreground">
-			Write a bot, your own client or an integration in any language. The official apps use exactly
-			this protocol, so anything they can do, yours can too.
-		</p>
+		<h1 class=" max-w-3xl text-4xl leading-[1.05] font-semibold sm:text-5xl">Kōrero protocol v2</h1>
 		<div class="mt-8 flex flex-wrap gap-3">
 			<a href={resolve('/sdk')} class="hero-button">
 				<Braces size={16} /> TypeScript SDK
@@ -156,20 +121,6 @@
 				<Fingerprint size={16} /> Server identity
 			</a>
 		</div>
-
-		<h2 class="mt-16 text-xl font-semibold">How a client connects</h2>
-		<ol class="flow">
-			{#each layers as layer (layer.href)}
-				<li>
-					<a href={layer.href} class="flow-step">
-						<span class="flow-icon"><layer.icon size={18} /></span>
-						<span class="block font-semibold">{layer.title}</span>
-						<span class="mt-1 mb-4 block text-sm text-muted-foreground">{layer.body}</span>
-						<span class="flow-tech">{layer.tech}</span>
-					</a>
-				</li>
-			{/each}
-		</ol>
 	</div>
 </section>
 
@@ -187,13 +138,12 @@
 							aria-current={active === t.id ? 'location' : undefined}
 						>
 							<span class="toc-label">{t.label}</span>
-							<span class="toc-kicker">{t.kicker}</span>
 						</a>
 					</li>
 				{/each}
 			</ol>
 			<a href="{repo}/protocol.md" target="_blank" rel="noopener noreferrer" class="toc-source">
-				Read the source doc <ArrowRight size={14} />
+				Source doc <ArrowRight size={14} />
 			</a>
 		</div>
 	</nav>
@@ -215,8 +165,7 @@
 				<div>
 					<dt>Roles</dt>
 					<dd>
-						New in v2: every role has a stable ID, and its name is an editable label. Everything
-						refers to roles by ID, and the snapshot's <code>roles</code> catalog maps IDs to names.
+						Referenced by stable ID. The snapshot's <code>roles</code> catalog maps IDs to editable names.
 					</dd>
 				</div>
 				<div>
@@ -245,8 +194,9 @@
 			require <code>Authorization: Bearer &lt;accessToken&gt;</code>. Error responses carry
 			<code>
 				&#123;"error":&#123;"code":"AUTH_FAILED","message":"Authentication failed"&#125;&#125;
-			</code>. Use the error code for control flow. Error prose may change. Successful writes use
-			200 or 201. A credential-bearing response carries <code>Cache-Control: no-store</code>.
+			</code>. Match on
+			<code>code</code>, not <code>message</code>. Successful writes use 200 or 201. A
+			credential-bearing response carries <code>Cache-Control: no-store</code>.
 		</p>
 		<div class="table-wrap">
 			<table class="http-table">
@@ -858,8 +808,8 @@
 			<code>&#123;id, name, mentionable, badgeHidden, builtIn&#125;</code>, highest rank first.
 			Every other role field is an ID, so resolve labels through the catalog.
 			<code>totalUsers</code>
-			counts registered accounts, including offline accounts. Each presence entry represents one online
-			account, even when that account has multiple connected devices. Extended administration adds
+			counts registered accounts, including offline accounts. There is one presence entry per online account,
+			regardless of device count. Extended administration adds
 			<code>motd</code>, <code>motdHtml</code> when the message has formatting, and the effective
 			server
 			<code>targetAudioBitrate</code> in bits per second. Changes to either value trigger
@@ -893,7 +843,7 @@
 		</h3>
 		<p>
 			Oversized frames, a full pending request queue or outbound backpressure may close the socket.
-			Ticket renewal can extend a session without tearing down media.
+			<code>connection.renew</code> extends a session without tearing down media.
 		</p>
 		<div class="table-wrap">
 			<table class="close-table">
@@ -1181,18 +1131,20 @@
 			snapshots advertise the current decoded file limit as <code>maxAttachmentBytes</code>.
 			Administrators can set
 			<code>maxAttachmentMiB</code> from 1 up to <code>maxSupportedAttachmentMiB</code> in
-			<code>PATCH /api/v1/admin/preferences</code>, which is <code>limits.stored_attachment_bytes</code>
-			in whole MiB (2048 by default). The default is 4 MiB. Uploads and downloads require chat access to the message's channel.
-			Uploads also require <code>attachFiles</code> permission, reflected by the channel's
+			<code>PATCH /api/v1/admin/preferences</code>, which is
+			<code>limits.stored_attachment_bytes</code>
+			in whole MiB (2048 by default). The default is 4 MiB. Uploads and downloads require chat access
+			to the message's channel. Uploads also require <code>attachFiles</code> permission, reflected
+			by the channel's
 			<code>canAttachFiles</code> field. The snapshot's top-level <code>canAttachFiles</code> field
 			covers the joined channel. Downloads return encoded data separately from history and events.
 			Persistent attachments expire and are deleted with their message. In-memory attachments are
 			available for up to one hour. The in-memory quotas are 8 MiB per sender and 32 MiB per server
 			by default. A higher file limit raises those caps to at least one file per sender and four
-			files per server. Persistent storage is limited to 256 MiB per sender and 2 GiB per server by default.
-			By default each account has a download budget of 240 requests and 128 MiB of decoded file
-			data, refilled over one minute, and uploads are capped at 120 requests per minute. Hosts can
-			adjust these with
+			files per server. Persistent storage is limited to 256 MiB per sender and 2 GiB per server by
+			default. By default each account has a download budget of 240 requests and 128 MiB of decoded
+			file data, refilled over one minute, and uploads are capped at 120 requests per minute. Hosts
+			can adjust these with
 			<code>limits.attachment_downloads_per_minute</code>,
 			<code>limits.attachment_download_bytes_per_minute</code> and
 			<code>limits.attachment_uploads_per_minute</code>.
@@ -1211,10 +1163,9 @@
 		<p>
 			Snapshots advertise <code>
 				directMessages: &#123;maxBytes, persistent, offlineDelivery, canSend&#125;
-			</code>. Both accounts live on the same server. Clients keep a connection to each saved
-			server, so a direct message reaches the recipient on that server regardless of which server
-			they are viewing. Sending requires server-level <code>sendDirectMessages</code> permission and
-			a recipient with an enrolled identity. The server derives the sender from the authenticated
+			</code>. Both accounts must be on the same server. Sending requires server-level
+			<code>sendDirectMessages</code>
+			permission and a recipient with an enrolled identity. The server derives the sender from the authenticated
 			socket and delivers <code>direct.created</code> to both accounts’ active devices. Packets
 			include
 			<code>id, senderId, recipientId, createdAt, nonce, ciphertext, signature</code>. The server
@@ -1250,8 +1201,7 @@
 			<code>next</code> as <code>before</code> to load another page. With persistence disabled,
 			inbox and history are empty. The server deletes each queued packet when a recipient device
 			acknowledges it, or after <code>messaging.offline_delivery_hours</code>. A packet delivered to
-			a connected device is not stored. The encrypted requests are separate from channel chat. The
-			server rejects legacy plaintext direct-message sends.
+			a connected device is not stored. Legacy plaintext direct-message sends are rejected.
 		</p>
 		<h3 id="pokes"><a href="#pokes" class="heading-link">Pokes</a></h3>
 		<p>
@@ -1409,7 +1359,7 @@
 			channel's <code>audioBitrate</code> can override the server default with a value from 32000 to
 			128000 bits per second. Setting it requires <code>manageSettings</code> and the applicable
 			channel editing permissions. Use <code>null</code> to inherit the server default. Use the effective
-			bitrate in the sender's Opus codec options. Actual throughput depends on the encoder and network.
+			bitrate in the sender's Opus codec options.
 		</p>
 		<h3 id="screen-sharing"><a href="#screen-sharing" class="heading-link">Screen sharing</a></h3>
 		<p>
@@ -1557,8 +1507,7 @@
 		</div>
 		<p>
 			Events can arrive before the response to the operation that triggered them. Speaking is
-			sampled from SFU audio-level observations, so it may not represent every transition or
-			identify silent clients.
+			sampled from SFU audio levels and may miss transitions.
 		</p>
 
 		<h2 id="errors"><a href="#errors" class="heading-link">Error codes</a></h2>
@@ -1626,14 +1575,6 @@
 				</tbody>
 			</table>
 		</div>
-
-		<div class="doc-footer">
-			<p>Protocol v2, from the Kōrero source documentation.</p>
-			<div class="doc-footer-links">
-				<a href="{repo}/protocol.md" target="_blank" rel="noopener noreferrer">Edit this page</a>
-				<a href={resolve('/host')}>Deploy a server <ArrowRight size={15} /></a>
-			</div>
-		</div>
 	</main>
 </div>
 
@@ -1643,70 +1584,6 @@
 	.protocol-hero {
 		background: var(--muted);
 	}
-	.flow {
-		display: grid;
-		gap: 0.75rem;
-		margin: 1.25rem 0 0;
-		padding: 0;
-		list-style: none;
-		counter-reset: flow;
-	}
-	@media (min-width: 768px) {
-		.flow {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-		}
-	}
-	.flow li {
-		position: relative;
-		counter-increment: flow;
-	}
-	.flow-step {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		border: 1px solid var(--border);
-		border-radius: 12px;
-		background: var(--background);
-		padding: 1.1rem 1.15rem 1rem;
-		transition: border-color 0.15s ease;
-	}
-	.flow-step:hover {
-		border-color: var(--input);
-	}
-	.flow-icon {
-		display: flex;
-		gap: 0.5rem;
-		align-items: center;
-		margin-bottom: 0.75rem;
-		color: var(--primary);
-	}
-	.flow-icon::before {
-		content: counter(flow);
-		color: var(--muted-foreground);
-		font-size: 0.875rem;
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-	}
-	.flow-tech {
-		display: block;
-		margin-top: auto;
-		border-top: 1px solid var(--border);
-		padding-top: 0.6rem;
-		color: var(--primary);
-		font-size: 0.8125rem;
-	}
-	@media (min-width: 768px) {
-		.flow li:not(:last-child)::after {
-			content: '';
-			position: absolute;
-			top: 1.75rem;
-			right: -0.75rem;
-			width: 0.75rem;
-			height: 1px;
-			background: var(--input);
-		}
-	}
-
 	.hero-button {
 		display: inline-flex;
 		align-items: center;
@@ -1780,12 +1657,6 @@
 	.toc-label {
 		font-size: 0.9rem;
 		font-weight: 500;
-	}
-	.toc-kicker {
-		display: block;
-		color: var(--muted-foreground);
-		font-size: 0.7rem;
-		line-height: 1.35;
 	}
 	.toc-source {
 		display: flex;
@@ -2078,34 +1949,6 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.doc-footer {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 1rem;
-		align-items: center;
-		justify-content: space-between;
-		margin-top: 4rem;
-		border-top: 1px solid var(--border);
-		padding-top: 1.5rem;
-	}
-	.doc-footer p {
-		margin: 0;
-		padding-left: 0;
-		color: var(--muted-foreground);
-		font-size: 0.85rem;
-	}
-	.doc-footer-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 1rem;
-		font-size: 0.875rem;
-	}
-	.doc-footer-links a {
-		display: inline-flex;
-		gap: 0.35rem;
-		align-items: center;
-	}
-
 	@media (max-width: 1023px) {
 		.toc-card {
 			padding: 0.75rem;
@@ -2125,7 +1968,6 @@
 			padding: 0.4rem 0.7rem;
 			white-space: nowrap;
 		}
-		.toc-kicker,
 		.toc-source {
 			display: none;
 		}

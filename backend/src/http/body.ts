@@ -1,15 +1,9 @@
 import type { Config } from "../config";
-import { attachmentDataLength, maxAttachmentsPerMessage, maxProfilePictureBytes } from "../protocol";
+import { attachmentDataLength, maxProfilePictureBytes } from "../protocol";
 import { fail } from "../security/errors";
 
 /** Default limit for JSON request bodies. */
 export const requestBodyLimit = 393728;
-
-/**
- * One upload carries up to `maxAttachmentsPerMessage` files of `bytes` each, plus the caption and file names.
- * Allows for worst-case JSON escaping of the caption, formatting and filename.
- */
-export const attachmentBodyLimit = (bytes: number) => attachmentDataLength(bytes) * maxAttachmentsPerMessage + 262144;
 
 /** The largest upload either custom emoji kind allows, plus the JSON around it. */
 export const emojiBodyLimit = (limits: Config["limits"]) =>
@@ -19,9 +13,10 @@ export const pictureBodyLimit = attachmentDataLength(maxProfilePictureBytes) + 2
 
 /**
  * Parses a JSON body, counting bytes as they arrive rather than trusting `content-length`.
- * Calls `tooLarge` as soon as the body passes `limit`.
+ * Calls `tooLarge` as soon as the body passes `limit`, and `onBytes` before buffering each chunk.
  */
-export async function readBoundedJson(request: Request, limit: number, tooLarge: () => never, allowEmpty = false) {
+export async function readBoundedJson(request: Request, limit: number, tooLarge: () => never,
+  { allowEmpty = false, onBytes }: { allowEmpty?: boolean; onBytes?: (bytes: number) => void } = {}) {
   if (Number(request.headers.get("content-length")) > limit) tooLarge();
   if (!request.body && allowEmpty) return {};
   const reader = request.body?.getReader() ?? fail("INVALID_REQUEST");
@@ -33,14 +28,15 @@ export async function readBoundedJson(request: Request, limit: number, tooLarge:
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > limit) {
-        void reader.cancel().catch(() => {});
-        tooLarge();
-      }
+      if (length > limit) tooLarge();
+      onBytes?.(value.byteLength);
       body += decoder.decode(value, { stream: true });
     }
     body += decoder.decode();
     return allowEmpty && !body.trim() ? {} : JSON.parse(body);
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
   } finally {
     reader.releaseLock();
   }

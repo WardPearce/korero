@@ -18,14 +18,25 @@ export class ServerOutdatedError extends Error {
   }
 }
 
+/** The voice channel uses end-to-end encrypted voice, which this client didn't offer when it connected. */
+export class E2eeUnsupportedError extends Error {
+  readonly code = "E2EE_UNSUPPORTED";
+  constructor(message = "This channel uses end-to-end encrypted voice, which this client does not support.") {
+    super(message);
+    this.name = "E2eeUnsupportedError";
+  }
+}
+
 /** An error from the server, with its protocol error code when it sent one. */
 export function requestError(error: unknown): Error & { code?: string } {
   if (error && typeof error === "object" && "value" in error) {
     const value = error.value;
     if (value && typeof value === "object" && "error" in value) {
-      const result: Error & { code?: string } = new Error(messageFrom(value.error));
       const detail = value.error;
-      if (detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string") result.code = detail.code;
+      const code = detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string" ? detail.code : undefined;
+      if (code === "E2EE_UNSUPPORTED") return new E2eeUnsupportedError(messageFrom(detail));
+      const result: Error & { code?: string } = new Error(messageFrom(detail));
+      if (code) result.code = code;
       return result;
     }
     return new Error(messageFrom(value));

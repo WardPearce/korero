@@ -1,0 +1,1 @@
+ALTER TABLE `channels` ADD `e2ee` integer DEFAULT false NOT NULL;

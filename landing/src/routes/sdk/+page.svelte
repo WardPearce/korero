@@ -80,15 +80,15 @@ for (const message of messages) {
 }`;
 
 	const events = [
-		['ready', 'The initial server snapshot, including the account and visible channels.'],
-		['state', 'The latest connection status, server snapshot and recent messages.'],
-		['messageCreate', 'A live ChannelMessage with its channel and methods to edit or delete it.'],
-		['messageUpdate', 'The message ID, updated content and edit timestamp.'],
-		['messageDelete', 'The deleted message ID.'],
-		['directMessage', 'An encrypted direct-message packet, including queued offline messages.'],
-		['directMessageChange', 'An encrypted direct-message edit or a deletion reference.'],
-		['poke', 'An incoming poke.'],
-		['raw', 'The original live signaling event with its protocol type and payload.']
+		['ready', 'Initial server snapshot.'],
+		['state', 'Connection status, snapshot and recent messages.'],
+		['messageCreate', 'ChannelMessage.'],
+		['messageUpdate', 'Message ID, content and edit time.'],
+		['messageDelete', 'Message ID.'],
+		['directMessage', 'Encrypted packet, including queued ones.'],
+		['directMessageChange', 'Encrypted edit or deletion.'],
+		['poke', 'Incoming poke.'],
+		['raw', 'Raw protocol event.']
 	];
 </script>
 
@@ -103,10 +103,6 @@ for (const message of messages) {
 <section class="border-b border-border bg-muted">
 	<div class="mx-auto max-w-7xl px-6 py-16 lg:py-20">
 		<h1 class="text-4xl leading-[1.05] font-semibold sm:text-5xl">Kōrero TypeScript SDK</h1>
-		<p class="mt-5 max-w-2xl text-lg text-muted-foreground">
-			Build a bot or your own Kōrero client. Sign in with an identity, send messages through channel
-			objects, and listen for typed events.
-		</p>
 		<div class="mt-8 flex flex-wrap gap-3">
 			<a
 				href="#install"
@@ -130,59 +126,48 @@ for (const message of messages) {
 	<main id="main" class="docs max-w-[48rem] min-w-0">
 		<h2 id="install">Install</h2>
 		<p>
-			The SDK runs on Bun, Node.js 22 or newer, and modern browsers with Web Crypto. Install the
-			<a href="https://www.npmjs.com/package/korero-chat">korero-chat package</a> from your project directory.
+			Bun, Node.js 22+, or browsers with Web Crypto.
+			<a href="https://www.npmjs.com/package/korero-chat">korero-chat on npm</a>.
 		</p>
 		<CodeBlock lang="bash" code={install} />
 
 		<h2 id="bot">Build a ping bot</h2>
 		<h3>Create an identity</h3>
 		<p>
-			Generate a key once and keep using it on later runs. Keep <code>.korero-key</code> private and
-			out of source control. If you already have an encrypted Kōrero identity backup, load it with
-			<code>importIdentity(backup, passphrase)</code>.
+			Generate once and reuse. Keep <code>.korero-key</code> private and out of source control. To
+			load an existing identity backup, use <code>importIdentity(backup, passphrase)</code>.
 		</p>
 		<CodeBlock lang="bash" code={createIdentity} />
 
 		<h3>Register and start the bot</h3>
 		<p>
-			Save this example as <code>bot.ts</code>. The handler listens for <code>!ping</code> in the
-			configured channel and replies through <code>message.channel</code>.
+			Replies <code>Pong!</code> to <code>!ping</code>.
 		</p>
 		<CodeBlock lang="typescript" label="bot.ts" code={bot} />
 		<p>
-			Set your server's HTTPS origin. If registration requires an invitation, set
-			<code>KORERO_INVITATION</code> to the invitation token. If the server requires a password, set
-			<code>KORERO_SERVER_PASSWORD</code>.
+			Set <code>KORERO_INVITATION</code> or <code>KORERO_SERVER_PASSWORD</code> if the server requires
+			them.
 		</p>
 		<CodeBlock lang="bash" code={register} />
-		<p>
-			The first run registers the identity and prints visible channel IDs. Set
-			<code>KORERO_CHANNEL_ID</code> to one of those IDs for later runs. Use a channel where the bot's
-			account has permission to read and send messages.
-		</p>
+		<p>The first run registers and prints channel IDs. Pick one the bot can read and send in.</p>
 		<CodeBlock lang="bash" code={run} />
 
 		<h2 id="channels">Channel and message actions</h2>
 		<p>
-			<code>client.channel(id)</code> is shorthand for <code>new Channel(id, client)</code>.
-			<code>channel.follow()</code> subscribes to live chat. A connection can follow one channel in addition
-			to the channel it has joined.
+			<code>channel.follow()</code> subscribes to live chat in one channel besides the joined one.
 		</p>
 		<CodeBlock lang="typescript" code={channelExample} />
 		<p>
-			Use <code>channel.join(password?)</code> for membership and <code>client.leaveChannel()</code>
-			to leave. With the appropriate permissions, use <code>client.createChannel(options)</code>,
-			<code>channel.edit(changes)</code> and <code>channel.delete()</code>. Messages from events and
-			history expose <code>message.edit(content)</code> and <code>message.delete()</code>.
+			Also: <code>channel.join(password?)</code>, <code>client.leaveChannel()</code>,
+			<code>client.createChannel(options)</code>, <code>channel.edit(changes)</code>,
+			<code>channel.delete()</code>, <code>message.edit(content)</code> and
+			<code>message.delete()</code>.
 		</p>
 
 		<h2 id="events">Listen for events</h2>
 		<p>
-			Register handlers with <code>client.on(event, handler)</code> or
-			<code>client.once(event, handler)</code>. Use <code>client.off(event, handler)</code> to
-			remove a handler registered with <code>on</code>. Register direct-message handlers before
-			connecting to receive queued messages.
+			<code>client.on</code>, <code>once</code> and <code>off</code>. Register direct-message
+			handlers before connecting to receive queued messages.
 		</p>
 		<div class="mt-4 overflow-hidden rounded-lg border border-border">
 			<table class="[&_tbody_tr:last-child_td]:border-b-0 [&_td:first-child]:w-[40%]">
@@ -199,24 +184,19 @@ for (const message of messages) {
 
 		<h2 id="clients">Build your own client</h2>
 		<p>
-			Each <code>KoreroClient</code> connects to one server. Read <code>client.state</code> for the
-			current snapshot and subscribe to <code>state</code> for updates. Use <code>client.api</code>
-			for typed HTTP endpoints such as server information, account settings and administration.
-			<code>client.disconnect()</code> closes signaling and revokes the device session. Create a new client
-			to connect again after disconnecting.
+			One <code>KoreroClient</code> per server. <code>client.state</code> holds the snapshot;
+			<code>client.api</code> has typed HTTP endpoints. <code>client.disconnect()</code> revokes the device
+			session; create a new client to reconnect.
 		</p>
 		<p>
-			For encrypted direct messages, look up the peer with <code>client.directPeer()</code>, create
-			a conversation with <code>directConversation()</code>, and send the encrypted packet with
-			<code>client.sendDirect()</code>. Confirm that <code>ownPublicKey</code> matches your enrolled
-			key and verify the safety code with the recipient before sending or decrypting.
+			Direct messages: <code>client.directPeer()</code>, <code>directConversation()</code>,
+			<code>client.sendDirect()</code>. Check <code>ownPublicKey</code> matches your key and verify
+			the safety code before sending or decrypting.
 			<a href={resolve('/protocol#direct')}>Direct-message protocol</a>
 		</p>
 		<p>
-			The default transport uses the runtime's HTTPS trust store and WebSocket implementation. A
-			browser's origin must be allowed by the Kōrero server. Pass a <code>Transport</code> to the
-			client constructor for custom certificate trust, or a <code>SessionMediaAdapter</code> to integrate
-			voice.
+			Browser origins must be allowed by the server. Pass a <code>Transport</code> for custom
+			certificate trust, or a <code>SessionMediaAdapter</code> for voice.
 		</p>
 	</main>
 </div>

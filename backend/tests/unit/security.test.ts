@@ -8,6 +8,7 @@ import { extractWorker, sha256 } from "../../src/security/files";
 import { symlink, unlink } from "node:fs/promises";
 import { decode } from "../../src/protocol";
 import { IdentityChallenges } from "../../src/modules/auth/identity-challenges";
+import { AttachmentUploads } from "../../src/http/attachment-uploads";
 
 test("tokens encode 32 bytes and credential verifiers are domain-separated", () => {
   const credential = randomToken();
@@ -129,6 +130,31 @@ per_minute = 150
     await Bun.write(file, "[limits]\nstored_attachment_bytes = 67108864\nstored_attachment_bytes_per_account = 134217728");
     await expect(loadConfig({ file, directory })).rejects.toThrow("stored_attachment_bytes_per_account");
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("attachment uploads follow live changes to their shared byte budget and release reservations", async () => {
+  let maxBytes = 12;
+  const uploads = new AttachmentUploads(2, () => maxBytes);
+  const finish = Promise.withResolvers<void>();
+  const first = uploads.run("first", async (reserve) => {
+    reserve(8);
+    await finish.promise;
+  });
+  try {
+    await expect(uploads.run("second", async (reserve) => {
+      reserve(2);
+      reserve(3);
+    })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await uploads.run("second", async (reserve) => reserve(4));
+    maxBytes = 8;
+    await expect(uploads.run("second", async (reserve) => reserve(1))).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    maxBytes = 16;
+    await uploads.run("second", async (reserve) => reserve(8));
+  } finally {
+    finish.resolve();
+    await first;
+  }
+  await uploads.run("third", async (reserve) => reserve(16));
 });
 
 test("message history is kept for one week by default", async () => {

@@ -3,6 +3,7 @@ import type { SessionMediaAdapter } from "korero-chat/source";
 import type { VoiceState } from "../connection/client";
 import { defaultAudio, type AudioPreferences } from "../preferences";
 import { selectPlaybackDevice } from "./desktop-audio";
+import { voiceE2eeSupport } from "./e2ee/support";
 import { MobileCallAudio } from "./mobile-call-audio";
 import { reportOwnVoice } from "./own-voice.svelte";
 import { WebVoice, type VoiceEvent } from "./web-voice";
@@ -22,8 +23,9 @@ export class DesktopVoice {
   /** The SDK media adapter for `origin`'s session, which opens and closes voice as the session joins and leaves channels. */
   adapter(origin: string): SessionMediaAdapter {
     return {
+      voiceE2ee: voiceE2eeSupport() !== null,
       resume: () => { void this.audio?.resume().catch(() => {}); },
-      open: (channelId, connectionId, request, onChange, volumes) => {
+      open: (channelId, connectionId, request, onChange, volumes, signedIn) => {
         const previous = this.room?.origin;
         this.room?.voice.close();
         // FastEnhancer and Opus use 48 kHz.
@@ -33,7 +35,7 @@ export class DesktopVoice {
         const voice: WebVoice = new WebVoice(channelId, connectionId, audio, this.callAudio, request, onChange,
           (speaking) => {
             if (this.room?.voice === voice) reportOwnVoice({ connectionId, speaking });
-          }, volumes, this.profile);
+          }, volumes, this.profile, signedIn);
         this.room = { origin, voice };
         reportOwnVoice({ connectionId, speaking: false });
         if (previous && previous !== origin) this.changed(previous);

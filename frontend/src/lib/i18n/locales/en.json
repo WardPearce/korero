@@ -558,6 +558,18 @@
     }
   },
   "call": {
+    "encrypted": "Encrypted",
+    "unverified": "Unverified",
+    "verified": "Verified",
+    "verify": "Verify",
+    "verifyTitle": "Verify {{name}}",
+    "verifyHint": "Compare this code with {{name}} in person or over a trusted channel. It's the same code as your direct messages with them.",
+    "waitingForKeys": "Waiting for keys",
+    "keyChanged": "Key changed",
+    "keyChangedBanner": "{{name}}'s security key changed. The server may be listening in. Trust the new key only if {{name}} confirms they changed it.",
+    "trustNewKey": "Trust new key",
+    "keyConflict": "Key conflict",
+    "keyConflictBanner": "{{name}} is using two different security keys in this call. The server may be listening in. Their audio is blocked.",
     "pip": {
       "voice": "Voice",
       "alone": "Only you here",
@@ -959,6 +971,7 @@
     }
   },
   "errors": {
+    "e2eeUnsupported": "This channel uses end-to-end encrypted voice, which this app can't do. Update Korero or use the desktop app.",
     "invalidAttachment": "The server returned an invalid attachment.",
     "desktopRequired": "This operation requires the Korero.chat desktop app.",
     "connectionClosed": "The server connection closed.",
@@ -1003,6 +1016,7 @@
     "microphoneUnavailable": "The microphone is unavailable.",
     "whisperEnded": "The whisper ended before it connected.",
     "voiceFailed": "The voice connection failed. Rejoin the channel to try again.",
+    "voiceEncryptionUnavailable": "End-to-end encrypted voice could not start. Rejoin the channel to try again.",
     "noMicrophone": "No microphone is available.",
     "microphoneDisconnected": "The microphone disconnected. Rejoin the channel to try again.",
     "microphoneTrack": "Could not create the microphone track.",
@@ -1065,6 +1079,7 @@
     "description": "Select an entire screen or a single window."
   },
   "channel": {
+    "e2eeTooltip": "End-to-end encrypted voice",
     "passwordProtected": "Password protected",
     "peopleInVoice": "People in voice",
     "inVoice_one": "{{count}} person in voice",
@@ -1220,6 +1235,11 @@
     "customEmojisOf": "{{used}} of {{limit}} items"
   },
   "channelForm": {
+    "e2ee": "End-to-end encrypted voice",
+    "e2eeHint": "Voice, screen shares and cameras use end-to-end encryption. Compare safety codes to confirm who you're sharing with. Channel chat is server-readable. This can't be changed later.",
+    "e2eeFixed": "This can't be changed later.",
+    "e2eeEnabled": "On.",
+    "e2eeDisabled": "Off.",
     "topLevel": "Top level",
     "reconnect": "Reconnect to this server to save the channel.",
     "sections": "Channel settings sections",

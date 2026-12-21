@@ -3,89 +3,55 @@
 	import CodeBlock from '#lib/components/CodeBlock.svelte';
 	import DocsToc from '#lib/components/DocsToc.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
-	import BookOpen from '@lucide/svelte/icons/book-open';
-	import Container from '@lucide/svelte/icons/container';
 	import Download from '@lucide/svelte/icons/download';
 	import FileCog from '@lucide/svelte/icons/file-cog';
-	import Hammer from '@lucide/svelte/icons/hammer';
-	import Terminal from '@lucide/svelte/icons/terminal';
 	import Seo from '#lib/components/Seo.svelte';
 
 	const repo = 'https://github.com/WardPearce/korero';
 	const deploymentGuide = `${repo}/blob/main/docs/deployment.md`;
 
 	const toc = [
-		{ id: 'quick', label: 'Quick deploy', kicker: 'One command install' },
-		{ id: 'before', label: 'Before you start', kicker: 'Host, ports and addresses' },
-		{ id: 'docker', label: 'Deploy with Docker', kicker: 'Compose, AMD64 and ARM64' },
-		{ id: 'binary', label: 'Deploy the binary', kicker: 'Linux executable and systemd' },
-		{ id: 'first-owner', label: 'Claim the server', kicker: 'Setup token and fingerprint' },
-		{ id: 'configure', label: 'Configure', kicker: 'TOML and environment' },
-		{ id: 'tls', label: 'TLS and proxies', kicker: 'Certificates and pinning' },
-		{ id: 'update', label: 'Update', kicker: 'New releases' },
-		{ id: 'backup', label: 'Back up and restore', kicker: 'Offline snapshots' },
-		{ id: 'troubleshoot', label: 'Troubleshoot', kicker: 'Common problems' },
-		{ id: 'build', label: 'Build from source', kicker: 'Bun and native toolchain' }
-	];
-
-	const paths = [
-		{
-			title: 'Docker',
-			body: 'One compose file holds the whole configuration. The easiest way to run and update a server.',
-			tech: 'Recommended',
-			href: '#docker',
-			icon: Container
-		},
-		{
-			title: 'Linux binary',
-			body: 'A single executable with the media worker built in. Run it under systemd on any recent distribution.',
-			tech: 'AMD64 and ARM64',
-			href: '#binary',
-			icon: Terminal
-		},
-		{
-			title: 'From source',
-			body: 'Compile the same self-contained executable yourself with Bun and a native toolchain.',
-			tech: 'Bun 1.4.5',
-			href: '#build',
-			icon: Hammer
-		}
+		{ id: 'quick', label: 'Quick deploy' },
+		{ id: 'before', label: 'Requirements' },
+		{ id: 'docker', label: 'Docker' },
+		{ id: 'binary', label: 'Binary' },
+		{ id: 'first-owner', label: 'Claim the server' },
+		{ id: 'configure', label: 'Configure' },
+		{ id: 'tls', label: 'TLS and proxies' },
+		{ id: 'update', label: 'Update' },
+		{ id: 'backup', label: 'Back up and restore' },
+		{ id: 'troubleshoot', label: 'Troubleshoot' },
+		{ id: 'build', label: 'Build from source' }
 	];
 
 	const ports = [
-		['8443', 'TCP', 'HTTPS and secure WebSocket (signalling)'],
+		['8443', 'TCP', 'HTTPS and WebSocket signalling'],
 		['8444', 'UDP', 'WebRTC media'],
 		['8444', 'TCP', 'WebRTC media fallback']
 	];
 
 	const settings = [
-		['server.name', 'The name clients display.'],
+		['server.name', 'Display name.'],
 		[
 			'server.registration',
-			'Who can create accounts: <code>open</code> (the default), <code>invitation</code>, <code>admin</code> or <code>disabled</code>.'
+			'<code>open</code> (default), <code>invitation</code>, <code>admin</code> or <code>disabled</code>.'
 		],
-		[
-			'server.password',
-			'A shared password for sign-in and registration. Empty by default; invitations work without it.'
-		],
+		['server.password', 'Shared password for sign-in and registration. Empty by default.'],
 		[
 			'server.public_addresses',
-			'The public IPs or hostnames clients use for signalling. Also added to the certificate.'
+			'Public IPs or hostnames for signalling. Added to the certificate.'
 		],
-		['server.max_users', 'How many people can be online at once. 128 by default.'],
-		['media.announced_address', 'The public IP or hostname clients send media to.'],
-		[
-			'media.workers',
-			'How many media worker processes to run, from 1 to 32. 1 by default. Each extra worker uses the next port up from 8444, so open and forward those too.'
-		],
-		['media.target_audio_bitrate', 'Voice quality, from 32 to 128 kbit/s. 64 kbit/s by default.'],
-		['messaging.persistence', 'Keep message history on the server. On by default.'],
-		['messaging.retention_hours', 'How long history is kept, up to one year. One week by default.'],
+		['server.max_users', 'Concurrent users. Default 128.'],
+		['media.announced_address', 'Public IP or hostname for media.'],
+		['media.workers', '1–32, default 1. Each extra worker uses the next port after 8444.'],
+		['media.target_audio_bitrate', '32–128 kbit/s, default 64.'],
+		['messaging.persistence', 'Store message history. Default on.'],
+		['messaging.retention_hours', 'Up to one year. Default one week.'],
 		[
 			'remote-account-host.registration',
-			'Let people store encrypted hosted accounts on this server: <code>open</code> or <code>closed</code> (the default).'
+			'Allow encrypted hosted accounts: <code>open</code> or <code>closed</code> (default).'
 		],
-		['authentication.refresh_seconds', 'How long a device stays signed in. 90 days by default.']
+		['authentication.refresh_seconds', 'Device sign-in lifetime. Default 90 days.']
 	];
 </script>
 
@@ -99,16 +65,9 @@
 
 <section class="host-hero border-b border-border">
 	<div class="mx-auto max-w-7xl px-6 py-16 lg:py-20">
-		<p class="text-sm text-muted-foreground">
-			<span class="font-semibold text-primary">Self-hosting</span>, your server, your data
-		</p>
-		<h1 class="mt-4 max-w-3xl text-4xl leading-[1.05] font-semibold sm:text-5xl">
+		<h1 class="max-w-3xl text-4xl leading-[1.05] font-semibold sm:text-5xl">
 			Host a Kōrero server
 		</h1>
-		<p class="mt-5 max-w-2xl text-lg text-muted-foreground">
-			Run it in a container or as a single Linux binary. Both read the same configuration and keep
-			all their state in one data directory, so you can switch between them later.
-		</p>
 		<div class="mt-8 flex flex-wrap gap-3">
 			<a
 				href="{repo}/releases/latest"
@@ -126,68 +85,34 @@
 			>
 				<FileCog size={16} /> Example configuration
 			</a>
-			<a
-				href="{repo}/blob/main/docs/deployment.md"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="hero-button"
-			>
-				<BookOpen size={16} /> Deployment guide
-			</a>
 		</div>
-
-		<h2 class="mt-16 text-xl font-semibold">Choose how to run it</h2>
-		<ul class="paths">
-			{#each paths as path (path.href)}
-				<li>
-					<a href={path.href} class="path-card">
-						<span class="path-icon"><path.icon size={18} /></span>
-						<span class="block font-semibold">{path.title}</span>
-						<span class="mt-1 mb-4 block text-sm text-muted-foreground">{path.body}</span>
-						<span class="path-tech">{path.tech}</span>
-					</a>
-				</li>
-			{/each}
-		</ul>
 	</div>
 </section>
 
 <div class="mx-auto grid max-w-7xl gap-12 px-6 py-16 lg:grid-cols-[15rem_minmax(0,1fr)]">
-	<DocsToc items={toc} source={{ href: deploymentGuide, label: 'Read the full guide' }} />
+	<DocsToc items={toc} source={{ href: deploymentGuide, label: 'Full deployment guide' }} />
 
 	<main id="main" class="docs host-docs max-w-[48rem] min-w-0">
 		<h2 id="quick"><a href="#quick" class="heading-link">Quick deploy</a></h2>
-		<p>
-			On a fresh Linux host, the install script asks for the important settings, writes the
-			configuration and starts the server with Docker or as a systemd service. Run it again to
-			update.
-		</p>
+		<p>Installs with Docker or systemd. Run again to update.</p>
 		<CodeBlock
 			lang="bash"
 			code="curl -fsSL https://raw.githubusercontent.com/WardPearce/korero/main/scripts/install.sh | sudo bash"
 		/>
 		<p>
-			Add <code>-s -- --dry-run</code> after <code>bash</code> to see the files it would write
-			without changing anything, or
+			Append <code>-s -- --dry-run</code> to preview without changes, or
 			<a href="{repo}/blob/main/scripts/install.sh" target="_blank" rel="noopener noreferrer">
 				read the script
-			</a> first. The rest of this page sets up the same thing by hand.
+			</a>.
 		</p>
 
-		<h2 id="before"><a href="#before" class="heading-link">Before you start</a></h2>
-		<p>You need:</p>
+		<h2 id="before"><a href="#before" class="heading-link">Requirements</a></h2>
 		<ul>
-			<li>
-				A Linux machine that clients can reach. A small VPS or a home server is plenty for a group
-				of friends.
-			</li>
-			<li>
-				A local filesystem for the data directory. SQLite needs file locking, so avoid network
-				shares.
-			</li>
-			<li>One server per data directory, running as its own system user.</li>
+			<li>A Linux host reachable by clients.</li>
+			<li>A local filesystem for the data directory (no network shares; SQLite needs locking).</li>
+			<li>One server per data directory, under its own system user.</li>
 		</ul>
-		<p>Open these ports on the host firewall, and forward them if the host is behind NAT:</p>
+		<p>Open and, behind NAT, forward:</p>
 		<div class="table-wrap">
 			<table>
 				<thead><tr><th>Port</th><th>Protocol</th><th>Purpose</th></tr></thead>
@@ -199,20 +124,14 @@
 			</table>
 		</div>
 		<p>
-			Each extra media worker uses the next consecutive port. On a LAN, nothing else is needed.
-			Clients on the internet need a public address for media: set it with
-			<code>media.announced_address</code>, or <code>VOICE_MEDIA_ANNOUNCED_ADDRESS</code> in the environment.
-			Behind CGNAT, inbound IPv4 may not work at all; use IPv6 or a VPN such as WireGuard or Tailscale
-			instead.
+			For internet clients, set <code>media.announced_address</code> (or
+			<code>VOICE_MEDIA_ANNOUNCED_ADDRESS</code>) to your public address. Behind CGNAT, use IPv6 or
+			a VPN.
 		</p>
 
-		<h2 id="docker"><a href="#docker" class="heading-link">Deploy with Docker</a></h2>
+		<h2 id="docker"><a href="#docker" class="heading-link">Docker</a></h2>
 		<p>
-			The image supports AMD64 and ARM64. Put the TOML directly in <code>VOICE_CONFIG</code> so the
-			whole configuration lives in your compose file. This one sets the server name, who may
-			register, a shared password and the public addresses clients use for signalling and media.
-			Every setting is optional; leave one out to use its default. See
-			<a href="#configure">Configure</a> for the rest.
+			AMD64 and ARM64. Put TOML in <code>VOICE_CONFIG</code>; every setting is optional.
 		</p>
 		<CodeBlock
 			lang="yaml"
@@ -233,64 +152,38 @@
         [server]
         name = "My Kōrero server"
         registration = "invitation"
-        # Shared password for sign-in and registration; "" disables it.
-        # Invitations still work without it. Set VOICE_SERVER_PASSWORD
-        # instead to keep the secret out of this file.
         password = ""
-        # The public IP or hostname clients use for HTTPS/WSS.
         public_addresses = ["203.0.113.10"]
         [media]
-        # The public IP or hostname clients can reach the media port on.
         announced_address = "203.0.113.10"
-        # Voice quality in bits per second (32000-128000).
-        target_audio_bitrate = 64000
-        [messaging]
-        # Keep message history for one week.
-        retention_hours = 168
 volumes:
   voice-data:`}
 		/>
 		<p class="note">
-			Inline TOML is recognised when it begins with a section header or comment. Keep it to one
-			continuous block with no blank lines.
+			Inline TOML must start with a section header or comment and contain no blank lines.
 		</p>
-		<p>Start the server and read the log for the endpoint, fingerprint and setup token.</p>
 		<CodeBlock
 			lang="bash"
 			code={`docker compose up -d
 docker compose logs voice-server`}
 		/>
 		<p>
-			To change a setting, edit the compose file and run <code>docker compose up -d</code> again.
-			The image has a health check, so <code>docker compose ps</code> shows when the server is ready.
-		</p>
-		<p>
-			The named volume keeps the database and TLS identity. The container runs as UID and GID 10001,
-			so if you use a bind mount instead, make that user the owner of the directory first. For IPv6,
-			enable it on the host and the Docker network, and set
+			Bind mounts must be owned by UID/GID 10001. For IPv6, enable it on the Docker network and set
 			<code>media.announced_ipv6</code>.
 		</p>
-		<p>
-			To build the image yourself, clone the repository and run
-			<code>docker compose up -d --build</code> from its root.
-		</p>
 
-		<h2 id="binary"><a href="#binary" class="heading-link">Deploy the binary</a></h2>
-		<p>
-			Each release attaches standalone Linux AMD64 and ARM64 executables and a
-			<code>SHA256SUMS</code> file. The binary embeds its runtime and media worker. The host needs glibc,
-			libstdc++ and OpenSSL 3.5.9 or newer shared libraries.
-		</p>
+		<h2 id="binary"><a href="#binary" class="heading-link">Binary</a></h2>
+		<p>Requires glibc, libstdc++ and OpenSSL 3.5.9+.</p>
 		<ol class="steps">
 			<li>
-				Download the binary for your architecture and <code>SHA256SUMS</code> from the
+				Download the binary and <code>SHA256SUMS</code> from the
 				<a href="{repo}/releases/latest" target="_blank" rel="noopener noreferrer">
 					latest release
-				</a>, then verify it.
+				</a>, then verify.
 				<CodeBlock lang="bash" code="sha256sum --ignore-missing -c SHA256SUMS" />
 			</li>
 			<li>
-				Install it, and create a system user whose home is the data directory.
+				Install it and create a system user.
 				<CodeBlock
 					lang="bash"
 					code={`sudo install -m 0755 voice-server-linux-amd64 /usr/local/bin/voice-server
@@ -298,8 +191,7 @@ sudo useradd --system --home /var/lib/korero --create-home --shell /usr/sbin/nol
 				/>
 			</li>
 			<li>
-				Add a systemd unit at <code>/etc/systemd/system/korero.service</code>. Set the announced
-				address if clients connect from the internet.
+				Create <code>/etc/systemd/system/korero.service</code>.
 				<CodeBlock
 					lang="ini"
 					label="korero.service"
@@ -323,8 +215,7 @@ WantedBy=multi-user.target`}
 				/>
 			</li>
 			<li>
-				Start it. On first start it creates a Lobby channel, a TLS identity, a default
-				<code>server.toml</code> and a setup token.
+				Start it.
 				<CodeBlock
 					lang="bash"
 					code={`sudo systemctl daemon-reload
@@ -335,25 +226,17 @@ journalctl -u korero`}
 		</ol>
 
 		<h2 id="first-owner"><a href="#first-owner" class="heading-link">Claim the server</a></h2>
-		<p>
-			The first start prints the local signalling address (for example
-			<code>192.168.1.100:8443</code>), the TLS public-key fingerprint and a one-time setup token.
-			If you set <code>server.public_addresses</code>, it also prints a <code>Public</code> endpoint;
-			share that one with remote clients.
-		</p>
+		<p>The first start logs the address, TLS fingerprint and a one-time setup token.</p>
 		<ol class="steps">
-			<li>Open Kōrero and choose <strong>Connect to server</strong>.</li>
-			<li>
-				Enter the address (the <code>Public</code> one if configured) and check that the fingerprint matches
-				the one in the log.
-			</li>
-			<li>Enter the setup token to become the server's owner.</li>
+			<li>In Kōrero, choose <strong>Connect to server</strong>.</li>
+			<li>Enter the address (the <code>Public</code> one, if set) and check the fingerprint.</li>
+			<li>Enter the setup token.</li>
 		</ol>
 		<p class="note">
-			The token lasts 15 minutes and anyone holding it can claim the server, so treat the logs as
-			sensitive until you have used it.
+			The token lasts 15 minutes and anyone holding it can claim the server. Treat logs as sensitive
+			until used.
 		</p>
-		<p>If the token expires first, stop the server, issue a new one and start it again.</p>
+		<p>To issue a new token:</p>
 		<CodeBlock
 			lang="bash"
 			code={`# Docker
@@ -366,30 +249,22 @@ sudo systemctl stop korero
 sudo -u korero voice-server --data-dir /var/lib/korero admin setup-token --yes
 sudo systemctl start korero`}
 		/>
-		<p>
-			Share the address and fingerprint with other people over a channel you trust. Their app checks
-			the fingerprint before it sends any credentials.
-		</p>
 
 		<h2 id="configure"><a href="#configure" class="heading-link">Configure</a></h2>
 		<p>
-			Every setting is optional, and
+			Docker reads <code>VOICE_CONFIG</code>; the binary reads <code>server.toml</code> in its data
+			directory. Restart to apply. All options are in
 			<a
 				href="{repo}/blob/main/backend/server.example.toml"
 				target="_blank"
 				rel="noopener noreferrer"
 			>
 				server.example.toml
-			</a>
-			documents them all with their defaults and limits. In Docker, the TOML goes in
-			<code>VOICE_CONFIG</code>. The binary reads <code>server.toml</code> in its data directory. Restart
-			the server to apply changes.
+			</a>.
 		</p>
 		<p>
-			Any setting can also be an environment variable named
-			<code>VOICE_&lt;SECTION&gt;_&lt;KEY&gt;</code>, such as <code>VOICE_SERVER_PORT</code>, with
-			dashes in the section name written as underscores. Environment variables win over TOML. Lists,
-			numbers and booleans are written as JSON. Validate the configuration before you restart.
+			Environment variables <code>VOICE_&lt;SECTION&gt;_&lt;KEY&gt;</code> (dashes as underscores, values
+			as JSON) override TOML.
 		</p>
 		<CodeBlock
 			lang="bash"
@@ -399,10 +274,9 @@ docker compose run --rm voice-server config validate
 # Binary
 sudo -u korero voice-server --data-dir /var/lib/korero config validate`}
 		/>
-		<p>Settings most servers change first:</p>
 		<div class="table-wrap">
 			<table>
-				<thead><tr><th class="w-[45%]">Setting</th><th>What it does</th></tr></thead>
+				<thead><tr><th class="w-[45%]">Setting</th><th>Description</th></tr></thead>
 				<tbody>
 					{#each settings as [key, description] (key)}
 						<tr>
@@ -414,51 +288,35 @@ sudo -u korero voice-server --data-dir /var/lib/korero config validate`}
 				</tbody>
 			</table>
 		</div>
-		<p>
-			Rate limits, storage quotas and other media options are under <code>[limits]</code>,
-			<code>[messaging]</code> and <code>[media]</code> in the example file.
-		</p>
 
 		<h2 id="tls"><a href="#tls" class="heading-link">TLS and proxies</a></h2>
 		<p>
-			The server always uses HTTPS. You don't need a domain or a certificate authority: clients pin
-			the server's public key on first connect. Choose how it gets its certificate with
-			<code>tls.mode</code>.
+			Clients pin the server's public key, so no domain or CA is needed. Set <code>tls.mode</code>:
 		</p>
 		<dl class="options">
 			<div>
 				<dt><code>self-signed</code></dt>
-				<dd>
-					The default. The server generates and renews its own certificate, and clients pin its
-					public key.
-				</dd>
+				<dd>Default. Generated and renewed automatically.</dd>
 			</div>
 			<div>
 				<dt><code>manual</code></dt>
 				<dd>
-					Loads your PEM files from <code>tls.certificate</code> and <code>tls.private_key</code>.
-					The key must be readable only by the server user.
+					PEM files from <code>tls.certificate</code> and <code>tls.private_key</code> (key readable only
+					by the server user).
 				</dd>
 			</div>
 			<div>
 				<dt><code>proxy</code></dt>
 				<dd>
-					A reverse proxy terminates TLS. List its exact addresses in
-					<code>server.trusted_proxies</code>, keep the server on a private interface and forward
-					WebSocket upgrades.
+					Proxy terminates TLS. List it in <code>server.trusted_proxies</code>, bind the server
+					privately and forward WebSocket upgrades.
 				</dd>
 			</div>
 		</dl>
-		<p class="note">
-			A proxy carries signalling only. Clients still need to reach the media port directly, over UDP
-			or TCP.
-		</p>
+		<p class="note">Proxies carry signalling only; clients must reach the media port directly.</p>
 
 		<h2 id="update"><a href="#update" class="heading-link">Update</a></h2>
-		<p>
-			Back up first, then replace the server and start it again. The database migrates itself on
-			start, and clients keep trusting the same fingerprint.
-		</p>
+		<p>Back up first. Migrations run on start.</p>
 		<CodeBlock
 			lang="bash"
 			code={`# Docker
@@ -471,17 +329,13 @@ sudo install -m 0755 voice-server-linux-amd64 /usr/local/bin/voice-server
 sudo systemctl start korero`}
 		/>
 		<p>
-			Check <code>voice-server --version</code> and the
-			<a href="{repo}/releases" target="_blank" rel="noopener noreferrer">release notes</a> for changes
-			that need action.
+			Check the <a href="{repo}/releases" target="_blank" rel="noopener noreferrer">
+				release notes
+			</a>.
 		</p>
 
 		<h2 id="backup"><a href="#backup" class="heading-link">Back up and restore</a></h2>
-		<p>
-			Stop the server, then write a backup to a new directory outside the data directory. It holds
-			the database, configuration and keys, including inline <code>VOICE_CONFIG</code>, so keep it
-			private.
-		</p>
+		<p>Backups contain keys and configuration; keep them private.</p>
 		<CodeBlock
 			lang="bash"
 			code={`# Docker: the backups directory must be owned by UID 10001
@@ -498,51 +352,39 @@ sudo -u korero voice-server --data-dir /var/lib/korero backup --output /var/back
 sudo systemctl start korero`}
 		/>
 		<p>
-			Wait for <code>BACKUP_COMPLETE</code> before you archive the directory. To restore, stop the old
-			instance, copy the backup into an owner-only directory and point the data directory at it. Reapply
-			any environment overrides, and check that the fingerprint matches what clients already trust. A
-			restore can bring back devices that were signed in when the backup was taken, so revoke them again
-			if needed.
+			Wait for <code>BACKUP_COMPLETE</code>. To restore, stop the server, copy the backup into an
+			owner-only directory and use it as the data directory. Restores can bring back revoked
+			devices.
 		</p>
 
 		<h2 id="troubleshoot"><a href="#troubleshoot" class="heading-link">Troubleshoot</a></h2>
 		<dl class="options">
 			<div>
-				<dt>People can join but nobody hears anything</dt>
+				<dt>No audio</dt>
 				<dd>
-					Media isn't reaching the server. Check that port 8444 is open and forwarded for UDP and
-					TCP, and that <code>media.announced_address</code> is the address clients use.
+					Check port 8444 UDP/TCP is open and <code>media.announced_address</code> is correct.
 				</dd>
 			</div>
 			<div>
-				<dt>The app warns that the fingerprint changed</dt>
+				<dt>Fingerprint changed</dt>
 				<dd>
-					Don't continue until you know why. A new data directory, a restored backup from another
-					server or <code>identity rotate</code> all change it. While the server is stopped,
-					<code>voice-server identity fingerprint</code> prints the current one.
+					Stop and find out why. A new data directory, foreign backup or
+					<code>identity rotate</code> changes it; <code>voice-server identity fingerprint</code>
+					prints it.
 				</dd>
 			</div>
 			<div>
-				<dt>The server won't start after a config change</dt>
-				<dd>
-					Run <code>config validate</code>; it names the setting that is wrong. Remember that
-					environment variables override the TOML.
-				</dd>
+				<dt>Won't start after config change</dt>
+				<dd>Run <code>config validate</code>. Environment variables override TOML.</dd>
 			</div>
 			<div>
-				<dt>Permission denied on the data directory</dt>
-				<dd>
-					The directory must be owned by the server user: <code>korero</code> for the binary, UID 10001
-					in Docker.
-				</dd>
+				<dt>Permission denied</dt>
+				<dd>Data directory must be owned by <code>korero</code> (binary) or UID 10001 (Docker).</dd>
 			</div>
 		</dl>
 
 		<h2 id="build"><a href="#build" class="heading-link">Build from source</a></h2>
-		<p>
-			You need Bun 1.4.5, a Linux toolchain and OpenSSL 3.5.9 or newer development files. On Debian
-			13:
-		</p>
+		<p>Requires Bun 1.5.0 and OpenSSL 3.5.9+ headers. On Debian 13:</p>
 		<CodeBlock
 			lang="bash"
 			code={`sudo apt-get install build-essential ca-certificates libssl-dev meson ninja-build pkg-config
@@ -550,13 +392,6 @@ cd backend
 bun install --frozen-lockfile --ignore-scripts
 bun run build`}
 		/>
-		<p>
-			The result is the same self-contained executable as a release, and downloads nothing at
-			startup. More detail is in the
-			<a href="{repo}/blob/main/docs/deployment.md" target="_blank" rel="noopener noreferrer">
-				deployment guide
-			</a>.
-		</p>
 	</main>
 </div>
 
@@ -566,43 +401,6 @@ bun run build`}
 	.host-hero {
 		background: var(--muted);
 	}
-	.paths {
-		display: grid;
-		gap: 0.75rem;
-		margin: 1.25rem 0 0;
-		padding: 0;
-		list-style: none;
-	}
-	@media (min-width: 768px) {
-		.paths {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-		}
-	}
-	.path-card {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		border: 1px solid var(--border);
-		border-radius: 12px;
-		background: var(--background);
-		padding: 1.1rem 1.15rem 1rem;
-		transition: border-color 0.15s ease;
-	}
-	.path-card:hover {
-		border-color: var(--input);
-	}
-	.path-icon {
-		margin-bottom: 0.75rem;
-		color: var(--primary);
-	}
-	.path-tech {
-		margin-top: auto;
-		border-top: 1px solid var(--border);
-		padding-top: 0.6rem;
-		color: var(--primary);
-		font-size: 0.8125rem;
-	}
-
 	.hero-button {
 		display: inline-flex;
 		align-items: center;

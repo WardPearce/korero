@@ -49,3 +49,12 @@ export function preferredVideoCodec<T extends { mimeType: string }>(codecs: read
   const find = (name: ScreenShareCodec) => codecs?.find(({ mimeType }) => mimeType.toLowerCase() === `video/${name}`);
   return find(codec) ?? find(codec === "h264" ? "vp8" : "h264");
 }
+
+/**
+ * The codec a share sends with. End-to-end encrypted channels always send VP8, whose frame layout the frame cipher
+ * leaves readable for the server, so the result is undefined if this browser can't send VP8.
+ */
+export function sendVideoCodec<T extends { mimeType: string }>(codecs: readonly T[] | undefined, codec: ScreenShareCodec, e2ee: boolean) {
+  if (e2ee) return codecs?.find(({ mimeType }) => mimeType.toLowerCase() === "video/vp8");
+  return preferredVideoCodec(codecs, codec);
+}
