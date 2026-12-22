@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../..
+libdir=${pcfiledir}/../lib
+includedir=/usr/include
+
+Name: alsa
+Description: Advanced Linux Sound Architecture (ALSA) - Library (compat shim for missing alsa-lib-devel)
+Version: 1.2.16.1
+Requires:
+Libs: -L${libdir} -lasound
+Libs.private: -lm -lpthread -lrt
+Cflags: -I${includedir}
