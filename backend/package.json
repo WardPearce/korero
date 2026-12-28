@@ -20,17 +20,17 @@
     "altcha-lib": "2.10.0",
     "chess.js": "1.4.0",
     "drizzle-orm": "0.45.4",
-    "elysia": "1.4.32",
-    "mediasoup": "3.34.1",
+    "elysia": "1.4.34",
+    "mediasoup": "3.40.0",
     "parse5": "8.1.1",
     "reflect-metadata": "0.2.2"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
     "drizzle-kit": "0.31.11",
-    "mediasoup-client": "3.27.0",
-    "playwright": "1.66.0",
-    "typescript": "7.0.2"
+    "mediasoup-client": "3.29.2",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2"
   },
   "private": true,
   "type": "module",
