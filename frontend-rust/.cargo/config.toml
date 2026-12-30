@@ -1,0 +1,13 @@
+[env]
+# Unix builds use the libc++ bundled in libwebrtc. See tools/clang++.
+CXX = { value = "tools/clang++", relative = true }
+CXXSTDLIB = ""
+# The Windows archive uses the Microsoft STL and release CRT. cc also uses this compiler for cxx's runtime.
+CXX_x86_64_pc_windows_msvc = "clang-cl"
+# alsa-lib is often installed without its -devel package (no alsa.pc / libasound.so).
+# Point pkg-config at the checked-in shim so rodio/cpal can link against the runtime library.
+PKG_CONFIG_PATH = { value = "alsa-compat/pkgconfig", relative = true }
+
+[target.x86_64-pc-windows-msvc]
+# Match /MT throughout the binary, including C/C++ dependencies built by cc.
+rustflags = ["-C", "target-feature=+crt-static"]

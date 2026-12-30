@@ -1,0 +1,154 @@
+name: Native desktop client
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/frontend-rust-desktop.yml
+      - frontend-rust/**
+      - frontend/src/lib/speech/clips/**
+      - LICENSE
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Reusable runs share the caller's ref, so keep them apart from pull request runs.
+  group: frontend-rust-desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: frontend-rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set package version
+        run: scripts/package-version.sh >> "$GITHUB_ENV"
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            clang-20 pkg-config patchelf cmake libfuse2 \
+            libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
+            libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libzstd-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-nice gstreamer1.0-pipewire
+
+      - name: Install nfpm
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nfpm.tar.gz" \
+            https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz
+          echo "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C /usr/local/bin nfpm
+
+      - uses: actions/cache@v6
+        with:
+          path: frontend-rust/third_party/media
+          key: media-deps-linux-${{ hashFiles('frontend-rust/scripts/fetch-media-deps.sh') }}
+
+      - name: Fetch pinned voice dependencies
+        run: scripts/fetch-media-deps.sh
+
+      - name: Build
+        # libwebrtc's bundled libc++ needs clang 19 or later; Ubuntu 24.04's default clang is 18.
+        env:
+          KORERO_CLANGXX: clang++-20
+          # The Update page compares this with the latest GitHub release.
+          KORERO_VERSION: ${{ env.PACKAGE_VERSION }}
+        run: cargo build --locked --release -p korero-gpui
+
+      - name: Package deb, rpm and AppImage
+        run: scripts/package-linux.sh "$PACKAGE_VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-desktop-linux-x64
+          path: |
+            frontend-rust/dist/*.deb
+            frontend-rust/dist/*.rpm
+            frontend-rust/dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: frontend-rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set package version
+        shell: bash
+        run: scripts/package-version.sh >> "$GITHUB_ENV"
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+
+      - name: Prepare the Windows toolchain
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          # The image's standalone LLVM in C:\Program Files\LLVM can be older than its MSVC STL accepts
+          # (STL1000). Visual Studio's bundled clang ships with that STL, so put it first on PATH.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+          if (-not $vs) { throw 'Visual Studio clang component (VC.Llvm.Clang) not found' }
+          $llvm = Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+          & (Join-Path $llvm 'clang-cl.exe') --version
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Append
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --no-progress -y
+            "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+
+      - name: Check the app without voice dependencies
+        run: cargo check --locked --release --target x86_64-pc-windows-msvc -p korero-gpui --no-default-features
+
+      - uses: actions/cache@v6
+        with:
+          path: frontend-rust/third_party/media
+          key: media-deps-windows-${{ hashFiles('frontend-rust/scripts/fetch-media-deps.ps1') }}
+
+      - name: Fetch pinned voice dependencies
+        run: ./scripts/fetch-media-deps.ps1
+
+      - name: Test synthetic voice on Windows
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc -p korero-media --lib
+
+      - name: Build
+        env:
+          KORERO_VERSION: ${{ env.PACKAGE_VERSION }}
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p korero-gpui --no-default-features --features voice
+
+      - name: Package zip and installer
+        run: ./scripts/package-windows.ps1 -Version $env:PACKAGE_VERSION
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-desktop-windows-x64
+          path: |
+            frontend-rust/dist/*.zip
+            frontend-rust/dist/*.exe
+          if-no-files-found: error

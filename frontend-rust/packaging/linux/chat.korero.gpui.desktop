@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Korero.chat (native)
+GenericName=Voice and text chat
+Comment=Native Korero.chat desktop client
+Exec=korero-gpui %U
+Icon=chat.korero.gpui
+Terminal=false
+StartupWMClass=chat.korero.gpui
+Categories=Network;AudioVideo;Chat;
+Keywords=voice;chat;korero;

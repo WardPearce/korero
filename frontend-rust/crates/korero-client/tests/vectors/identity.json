@@ -1,0 +1,20 @@
+{
+  "seedHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+  "privateKey": "MFECAQEwBQYDK2VwBCIEIAEIDxYdJCsyOUBHTlVcY2pxeH-GjZSboqmwt77FzNPagSEA5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+  "publicKey": "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+  "transcript": [
+    "korero-identity-v1",
+    "1a2b3c4d-0000-4000-8000-000000000001",
+    "https://127.0.0.1:8443",
+    "login",
+    "challenge-id_123",
+    "5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA",
+    "",
+    "Wār's \"desktop\" ✓",
+    1767225600123
+  ],
+  "transcriptJson": "[\"korero-identity-v1\",\"1a2b3c4d-0000-4000-8000-000000000001\",\"https://127.0.0.1:8443\",\"login\",\"challenge-id_123\",\"5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68efjfA\",\"\",\"Wār's \\\"desktop\\\" ✓\",1767225600123]",
+  "signature": "9AOUXcR_ruXYoqy8Zyd3g3vdc9ub3fwd8-zeNG2d5cS6q0z3OIMKkaH0FFKOQYfa8Nh8Z7xrKYqM9bE-2OnoDg",
+  "exported": "S09SRVJPLUlERU5USVRZLTH7j_cdNTyM2yxlMaaQo4fmKORz91PguJZwaAE6DBOLj672RjeC3iwFxggH3SnlmXnF7uGFzAkxnAnH37MzvKoBiFSwCWmc5GSBzAUbdeHEygSL-NAmful5XspxXV77-UC319C2exDFEaXKSjiFjBe8B1XiINTDRrdYGSsUYKdJ",
+  "passphrase": "correct horse battery staple"
+}
